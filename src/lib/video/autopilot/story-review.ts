@@ -25,9 +25,9 @@ import { isPictureRange } from "./seen";
 import { SOURCE_SCRIPT_SYSTEM_PROMPT } from "./source-script";
 
 /** Raised when the review's items, prompt or layout change. A committed script is not reviewed again for it. */
-export const STORY_REVIEW_VERSION = 1;
+export const STORY_REVIEW_VERSION = 2;
 /** Raised when what the writer is told for a rewrite changes. */
-export const STORY_REWRITE_VERSION = 2;
+export const STORY_REWRITE_VERSION = 3;
 
 const MAX_NOTES = 10;
 const NOTE_TEXT = 300;
@@ -39,6 +39,7 @@ const ITEMS = {
   repetition: "nothing is said twice: not a point, not a quotation, and not a quotation again in the narrator's words",
   quotes: "each of the film's own lines proves the point, turns the story or lands a joke, and what the narrator says next adds something new. A line the video would lose nothing without does not belong",
   delivery: "it sounds like a person telling a friend a story: contractions, plain words, sentences of different lengths, a view of its own. Essay phrases, lists of possibilities and explained jokes do not",
+  space: "what matters most is given room. The narrator does not describe what the viewer is watching, announce a silence, or explain a line, a look or a quiet the film has just given; the strongest admission, loss or turn is followed by a pause, a moment of film or a longer stay on the scene before the story goes on; and one big event is told at a time. How much room is right follows from the kind of video the brief asks for: a brisk explainer needs little",
   ending: "the last lines answer the question the opening raised, with something the viewer could not have said at the start",
 } as const;
 export type StoryItem = keyof typeof ITEMS;
@@ -62,8 +63,8 @@ Rules:
 - Read the draft from start to finish before you judge any part. Each part may be good alone and the story still not hold: look first for a missing link between parts and for an opening the ending never answers.
 - Report only real problems, at most ${MAX_NOTES}. A good draft gets an empty list; do not invent problems.
 - Each finding names the line it is about by its label, or null when it is about the story as a whole, then the item, a severity, the problem and a suggested fix.
-- "material" is for what would lose the viewer: an opening that gives no reason to stay, a jump that leaves them lost, a point or quotation repeated, a quotation with no purpose, an ending that does not answer the opening, or narration that reads like a document throughout. A matter of taste, or one line that could be better, is "minor".
-- Suggest one fix, made only from the claims and quotations in the draft: reorder, cut, join, open somewhere else, answer the question. Never ask for an event, a motive, a fact or a quotation the draft does not hold.
+- "material" is for what would lose the viewer: an opening that gives no reason to stay, a jump that leaves them lost, a point or quotation repeated, a quotation with no purpose, the narrator explaining the video's strongest line or look as soon as it is given, several big events passed over in a few seconds with no room for any, an ending that does not answer the opening, or narration that reads like a document throughout. A matter of taste, or one line that could be better, is "minor".
+- Suggest one fix, made only from the claims and quotations in the draft: reorder, cut, join, open somewhere else, answer the question, cut an explanation, pause after a line, stay longer on the scene after a quotation. Never ask for an event, a motive, a fact or a quotation the draft does not hold.
 - The footage's own words are never changed. A fix may move a quotation, cut it or choose where it stands.
 - Do not check facts, and do not judge what a line may claim: another editor does that for each chapter.
 - The times are estimates. Lengths and preferred seconds are preferences: report the balance of narration and footage only when it hurts the story or ignores what the brief asks for.
@@ -99,6 +100,7 @@ export const STORY_REVIEW_SCHEMA = {
 const linesOf = (draft: ScriptProposal) => draft.chapters.flatMap((c) => c.sections).flatMap((s) => s.lines);
 const label = (i: number) => `L${i + 1}`;
 const whole = (ms: number) => Math.round(ms / 1000);
+const tenth = (ms: number) => (ms / 1000).toFixed(1);
 
 /** How long the draft is expected to run, and how much of it is the footage's own words. */
 export function storySeconds(draft: ScriptProposal, wpm: number, fps: number): { total: number; dialogue: number } {
@@ -120,7 +122,7 @@ function pictureNote(picture: LinePicture): string[] {
   return [`While it is said, ${held} (move: ${picture.move}), for the viewer to weigh:`, untrustedBlock(picture.purpose)];
 }
 
-/** The draft as both models read it: the plan, then every line in order under its label, with when it is heard and who says it; for its writer, with the pictures chosen too. */
+/** The draft as both models read it: the plan, then every line in order under its label, with when it is heard, who says it and where nobody speaks (#555); for its writer, with the pictures chosen too. */
 function draftPart(draft: ScriptProposal, claims: readonly NarratableClaim[], wpm: number, fps: number, pictures = false): string[] {
   const ref = new Map(claims.map((c) => [c.id, c.ref]));
   const { total, dialogue } = storySeconds(draft, wpm, fps);
@@ -134,12 +136,14 @@ function draftPart(draft: ScriptProposal, claims: readonly NarratableClaim[], wp
     out.push("", `Chapter ${c + 1}, titled on screen:`, untrustedBlock(chapter.title));
     for (const section of chapter.sections) {
       let line = at;
+      if (section.moment) out.push("", `At about ${whole(at)} seconds, the footage plays for about ${tenth(expectedSectionMs(section, wpm, fps))} seconds with nobody speaking:`, untrustedBlock(section.moment.purpose));
       for (const l of section.lines) {
         const cites = l.claimIds.map((id) => ref.get(id)).filter(Boolean).join(", ") || "nothing";
-        out.push("", `Label: ${label(n)}`, `At about ${whole(line)} seconds, ${l.quote ? `the footage plays, quoting ${cites}` : `the narrator says${l.tone ? `, sounding ${l.tone}` : ""}, citing ${cites}`}:`, untrustedBlock(l.text), ...(pictures && l.picture ? pictureNote(l.picture) : []));
-        line += l.quote ? (l.quote.range.outUs - l.quote.range.inUs) / 1000 : speechMs(l.text, wpm);
+        out.push("", `Label: ${label(n)}`, `At about ${whole(line)} seconds, ${l.quote ? `the footage plays, quoting ${cites}` : `the narrator says${l.tone ? `, sounding ${l.tone}` : ""}, citing ${cites}`}:`, untrustedBlock(l.text), ...(pictures && l.picture ? pictureNote(l.picture) : []), ...(l.pauseMs ? [`Then a silence of ${tenth(l.pauseMs)} seconds.`] : []));
+        line += l.quote ? (l.quote.range.outUs - l.quote.range.inUs) / 1000 : speechMs(l.text, wpm) + (l.pauseMs ?? 0);
         n += 1;
       }
+      if (section.kind === "dialogue") out.push(section.roomMs === 0 ? "The film then leaves the scene at once." : `The film then stays on the scene for ${section.roomMs === undefined ? "about a second" : `up to ${tenth(section.roomMs)} seconds`}.`);
       at += expectedSectionMs(section, wpm, fps);
     }
   });
@@ -183,7 +187,7 @@ export const materialNotes = (notes: readonly StoryNote[]): StoryNote[] => notes
 
 /** The writer's own instructions, and what a rewrite is. */
 export const STORY_REWRITE_SYSTEM_PROMPT = `${SOURCE_SCRIPT_SYSTEM_PROMPT}
-- This is a rewrite of a draft you wrote. An editor read the whole of it and named what would lose a viewer. Return the whole script again, in the same form and under every rule above, with each of those problems settled. You may change the plan, the order, the opening and which moments are quoted. Keep what works, in its own words, where nothing asks for a change.
+- This is a rewrite of a draft you wrote. An editor read the whole of it and named what would lose a viewer, marked material, and smaller things, marked minor. Return the whole script again, in the same form and under every rule above, with every material problem settled, and the minor ones where that makes the story better. You may change the plan, the order, the opening and which moments are quoted. Keep what works, in its own words, where nothing asks for a change.
 - ${UNTRUSTED_RULE("The draft and the editor's findings")}`;
 
 export const storyRewritePrompt = (playbook: VideoPlaybook | undefined): string => withPlaybookRule(STORY_REWRITE_SYSTEM_PROMPT, playbook, true);
@@ -196,6 +200,6 @@ export function storyRewriteInput(input: string, claims: readonly NarratableClai
     ...draftPart(draft, claims, wpm, fps, true),
     "",
     `What the editor found (${notes.length}):`,
-    ...notes.flatMap((n) => ["", `About: ${n.line === null ? "the whole story" : label(n.line)}`, `Item: ${n.item}`, "Problem:", untrustedBlock(n.problem), "Suggested fix:", untrustedBlock(n.fix)]),
+    ...notes.flatMap((n) => ["", `About: ${n.line === null ? "the whole story" : label(n.line)}`, `Item: ${n.item}, ${n.severity}`, "Problem:", untrustedBlock(n.problem), "Suggested fix:", untrustedBlock(n.fix)]),
   ].join("\n");
 }

@@ -21,6 +21,7 @@ import { NARRATION_GENERATOR_ID, spokenWords, type TakeWord } from "@/lib/video/
 import { isSafePronunciationKey, isSafePronunciationText } from "@/lib/video/production/shape-narration";
 import type { BrandNarration } from "@/types/brand";
 import type { NarrationDirection, NarrationEngineName, NarrationTone, Production, Scene, ScriptLine, Transcript, VoiceSettings } from "@/types/production";
+import { momentOf } from "./scene-cut";
 
 export const NARRATION_GENERATOR = { generator: NARRATION_GENERATOR_ID, generatorVersion: "1" } as const;
 /** Silence a narrated scene keeps after its take, before the next scene starts: what every estimate counts, and what a take made before #510, or by another model than Eleven v4, keeps. */
@@ -51,7 +52,7 @@ export function joinTailMs(doc: Production, sceneId: string): number {
   const at = scenes.findIndex((s) => s.id === sceneId);
   const next = scenes[at + 1];
   if (at < 0 || !next) return JOIN_TAIL_MS.end;
-  if (hasQuotedLine(doc, next)) return JOIN_TAIL_MS.dialogue;
+  if (hasQuotedLine(doc, next) || momentOf(next)) return JOIN_TAIL_MS.dialogue;
   const chapterOf = (scene: Scene) => {
     const section = (doc.script?.sections ?? []).find((s) => s.lines.some((l) => scene.scriptLineIds.includes(l.id)));
     return section && doc.script?.chapters?.find((c) => c.sectionIds.includes(section.id))?.id;

@@ -206,6 +206,17 @@ function sentencesOf(words: readonly TimedWord[]): TimedWord[][] {
   return sentences.filter((s) => s.length > 0);
 }
 
+/** A sentence's words in the parts a silence longer than a caption stays breaks it into (#555): what comes after a pause is not read before it. */
+function betweenSilences(sentence: readonly TimedWord[], breath: (before: TimedWord, after: TimedWord) => number): TimedWord[][] {
+  const parts: TimedWord[][] = [];
+  for (const w of sentence) {
+    const last = parts.at(-1);
+    if (last && breath(last[last.length - 1], w) <= CAPTION_STAYS_SECONDS) last.push(w);
+    else parts.push([w]);
+  }
+  return parts;
+}
+
 /** Phrases as they were before #554: filled to PHRASE_CHARS characters, never across a sentence. */
 function evenPhrases(words: readonly TimedWord[]): TimedWord[][] {
   return sentencesOf(words).flatMap((sentence) => {
@@ -235,7 +246,8 @@ export function wordCues(words: readonly TimedWord[], start: number, end: number
   const length = end - start;
   const inside = words.filter((w) => w.frame >= start && w.frame < end);
   if (inside.length === 0 || length <= 0) return [];
-  const phrases = phrased ? captionPhrases(sentencesOf(inside), (a, b) => (b.frame - a.frame) / phrased.fps - SAID_SECONDS) : evenPhrases(inside);
+  const breath = (a: TimedWord, b: TimedWord) => (b.frame - a.frame) / phrased!.fps - SAID_SECONDS;
+  const phrases = phrased ? captionPhrases(sentencesOf(inside).flatMap((s) => betweenSilences(s, breath)), breath) : evenPhrases(inside);
   if (phrases.length > CAPTION_LIMITS.cues || phrases.length > length || inside.length > CAPTION_LIMITS.words) return null;
   const cues: Array<{ start: number; end: number; text: string }> = [];
   for (let i = 0; i < phrases.length; i++) {

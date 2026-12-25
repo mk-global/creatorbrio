@@ -22,7 +22,7 @@
 import { spokenWords } from "@/lib/video/production/narration";
 import type { Production, Scene } from "@/types/production";
 import { NARRATION_TAIL_MS, spokenLines } from "./narration";
-import { pausesMs } from "./scene-cut";
+import { directionOf, holdOf, pausesMs, pausesOf } from "./scene-cut";
 
 /** The rate estimates use, in words a minute, while a voice has too few takes to measure (#396). */
 export const DEFAULT_WPM = 150;
@@ -51,7 +51,10 @@ export const sectionMs = (lines: ReadonlyArray<{ text: string }>, wpm: number): 
 export function expectedSceneMs(doc: Production, scene: Scene, ok: ReadonlySet<string>, wpm: number): number {
   const lines = spokenLines(doc, scene, ok);
   // The pauses its plan asks for (#554) count beyond the breath already in the estimate.
-  return narratorSceneMs(lines, wpm) + pausesMs(scene, lines.map((l) => l.id), NARRATION_TAIL_MS);
+  const ids = lines.map((l) => l.id);
+  // So does the last picture's hold at the end of the video, unless its last line has a pause of its own.
+  const ending = doc.storyboard?.scenes.at(-1)?.id === scene.id && !pausesOf(scene, ids).has(ids.length - 1) ? directionOf(doc)?.ending : null;
+  return narratorSceneMs(lines, wpm) + pausesMs(scene, ids, NARRATION_TAIL_MS) + (ending ? Math.max(0, holdOf(ending) - NARRATION_TAIL_MS) : 0);
 }
 
 /**

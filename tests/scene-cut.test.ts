@@ -165,6 +165,15 @@ describe("captions phrased as thoughts", () => {
     expect(phrases("He asks him anyway. No.", 1.5)).toEqual(["He asks him anyway.", "No."]);
   });
 
+  it("breaks a caption where a sentence is paused, so what comes after is not read before it is said (#555)", () => {
+    const said = (words: string[], from: number, until: number) => words.map((text, i) => ({ text, frame: from + i * 10, until }));
+    const paused = [...said("But the one thing nobody says,".split(" "), 0, 80), ...said("is that they already know.".split(" "), 150, 220)];
+    expect(wordCues(paused, 0, 240, { fps: 30 })).toEqual([
+      { start: 0, end: 80, text: "But the one thing nobody says," },
+      { start: 150, end: 220, text: "is that they already know." },
+    ]);
+  });
+
   it("takes a caption away when what says it has been over for a while", () => {
     const cues = wordCues([{ text: "He", frame: 0, until: 60 }, { text: "leaves.", frame: 10, until: 60 }, { text: "Alone.", frame: 120, until: 400 }], 0, 300, { fps: 30 });
     expect(cues).toEqual([{ start: 0, end: 60, text: "He leaves." }, { start: 120, end: 300, text: "Alone." }]);
