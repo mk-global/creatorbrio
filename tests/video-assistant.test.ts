@@ -224,6 +224,45 @@ describe("a request changes the video's plan (#556)", () => {
     expect(doc().storyboard!.structure!.music).toBeUndefined();
   });
 
+  it("takes a piece of the plan's music out of the plan when it is removed by its clip, so it is not laid again (#559)", async () => {
+    await ask("Some music", reply({ do: "music", file: "M1", level: "quiet", scenes: null }));
+    edit([{ op: "insertClip", trackId: "t-music", clip: { kind: "audio", id: "music-1", start: 0, duration: 200, source: { mediaId: MUSIC[0].mediaId, inUs: 0, outUs: 6_666_667 }, gainDb: [] } } as ProductionOp]);
+    // As automatic production lays it.
+    const laid = structuredClone(doc());
+    for (const t of laid.timeline.tracks) for (const c of t.clips) if (c.id === "music-1") c.provenance = { ...c.provenance, by: "system" };
+    history = { ...history, current: laid };
+    answers = [reply({ do: "remove_clip", clip: "selected" })];
+    await assistant.ask(ID, "Take this away", { clipId: "music-1" });
+    await assistant.idle(ID);
+    expect(heard.at(-1)).toContain("a piece of the video's music");
+    expect((await assistant.view(ID)).turns.at(-1)!.changes).toEqual(["The music is gone"]);
+    expect(doc().storyboard!.structure!.music).toBeUndefined();
+    expect(doc().timeline.tracks.find((t) => t.id === "t-music")!.clips).toEqual([]);
+  });
+
+  it("does not say music plays where nobody narrates (#559)", async () => {
+    edit([{ op: "addScene", scene: { ...scene("scene-film", "The street", []), cut: { moment: { mediaId: FILM, inUs: 1_000_000, outUs: 4_000_000 } } }, afterSceneId: "scene-1" } as ProductionOp]);
+    const wish = reply({ do: "music", file: "M1", level: "quiet", scenes: ["S2"] });
+    const turn = await ask("Music under the street", wish, wish, wish);
+    expect(turn.missed.join(" ")).toContain("usic plays only under the narrator");
+    expect(doc().storyboard!.structure!.music).toBeUndefined();
+    const both = await ask("Music under the first two", reply({ do: "music", file: "M1", level: "quiet", scenes: ["S1", "S2"] }));
+    expect(both.changes).toEqual(["“Slow morning.wav” plays quietly under the narrator in one scene"]);
+  });
+
+  it("knows the music the video has, however many newer pieces there are (#559)", async () => {
+    await ask("Some music", reply({ do: "music", file: "M1", level: "quiet", scenes: null }));
+    const newer = Array.from({ length: 25 }, (_, i) => ({ mediaId: i.toString(16).padStart(64, "0"), name: `Newer ${i}.wav`, seconds: 60 }));
+    MUSIC.unshift(...newer);
+    try {
+      await ask("More of it", reply({ do: "music", file: "M1", level: "present", scenes: null }));
+    } finally {
+      MUSIC.splice(0, newer.length);
+    }
+    expect(heard.at(-1)).toContain("MUSIC: now M1, quiet");
+    expect(doc().storyboard!.structure!.music).toMatchObject({ mediaId: MUSIC[0].mediaId, level: "present" });
+  });
+
   it("never names music the creator does not have (#559)", async () => {
     const before = doc();
     const turn = await ask("Put a film score under it", reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }), reply({ do: "music", file: "M4", level: "quiet", scenes: null }));

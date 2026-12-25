@@ -31,6 +31,7 @@ import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Keyframe, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
+import { musicWithout } from "./media-placement";
 import type { ProductionOp } from "./types";
 
 export interface Edit {
@@ -362,16 +363,12 @@ export function planRemove(production: Production, clipId: string): Edit | null 
   const found = findClip(production, clipId);
   if (!found) return null;
   const ops: ProductionOp[] = [{ op: "removeClip", clipId, ripple: false }];
-  // A piece of the plan's music (#559) stays away only when the plan leaves out the scenes it was under.
-  const board = production.storyboard;
-  const music = board?.structure?.music;
-  if (music && found.track.id === STUDIO_TRACKS.music && found.clip.provenance.by === "system") {
-    const { start } = found.clip;
-    const under = new Set(production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId && c.start < start + found.clip.duration && start < c.start + c.duration).map((c) => c.sceneId!)));
-    const left = board.scenes.map((s) => s.id).filter((id) => !under.has(id) && (!music.scenes || music.scenes.includes(id)));
-    const { music: _gone, ...rest } = board.structure!;
+  // A piece of the plan's music (#559) stays away only when the plan no longer asks for it there.
+  const music = musicWithout(production, new Set([clipId]));
+  if (music !== undefined) {
+    const { music: _gone, ...rest } = production.storyboard!.structure!;
     void _gone;
-    ops.push({ op: "setStoryStructure", structure: left.length === 0 ? rest : { ...rest, music: { ...music, scenes: left } } });
+    ops.push({ op: "setStoryStructure", structure: music ? { ...rest, music } : rest });
   }
   return { summary: "Delete clip", ops };
 }

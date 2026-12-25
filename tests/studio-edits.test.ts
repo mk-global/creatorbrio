@@ -326,11 +326,17 @@ describe("delete and reorder", () => {
 
   it("takes the scenes a deleted piece of the plan's music was under out of its music, so it does not come back (#559)", () => {
     const music = { mediaId: MEDIA_A, level: "quiet" as const, scenes: null as string[] | null };
-    const p = production({ footage: [{ ...video("a", 0, 30), sceneId: "s1" }, { ...video("b", 30, 30), sceneId: "s2" }], music: [{ ...audio("music-1", 0, 30), provenance: { by: "system", changeSetId: "cs-0" } }] });
+    const p = production({ footage: [{ ...video("a", 0, 30), sceneId: "s1" }, { ...video("b", 30, 30), sceneId: "s2" }], music: [{ ...audio("music-1", 0, 30), provenance: { by: "system", changeSetId: "cs-0" } }, { ...audio("music-2", 30, 30), provenance: { by: "system", changeSetId: "cs-0" } }] });
     const planned = (scenes: string[] | null): Production => ({ ...p, storyboard: { structure: { hook: "h", music: { ...music, scenes } }, scenes: [{ id: "s1" }, { id: "s2" }] } as unknown as Production["storyboard"] });
     const left = (q: Production) => planRemove(q, "music-1")!.ops.at(-1);
     expect(left(planned(null))).toEqual({ op: "setStoryStructure", structure: { hook: "h", music: { ...music, scenes: ["s2"] } } });
     expect(left(planned(["s1"]))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
+    // One they trimmed or moved first goes the same way, with every scene it had been laid under when it was the only one.
+    const only = (clip: Clip) => ({ ...planned(null), timeline: { ...p.timeline, tracks: p.timeline.tracks.map((t) => (t.id === STUDIO_TRACKS.music ? { ...t, clips: [clip] } : t)) } }) as Production;
+    expect(left(only(audio("music-1", 5, 10)))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
+    // A sound of their own beside it is no part of the plan's music.
+    const own = audio("mine", 0, 10);
+    expect(planRemove(only({ ...own, source: { ...own.source, mediaId: "f".repeat(64) } } as Clip), "mine")!.ops).toHaveLength(1);
   });
 
   it("swaps a clip with its later neighbour, keeping the pair's span and the gap", () => {

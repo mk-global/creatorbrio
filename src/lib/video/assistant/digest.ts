@@ -14,6 +14,7 @@ import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { musicByHand } from "@/lib/video/autopilot/music";
+import { isLaidMusic } from "@/lib/video/studio/media-placement";
 import type { MusicFile, Refs } from "./changes";
 import { flat, titleOf } from "./draft";
 import type { AssistantContext, AssistantTurn } from "./types";
@@ -162,7 +163,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
 
   const pieces = [...refs.music].map(([label, m]) => `${label} "${cutAt(m.name, 120)}" (${runningTime(Math.round(m.seconds) * 1_000_000)})`);
   const playing = structure?.music;
-  const placed = musicByHand(doc) ? "music placed by hand on the timeline" : playing ? `${nameOf(new Map([...refs.music].map(([l, m]) => [l, m.mediaId])), playing.mediaId) ?? "a piece that is not in the library any more"}, ${playing.level}, under ${playing.scenes ? playing.scenes.map((id) => nameOf(refs.scenes, id)).filter(Boolean).join(", ") || "scenes that are gone" : "every narrated scene"}` : "none";
+  const placed = musicByHand(doc) ? "music placed by hand on the timeline" : playing ? `${nameOf(new Map([...refs.music].map(([l, m]) => [l, m.mediaId])), playing.mediaId) ?? "a piece that is not among those below"}, ${playing.level}, under ${playing.scenes ? playing.scenes.map((id) => nameOf(refs.scenes, id)).filter(Boolean).join(", ") || "scenes that are gone" : "every narrated scene"}` : "none";
   out.push(`MUSIC: now ${placed}. The creator's own pieces that can be used: ${pieces.length > 0 ? pieces.join("; ") : "none yet"}.`);
 
   const script: string[] = [];
@@ -239,7 +240,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
     where.push(`The video is at ${clock(context.frame, doc)}${scene ? `, in ${nameOf(refs.scenes, scene.id)}${times.length > 0 ? `, about line ${nameOf(refs.lines, times[times.length - 1][0])}` : ""}` : ""}.`);
   }
   const clip = context.clipId ? clipsOf(doc).find((c) => c.id === context.clipId) : undefined;
-  if (clip) where.push(`Selected (label "selected"): ${clip.kind === "audio" ? "a sound clip" : clip.kind === "graphics" ? `an on-screen ${clip.capability.id.startsWith("captions") ? "caption" : "graphic"}` : clip.kind === "still" ? "a still" : "a piece of footage"} at ${clock(clip.start, doc)}-${clock(clip.start + clip.duration, doc)}${clip.sceneId ? ` in ${nameOf(refs.scenes, clip.sceneId) ?? "no scene"}` : ", placed by hand outside the scenes"}${clip.kind === "video" ? `, showing: ${seenIn(notes, clip.source) || "not described"}` : ""}.`);
+  if (clip) where.push(`Selected (label "selected"): ${clip.kind === "audio" ? "a sound clip" : clip.kind === "graphics" ? `an on-screen ${clip.capability.id.startsWith("captions") ? "caption" : "graphic"}` : clip.kind === "still" ? "a still" : "a piece of footage"} at ${clock(clip.start, doc)}-${clock(clip.start + clip.duration, doc)}${clip.sceneId ? ` in ${nameOf(refs.scenes, clip.sceneId) ?? "no scene"}` : isLaidMusic(clip) ? ", a piece of the video's music" : ", placed by hand outside the scenes"}${clip.kind === "video" ? `, showing: ${seenIn(notes, clip.source) || "not described"}` : ""}.`);
   if (context.words) where.push(`Highlighted words: "${flat(context.words)}"`);
   out.push(`WHERE THE CREATOR IS:\n${where.join("\n") || "Nowhere in particular."}`);
   out.push(`THE CREATOR ASKS:\n${asked}`);

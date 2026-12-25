@@ -651,16 +651,18 @@ A file can be used when it was imported by a person, its use is on record and it
 After the scenes are laid out, every pass fits it to them (`music.ts`):
 
 - It plays under narrated scenes and leaves wherever the film speaks or plays by itself, which has its own sound and score.
-  A passage of less than six seconds has none.
+  A passage of less than six seconds has none, unless the creator named its scenes; then two seconds are enough.
 - After film it goes on from where it was, begins again when it runs out, with a soft join, and fades out with the video.
+  When it runs out within six seconds of a passage's end it ends there, instead of beginning again for a moment.
 - Its level is set from what FFmpeg measures on this computer, 9 LU under the narrator's own loudness for `quiet` and 5 LU for `present`, and the mix lowers it by a further 12 dB while a voice is heard.
   A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
 
 It is separate from `direction`, so music on an older video never cuts it again.
 A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
 Music a person placed or changed by hand on the timeline is theirs: it stays as it is, with an information finding (`music_by_hand`), until they use a file as music again or ask the assistant.
-Deleting one of the plan's pieces takes the scenes it was under out of the plan's music, so it does not come back.
-A file that is gone from the library leaves the video without music and is reported (`music_missing`); it never stops a run.
+Deleting a piece of the plan's music, as it was laid or changed by hand since, takes the scenes it was under out of the plan's music, so it does not come back; with the last piece the plan has no music.
+Holding a frame of film that is heard moves what follows, but never the pieces automatic production laid: it fits them again itself.
+A file that is gone from the library leaves the video without music and is reported (`music_missing`), as is music that has no passage to play under (`music_nowhere`); neither stops a run.
 
 ### The story as a whole
 

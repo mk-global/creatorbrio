@@ -5,7 +5,14 @@ Recorded 2026-12-25 for [#553](https://github.com/mk-global/creatorbrio/issues/5
 This is the initiative's knowledge record: what was measured, what was decided and why, what was tried and left out, and where to start next time.
 How the product works now is in the architecture documents it links to.
 
-Constituent tickets: [#554](https://github.com/mk-global/creatorbrio/issues/554) the cut, [#555](https://github.com/mk-global/creatorbrio/issues/555) scripts that leave room, [#556](https://github.com/mk-global/creatorbrio/issues/556) changing a video by talking to it (with [#451](https://github.com/mk-global/creatorbrio/issues/451)), [#557](https://github.com/mk-global/creatorbrio/issues/557) the review, [#558](https://github.com/mk-global/creatorbrio/issues/558) the length and [#559](https://github.com/mk-global/creatorbrio/issues/559) the creator's own music.
+| Ticket | What it delivers | Merged as |
+|---|---|---|
+| [#554](https://github.com/mk-global/creatorbrio/issues/554) | How a video is cut, in its plan: silences, moments of film, film sound, captions as thoughts, an ending | its pull request, linked from the ticket |
+| [#555](https://github.com/mk-global/creatorbrio/issues/555) | Scripts that leave room, and a voice that keeps its context and tone | its pull request, linked from the ticket |
+| [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | its pull request, linked from the ticket |
+| [#557](https://github.com/mk-global/creatorbrio/issues/557) | A review of the whole video, whose ideas can be made | its pull request, linked from the ticket |
+| [#558](https://github.com/mk-global/creatorbrio/issues/558) | A length of the creator's own | [PR #560](https://github.com/mk-global/creatorbrio/pull/560), `e29a9dd` |
+| [#559](https://github.com/mk-global/creatorbrio/issues/559) | The creator's own music, and this record | the pull request that adds this file |
 
 ## Objectives and scope
 
@@ -104,7 +111,7 @@ These calls run on the creator's Claude subscription.
 
 ### Prompts
 
-The prompts that ran are in the repository and versioned: `source-script.ts`, `story-review.ts`, `assistant/prompt.ts` and `assistant/review.ts` under `src/lib/video/`.
+The prompts that ran are in the repository and versioned: `autopilot/source-script.ts`, `autopilot/story-review.ts` and `assistant/prompt.ts`, which holds the review's too, under `src/lib/video/`.
 
 ## Tried and left out
 
@@ -115,18 +122,28 @@ The prompts that ran are in the repository and versioned: `source-script.ts`, `s
 - **A fixed gain for music.** Recorded voices measure near -25 LUFS and mastered music near -14, so one gain cannot suit two voices.
 - **Longer videos than ten minutes on YouTube.** Not a creative question: the renderer and the format's limits were sized for ten.
 
+## Verification and acceptance
+
+Each ticket's pull request names its tests, its independent audit and what that found.
+The independent acceptance of this record is the audit and review of the pull request that adds it.
+
+Not judged yet: the creator has not reviewed a video made or edited this way, and no narration was bought for this work, so nobody has heard a voice read a new script with its new context.
+Whether a video is engaging is its creator's judgement; the measurements above say what changed, not that it is better.
+
 ## Limits
 
-- Whether a video is engaging is its creator's judgement. The measurements say what changed, not that it is better.
-- No narration was bought for this work, so a voice reading a new script with its new context has not been heard yet.
-- Where someone in the film speaks close to the narrator, the film goes quiet for a moment.
-- The review reads the cut; it does not hear the voice or see the picture.
-- The wider sound and revision work stays with [#276](https://github.com/mk-global/creatorbrio/issues/276), and known weak spots of the library's notes with [#549](https://github.com/mk-global/creatorbrio/issues/549).
+- Where someone in the film speaks close to the narrator, the film goes quiet for a moment, because a film's speech and its other sound are one track. ([#276](https://github.com/mk-global/creatorbrio/issues/276))
+- Finer sound work, such as effects, ambience of its own and music matched to the cut, is not there. ([#276](https://github.com/mk-global/creatorbrio/issues/276))
+- The library's notes, which choose pictures and which the review reads, miss quick acts and sometimes name the wrong speaker. ([#549](https://github.com/mk-global/creatorbrio/issues/549))
 
 ## Left out of this record
 
-- The evaluated video, its script, pictures, subject and brand, the renders made from it and the founder's instructions, which name them. They are kept privately, with checksums.
+- The evaluated video, its script, pictures, subject and brand, the renders made from it and the founder's instructions, which name them. They are kept privately, and the video's files were compared with checksums taken before the work.
 - Raw logs and model answers, for the same reason.
+
+No original report is copied into this record, so there is none to compare with it.
+The founder's instructions are two messages of 2026-12-25, kept privately as they were received, with SHA-256 `bf7ee89092179453e72635e71bc5844e51c9ff9ea0a3523c0bc43c00bfd6bf5a` and `d6ed207b62b02eb41af95f888c3df0c79546444397b55755159c5db7030b615d`; what they ask for is stated here in general terms.
+Nothing was found missing.
 
 ## Starting again
 

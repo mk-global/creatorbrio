@@ -234,6 +234,16 @@ describe("freezing a clip that is heard", () => {
     expect([89, 90, 179, 180, 289].map((f) => sourceFrameAt(after, "footage", f))).toEqual([389, 390, 390, 390, 499]);
   });
 
+  it("leaves the plan's own music for automatic production to fit again, and moves what the person laid (#559)", () => {
+    const laid = { ...take("music-2", 200, 100), provenance: { by: "system" as const, changeSetId: "cs-0" } };
+    const p = production({ ...DIALOGUE, music: [laid] });
+    const after = apply(p, planFreeze(p, "talk", 90, LIBRARY));
+    expect(placed(after, "music")).toEqual([["music-2", 200, 100]]);
+    expect(clipOf<AudioClip>(after, "music-2").provenance.by).toBe("system");
+    const theirs = production({ ...DIALOGUE, music: [take("music-2", 200, 100)] });
+    expect(placed(apply(theirs, planFreeze(theirs, "talk", 90, LIBRARY)), "music")).toEqual([["music-2", 200 + HOLD, 100]]);
+  });
+
   it("keeps a caption over the cut in step: it starts where it did, and its later cues move with the speech", () => {
     const p = production(DIALOGUE);
     const after = apply(p, planFreeze(p, "talk", 90, LIBRARY));

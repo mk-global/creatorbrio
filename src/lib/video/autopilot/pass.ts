@@ -83,7 +83,7 @@ import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
 import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
 import { mediaLabel } from "@/lib/video/studio/media-placement";
-import { musicByHand, musicOps } from "./music";
+import { musicByHand, musicOps, musicStretches } from "./music";
 import { earlierScenes, sameSubject, spansFrom, spansKept, spansText } from "./earlier-work";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet, type WordSpan } from "./take-pieces";
 
@@ -2992,6 +2992,7 @@ export class Pass {
     }
     const piece = music ? await this.deps.service.musicPiece(music.mediaId) : null;
     if (music && !piece) this.findings.push({ code: "music_missing", severity: "info", message: "The video's music is not in the media library any more, or is too short, so the video has none; import the file again or choose another" });
+    if (piece && musicStretches(this.doc).length === 0) this.findings.push({ code: "music_nowhere", severity: "info", message: "The video's music plays nowhere: it plays only under the narrator, and leaves wherever the film speaks or plays by itself, and no such passage is long enough" });
     const takes = [...new Set([...this.narration.values()].map((n) => n.mediaId))].slice(0, 3);
     const heard = piece ? (await Promise.all(takes.map((id) => this.deps.service.loudness(id)))).filter((l): l is number => l !== null) : [];
     const ops = musicOps(this.doc, piece, heard.length > 0 ? heard.reduce((a, b) => a + b, 0) / heard.length : null);

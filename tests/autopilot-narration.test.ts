@@ -367,6 +367,10 @@ describe("a narrated run", () => {
     expect(made.storyboard!.structure!.music).toEqual({ mediaId: media.mediaId, level: "present", scenes: null });
     expect((made.timeline.tracks.find((t) => t.id === "t-music")!.clips as AudioClip[]).every((c) => c.source.mediaId === media.mediaId && c.provenance.by === "system")).toBe(true);
 
+    // Music asked for only where nobody narrates plays nowhere, and the report says so.
+    await personChange([{ op: "setStoryStructure", structure: { ...made.storyboard!.structure!, music: { mediaId: media.mediaId, level: "present", scenes: [] } } }]);
+    expect((await pass()).report.findings.map((f) => f.code)).toContain("music_nowhere");
+
     const gone = { ...made.storyboard!.structure!, music: { mediaId: "f".repeat(64), level: "quiet" as const, scenes: null } };
     await personChange([{ op: "setStoryStructure", structure: gone }]);
     const { report, run } = await pass();

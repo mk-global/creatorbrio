@@ -15,7 +15,7 @@ import { canonicalJson, type ProductionOp } from "@/lib/video/production/changes
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { runTool } from "@/lib/video/media/tools";
-import { SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
+import { isLaidMusic, LAID_MUSIC, SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
 import type { AudioClip, Clip, MusicLevel, Production } from "@/types/production";
 import { clipSlice } from "./fingerprint";
 import { hasQuotedLine } from "./narration";
@@ -27,14 +27,14 @@ const UNDER_VOICE: Record<MusicLevel, number> = { quiet: 9, present: 5 };
 const USUAL_VOICE_LUFS = -24;
 const USUAL_MUSIC_LUFS = -14;
 const GAIN = { min: -40, max: 6 } as const;
-/** The shortest passage worth music, how long it takes to come and go, how long to leave with the video, and the join where a piece begins again, in seconds. */
+/** The shortest passage worth music, and one the person asked for by its scenes, how long it takes to come and go, how long to leave with the video, and the join where a piece begins again, in seconds. */
 const LEAST = 6;
+const LEAST_ASKED = 2;
 const FADE = 1.5;
 const LAST_FADE = 3;
 const JOIN = 0.8;
 /** The shortest piece that can carry a video, in microseconds. */
 export const SHORTEST_MUSIC_US = SHORTEST_MUSIC_SECONDS * MICROSECONDS_PER_SECOND;
-const PREFIX = "music-";
 
 export interface MusicPiece {
   mediaId: string;
@@ -51,7 +51,7 @@ interface Stretch {
 const musicClips = (doc: Production): AudioClip[] => doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as AudioClip[]);
 
 /** Whether the person has put music on the timeline, or changed what automatic production put there: it is then theirs, and left alone. */
-export const musicByHand = (doc: Production): boolean => musicClips(doc).some((c) => c.provenance.by !== "system" || !c.id.startsWith(PREFIX));
+export const musicByHand = (doc: Production): boolean => musicClips(doc).some((c) => !isLaidMusic(c));
 
 /** The passages music plays under: runs of narrated scenes the plan gives it, in the order they are seen. */
 export function musicStretches(doc: Production): Stretch[] {
@@ -70,7 +70,7 @@ export function musicStretches(doc: Production): Stretch[] {
     else if (plays) out.push({ from, to });
     open = plays;
   }
-  return out.filter((s) => s.to - s.from >= LEAST * doc.format.fps);
+  return out.filter((s) => s.to - s.from >= (only ? LEAST_ASKED : LEAST) * doc.format.fps);
 }
 
 /** The music clips the plan asks for now. */
@@ -79,7 +79,7 @@ function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLuf
   const frames = (seconds: number) => Math.round(seconds * fps);
   const length = Math.floor((piece.durationUs * fps) / MICROSECONDS_PER_SECOND);
   const gain = Math.round(Math.max(GAIN.min, Math.min(GAIN.max, (voiceLufs ?? USUAL_VOICE_LUFS) - UNDER_VOICE[level] - (piece.lufs ?? USUAL_MUSIC_LUFS))) * 10) / 10;
-  const end = Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.id.startsWith(PREFIX)).map((c) => c.start + c.duration)));
+  const end = Math.max(0, ...doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.id.startsWith(LAID_MUSIC)).map((c) => c.start + c.duration)));
   const out: Array<Omit<AudioClip, "provenance">> = [];
   let at = 0;
   for (const stretch of musicStretches(doc)) {
@@ -89,11 +89,12 @@ function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLuf
       const duration = Math.min(stretch.to - from, length - at);
       const inUs = framesToSourceSpanUs(at, fps);
       const first = from === stretch.from;
-      const last = from + duration >= stretch.to;
+      // Nor is it worth beginning again for the last moments of a passage: it ends with the piece.
+      const last = stretch.to - (from + duration) < frames(LEAST);
       const fades = [first ? (from === 0 && at === 0 ? 0 : FADE) : JOIN, last ? (stretch.to >= end ? LAST_FADE : FADE) : JOIN].map((s) => Math.min(frames(s), Math.floor(duration / 2)));
       out.push({
         kind: "audio",
-        id: `${PREFIX}${out.length + 1}`,
+        id: `${LAID_MUSIC}${out.length + 1}`,
         start: from,
         duration,
         source: { mediaId: piece.mediaId, inUs, outUs: inUs + framesToSourceSpanUs(duration, fps) },
@@ -103,6 +104,7 @@ function desired(doc: Production, piece: MusicPiece, level: MusicLevel, voiceLuf
       });
       from += duration;
       at = (at + duration) % length;
+      if (last) break;
     }
   }
   return out;

@@ -509,7 +509,10 @@ export class VideoAssistant {
     const turns = await this.stored(productionId);
     const own = ownChanges(turns);
     const last = step && (step.changeSetIds.some((id) => own.has(id)) ? ("yours" as const) : step.runId !== null ? ("automatic" as const) : ("by hand" as const));
-    const refs = refsOf(doc, context, (await this.deps.music().catch(() => [])).slice(0, MUSIC_READ));
+    // The piece the video has comes first, however many newer ones there are.
+    const playing = doc.storyboard?.structure?.music?.mediaId;
+    const music = [...(await this.deps.music().catch(() => []))].sort((a, b) => Number(b.mediaId === playing) - Number(a.mediaId === playing));
+    const refs = refsOf(doc, context, music.slice(0, MUSIC_READ));
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
     const input = digest({ doc, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });

@@ -8,7 +8,8 @@
  */
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { musicByHand } from "@/lib/video/autopilot/music";
-import { mediaLabel } from "@/lib/video/studio/media-placement";
+import { momentOf } from "@/lib/video/autopilot/scene-cut";
+import { mediaLabel, musicWithout } from "@/lib/video/studio/media-placement";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { MUSIC_LEVELS, NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type MusicLevel, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
@@ -539,6 +540,11 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           bad(`there is no scene ${unknown.join(", ")} in the video`);
           break;
         }
+        const narrated = (scenes ? scenes.map((s) => s.scene!) : draft.scenes).filter((s) => !momentOf(s) && !s.scriptLineIds.some((id) => lines.get(id)?.spoken));
+        if (piece && narrated.length === 0) {
+          bad(`music plays only under the narrator, and ${scenes ? "nobody narrates in the scenes named" : "no scene is narrated"}`);
+          break;
+        }
         const had = draft.structure.music !== undefined || draft.doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music && t.clips.length > 0);
         if (!piece && !had) {
           bad("the video has no music to take away");
@@ -551,7 +557,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           draft.structure.music = { mediaId: piece.mediaId, level: change.level, scenes: scenes && scenes.map((s) => s.scene!.id) };
           draft.media.set(piece.mediaId, mediaLabel(piece.name));
         } else delete draft.structure.music;
-        done.push(piece ? `${quoted(mediaLabel(piece.name))} plays ${change.level === "quiet" ? "quietly " : ""}under the narrator ${scenes ? `in ${scenes.length === 1 ? "one scene" : `${scenes.length} scenes`}` : "throughout"}${byHand ? ", in place of the music placed by hand" : ""}` : "The music is gone");
+        done.push(piece ? `${quoted(mediaLabel(piece.name))} plays ${change.level === "quiet" ? "quietly " : ""}under the narrator ${scenes ? `in ${narrated.length === 1 ? "one scene" : `${narrated.length} scenes`}` : "throughout"}${byHand ? ", in place of the music placed by hand" : ""}` : "The music is gone");
         break;
       }
       case "remove_clip": {
@@ -566,7 +572,11 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         draft.clips.add(clipId);
-        done.push(`Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}`);
+        // A piece of the plan's music leaves the plan too, or the next pass would lay it again (#559).
+        const music = draft.structure?.music?.mediaId === draft.doc.storyboard?.structure?.music?.mediaId ? musicWithout(draft.doc, draft.clips) : undefined;
+        if (music) draft.structure!.music = music;
+        else if (music === null) delete draft.structure!.music;
+        done.push(music === undefined ? `Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}` : music ? "The music is gone there" : "The music is gone");
         break;
       }
     }

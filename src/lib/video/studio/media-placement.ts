@@ -17,7 +17,7 @@
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { LIMITS } from "@/lib/video/production/limits";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
-import type { Clip, MediaKind, MediaRole, Production } from "@/types/production";
+import type { Clip, MediaKind, MediaRole, Production, VideoMusic } from "@/types/production";
 import { hasControlCharacter } from "./production-ids";
 import type { MediaView, ProductionOp } from "./types";
 
@@ -104,6 +104,28 @@ export function placeMedia(production: Production, media: MediaView, clipId: str
 
 /** The shortest sound worth laying under a video as its music (#559), in seconds. */
 export const SHORTEST_MUSIC_SECONDS = 15;
+
+/** What the ids of the pieces automatic production lays from the plan's music (#559) begin with. */
+export const LAID_MUSIC = "music-";
+
+/** Whether a clip is a piece of the plan's music as automatic production laid it: every pass lays it again to fit, so no edit moves it. */
+export const isLaidMusic = (clip: Clip): boolean => clip.kind === "audio" && clip.id.startsWith(LAID_MUSIC) && clip.provenance.by === "system";
+
+/**
+ * The plan's music once the clips in `gone` are deleted (#559), so that what the person took away, as it was laid or
+ * changed by hand since, is not laid again: only the scenes a piece still plays over keep it. Null when none does, and
+ * undefined when the plan's music is not touched.
+ */
+export function musicWithout(production: Production, gone: ReadonlySet<string>): VideoMusic | null | undefined {
+  const music = production.storyboard?.structure?.music;
+  const pieces = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as Clip[]);
+  if (!music || !pieces.some((c) => gone.has(c.id) && c.kind === "audio" && c.source.mediaId === music.mediaId)) return undefined;
+  const over = (a: Clip, b: Clip) => a.start < b.start + b.duration && b.start < a.start + a.duration;
+  const left = pieces.filter((c) => !gone.has(c.id));
+  const heard = new Set(production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId && left.some((p) => over(p, c))).map((c) => c.sceneId!)));
+  const scenes = production.storyboard!.scenes.map((s) => s.id).filter((id) => heard.has(id) && (!music.scenes || music.scenes.includes(id)));
+  return scenes.length > 0 ? { ...music, scenes } : null;
+}
 
 /** Whether a media is music a video or a brand can have (#559): a sound the person brought, long enough to carry one. */
 export const usableAsMusic = (media: MediaView): boolean =>
