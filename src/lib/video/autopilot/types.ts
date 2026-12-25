@@ -7,6 +7,7 @@
  * succeeded step is never replaced by unfinished evidence; model attempts are recorded once per
  * attempt (`autopilot/attempts/<id>.json`), reserved before the call.
  */
+import type { LineFootage } from "./footage-choice";
 
 export const RUN_RECORD_VERSION = 1;
 
@@ -100,6 +101,8 @@ export interface RunRecord {
      * before. The run reads the collection through a view narrowed to these media (`scopeLibrary`).
      */
     mediaIds?: string[];
+    /** Whether the footage under narration is chosen for what each line means (#536). Set when the run starts: one started before shows the footage near its evidence, as it did. */
+    choosesFootage?: true;
   };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
@@ -129,10 +132,11 @@ export interface RunRecord {
 }
 
 /**
+ * `search-footage` (#536) keeps the words a scene's footage is looked for with, and is part of `choose-footage` in a report.
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "narrate" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "narrate" | "search-footage" | "choose-footage" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);
@@ -162,6 +166,8 @@ export interface Finding {
    * expected to cost, charged again. The Studio offers "Try once more" (#366).
    */
   retryCharacters?: number;
+  /** On a `footage_not_chosen` finding: Resume makes the choice again, so the Studio offers it though the run is idle (#536). */
+  resumable?: true;
 }
 
 export interface StepRecord {
@@ -180,7 +186,7 @@ export interface StepRecord {
   outputs: Record<string, string>;
   changeSetId: string | null;
   findings: Finding[];
-  /** The model's validated proposal, persisted before anything is committed. */
+  /** The model's validated proposal, persisted before anything is committed; on a `realize` record, the film a scene keeps (#536). */
   proposal: unknown;
   costUsd: number | null;
   model: string | null;
@@ -214,7 +220,15 @@ export interface ReportStep {
   model: string | null;
 }
 
+/** The footage chosen for a narrator scene's lines (#536): its moments in the order they are shown, each with its picture, and why. */
+export interface ChosenFootage {
+  sceneId: string;
+  lines: LineFootage[];
+}
+
 export interface ReconcileReport {
+  /** The footage chosen for what the narration says, in a run that chooses it. */
+  footage?: ChosenFootage[];
   pass: number;
   startedAt: string;
   endedAt: string;

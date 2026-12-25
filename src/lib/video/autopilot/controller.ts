@@ -127,6 +127,8 @@ export interface ControllerOptions {
    * pass a fixture library.
    */
   library?: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
+  /** What the library has seen of its videos, to choose footage by (#536); absent, footage is taken near each scene's evidence. */
+  moments?: PassDeps["moments"];
 }
 
 export interface RunStatus {
@@ -199,14 +201,14 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
   readonly #media: Pick<MediaRegistry, "get">;
   readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
@@ -248,7 +250,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[] } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -261,7 +263,7 @@ export class AutopilotController {
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     // Kept for the run's life, like the pipeline (#471).
-    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}) };
+    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}) };
     await ledger.writeRun(run);
     log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null, scopedMedia: run.source?.mediaIds?.length ?? null });
     this.schedule(productionId, "start", 0);
@@ -683,6 +685,7 @@ export class AutopilotController {
             retrieve: this.#tuning.retrieve,
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
+            ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
           },
           run,
           productionId,

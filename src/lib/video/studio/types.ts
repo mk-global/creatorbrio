@@ -16,7 +16,7 @@ import type { CompileIssue, CompileNotice, RenderPlan } from "@/lib/video/render
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
-import type { Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
+import type { ChosenFootage, Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
 import type { SceneState, ScenesTrouble } from "@/lib/video/library/scene-run";
 import type { UnderstandingState } from "@/lib/video/library/understanding/run";
@@ -216,6 +216,8 @@ export interface AutopilotRunView {
     costUsd: number;
     steps: ReportStep[];
     findings: Finding[];
+    /** The footage chosen for the lines of narrator scenes, and why (#536); absent in a run that chooses none. */
+    footage?: ChosenFootage[];
   } | null;
   /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
   source?: { collectionId: string; mediaIds: string[] | null } | null;

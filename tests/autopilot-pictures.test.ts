@@ -192,7 +192,7 @@ const hold = (frameUs: number, stretch: [number, number], mediaId = CLIP): Shown
 const card: ShownPicture = { kind: "card", text: "Which one is it?" };
 const OTHER = "f".repeat(64);
 /** Other footage is always there, each piece from a place of its own. */
-function layout(seconds: number, pictures: Array<[from: number, to: number, shows: ShownPicture]>, film?: PictureLayout["film"]) {
+function layout(seconds: number, pictures: Array<[from: number, to: number, shows: ShownPicture]>, film?: PictureLayout["film"], avoid: SourceRange[] = []) {
   let next = 0;
   return layoutPictures({
     fps: FPS,
@@ -203,7 +203,8 @@ function layout(seconds: number, pictures: Array<[from: number, to: number, show
       const count = Math.ceil(frames / 180);
       return Array.from({ length: count }, (_, i) => Math.floor((frames * (i + 1)) / count) - Math.floor((frames * i) / count));
     },
-    film: film ?? ((frames) => ({ mediaId: OTHER, inUs: next, outUs: (next += framesToSourceSpanUs(frames, FPS)) })),
+    avoid: () => avoid,
+    film: film ?? ((frames) => ({ kind: "film", frames, source: { mediaId: OTHER, inUs: next, outUs: (next += framesToSourceSpanUs(frames, FPS)) } })),
   });
 }
 /** Each shot as its kind and seconds: "up" and "on" are the held shot's own footage, "film" any other. */
@@ -250,6 +251,14 @@ describe("a scene laid out around its pictures", () => {
     expect(layout(12, [[4, 7, card]], () => null)).toBeNull();
     // A hold that needs no other footage needs none to be found.
     expect(shape(layout(12, [[4, 8, roomy]], () => null))).toEqual(["up 4", "hold 4", "on 4"]);
+  });
+
+  it("stops a held shot's own footage at what must not be shown, and keeps the frame", () => {
+    const beside = (from: number, to: number) => shape(layout(12, [[4, 8, roomy]], undefined, [{ mediaId: CLIP, inUs: from * 1_000_000, outUs: to * 1_000_000 }]));
+    expect(beside(22, 24)).toEqual(["up 4", "hold 4", "on 2", "film 2"]);
+    expect(beside(10, 18)).toEqual(["film 2", "up 2", "hold 4", "on 4"]);
+    // The frame itself lies in it: it is held, and none of the film around it plays.
+    expect(beside(19, 22)).toEqual(["film 4", "hold 4", "film 4"]);
   });
 
   it("times each line by its own words in the take, and by its share of the words without them", () => {
