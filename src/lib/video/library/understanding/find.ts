@@ -175,10 +175,10 @@ export class MomentFinder {
     return { file, stamp: await stampOf(file), understanding, name: record.originalName, content: digest([record.originalName, understanding.moments, understanding.story]) };
   }
 
-  /** What the watched ones of these videos hold, and the index over what of it can be shown: for a step that chooses moments itself (#536). Spends nothing. */
-  async holds(mediaIds: readonly string[]): Promise<{ watched: MediaUnderstanding[]; index: MomentIndex }> {
+  /** What the watched ones of these videos hold, in the order of their episodes, and the index over what of it can be shown: for a step that chooses moments itself (#536). Spends nothing. */
+  async holds(mediaIds: readonly string[]): Promise<{ watched: MediaUnderstanding[]; index: MomentIndex; nameOf: (mediaId: string) => string }> {
     const watched = await this.load([...new Set(mediaIds)].sort());
-    return { watched: watched.map((k) => k.understanding), index: this.indexOf(watched, contentOf(watched), false) };
+    return { watched: inEpisodes(watched).map((k) => k.understanding), index: this.indexOf(watched, contentOf(watched), false), nameOf: (mediaId) => titleOf(this.known.get(mediaId)?.name ?? "") };
   }
 
   private indexOf(watched: readonly Known[], over: string, printed: boolean): MomentIndex {
@@ -307,9 +307,12 @@ function entriesOf(candidates: readonly Findable[]): string[] {
   });
 }
 
-/** By season and episode, or else by name, then by when each begins. */
+/** By season and episode, or else by name. */
+const inEpisodes = (watched: readonly Known[]): Known[] => bySeason(watched, (k) => k.name).flatMap((s) => s.items);
+
+/** In the order of the episodes, then by when each begins. */
 function inStoryOrder(found: readonly FoundMoments[], watched: readonly Known[]): FoundMoments[] {
-  const order = bySeason(watched, (k) => k.name).flatMap((s) => s.items).map((k) => k.understanding.mediaId);
+  const order = inEpisodes(watched).map((k) => k.understanding.mediaId);
   // Moment ids are numbered in order, so they sort as the moments do.
   return found.toSorted((a, b) => order.indexOf(a.mediaId) - order.indexOf(b.mediaId) || a.momentIds[0].localeCompare(b.momentIds[0], "en", { numeric: true }));
 }

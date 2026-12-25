@@ -50,6 +50,7 @@ import { Ledger } from "./ledger";
 import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
+import { isSeenSource, SeenNotes } from "./seen";
 import { ProductionService } from "./service";
 import type { ReconcileReport, ReportStep, RunRecord, StepKind } from "./types";
 import { chunksByBlob, isTranscriptSource } from "./verification";
@@ -250,7 +251,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -263,7 +264,7 @@ export class AutopilotController {
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     // Kept for the run's life, like the pipeline (#471).
-    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}) };
+    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}) };
     await ledger.writeRun(run);
     log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null, scopedMedia: run.source?.mediaIds?.length ?? null });
     this.schedule(productionId, "start", 0);
@@ -552,18 +553,28 @@ export class AutopilotController {
   }
 
   /**
-   * The media the production draws on. `needed`: its own media and, while it cannot be told which transcripts it uses
-   * (its sources are not there yet, or one's text is in no transcript now), everything research would read. `read`: the
-   * media whose transcripts its sources were read from.
+   * The media the production draws on. `needed`: its own media and, while it cannot be told which footage it rests on
+   * (its sources are not there yet, or one is in nothing that can be read now), everything research would read. `read`:
+   * the media its sources were read from. A source is told by what can still be read: its transcript is one of the
+   * collection's, or, for notes of what is seen (#537), each passage quoted from them is in the note of one of its videos.
+   * A video read before its drive went `away` may still be known, so its notes do not count.
    */
-  private drawnOn(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production): { needed: string[]; read: string[] } {
+  private async drawnOn(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production, away: ReadonlySet<string> = new Set()): Promise<{ needed: string[]; read: string[] }> {
     const own = production.media.map((m) => m.mediaId);
-    const sources = (production.research?.sources ?? []).filter(isTranscriptSource);
-    const chunks = chunksByBlob(library, source.collectionId);
-    const read = sources.flatMap((s) => chunks.get(s.blob)?.mediaId ?? []);
-    const known = sources.length > 0 && read.length === sources.length;
     const collection = source.mediaIds ?? library.collection(source.collectionId)?.mediaIds ?? [];
-    return { needed: [...new Set(known ? own : [...collection, ...own])], read: [...new Set(read)] };
+    const sources = production.research?.sources ?? [];
+    const chunks = chunksByBlob(library, source.collectionId);
+    const from = sources.filter(isTranscriptSource).map((s) => chunks.get(s.blob)?.mediaId);
+    const seen = new Map(sources.filter(isSeenSource).map((s) => [s.id, s.title]));
+    if (seen.size > 0) {
+      const held = await this.#tuning.moments?.holds(collection);
+      const notes = new SeenNotes((held?.watched ?? []).filter((u) => !away.has(u.mediaId)), held?.nameOf ?? (() => ""));
+      for (const claim of production.research?.claims ?? [])
+        for (const e of claim.evidence ?? []) if (seen.has(e.sourceId)) from.push(notes.of(e.quote, seen.get(e.sourceId)!)?.mediaId);
+    }
+    const read = new Set(from.filter((mediaId): mediaId is string => mediaId !== undefined));
+    const known = sources.some((s) => isTranscriptSource(s) || isSeenSource(s)) && !from.includes(undefined);
+    return { needed: [...new Set(known ? own : [...collection, ...own])], read: [...read] };
   }
 
   /**
@@ -573,11 +584,13 @@ export class AutopilotController {
    * lines would be rewritten at a cost, and scenes would lose their footage.
    * So no pass runs until the drive is back. Media of the collection the
    * production does not draw on never hold it: what counts is its own media,
-   * the transcripts its sources were read from, and, before there are any,
-   * everything research would read.
+   * the footage its sources were read from, and, before there are any,
+   * everything research would read (`drawnOn`).
    */
   private async footageAway(source: NonNullable<RunRecord["source"]>, library: SourceLibrary, production: Production): Promise<boolean> {
-    return (await this.#unreachable(this.drawnOn(source, library, production).needed)).size > 0;
+    const collection = source.mediaIds ?? library.collection(source.collectionId)?.mediaIds ?? [];
+    const away = await this.#unreachable([...new Set([...collection, ...production.media.map((m) => m.mediaId)])]);
+    return away.size > 0 && (await this.drawnOn(source, library, production, away)).needed.some((mediaId) => away.has(mediaId));
   }
 
   /**
@@ -658,8 +671,8 @@ export class AutopilotController {
           return;
         }
         if (run.source && library && loaded.status === "ok") {
-          const { needed, read: cited } = this.drawnOn(run.source, library, loaded.state.history.current);
-          // Only the collection's transcripts are read, so other media the production uses hold nothing here.
+          const { needed, read: cited } = await this.drawnOn(run.source, library, loaded.state.history.current);
+          // Only the collection's footage is read, so other media the production uses hold nothing here.
           const inCollection = new Set(library.collection(run.source.collectionId)?.mediaIds ?? []);
           const mediaIds = [...new Set([...needed, ...cited])].filter((mediaId) => inCollection.has(mediaId));
           const hold = await this.soundHold(mediaIds, library, signal);

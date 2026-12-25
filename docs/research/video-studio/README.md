@@ -17,6 +17,8 @@ The recommendation is based on source-code study of the open-source ecosystem an
 
 > **Storytelling:** how a commentary video should tell its story, and why, is in the [storytelling guide](storytelling-guide.md), with a one-page [starter playbook](starter-playbook.md) for a brand ([#511](https://github.com/mk-global/creatorbrio/issues/511)).
 
+> **Understanding footage:** what was measured, chosen and rejected while the Media Library learned to understand, find and use footage is in the [evidence record](library-intelligence.md) ([#533](https://github.com/mk-global/creatorbrio/issues/533)).
+
 ## The recommendation in one paragraph
 
 CreatorBrio should own the edit model, the editing operations, the Claude controller, the creative-capability library and the Studio UI.

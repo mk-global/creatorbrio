@@ -59,7 +59,7 @@ import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, ne
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { sceneCaption, sceneCaptionSource } from "@/lib/video/production/narration";
 import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
-import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "./source-script";
+import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
@@ -67,9 +67,12 @@ import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, li
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
 import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
-import { chunksByBlob, citesTranscript, contextAround, isStoredVerification, isTranscriptSource, locateQuote, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifyInput, evidenceSpan, type LocatedPassage, type TranscriptWindows } from "./verification";
+import { chunksByBlob, contextAround, isFootageSource, isSeenWindow, isStoredVerification, isTranscriptSource, locateQuote, MISSING_PLACE, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifierPrompt, verifyInput, evidenceSpan, type LocatedPassage, type MissingFrom, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
-import { parseSourceResearch, readCollection, SOURCE_RESEARCH_SCHEMA, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearchInputs, type SourceReading } from "./source-research";
+import { briefPart, collectionTexts, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, type SeenDocument, type SourceReading, type Watched } from "./source-research";
+import { FIND_FOOTAGE_SCHEMA, FIND_FOOTAGE_SYSTEM_PROMPT, FIND_FOOTAGE_VERSION, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, parseFootagePlan, parseFoundFootage, PLAN_FOOTAGE_SCHEMA, PLAN_FOOTAGE_SYSTEM_PROMPT, planFootageInput, type FoundScene } from "./find-footage";
+import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange, seenTitle, withSeenRule, type SeenMoment } from "./seen";
+import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
@@ -117,8 +120,11 @@ const NO_SOURCE_LIBRARY_SCRIPT = "this run writes its script from a source colle
 const NO_SOURCE_COLLECTION_SCRIPT = "this run writes its script from a source collection that is no longer in the source library; Resume once the collection is back";
 /** A run made from a source collection reviews, repairs and revises its lines with the transcript around each observation's quotes (#482). */
 const NO_SOURCE_LIBRARY_EDITORIAL = "this run reviews and revises its script against its source collection's transcript, but no source library is available to read it from; Resume once the library is set up";
+/** The same for claims and scenes that rest on what is seen (#537), when the notes of a video they are about cannot be read. */
+const NO_NOTES = "this video rests on what is seen in its source collection, and the notes of a film it draws on cannot be read now; Resume once they can";
 /** Why no footage is chosen when every watched moment is on screen already, a title, or like nothing the lines are searched with (#536). */
 const FOOTAGE_NONE_LEFT = "there is no footage left to choose from";
+const FIND_EXHAUSTED = `the footage was searched ${MAX_ATTEMPTS} times without a usable answer; start a new production, perhaps with a clearer instruction`;
 const FOOTAGE_EXHAUSTED = `the choice of footage was tried ${MAX_ATTEMPTS} times without a usable answer`;
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
@@ -187,12 +193,22 @@ interface VerifyWork {
   started: number;
   records: StepRecord[];
   /**
-   * For a claim citing a source collection's transcript (#408), each piece of
-   * evidence's window in order: null for evidence that is not a transcript's,
-   * "missing" for one whose quote no longer resolves. Null for any other claim.
+   * For a claim citing a source collection's footage (#408, #537), each piece
+   * of evidence's window in order: null for evidence that is not the
+   * footage's, "missing" or "missing-note" for one whose quote no longer
+   * resolves. Null for any other claim.
    */
   windows: TranscriptWindows | null;
 }
+
+/** The films of a run's collection whose notes of what is seen cannot be read now, never watched ones included: their media, and what a source calls their notes. */
+interface UnreadFilms {
+  mediaIds: ReadonlySet<string>;
+  titles: ReadonlySet<string>;
+}
+
+/** What keeps a claim about the footage from being read now, for the report. */
+const UNREAD = { library: "the source library is not available", notes: "the notes of what is seen in its footage cannot be read" } as const;
 
 /**
  * Why a claim whose content is unchanged is verified again: what changed among
@@ -202,7 +218,8 @@ interface VerifyWork {
 function unchangedClaimWhy(work: VerifyWork): string {
   const last = work.records.reduce<StepRecord | null>((newest, r) => (newest === null || r.at > newest.at ? r : newest), null);
   const changed = last ? changedInputs(last.inputs, work.fp.inputs) : [];
-  if (changed.includes("transcripts")) return "the transcript or scene summary its passages are read in changed since it was verified";
+  if (changed.includes("transcripts")) return work.windows?.some((w) => isSeenWindow(w) || w === "missing-note") ? "the transcript, scene summary or note its passages are read in changed since it was verified" : "the transcript or scene summary its passages are read in changed since it was verified";
+  if (changed.includes("seen")) return "how a note of what is seen is shown to the verifier changed since it was verified";
   if (changed.includes("layout")) return "how a transcript passage is shown to the verifier changed since it was verified";
   return "the verifier's prompt or rubric changed since it was verified";
 }
@@ -266,6 +283,8 @@ export class Pass {
   private readonly movedQuotes = new Set<string>();
   /** Presses of "Try once more" (scene to request) this pass used or passed over: saving clears them, keeping any made since (#366). */
   private readonly spentRetries = new Map<string, string>();
+  /** What the library has seen of this run's footage (#534), read once a pass; null in a run that uses none of it. */
+  private seen: (Awaited<ReturnType<MomentFinder["holds"]>> & { notes: SeenNotes; unread: UnreadFilms | null }) | null = null;
   /** The footage chosen for scenes' lines (#536), by scene id; a scene without any is shown near its evidence. */
   private readonly footageChoice = new Map<string, LineFootage[]>();
   /** Scenes made before the footage they are about was watched: they keep the pictures they were made with (#536). */
@@ -314,6 +333,7 @@ export class Pass {
     try {
       await this.recover();
       await this.reload();
+      await this.readSeen();
       await this.enter("research", () => this.research());
       await this.enter("verify-claim", () => this.verifyClaims());
       if (this.run.pipeline === "narrated") {
@@ -681,7 +701,24 @@ export class Pass {
     const instruction = this.doc.brief.objective?.value ?? "";
     // A run made from a source collection (#407) researches only that collection and never the web; any other run researches the web as it always has.
     const collectionId = this.run.source?.collectionId ?? null;
-    const reading: SourceReading | null = collectionId === null ? null : this.deps.library ? readCollection(this.doc, this.deps.library, collectionId) : { ok: false, reason: NO_SOURCE_LIBRARY };
+    // A run that reads what is seen (#537) reads the watched videos' notes too, and where that is more than one call reads, only the scenes found for the instruction.
+    const known = this.run.source?.readsSeen && this.seen && this.seen.watched.length > 0 ? this.seen : undefined;
+    let reading: SourceReading | null = collectionId === null ? null : this.deps.library ? readWhole(this.doc, this.deps.library, collectionId, known) : { ok: false, reason: NO_SOURCE_LIBRARY };
+    // How many of its videos were watched when they were searched, which is not how many are now.
+    let searched = 0;
+    // Research paid for already is looked for before a search of the footage is paid for: what was watched since can have made the collection too long to read whole.
+    let paid: StepRecord | null = null;
+    if (reading && !reading.ok && known && reading.tooLarge && (instruction || hasResearch(this.doc))) {
+      let found = await this.findFootage(false);
+      if (!found && !hasResearch(this.doc)) {
+        paid = await this.paidResearch(collectionId!, known);
+        if (!paid) found = await this.findFootage(true);
+      }
+      if (found) {
+        reading = readFound(this.doc, this.deps.library!, collectionId!, known, found.scenes);
+        searched = found.watched;
+      }
+    }
     const links = collectionId === null ? findSourceLinks(instruction).slice(0, MAX_RESEARCH_LINKS) : [];
     const fp =
       reading === null
@@ -694,9 +731,9 @@ export class Pass {
       // What a collection's research read can only be compared while the library can be read; the research is kept either way.
       if (fp && last && last.fingerprint !== fp.fingerprint) {
         if (reading !== null && changedInputs(last.inputs, fp.inputs).includes("documents")) {
-          this.findings.push({ code: "source_collection_changed", severity: "info", message: "the source collection's transcripts or scene summaries changed after research was done; the research is kept as it is, and a new production researches them again" });
-        } else if (changedInputs(last.inputs, fp.inputs).some((name) => name !== "prompt")) {
-          // Research made for an earlier prompt is current for the person: only what they asked for can make it out of date.
+          this.findings.push({ code: "source_collection_changed", severity: "info", message: "the source collection's transcripts, scene summaries or notes of what is seen changed, or more of its videos were watched, after research was done; the research is kept as it is, and a new production researches them again" });
+        } else if (changedInputs(last.inputs, fp.inputs).some((name) => name !== "prompt" && name !== "seen")) {
+          // Research made for an earlier prompt, or an earlier layout of the notes, is current for the person: only what they asked for can make it out of date.
           this.findings.push({ code: "instruction_changed", severity: "info", message: "the instruction changed after research was done; the research is kept as it is" });
         }
       }
@@ -704,16 +741,18 @@ export class Pass {
       return;
     }
     if (!instruction) throw new Stop("failed", "the production has no instruction to start from");
-    if (reading !== null && !reading.ok) {
+    if (reading !== null && !reading.ok && !paid) {
       this.report("research", unit, "failed", "the source collection cannot be researched", started);
       throw new Stop("failed", reading.reason);
     }
-    let record = await this.deps.ledger.readStep(fp!.fingerprint);
+    let record = paid ?? (await this.deps.ledger.readStep(fp!.fingerprint));
     let cost: number | null = null;
     let model: string | null = null;
     let why = "no research yet";
     // A record of these exact inputs that was kept or is being committed is used again, valid or not: a damaged one stops the run below, it never buys research again.
-    const reusable = record?.status === "committing" || record?.status === "succeeded";
+    const kept = (r: StepRecord | null) => r?.status === "committing" || r?.status === "succeeded";
+    if (!kept(record) && known && reading?.ok) record = (await this.paidResearch(collectionId!, known, reading.seen)) ?? record;
+    const reusable = kept(record);
     if (!reusable) {
       const bought = reading?.ok ? await this.buySourceResearch(fp!.fingerprint, reading, started) : await this.buyResearch(fp!.fingerprint, instruction, links, started);
       cost = bought.costUsd;
@@ -727,6 +766,10 @@ export class Pass {
     if (!isResearchProposal(record!.proposal)) throw new Stop("failed", STORED_RESEARCH_INVALID);
     const proposal = record!.proposal;
     const ops = researchOps(this.doc, proposal);
+    if (reading?.ok && reading.found && known) {
+      const all = this.deps.library!.collection(collectionId!)!.mediaIds.length;
+      if (searched < all) this.findings.push({ code: "footage_partly_searched", severity: "info", message: `${searched} of the ${all} videos in the source collection had been watched when they were searched for this video, so only those were searched; a new production searches the ones watched since` });
+    }
     if (ops.length > 0) await this.commit(reading === null ? "Research from the instruction" : "Research from the source collection", [{ id: record!.changeSetId!, ops }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
     const unsupported = proposal.claims.filter((c) => c.status === "unsupported").length;
@@ -734,11 +777,23 @@ export class Pass {
       this.findings.push({
         code: "research_quotes_not_found",
         severity: "info",
-        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its ${reading === null ? "pages" : "transcripts"} and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
+        message: `${proposal.quotes.offered - proposal.quotes.found} of the ${proposal.quotes.offered} passages the researcher quoted are not in its ${reading === null ? "pages" : !reading.ok || reading.seen.length > 0 ? "transcripts and notes" : "transcripts"} and were left out${unsupported > 0 ? `; ${unsupported} claim${unsupported === 1 ? " is" : "s are"} kept as unsupported and will not be narrated` : ""}`,
       });
     }
     this.deps.log("research_committed", { productionId: unit, collection: reading !== null, sources: proposal.sources.length, claims: proposal.claims.length, unsupported, quotesOffered: proposal.quotes.offered, quotesFound: proposal.quotes.found });
     this.report("research", unit, "ran", why, started, cost, model);
+  }
+
+  /**
+   * Research bought for this production and not committed yet, for what the person still asks, when all that changed since
+   * is what a collection holds to read, because more of its videos were watched meanwhile (#537). It is used only while
+   * the collection still holds every document it cites, word for word, so each of its quotes resolves as it did.
+   */
+  private async paidResearch(collectionId: string, known: Watched, scenes: readonly SeenDocument[] = []): Promise<StepRecord | null> {
+    const { inputs } = fingerprint({ kind: "research", unit: this.productionId, inputs: sourceResearchInputs(this.doc, collectionId, { documents: "", seen: [] }) });
+    const read = new Set([...collectionTexts(this.deps.library!, collectionId, known), ...scenes.map((v) => v.text)].map(textHash));
+    const usable = (r: StepRecord) => r.kind === "research" && r.unit === this.productionId && r.status === "committing" && changedInputs(r.inputs, inputs).every((name) => name === "documents" || name === "seen") && isResearchProposal(r.proposal) && r.proposal.sources.every((s) => read.has(s.blob));
+    return (await this.deps.ledger.listSteps()).filter(usable).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
   }
 
   /** Searches, reads and asks the researcher; the cited pages' text is stored before the proposal is returned. */
@@ -834,16 +889,16 @@ export class Pass {
       step: { kind: "research", unit: this.productionId, started },
       what: "research",
       exhausted: RESEARCHER_EXHAUSTED,
-      systemPrompt: SOURCE_RESEARCHER_SYSTEM_PROMPT,
+      systemPrompt: sourceResearcherPrompt(reading),
       schema: SOURCE_RESEARCH_SCHEMA,
       input: reading.input,
     });
-    const parsed = parseSourceResearch(bought.output, reading.chunks, this.deps.library!, this.deps.now());
+    const parsed = parseSourceResearch(bought.output, reading.chunks, this.deps.library!, this.deps.now(), reading.seen, this.seen?.notes ?? null);
     if (!parsed.ok) {
       this.report("research", this.productionId, "failed", parsed.message, started, bought.costUsd, bought.model);
       throw new Stop("failed", `research was not usable: ${parsed.message}; Resume tries again`);
     }
-    const texts = new Map(reading.chunks.map(({ chunk }) => [textHash(chunk.text), chunk.text]));
+    const texts = new Map([...reading.chunks.map(({ chunk }) => chunk.text), ...reading.seen.map((v) => v.text)].map((text) => [textHash(text), text]));
     for (const source of parsed.proposal.sources) await this.deps.service.writeSourceText(this.productionId, texts.get(source.blob)!);
     return { proposal: parsed.proposal, costUsd: bought.costUsd, model: bought.model };
   }
@@ -881,6 +936,122 @@ export class Pass {
     return { outcome, charged };
   }
 
+  // -- what is seen ------------------------------------------------------------------
+
+  /** Reads what the library has seen of this run's footage, for a run started since it could be used (#536, #537). */
+  private async readSeen(): Promise<void> {
+    const source = this.run.source;
+    if (!this.deps.library || !this.deps.moments || !(source?.choosesFootage || source?.readsSeen)) return;
+    const collection = this.deps.library.collection(source.collectionId);
+    const held = await this.deps.moments.holds(collection?.mediaIds ?? []);
+    let unread: UnreadFilms | null = null;
+    if (collection) {
+      const watched = new Set(held.watched.map((u) => u.mediaId));
+      const mediaIds = new Set(collection.mediaIds.filter((id) => !watched.has(id)));
+      // A source names its film by title only, and the finder names only the films it can read, so the others are named here.
+      const named = (this.doc.research?.sources ?? []).some(isSeenSource) ? [...mediaIds] : [];
+      const titles = await Promise.all(named.map(async (id) => seenTitle(held.nameOf(id) || ((await this.deps.service.footageName(id)) ?? ""))));
+      unread = { mediaIds, titles: new Set(titles) };
+    }
+    this.seen = { ...held, notes: new SeenNotes(source.readsSeen ? held.watched : [], held.nameOf), unread };
+  }
+
+  /**
+   * Whether a passage cited from notes of what is seen cannot be looked for now (#537), because its film is in the
+   * collection and its notes cannot be read. False for a film whose notes are read and no longer say it, and for one no
+   * longer in the collection: neither is worth waiting for, so its passage is missing.
+   */
+  private noteAway(quote: string, title: string): boolean {
+    if (!this.seen?.unread) return true;
+    return this.seen.unread.titles.has(title) && !this.seen.notes.of(quote, title);
+  }
+
+  /** Whether a scene shows moments chosen (#536) from a film of the collection whose notes cannot be read now: without its titles it would be laid out differently. */
+  private async choiceAway(): Promise<boolean> {
+    const away = this.seen?.unread?.mediaIds;
+    if (!this.run.source?.choosesFootage || !away?.size) return false;
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      if (hasQuotedLine(this.doc, scene) || heldBy(this.doc, scene)) continue;
+      const kept = await this.deps.ledger.readStep(this.choiceFingerprint(scene.id, spokenLines(this.doc, scene, this.narratableIds())).fingerprint);
+      if (kept?.status === "succeeded" && isLineFootage(kept.proposal) && kept.proposal.some((l) => l.moments.some((m) => away.has(m.mediaId)))) return true;
+    }
+    return false;
+  }
+
+  /** What a scene's choice of footage is kept for: what its narrated lines say. */
+  private choiceFingerprint(sceneId: string, lines: ReadonlyArray<{ id: string; text: string }>) {
+    return fingerprint({ kind: "choose-footage", unit: sceneId, inputs: { lines: lines.map(({ id, text }) => ({ id, text })), version: FOOTAGE_CHOICE_VERSION } });
+  }
+
+  /** The moments a claim's evidence of what is seen is about (#537), in order, each once. */
+  private seenMoments(claim: Pick<Claim, "evidence"> | undefined): SeenMoment[] {
+    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
+    const found = new Map<string, SeenMoment>();
+    for (const e of claim?.evidence ?? []) {
+      const source = sources.get(e.sourceId);
+      const seen = source && isSeenSource(source) ? this.seen?.notes.of(e.quote, source.title) : null;
+      if (seen && !found.has(`${seen.mediaId}/${seen.moment.id}`)) found.set(`${seen.mediaId}/${seen.moment.id}`, seen);
+    }
+    return [...found.values()];
+  }
+
+  /**
+   * The scenes research reads in a collection longer than one call reads (#537): planned from what every watched video is
+   * about, proposed by the library's index and chosen for the story by one editor's call. Both answers are kept for the
+   * instruction and the collection, never for how much of it is watched, so a run resumed or repeated reads the same
+   * scenes and pays once; "watched" is how many videos the choice was made among. Null when none were kept and `buy` is false.
+   */
+  private async findFootage(buy: boolean): Promise<{ scenes: FoundScene[]; watched: number } | null> {
+    const seen = this.seen!;
+    const unit = this.productionId;
+    const started = Date.now();
+    const source = this.run.source!;
+    const inputs = {
+      instruction: this.doc.brief.objective?.value ?? "",
+      questions: this.doc.research?.questions ?? [],
+      collectionId: source.collectionId,
+      mediaIds: source.mediaIds ?? null,
+      ...(this.doc.brief.playbook ? { playbook: this.doc.brief.playbook } : {}),
+      version: FIND_FOOTAGE_VERSION,
+    };
+    const planFp = fingerprint({ kind: "find-footage", unit, inputs: { ...inputs, part: "plan" } });
+    const scenesFp = fingerprint({ kind: "find-footage", unit, inputs: { ...inputs, part: "scenes" } });
+    const kept = await this.deps.ledger.readStep(scenesFp.fingerprint);
+    if (kept?.status === "succeeded" && isFoundFootage(kept.proposal)) {
+      if (!hasResearch(this.doc)) this.report("find-footage", unit, "reused", "the scenes found earlier for this instruction", started);
+      return { scenes: kept.proposal, watched: Number(kept.outputs.watched) };
+    }
+    if (!buy) return null;
+    const call = { role: "footage.editor" as const, step: { kind: "find-footage" as const, unit, started } };
+    const brief = briefPart(this.doc);
+    const failed = (why: string, paid: { costUsd: number; model: string }) => {
+      this.report("find-footage", unit, "failed", why, started, paid.costUsd, paid.model);
+      return new Stop("failed", `the search of the footage was not usable: ${why}; Resume tries again`);
+    };
+    let cost = 0;
+    const planned = await this.deps.ledger.readStep(planFp.fingerprint);
+    let searches = planned?.status === "succeeded" && isFootagePlan(planned.proposal) ? planned.proposal : null;
+    let candidates = searches ? footageCandidatesFor(searches, seen.index, seen.nameOf) : [];
+    if (!searches || candidates.length === 0) {
+      const plan = await this.callModel({ ...call, fingerprint: planFp.fingerprint, what: "the plan of what to look for", exhausted: FIND_EXHAUSTED, systemPrompt: PLAN_FOOTAGE_SYSTEM_PROMPT, schema: PLAN_FOOTAGE_SCHEMA, input: planFootageInput(brief, seen.watched, seen.nameOf) });
+      searches = parseFootagePlan(plan.output);
+      if (!searches) throw failed("the plan names nothing to look for", plan);
+      candidates = footageCandidatesFor(searches, seen.index, seen.nameOf);
+      // A plan that finds nothing is not kept: Resume then plans again, and no choice among nothing is paid for.
+      if (candidates.length === 0) throw failed("nothing in its watched videos answers the plan's searches", plan);
+      cost += plan.costUsd;
+      await this.deps.ledger.writeStep(this.record("find-footage", unit, planFp, { proposal: searches, costUsd: plan.costUsd, model: plan.model }));
+    }
+    const chosen = await this.callModel({ ...call, fingerprint: scenesFp.fingerprint, what: "the choice of scenes to research", exhausted: FIND_EXHAUSTED, systemPrompt: FIND_FOOTAGE_SYSTEM_PROMPT, schema: FIND_FOOTAGE_SCHEMA, input: findFootageInput(brief, searches, candidates, seen.nameOf) });
+    const found = parseFoundFootage(chosen.output, candidates);
+    if (!found || found.length === 0) throw failed("no scene was chosen", chosen);
+    cost += chosen.costUsd;
+    const videos = new Set(found.map((f) => f.mediaId)).size;
+    await this.deps.ledger.writeStep(this.record("find-footage", unit, scenesFp, { proposal: found, costUsd: chosen.costUsd, model: chosen.model, outputs: { videos: String(videos), watched: String(seen.watched.length) } }));
+    this.report("find-footage", unit, "ran", `${found.length} moments of ${videos} ${videos === 1 ? "video" : "videos"} chosen from ${candidates.length} read, after ${searches.length} searches of ${seen.watched.length} videos`, started, cost, chosen.model);
+    return { scenes: found, watched: seen.watched.length };
+  }
+
   // -- claim verification ----------------------------------------------------------
 
   /**
@@ -905,25 +1076,30 @@ export class Pass {
     for (const record of await this.deps.ledger.listSteps()) if (record.kind === "verify-claim") earlier.set(record.unit, [...(earlier.get(record.unit) ?? []), record]);
     const pending: VerifyWork[] = [];
     // A run made from a source collection reads a transcript passage in its window through the source library (#408).
-    // Without the library a verdict a transcript claim holds is kept as it is, and one with none waits for the library, as research does: nothing is judged, bought or cleared.
+    // Without the library a verdict a claim about the footage holds is kept as it is, and one with none waits for the library, as research does: nothing is judged, bought or cleared.
+    // The same holds for a claim resting on what is seen while its film's notes cannot be read (#537). Once the script tells such a claim, or a scene shows
+    // moments chosen from such a film, the pass waits here: what is made of them would otherwise be written, bought or laid out again without them.
     const collectionId = this.run.source?.collectionId ?? null;
     const claims = (this.doc.research?.claims ?? []).filter(needsVerification);
-    const offline = collectionId !== null && !this.deps.library;
-    if (offline && claims.some((c) => this.citesTranscriptSource(c) && !currentVerification(this.doc, c))) {
-      this.report("verify-claim", this.productionId, "failed", "the source library is not available to read the transcript passages", Date.now());
-      throw new Stop("failed", NO_SOURCE_LIBRARY);
+    const told = new Set(this.scriptLines().flatMap((l) => l.claimIds));
+    const restsOnSeen = (c: Claim) => this.evidenceSources(c).some((s) => s !== null && isSeenSource(s));
+    const waits = this.unread(claims.filter((c) => !currentVerification(this.doc, c) || (told.has(c.id) && restsOnSeen(c)))) ?? ((await this.choiceAway()) ? "notes" : null);
+    if (waits) {
+      this.report("verify-claim", this.productionId, "failed", `${UNREAD[waits]}, which its claims or scenes rest on`, Date.now());
+      throw new Stop("failed", waits === "library" ? NO_SOURCE_LIBRARY : NO_NOTES);
     }
     const chunks = collectionId !== null && this.deps.library ? chunksByBlob(this.deps.library, collectionId) : null;
     for (const claim of claims) {
       const started = Date.now();
-      if (offline && this.citesTranscriptSource(claim)) {
-        this.report("verify-claim", claim.id, "reused", "kept as it is: the source library is not available to read the transcript it is read in", started);
+      const unread = this.unread([claim]);
+      if (unread) {
+        this.report("verify-claim", claim.id, "reused", `kept as it is: ${UNREAD[unread]}, which it rests on`, started);
         continue;
       }
       const windows = chunks && this.deps.library ? this.transcriptWindows(claim, this.deps.library, chunks) : null;
       // Only a claim citing a transcript names its windows: every other claim's fingerprint is exactly what it was before #408.
       const inputs: Record<string, unknown> = { basis: claimBasis(this.doc, claim), prompt: VERIFY_PROMPT_VERSION, rubric: VERIFY_RUBRIC_VERSION };
-      if (windows) Object.assign(inputs, { transcripts: windows, layout: TRANSCRIPT_LAYOUT_VERSION });
+      if (windows) Object.assign(inputs, { transcripts: windows, layout: TRANSCRIPT_LAYOUT_VERSION, ...(windows.some(isSeenWindow) ? { seen: SEEN_LAYOUT_VERSION } : {}) });
       const fp = fingerprint({ kind: "verify-claim", unit: claim.id, inputs });
       const records = earlier.get(claim.id) ?? [];
       const made = records.find((r) => r.status === "succeeded" && r.fingerprint === fp.fingerprint);
@@ -970,30 +1146,46 @@ export class Pass {
     if (commitFailure) throw commitFailure;
   }
 
-  /** Whether a claim cites a source collection's transcript (#408). */
-  private citesTranscriptSource(claim: Claim): boolean {
+  /** The source of each piece of a claim's evidence, in order; null for one the dossier does not hold. */
+  private evidenceSources(claim: Claim): Array<ResearchSource | null> {
     const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
-    return (claim.evidence ?? []).some((e) => {
-      const source = sources.get(e.sourceId);
-      return source !== undefined && isTranscriptSource(source);
-    });
+    return (claim.evidence ?? []).map((e) => sources.get(e.sourceId) ?? null);
   }
 
-  /** Each piece of a claim's evidence read in its transcript window (#408), or null when the claim cites no transcript. */
+  /**
+   * What is missing to read what any of these claims cites from a run's footage: the source library, or the notes of what
+   * is seen (#537) in a film it cites. Null when nothing is: only footage that can be read says whether a passage is still
+   * there.
+   */
+  private unread(claims: readonly Claim[]): keyof typeof UNREAD | null {
+    if (!this.run.source) return null;
+    const cites = (is: (source: ResearchSource, quote: string) => boolean) => claims.some((c) => this.evidenceSources(c).some((s, i) => s !== null && is(s, c.evidence![i].quote)));
+    if (!this.deps.library) return cites(isFootageSource) ? "library" : null;
+    return cites((source, quote) => isSeenSource(source) && this.noteAway(quote, source.title)) ? "notes" : null;
+  }
+
+  /** Each piece of a claim's evidence read in its transcript window (#408), or the note of its moment (#537); null when the claim cites no footage. */
   private transcriptWindows(claim: Claim, library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>): TranscriptWindows | null {
-    if (!this.citesTranscriptSource(claim)) return null;
-    const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
-    return (claim.evidence ?? []).map((e) => {
-      const source = sources.get(e.sourceId);
+    const sources = this.evidenceSources(claim);
+    if (!sources.some((s) => s && isFootageSource(s))) return null;
+    // Words cited beside a note say when they are said and, when that note is of their moment, by whom.
+    const moments = sources.some((s) => s && isSeenSource(s)) ? this.seenMoments(claim) : null;
+    return (claim.evidence ?? []).map((e, i) => {
+      const source = sources[i];
+      if (source && isSeenSource(source)) {
+        const seen = this.seen?.notes.of(e.quote, source.title);
+        return seen ? { title: source.title, note: seen.note, at: { inUs: seen.moment.startUs, outUs: seen.moment.endUs } } : "missing-note";
+      }
       if (!source || !isTranscriptSource(source)) return null;
-      return transcriptWindow(library, chunks, this.run.source!.collectionId, source.blob, e.quote) ?? "missing";
+      return transcriptWindow(library, chunks, this.run.source!.collectionId, source.blob, e.quote, moments && { title: source.title, moments }) ?? "missing";
     });
   }
 
   /**
    * The observations' quotes in the transcript windows the verifier reads them in (#482), for what a source-driven run's
    * critic, repairer and reviser read and name: by claim id, for each claim given that is in the dossier. Null in a run
-   * made from the web; "unavailable" when the run is made from a source collection and no library is available.
+   * made from the web; "unavailable" when the run is made from a source collection and no library is available, or some
+   * of these claims rest on notes that cannot be read now (#537).
    */
   private observationWindows(claimIds: readonly string[]): { byClaim: Map<string, TranscriptWindows | null>; claims: Map<string, Claim>; digest: unknown; perClaim: Array<[string, string]> } | "unavailable" | null {
     const collectionId = this.run.source?.collectionId ?? null;
@@ -1002,12 +1194,20 @@ export class Pass {
     if (!library) return "unavailable";
     this.chunks ??= chunksByBlob(library, collectionId);
     const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    if (this.unread(claimIds.flatMap((id) => claims.get(id) ?? []))) return "unavailable";
     const byClaim = new Map<string, TranscriptWindows | null>();
     for (const id of [...new Set(claimIds)].sort()) {
       const claim = claims.get(id);
       if (claim) byClaim.set(id, this.transcriptWindows(claim, library, this.chunks));
     }
     return { byClaim, claims, digest: [TRANSCRIPT_LAYOUT_VERSION, [...byClaim]], perClaim: [...byClaim].map(([id, w]) => [id, digest([TRANSCRIPT_LAYOUT_VERSION, w])]) };
+  }
+
+  /** Reports a step that has to read the observations in the footage and cannot now, and returns what stops the pass. */
+  private cannotRead(kind: StepKind, unit: string, started: number): Stop {
+    const missing = this.deps.library ? "notes" : "library";
+    this.report(kind, unit, "failed", `${UNREAD[missing]}, which the observations rest on`, started);
+    return new Stop("failed", missing === "library" ? NO_SOURCE_LIBRARY_EDITORIAL : NO_NOTES);
   }
 
   /** One claim's verdict: recorded earlier for this content, decided without a call when no passage is stored, or the verifier's. */
@@ -1021,38 +1221,36 @@ export class Pass {
       return { kind: "verdict", claim, record: stored, why: "the verdict made earlier for this content; no new model call", cost: null, model: null, started, reused: true };
     }
     const passages: LocatedPassage[] = [];
-    // Which kind of passage is missing: when only transcripts are, the reason says the collection changed rather than the stored text (#408).
-    let missingSource = false;
-    let missingTranscript = false;
+    // Which kinds of passage are missing: when only the footage's are, the reason says the collection changed rather than the stored text (#408).
+    const lost = new Set<MissingFrom>();
     for (const [i, evidence] of (claim.evidence ?? []).entries()) {
       const source = this.doc.research!.sources.find((s) => s.id === evidence.sourceId);
       // A transcript passage is read in the window the fingerprint names, never cut from the stored text (#408).
       const window = work.windows?.[i] ?? null;
-      if (window === "missing") {
-        missingTranscript = true;
+      if (window === "missing" || window === "missing-note") {
+        lost.add(window === "missing" ? "transcript" : "footage");
         continue;
       }
       if (source && window) {
-        passages.push({ sourceTitle: source.title, quote: evidence.quote, transcript: window });
+        passages.push({ sourceTitle: source.title, quote: evidence.quote, ...(isSeenWindow(window) ? { seen: window } : { transcript: window }) });
         continue;
       }
       const text = source ? await this.deps.service.readSourceText(this.productionId, source.blob) : null;
       const at = text ? locateQuote(text, evidence.quote) : null;
       if (!source || !text || !at) {
-        missingSource = true;
+        lost.add("source");
         continue;
       }
       passages.push({ sourceTitle: source.title, quote: evidence.quote, context: contextAround(text, at) });
     }
-    const missing = missingSource || missingTranscript;
-    const missingFrom = missingTranscript && !missingSource ? "transcript" : "source";
+    const missingFrom: MissingFrom = lost.size === 0 || lost.has("source") ? "source" : lost.has("footage") ? "footage" : "transcript";
     let verification: ClaimVerification;
     let cost: number | null = null;
     let model: string | null = null;
     let why: string;
     if (passages.length === 0) {
       verification = unsupportedWithoutPassages(basis, (claim.evidence?.length ?? 0) > 0, missingFrom);
-      why = missingFrom === "transcript" ? "no cited passage is in the source collection's transcript as it is now; unsupported without a model call" : "no cited passage is in a stored source; unsupported without a model call";
+      why = `no cited passage is in ${missingFrom === "source" ? "a stored source" : MISSING_PLACE[missingFrom]}; unsupported without a model call`;
     } else {
       // Checked here, not left to the reservation, so a claim out of attempts never stops the claims beside it.
       if ((await this.attemptsMade(fp.fingerprint, "verifier")) >= MAX_ATTEMPTS) return { kind: "unassessed", claim, started, why: `${MAX_ATTEMPTS} attempts did not give a usable verdict` };
@@ -1064,7 +1262,7 @@ export class Pass {
           step: { kind: "verify-claim", unit: claim.id, started },
           what: "a claim's verification",
           exhausted: `a claim's verification was attempted ${MAX_ATTEMPTS} times without a usable verdict; ${CLAIM_RETRY}`,
-          systemPrompt: citesTranscript(passages) ? TRANSCRIPT_VERIFIER_SYSTEM_PROMPT : VERIFIER_SYSTEM_PROMPT,
+          systemPrompt: verifierPrompt(passages),
           schema: VERIFY_SCHEMA,
           input: verifyInput(claim, passages),
           unless: stopped,
@@ -1076,7 +1274,7 @@ export class Pass {
       cost = bought.costUsd;
       model = bought.model;
       const judged = parseVerdict(bought.output);
-      const verdict = judged ? verificationOf(judged, missing ? "missing" : "found", basis, missingFrom) : null;
+      const verdict = judged ? verificationOf(judged, lost.size > 0 ? "missing" : "found", basis, missingFrom) : null;
       if (!verdict || !isStoredVerification(verdict, basis)) {
         this.report("verify-claim", claim.id, "failed", "the verdict was not in the requested shape", started, cost, model);
         throw new Stop("failed", "a claim's verification was not usable; Resume tries again");
@@ -1208,7 +1406,7 @@ export class Pass {
         step: { kind: "script", unit, started },
         what: "the script",
         exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-        systemPrompt: withPlaybookRule(source ? SOURCE_SCRIPT_SYSTEM_PROMPT : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
+        systemPrompt: withPlaybookRule(source ? sourceScriptPrompt(source.offer) : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
         schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
         input: source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget),
       });
@@ -1283,7 +1481,8 @@ export class Pass {
     const chosen = new Map<LinePicture, number>();
     await eachLimited(held, FRAME_CONCURRENCY, async (picture) => {
       const analysis = library.analysis(picture.source.mediaId);
-      if (!analysis) return;
+      // A moment's picture was chosen by looking at it (#537): sharpness does not move it.
+      if (!analysis || isPictureRange(picture.source)) return;
       chosen.set(picture, await clearestMoment(momentsOf(analysis, picture.source), await this.deps.service.previewFile(picture.source.mediaId), this.deps.measureFrames ?? measureBlur, this.deps.signal));
     });
     // A stop cuts the measuring short: what it left is not the choice.
@@ -1346,7 +1545,7 @@ export class Pass {
       step: { kind: "rewrite-story", unit, started },
       what: "the rewrite of the story",
       exhausted: "the rewrite of the story could not be made",
-      systemPrompt: storyRewritePrompt(this.doc.brief.playbook),
+      systemPrompt: sourceScriptPrompt(source.offer, storyRewritePrompt(this.doc.brief.playbook)),
       schema: SOURCE_SCRIPT_SCHEMA,
       input: storyRewriteInput(sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget), claims, draft, material, budget.wpm, fps),
     });
@@ -1391,17 +1590,19 @@ export class Pass {
    */
   private async sourceOffer(claims: NarratableClaim[], collectionId: string, started: number): Promise<{ offer: SourceOffer; library: SourceLibrary }> {
     const library = this.deps.library;
-    const unreadable = !library ? NO_SOURCE_LIBRARY_SCRIPT : library.collection(collectionId) === null ? NO_SOURCE_COLLECTION_SCRIPT : null;
+    const byId = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    const unreadable = !library ? NO_SOURCE_LIBRARY_SCRIPT : library.collection(collectionId) === null ? NO_SOURCE_COLLECTION_SCRIPT : this.unread(claims.flatMap((c) => byId.get(c.id) ?? [])) ? NO_NOTES : null;
     if (unreadable) {
       this.report("script", this.productionId, "failed", "the source collection cannot be read", started);
       throw new Stop("failed", unreadable);
     }
     const evidence = resolveEvidence(this.doc, claims, library!, chunksByBlob(library!, collectionId), collectionId);
-    const mediaIds = [...new Set(evidence.flatMap((e) => e.passages.flatMap((p) => (p.span ? [p.span.mediaId] : []))))];
+    const seenOf = new Map(claims.map((c) => [c.id, this.seenMoments(byId.get(c.id))]));
+    const mediaIds = [...new Set([...evidence.flatMap((e) => e.passages.flatMap((p) => (p.span ? [p.span.mediaId] : []))), ...[...seenOf.values()].flat().map((s) => s.mediaId)])];
     const kinds = new Map(await Promise.all(mediaIds.map(async (id) => [id, await this.deps.service.mediaKind(id)] as const)));
     const roles = new Map(this.doc.media.map((m) => [m.mediaId, m.role]));
     const footage = (id: string) => kinds.get(id) === "video" && (!roles.has(id) || roles.get(id) === "a-roll" || roles.get(id) === "b-roll");
-    return { offer: sourceOffer(evidence, footage), library: library! };
+    return { offer: sourceOffer(evidence, footage, (id) => seenOf.get(id) ?? []), library: library! };
   }
 
   /** A line in the document as it is now, with its section; null once it is gone. */
@@ -1545,8 +1746,7 @@ export class Pass {
     // A source-driven revision reads the observations, cited and citable, in the transcript around their quotes, under a prompt version of its own (#482); a generated one's inputs are unchanged.
     const windows = this.observationWindows([...line.claimIds, ...claims.map((c) => c.id)]);
     if (windows === "unavailable") {
-      this.report("revise-line", line.id, "failed", "the source library is not available to read the transcript around the observations", started);
-      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+      throw this.cannotRead("revise-line", line.id, started);
     }
     const source = windows === null ? {} : { prompt: `${REVISE_PROMPT_VERSION}+source.${SOURCE_REVISE_PROMPT_VERSION}`, transcripts: windows.digest };
     const fp = fingerprint({ kind: "revise-line", unit: line.id, inputs: { line: lineDigest(line), cites: this.citesDigest(line.claimIds), ok: this.narratableDigest(line.claimIds, narratable), claims: claims.map((c) => [c.id, c.text]), prompt: REVISE_PROMPT_VERSION, ...source } });
@@ -1562,7 +1762,7 @@ export class Pass {
         step: { kind: "revise-line", unit: line.id, started },
         what: "a line's revision",
         exhausted: `a line's revision was attempted ${MAX_ATTEMPTS} times without being kept; rewrite the line in the Outline to settle it`,
-        systemPrompt: windows === null ? REVISE_SYSTEM_PROMPT : SOURCE_REVISE_SYSTEM_PROMPT,
+        systemPrompt: windows === null ? REVISE_SYSTEM_PROMPT : withSeenRule(SOURCE_REVISE_SYSTEM_PROMPT, windows.byClaim.values()),
         schema: REVISE_SCHEMA,
         input: reviseInput({ line: line.text, before: section.lines[index - 1]?.text ?? null, after: section.lines[index + 1]?.text ?? null, cited, claims, ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
@@ -1788,8 +1988,7 @@ export class Pass {
     }
     if (!buy) return null;
     if (offline) {
-      this.report("review-chapter", unit, "failed", "the source library is not available to read the transcript around the observations", started);
-      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+      throw this.cannotRead("review-chapter", unit, started);
     }
     const last = await this.lastRecord("review-chapter", unit);
     const bought = await this.callModel({
@@ -1798,7 +1997,7 @@ export class Pass {
       step: { kind: "review-chapter", unit, started },
       what: "a chapter's editorial review",
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
-      systemPrompt: withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()),
+      systemPrompt: withSeenRule(withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()), windows === null ? null : windows.byClaim.values()),
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
       input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
@@ -1870,8 +2069,7 @@ export class Pass {
     // A source-driven repair reads every observation it may cite in the transcript around its quotes (#482), and names those windows.
     const windows = this.observationWindows(claims.map((c) => c.id));
     if (windows === "unavailable") {
-      this.report("repair-chapter", unit, "failed", "the source library is not available to read the transcript around the observations", started);
-      throw new Stop("failed", NO_SOURCE_LIBRARY_EDITORIAL);
+      throw this.cannotRead("repair-chapter", unit, started);
     }
     const fp = fingerprint({
       kind: "repair-chapter",
@@ -1903,7 +2101,7 @@ export class Pass {
         step: { kind: "repair-chapter", unit, started },
         what: "a chapter's repair",
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
-        systemPrompt: withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook, windows !== null),
+        systemPrompt: withSeenRule(withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook, windows !== null), windows === null ? null : windows.byClaim.values()),
         schema: REPAIR_SCHEMA,
         input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, this.doc.brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
@@ -2745,14 +2943,16 @@ export class Pass {
 
   // -- footage under narration -----------------------------------------------------
 
-  /** Where in the source collection's film the quotes of an observation are said, one range for each that still resolves. */
-  private evidenceIn(library: SourceLibrary, collectionId: string): (claimId: string) => SourceRange[] {
+  /** Where in the source collection's film the quotes of an observation are said, one range for each that still resolves; `said` leaves out what was only seen. */
+  private evidenceIn(library: SourceLibrary, collectionId: string, said = false): (claimId: string) => SourceRange[] {
     const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
     const sources = new Map((this.doc.research?.sources ?? []).map((s) => [s.id, s]));
     const chunks = chunksByBlob(library, collectionId);
     return (claimId) =>
       (claims.get(claimId)?.evidence ?? []).flatMap((e) => {
         const source = sources.get(e.sourceId);
+        const seen = source && isSeenSource(source) ? this.seen?.notes.of(e.quote, source.title) : null;
+        if (seen) return said ? [] : seenRange(seen);
         return (source && isTranscriptSource(source) && evidenceSpan(library, chunks, collectionId, source.blob, e.quote)?.range) || [];
       });
   }
@@ -2766,7 +2966,7 @@ export class Pass {
     const lines = new Map(this.scriptLines().map((l) => [l.id, l]));
     const quoted = scene.scriptLineIds.flatMap((id) => {
       const line = lines.get(id);
-      return line?.spoken ? [{ mediaId: line.spoken.mediaId, span: quotedSpan(library, line, () => line.claimIds.flatMap(this.evidenceIn(library, collectionId))) }] : [];
+      return line?.spoken ? [{ mediaId: line.spoken.mediaId, span: quotedSpan(library, line, () => line.claimIds.flatMap(this.evidenceIn(library, collectionId, true))) }] : [];
     });
     if (quoted.some((q) => !q.span && library.analysis(q.mediaId))) return "moved";
     const spans = quoted.flatMap((q) => (q.span ? [q.span.range] : []));
@@ -2793,9 +2993,8 @@ export class Pass {
   private async chooseFootage(buy: boolean): Promise<void> {
     const source = this.run.source;
     const library = this.deps.library;
-    if (!source?.choosesFootage || !library || !this.deps.moments) return;
-    const mediaIds = library.collection(source.collectionId)?.mediaIds ?? [];
-    const { watched, index } = await this.deps.moments.holds(mediaIds);
+    if (!source?.choosesFootage || !library || !this.seen) return;
+    const { watched, index } = this.seen;
     for (const u of watched) this.watched.set(u.mediaId, { titles: titleRanges(u), asides: asideRanges(u), shots: u.shots });
     const scenes = this.doc.storyboard?.scenes ?? [];
     const evidenceOf = this.evidenceIn(library, source.collectionId);
@@ -2809,7 +3008,7 @@ export class Pass {
       if (hasQuotedLine(this.doc, scene)) continue;
       const { lines } = this.saidLines(scene);
       if (lines.length === 0) continue;
-      const fp = fingerprint({ kind: "choose-footage", unit: scene.id, inputs: { lines: lines.map((l) => ({ id: l.lineId, text: l.text })), version: FOOTAGE_CHOICE_VERSION } });
+      const fp = this.choiceFingerprint(scene.id, lines.map((l) => ({ id: l.lineId, text: l.text })));
       // A scene the person holds is part of the script the tries are counted for, so holding one never starts them again.
       script.push(fp.fingerprint);
       const kept = await this.deps.ledger.readStep(fp.fingerprint);
@@ -3063,9 +3262,11 @@ export class Pass {
         const nearest = (to: SourceRange, frames: number, own: readonly SourceRange[]): SourceRange | null => {
           const shown = [...placed, ...own, ...stands];
           const aside = asides(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
+          // Unless the evidence is in one: a claim can rest on something seen before the first word or after the last (#537).
+          const silent = outsideSpeech(to.mediaId).filter((r) => r.outUs <= to.inUs || to.outUs <= r.inUs);
           const unshown = [[...shown, ...chosenMoments], [...shown, ...picturesOf(chosenMoments)], shown];
           for (const exclude of [...unshown.map((e) => [...e, ...aside]), ...unshown, [...placed, ...own], own, []]) {
-            const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...outsideSpeech(to.mediaId), ...never(to.mediaId)], limit: 1 });
+            const [found] = footageCandidates(library, to, { durationUs: framesToSourceSpanUs(frames, this.doc.format.fps), exclude: [...exclude, ...silent, ...never(to.mediaId)], limit: 1 });
             if (found) return found.range;
           }
           return null;

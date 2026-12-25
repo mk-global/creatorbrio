@@ -15,6 +15,8 @@
  *   and find a registered take's original to check it;
  * - read a registered video's picture size and find its preview file, to
  *   choose and frame a held frame (#513);
+ * - read what a registered video is called, to tell which film a source's
+ *   notes of what is seen are of (#537);
  * - compile a preview, request a render of a production document it loaded,
  *   and read or cancel a render by id. Render records do not say who asked
  *   for them, so callers pass only the ids of renders they requested.
@@ -35,6 +37,7 @@ import { profileFor } from "@/lib/video/render/profile";
 import type { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderJob } from "@/lib/video/render/render-record";
 import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/media/registry";
+import { mediaLabel } from "@/lib/video/studio/media-labels";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
@@ -160,6 +163,14 @@ export class ProductionService {
   /** The kind of a registered media (video, audio or image), or null when it is not registered: what a quoted line may anchor to (#477). */
   async mediaKind(mediaId: string): Promise<MediaKind | null> {
     return (await this.#media.get(mediaId))?.kind ?? null;
+  }
+
+  /** What a registered media is called where the library names its films (as `MomentFinder` does), or null when it is not registered (#537). */
+  async footageName(mediaId: string): Promise<string | null> {
+    const record = await this.#media.get(mediaId);
+    if (!record) return null;
+    const { episode, title } = mediaLabel(record.originalName);
+    return [...new Set([episode, title])].filter(Boolean).join(" ");
   }
 
   /** The stored original of a registered media, to read it (the narration check, #348); null when it is not registered. */

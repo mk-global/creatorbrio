@@ -42,7 +42,8 @@ export function terms(text: string): string[] {
   });
 }
 
-const TOLD_AS: Record<Exclude<Told, "now">, string> = {
+/** How a moment is told, in words, when it is anything but the story happening. */
+export const TOLD_AS: Record<Exclude<Told, "now">, string> = {
   recap: "Recap of an earlier episode, not happening now",
   remembered: "Someone's memory, not happening now",
   dreamed: "Someone's dream, not happening",
@@ -57,6 +58,12 @@ const joined = (parts: readonly (string | false)[]) => parts.filter(Boolean).joi
 /** Who says something in a moment, for certain or perhaps. */
 const speaking = (m: Moment, sure: boolean): string[] => m.said.flatMap((s) => (s.sure === sure && s.by !== null && s.by !== "all" && s.by !== "viewer" ? [s.by] : []));
 
+/** Who speaks in a moment, one who may not be the speaker said to be that; empty when nobody is known to. */
+export function speakersNote(m: Moment): string {
+  const sure = speaking(m, true);
+  return joined([named("Speaking", sure), named("Perhaps speaking, not certain", speaking(m, false).filter((who) => !sure.includes(who)))]);
+}
+
 /** The words printed over the picture, without the credits. */
 const printedWords = (m: Moment): string[] => m.printed.map((p) => p.words).filter((words) => words !== "" && words !== "credits");
 
@@ -68,7 +75,6 @@ const pictureNote = ({ shows, use, means }: MomentPicture, n: number) => `Pictur
  * always there by name, and one who may not be the speaker is said to be that.
  */
 function noteOf(title: string, m: Moment, pictures: readonly number[]): string {
-  const sure = speaking(m, true);
   return joined([
     `${title}.`,
     m.told !== "now" && `${TOLD_AS[m.told]}.`,
@@ -77,12 +83,14 @@ function noteOf(title: string, m: Moment, pictures: readonly number[]): string {
     m.feeling && `Feeling: ${m.feeling}.`,
     m.kinds.length > 0 && `${m.kinds.join(", ")}.`,
     named("With", m.people.map((p) => p.who)),
-    named("Speaking", sure),
-    named("Perhaps speaking, not certain", speaking(m, false).filter((who) => !sure.includes(who))),
+    speakersNote(m),
     named("Printed over the picture", printedWords(m)),
     ...pictures.map((n) => pictureNote(m.pictures[n - 1], n)),
   ]);
 }
+
+/** Whom words are said to, after who says them; empty when it is not known. */
+export const toWhom = (to: string | null): string => (to === null ? "" : ` to ${to === "all" ? "everyone" : to === "viewer" ? "the camera" : to}`);
 
 /** What a part of the story says, in one line; empty when it is not there. */
 export function partNote(story: VideoStory, { of, at }: StoryPart): string {
@@ -100,17 +108,18 @@ export function partNote(story: VideoStory, { of, at }: StoryPart): string {
     case "statements": {
       const s = story.statements[at];
       if (!s) return "";
-      const to = s.to === null ? "" : ` to ${s.to === "all" ? "everyone" : s.to === "viewer" ? "the camera" : s.to}`;
-      return `${s.sure ? s.who : `Perhaps ${s.who}, which is not certain,`}${to}: ${s.says}${s.serious ? "" : " (not meant seriously)"}`;
+      return `${s.sure ? s.who : `Perhaps ${s.who}, which is not certain,`}${toWhom(s.to)}: ${s.says}${s.serious ? "" : " (not meant seriously)"}`;
     }
   }
 }
 
-const partKind = (story: VideoStory, { of, at }: StoryPart): string => (of === "links" ? `Connection, ${story.links[at].kind}` : of === "relationships" ? "What passes between people" : of === "themes" ? "Theme" : `Statement, ${story.statements[at].kind === "past" ? "about the past" : story.statements[at].kind}`);
+/** What kind of part it is. */
+export const partKind = (story: VideoStory, { of, at }: StoryPart): string => (of === "links" ? `Connection, ${story.links[at].kind}` : of === "relationships" ? "What passes between people" : of === "themes" ? "Theme" : `Statement, ${story.statements[at].kind === "past" ? "about the past" : story.statements[at].kind}`);
 
 /** Nothing but titles, a logo or credits. A scene that plays under its credits is more. */
-const onlyTitles = (m: Moment) => m.kinds.length > 0 && m.kinds.every((kind) => kind === "titles");
-const wordsOver = (m: Moment, { atUs }: MomentPicture) => m.printed.some((p) => atUs >= p.startUs && atUs < p.endUs);
+export const onlyTitles = (m: Moment) => m.kinds.length > 0 && m.kinds.every((kind) => kind === "titles");
+/** Whether words are printed over the film where a picture of a moment is. */
+export const wordsOver = (m: Moment, { atUs }: MomentPicture) => m.printed.some((p) => atUs >= p.startUs && atUs < p.endUs);
 
 /**
  * What of a video can be found: its moments, whatever their weight in the

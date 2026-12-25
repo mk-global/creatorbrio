@@ -28,6 +28,7 @@ import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { Issues } from "@/lib/video/production/primitives";
 import { checkClaimVerification } from "@/lib/video/production/shape-document";
 import { fit } from "./research";
+import { isSeenSource, SEEN_VERIFIER_ADDENDUM, sayersIn, type SeenMoment } from "./seen";
 import { wholeWords } from "./source-research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
 import type { ResearchSource } from "@/types/research";
@@ -89,6 +90,11 @@ export const VERIFY_SCHEMA = {
  * part as sentences, in order. `at` always holds the cited words.
  */
 export interface TranscriptWindow {
+  /**
+   * Only beside a note of what is seen (#537): when the cited words are said, their source's title, which names the film,
+   * and who says them, or null when no note cited beside them is of the moment they are said in.
+   */
+  said?: Times & { title: string; by: string | null };
   /** The summary of the scene the cited words start in; null when the media has no summaries. */
   scene: string | null;
   before: string[];
@@ -96,8 +102,22 @@ export interface TranscriptWindow {
   after: string[];
 }
 
-/** Each piece of a claim's evidence read through the source library: its window, "missing" when it no longer resolves, null when it is not cited from a transcript. */
-export type TranscriptWindows = Array<TranscriptWindow | "missing" | null>;
+/** A stretch of a film, in microseconds. */
+interface Times {
+  inUs: number;
+  outUs: number;
+}
+
+/** The whole note of the moment a passage of what is seen is about (#537), when that moment is, and its source's title, which names the film. */
+export interface SeenWindow {
+  title: string;
+  note: string;
+  at: Times;
+}
+
+/** Each piece of a claim's evidence read through the source library: its window, "missing" when the transcript no longer says it and "missing-note" when no one note does, null when it is not cited from the footage. */
+export type TranscriptWindows = Array<TranscriptWindow | SeenWindow | "missing" | "missing-note" | null>;
+export const isSeenWindow = (window: TranscriptWindows[number]): window is SeenWindow => typeof window === "object" && window !== null && "note" in window;
 
 /** One cited passage: located in its source's stored text, or, for a transcript, read in its window. */
 export type LocatedPassage =
@@ -107,7 +127,8 @@ export type LocatedPassage =
       /** The stored text around the passage. */
       context: string;
     }
-  | { sourceTitle: string; quote: string; transcript: TranscriptWindow };
+  | { sourceTitle: string; quote: string; transcript: TranscriptWindow }
+  | { sourceTitle: string; quote: string; seen: SeenWindow };
 
 /**
  * Whether a source is a source collection's transcript: research over a
@@ -119,6 +140,9 @@ export type LocatedPassage =
 export function isTranscriptSource(source: Pick<ResearchSource, "kind" | "retrievedBy">): boolean {
   return source.kind === "document" && source.retrievedBy === "source-retrieval";
 }
+
+/** Whether a source is a source collection's footage: its transcript, or notes of what is seen in it (#537). */
+export const isFootageSource = (source: ResearchSource): boolean => isTranscriptSource(source) || isSeenSource(source);
 
 /** A collection's research documents by the SHA-256 of their text, as research stores a source's `blob`. */
 export function chunksByBlob(library: SourceLibrary, collectionId: string): Map<string, TranscriptChunk> {
@@ -135,15 +159,16 @@ export function chunksByBlob(library: SourceLibrary, collectionId: string): Map<
  * regrouped it), wherever the collection's transcript says the quote as whole
  * words, once and only once. Null, a missing passage, when the transcript no
  * longer says it, says it in more than one place, or the window would not hold
- * the cited words.
+ * the cited words. `beside`, the source's title and the moments whose notes are cited beside the
+ * quote, adds when the words are said, in which film and who says them.
  */
-export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, collectionId: string, blob: string, quote: string): TranscriptWindow | null {
+export function transcriptWindow(library: SourceLibrary, chunks: ReadonlyMap<string, TranscriptChunk>, collectionId: string, blob: string, quote: string, beside: { title: string; moments: readonly SeenMoment[] } | null = null): TranscriptWindow | null {
   const span = evidenceSpan(library, chunks, collectionId, blob, quote);
   const context = span ? library.contextOf(span.anchor) : null;
   if (!span || !context) return null;
   const at = context.at.map((s) => s.text);
   if (!locateQuote(at.join(" "), span.text)) return null;
-  return { scene: context.scene?.summary ?? null, before: context.before.map((s) => s.text), at, after: context.after.map((s) => s.text) };
+  return { ...(beside ? { said: { title: beside.title, inUs: span.range.inUs, outUs: span.range.outUs, by: sayersIn(beside.moments, span.range) } } : {}), scene: context.scene?.summary ?? null, before: context.before.map((s) => s.text), at, after: context.after.map((s) => s.text) };
 }
 
 /**
@@ -242,6 +267,7 @@ export function verifyInput(claim: Pick<Claim, "text">, passages: readonly Locat
   passages.forEach((p, i) => {
     lines.push("", `[P${i + 1}]`, UNTRUSTED_PAGE_OPEN, `Source: ${neutralizePageDelimiters(p.sourceTitle)}`, `Cited passage: "${neutralizePageDelimiters(p.quote)}"`);
     if ("transcript" in p) lines.push(...transcriptLines(p.transcript));
+    else if ("seen" in p) lines.push(...noteLines(p.seen));
     else lines.push("Surrounding text:", neutralizePageDelimiters(p.context));
     lines.push(UNTRUSTED_PAGE_CLOSE);
   });
@@ -254,10 +280,23 @@ function uniqueSpan(library: SourceLibrary, collectionId: string, quote: string)
   return hits.length === 1 && wholeWords(quote, hits[0].text) ? hits[0] : null;
 }
 
+const seconds = ({ inUs, outUs }: Times) => `${(inUs / 1_000_000).toFixed(1)} s to ${(outUs / 1_000_000).toFixed(1)} s`;
+
+/** A note as the models read it (#537): when its moment is, then all of it. */
+const noteLines = ({ note, at }: SeenWindow): string[] => [`Its moment lasts from ${seconds(at)} of its film.`, "The note of its moment:", neutralizePageDelimiters(note)];
+
+/** The title of a window's source, where it has one to tell its film by. */
+function titleLine(window: TranscriptWindows[number]): string[] {
+  if (window === null || typeof window === "string") return [];
+  const title = isSeenWindow(window) ? window.title : window.said?.title;
+  return title === undefined ? [] : [`Source: ${neutralizePageDelimiters(title)}`];
+}
+
 /** A transcript window as the verifier reads it (#408): the scene's summary, then the sentences before, holding and after the cited words. */
 function transcriptLines(window: TranscriptWindow): string[] {
   const sentences = (part: string[]) => (part.length > 0 ? part.map(neutralizePageDelimiters) : ["(none)"]);
   return [
+    ...(window.said ? [`The cited words are said from ${seconds(window.said)} of their film.`, `Who says them: ${window.said.by === null ? "(not shown: no note cited beside them is of the moment they are said in)" : neutralizePageDelimiters(window.said.by)}`] : []),
     `Scene summary: ${window.scene === null ? "(none: this transcript has no scene summaries)" : neutralizePageDelimiters(window.scene)}`,
     "Sentences said just before:",
     ...sentences(window.before),
@@ -271,17 +310,18 @@ function transcriptLines(window: TranscriptWindow): string[] {
 /**
  * An observation's quotes as the models that write and judge a source-driven run's lines read them (#482): each quote
  * inside the window the verifier read it in, laid out as the verifier's (`transcriptLines`), in an untrusted block of its
- * own. A quote the collection's transcript no longer says is shown as quoted, and said so outside the block; one not cited
- * from a transcript is shown as quoted.
+ * own. Beside a note of what is seen (#537) each has its source's title, which says which film it is of, as the verifier's
+ * passages do. A quote the collection's transcript, or its notes of what is seen, no longer say is shown as quoted, and said so
+ * outside the block; one not cited from the footage is shown as quoted.
  */
 export function observationPassages(claim: Pick<Claim, "evidence"> | undefined, windows: TranscriptWindows | null | undefined): string[] {
   const evidence = claim?.evidence ?? [];
   return [
-    `Quotes from the source (${evidence.length}), each with the transcript around it:`,
+    `Quotes from the source (${evidence.length}), each with ${windows?.some((w) => isSeenWindow(w) || w === "missing-note") ? "what surrounds it" : "the transcript around it"}:`,
     ...evidence.flatMap((e, i) => {
       const window = windows?.[i] ?? null;
-      const status = window === "missing" ? "no longer in the collection's transcript; only the quote is shown" : window === null ? "not from a transcript; only the quote is shown" : "in the transcript as it is now";
-      return ["", `Quote ${i + 1}: ${status}`, UNTRUSTED_PAGE_OPEN, `Cited passage: "${neutralizePageDelimiters(e.quote)}"`, ...(window !== null && window !== "missing" ? transcriptLines(window) : []), UNTRUSTED_PAGE_CLOSE];
+      const status = window === "missing" ? "no longer in the collection's transcript; only the quote is shown" : window === "missing-note" ? "no longer in a note of what is seen in the collection; only the quote is shown" : window === null ? "not from a transcript; only the quote is shown" : isSeenWindow(window) ? `from a model's notes of what is seen at that moment, not from the transcript, and nobody says these words; a "Reading" in it is an interpretation, never a fact` : "in the transcript as it is now";
+      return ["", `Quote ${i + 1}: ${status}`, UNTRUSTED_PAGE_OPEN, ...titleLine(window), `Cited passage: "${neutralizePageDelimiters(e.quote)}"`, ...(window === null || typeof window === "string" ? [] : isSeenWindow(window) ? noteLines(window) : transcriptLines(window)), UNTRUSTED_PAGE_CLOSE];
     }),
   ];
 }
@@ -289,6 +329,12 @@ export function observationPassages(claim: Pick<Claim, "evidence"> | undefined, 
 /** Whether any passage shown is a transcript's, which the transcript instructions are for. */
 export function citesTranscript(passages: readonly LocatedPassage[]): boolean {
   return passages.some((p) => "transcript" in p);
+}
+
+/** The verifier's instructions for the kinds of passage it is shown: exactly the ones it always was, and those for what is seen after them (#537). */
+export function verifierPrompt(passages: readonly LocatedPassage[]): string {
+  const base = citesTranscript(passages) ? TRANSCRIPT_VERIFIER_SYSTEM_PROMPT : VERIFIER_SYSTEM_PROMPT;
+  return passages.some((p) => "seen" in p) ? `${base}\n\n${SEEN_VERIFIER_ADDENDUM}` : base;
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -307,15 +353,20 @@ export function parseVerdict(output: unknown): { verdict: ClaimVerdict; reason: 
 const MISSING_PREFIX = "Not every cited passage is in its stored source. ";
 /** For a claim whose missing passages are all a source collection's transcript (#408): its stored text is unchanged, the collection is not. */
 const TRANSCRIPT_MISSING_PREFIX = "Not every cited passage is in the source collection's transcript as it is now. ";
+/** The same where a note of what is seen (#537) is among the missing passages. */
+const FOOTAGE_MISSING_PREFIX = "Not every cited passage is in the source collection's transcript or notes of what is seen as they are now. ";
+
+/** Where the passages that could not be found were cited from: stored source text, a source collection's transcript alone, or its footage, notes of what is seen included. */
+export type MissingFrom = "source" | "transcript" | "footage";
 
 /**
  * The verification to record: the verdict, capped when the quote check
  * failed (a claim with a missing passage is never supported), with its
  * content basis.
  */
-export function verificationOf(judged: { verdict: ClaimVerdict; reason: string }, quoteCheck: "found" | "missing", basis: string, missingFrom: "source" | "transcript" = "source"): ClaimVerification {
+export function verificationOf(judged: { verdict: ClaimVerdict; reason: string }, quoteCheck: "found" | "missing", basis: string, missingFrom: MissingFrom = "source"): ClaimVerification {
   if (quoteCheck === "missing" && judged.verdict === "supported") {
-    return { verdict: "partial", reason: fit((missingFrom === "transcript" ? TRANSCRIPT_MISSING_PREFIX : MISSING_PREFIX) + judged.reason, LIMITS.text.reason), quoteCheck, basis };
+    return { verdict: "partial", reason: fit({ source: MISSING_PREFIX, transcript: TRANSCRIPT_MISSING_PREFIX, footage: FOOTAGE_MISSING_PREFIX }[missingFrom] + judged.reason, LIMITS.text.reason), quoteCheck, basis };
   }
   return { verdict: judged.verdict, reason: judged.reason, quoteCheck, basis };
 }
@@ -343,11 +394,18 @@ export function sameVerification(proposal: unknown, held: ClaimVerification): bo
   return isRecord(proposal) && fields(proposal as unknown as ClaimVerification) === fields(held);
 }
 
+/** Where a missing passage is no longer found, for a sentence about it. */
+export const MISSING_PLACE: Record<MissingFrom, string> = {
+  source: "its stored source text",
+  transcript: "the source collection's transcript as it is now",
+  footage: "the source collection's transcript or notes of what is seen as they are now",
+};
+
 /** The verification of a claim no stored passage supports: decided without a model call. */
-export function unsupportedWithoutPassages(basis: string, cited: boolean, missingFrom: "source" | "transcript" = "source"): ClaimVerification {
+export function unsupportedWithoutPassages(basis: string, cited: boolean, missingFrom: MissingFrom = "source"): ClaimVerification {
   return {
     verdict: "unsupported",
-    reason: !cited ? "No passage from a source was cited for this claim." : missingFrom === "transcript" ? "None of the passages cited for this claim is in the source collection's transcript as it is now." : "None of the passages cited for this claim is in its stored source text.",
+    reason: !cited ? "No passage from a source was cited for this claim." : `None of the passages cited for this claim is in ${MISSING_PLACE[missingFrom]}.`,
     quoteCheck: "missing",
     basis,
   };

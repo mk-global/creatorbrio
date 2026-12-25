@@ -528,7 +528,7 @@ describe("starting from a source collection (#471)", () => {
       await controller().idle(id);
       const production = (await human("production", of(id))).body.production;
       expect(production).toMatchObject({ workflow: "hybrid", brandId: "default" });
-      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true });
+      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true });
       // The researcher was given the collection's transcript, never a web page.
       const input = await readFile(path.join(fakeDir, "stdin-researcher"), "utf-8");
       expect(input).toContain("The signal came back at dawn.");
@@ -568,7 +568,7 @@ describe("starting from a source collection (#471)", () => {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [media(7)] });
       await controller().idle(one);
       expect(await documents()).toBe(both / 2);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true });
       expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
     } finally {
@@ -584,14 +584,32 @@ describe("starting from a source collection (#471)", () => {
     for (const body of [{ collectionId: COLLECTION }, { collectionId: COLLECTION, mediaIds: [first, second] }]) {
       const res = await human("start", { body: { instruction: "A film essay about waiting", format: "youtube", ...body } });
       expect(res.status, JSON.stringify(body)).toBe(400);
-      expect(res.body.error).toEqual({ code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films" });
+      expect(res.body.error).toEqual({ code: "source_too_large", message: "the chosen footage is more than one research pass reads, and none of it has been watched yet to be searched; choose fewer films" });
     }
     expect(await productions()).toEqual(before);
     await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
     try {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [first] });
       await controller().idle(one);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true });
+    } finally {
+      await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    }
+  });
+
+  it("starts from footage of any size once some of it is watched, and research then finds its scenes (#537)", { timeout: 60_000 }, async () => {
+    const { storedMoment, understoodFilm } = await import("./helpers/understanding-fixtures");
+    const [first, second] = [media(40), media(41)];
+    await collection([first, second], [first, second], [first, second]);
+    const { shots } = longFilm(first);
+    await understoodFilm(dataDir(), first, shots, [storedMoment(shots, 1, 0, shots.length - 1, { seen: "A boat leaves without its crew." })]);
+    await writeFile(path.join(fakeDir, "output-find-plan.json"), JSON.stringify({ searches: [{ for: "Who is left behind", notes: ["A boat leaves."], words: ["boat"] }] }));
+    await writeFile(path.join(fakeDir, "output-find-scenes.json"), JSON.stringify({ scenes: [{ n: 1, why: "They are left." }] }));
+    await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
+    try {
+      const id = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION });
+      await controller().idle(id);
+      expect(await readFile(path.join(fakeDir, "stdin-find-scenes"), "utf-8")).toContain("A boat leaves without its crew.");
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }

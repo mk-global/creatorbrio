@@ -194,15 +194,16 @@ export function startAutopilot(request: Request): Promise<Response> {
       // Footage more than one research call reads would only fail at research, after the start (#498): it is refused
       // here, laid out exactly as research will read it, so the person chooses fewer films before anything is created.
       const reading = readCollection(document, mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library, collectionId);
-      if (!reading.ok && reading.tooLarge) {
-        throw new HttpFailure(errorResponse(400, { code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films" }));
+      // Videos the library has watched can be searched, however many there are (#537): research then reads the scenes found.
+      if (!reading.ok && reading.tooLarge && (await ctx.finder.watched(chosen)).length === 0) {
+        throw new HttpFailure(errorResponse(400, { code: "source_too_large", message: "the chosen footage is more than one research pass reads, and none of it has been watched yet to be searched; choose fewer films" }));
       }
     } else if (fields.mediaIds !== undefined) throw invalid("mediaIds can be sent only with a collectionId");
 
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

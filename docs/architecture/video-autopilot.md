@@ -17,7 +17,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | Step ledger | The run record, one record per step fingerprint, model attempts and reports | `src/lib/video/autopilot/ledger.ts` |
 | Fingerprints | Which inputs a step read, without server stamps | `src/lib/video/autopilot/fingerprint.ts` |
 | Model runtime | The one model call, through the person's Claude CLI with a pinned model, effort and cap | `src/lib/video/autopilot/runtime.ts` |
-| Steps | Research, claim verification, the outline, narration and its check, the background, realizing and laying out scenes, the checks | `research.ts`, `source-research.ts`, `verification.ts`, `outline.ts`, `narration.ts`, `narration-check.ts`, `materialize.ts`, `checks.ts` |
+| Steps | Research, claim verification, the outline, narration and its check, the background, realizing and laying out scenes, the checks | `research.ts`, `source-research.ts`, `find-footage.ts`, `seen.ts`, `verification.ts`, `outline.ts`, `narration.ts`, `narration-check.ts`, `materialize.ts`, `checks.ts` |
 | Source text | The text of each research source, content-addressed beside the production | `src/lib/video/autopilot/source-files.ts` |
 
 ## Steps
@@ -25,6 +25,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | Step | Kind | Reads | Produces |
 |---|---|---|---|
 | `research` (narrated runs only) | web search, page reading and model (`researcher`); for a run made from a source collection, the collection's transcripts instead | the instruction, the links in it and the brief's questions; for a collection, the instruction, the questions and the collection's research documents with their scene summaries | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's or document's text as a side file; see [Research](#research) |
+| `find-footage` (runs made from a source collection too long to read whole) | model (`footage.editor`, twice) | the instruction, the questions and what every watched video is about, then the moments the searches propose; its answers are kept for the instruction, the questions, the collection, its chosen media, the playbook and the prompt version | the moments whose scenes research reads, the most important first; see [Finding what to research](#finding-what-to-research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
 | `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
@@ -162,13 +163,79 @@ A rerun would buy research again for an edit to the collection's record, such as
 
 The run waits for the person, with a reason and no model call, search or page read, when the pass has no library, the library does not know the collection, some of its media are not transcribed yet (research over part of a collection would be kept for good) or none is; when its media are transcribed and say nothing, the reason says to start from a collection with speech instead.
 No pass runs at all while footage the video draws on is on a drive that is away (#505, [media referenced in place](video-media-registry.md#referencing-a-video-in-place)): the run is `waiting` with that reason, and nothing is changed or bought, because analyses that cannot be reached would otherwise look like transcripts that no longer say what was quoted.
-What counts is the production's own media, the transcripts its sources were read from and, before there are any, everything research would read; other media of the collection hold it only when one of those transcripts can no longer be matched, so it cannot be told whether it is the one that is away.
+What counts is the production's own media, the footage its sources were read from and, before there are any, everything research would read; other media of the collection hold it only when one of those sources can no longer be matched, so it cannot be told whether it is the one that is away.
+A transcript is matched by its text, and notes of what is seen (#537) by each passage quoted from them, in the videos within reach.
 Resume, or the next edit, goes on once the drive is back.
 Nor does a pass run before the film's own sound of that footage is chosen and transcribed (#544, [which sound track is used](video-media-registry.md#which-sound-track-is-used)), because until then the library may hold a commentary's words, or none (`filmSoundOf`).
 The run chooses the sound itself where it can, and is `waiting` while the transcript is made; it looks again every 30 seconds and goes on by itself, but after a restart only when the person presses Resume, like any run.
-Media are counted as for a drive that is away, and also those whose transcripts the sources were read from; media outside the collection never count.
+Media are counted as for a drive that is away, and also those whose footage the sources were read from; media outside the collection never count.
 When the file's sound cannot be read, or its speech could not be transcribed, the reason names the video and says what the person can do, and the run goes on once that is put right.
-It also waits when the researcher's input (its documents laid out with their summaries, and the instruction) is more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads); reading a collection in parts is deferred on #398.
+It also waits when the researcher's input (its documents laid out with their summaries, and the instruction) is more than the 120,000 characters one research call reads (`MAX_SOURCE_RESEARCH_CHARS`, twice what web research reads) and none of its videos has been watched; once some have, research reads the scenes it finds instead ([Finding what to research](#finding-what-to-research), #537).
+
+#### What is seen
+
+A run started since #537 (`source.readsSeen` on its run record) also reads what the library saw in its watched videos ([video-source-library.md](video-source-library.md#understanding-moments-and-stories)).
+A run started before it reads the same documents as it always did, with the same prompt and the same fingerprint.
+
+Each watched video's notes are one more document, labelled V1, V2 and on, laid out after that video's transcripts (`seen.ts`).
+A note is one moment, under its number: how it is told when it is a dream, a memory, a recap or the like ("How it is told: ..."), what the frames show and who is there by name ("Seen: ..."), who speaks, with a speaker in doubt marked as one ("Speaking: ..."), and, named as such, what an editor would say it means ("Reading (an interpretation): ..."); titles, logos and credits by themselves have none.
+In the transcripts of a watched video, each run of words is laid out after who says it, to whom and the number of the moment it is said in, such as `[12: Mara to Tom]`, or `[12: perhaps Mara to Tom, not certain]`.
+These brackets are part of the layout only: the stored document, the quote check and every quotation hold the transcript's own words.
+When every video read is watched, the documents are in the order of the episodes; else they keep the collection's.
+
+Before the documents comes what the moments mean together, video by video in the order of the episodes: the relationships, connections and statements of each story ([video-source-library.md](video-source-library.md#understanding-moments-and-stories)), each with the numbers of the notes it rests on.
+An entry is there when at least two of its moments, or all it has, are read, and together they take at most a fifth of the call.
+They are the earlier model's interpretation and no document, so nothing in them can be cited: they show the researcher where something that changes stands before and after, also in two different episodes, and the claim cites the moment at each end.
+
+A cited passage passes the same quote check, and must be whole words of exactly one moment's note, so it always has a moment and never a mixture of two.
+Its source is a `document` retrieved by `footage-notes` (Production schema 11) and rated `unverified`, because it is a model's account of a picture and not the original record.
+Everything that quotes dialogue asks for a transcript source, so what is seen can never be quoted as something said.
+
+From there each step is told what it is reading, and only when a claim rests on something seen, so every other prompt and fingerprint is unchanged:
+
+- the researcher words an act as seen and a reading as an impression;
+- the verifier reads the passage inside the whole note of its moment, and a claim that states a reading as a fact (what someone feels, wants or means) is at most `partial`, so it is not narrated;
+- it is also given when that moment is and, for a transcript passage of the same claim, when its words are said and by whom, which the server reads from the notes the claim cites; when none of them is of the moment the words are said in, it says that who speaks is not shown, and a speaker in doubt is given as one, so a claim that names them as a fact is at most `partial`; the researcher is told to cite the note of a line's moment when it names who says it;
+- a claim that tells a dream, a memory or a recap as the story happening then is at most `partial` too, and one about a change needs a passage of each end;
+- the script writer sees the note, its times and what each of its pictures shows, as something seen that cannot be quoted; a held picture for such a claim is one of its moments' own pictures, chosen by looking, and is not measured again, and one with words printed over it is not offered; the words the writer gives with it choose the picture whose description holds them, or else the first picture of the moment whose note does, whatever punctuation is put around them, and the claim's first picture is held when nothing printed under the claim does;
+- the critic, the repairer and the reviser read the note where they would read a transcript window, each quote with its source's title, which names its film, and are told that an act nobody mentions is still support, while a reading supports only a line that gives it as one;
+- footage near the claim's evidence is the footage of that moment.
+
+What was seen of a film can be out of reach for a while: the source library is not available, or the film is in the collection and its notes cannot be read.
+A verdict a claim resting on it holds is then kept as it is, and is never replaced by one made without the film.
+The run waits, with that reason, when such a claim has no current verdict or is cited by a line of the script, and when a scene shows moments [chosen](#footage-under-narration) from such a film.
+It waits before anything is judged, written, narrated or laid out again, so the script and the timeline stay as they are and nothing is bought; Resume goes on once the notes can be read.
+Only the films a claim or scene rests on count, so another film's notes hold nothing up.
+A film that is no longer in the collection is not waited for: what was cited from it is a missing passage ([Claim verification](#claim-verification)).
+
+#### Finding what to research
+
+One research call reads about two hours of dialogue; with the notes of what is seen, the stories and who speaks, that is less than one 45-minute episode.
+A longer collection is searched instead, once at least one of its videos has been watched (`find-footage.ts`, #537):
+
+1. One call reads the instruction and, in the order of the episodes, what every watched video is about and what its moments mean together, and plans 6 to 12 searches: what shows the idea, what argues against it, turning points and what they cost later, where something that changes stands before and after, reactions, and moments without words.
+   It reads at most 320,000 characters, shared equally by the videos and at most 6,000 of one.
+2. The library's index ([Finding moments](video-source-library.md#finding-moments)) proposes moments, and parts of the stories with the moments they rest on, for each search, at most 420 and 250,000 characters in all, each search giving its best before any gives its least.
+   A moment is given as its time and the note research would read of it, so everyone in it and everyone who speaks is there by name.
+3. One call chooses up to 60 of them for one story, the most important first, each with a reason.
+
+The two calls would cost about US$1.40 to 1.80 at API prices for a series of 115 to 200 videos, inside the production's budget, and take about a minute.
+
+Research then reads the whole scene each chosen moment is in (the one it shares most time with), its dialogue with who speaks and its notes, always with the chosen moment's own note, in order of importance until the call is full; a scene too long to fit gives its place to the next.
+When no chosen scene fits, as in a talk filmed in one take, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.
+What it reads are parts of the collection's own documents, so a passage is resolved, verified and quoted exactly as when a collection is read whole.
+The researcher is told that these are scenes found for the instruction, that a document may jump from one scene to a much later one, and to claim nothing about the collection as a whole.
+
+Both answers are kept as step records before research is asked for, so a run that is resumed or repeated reads the same scenes and pays for them once.
+How much of the collection was watched is not part of their fingerprint: a video watched later never moves a production that has its research.
+When only part of the collection had been watched when it was searched, the pass says how many videos were searched (`footage_partly_searched`).
+A plan with nothing to look for, or whose searches find no moment, fails the step before any choice is paid for and is not kept, so Resume plans again.
+A choice of nothing fails the step too, and Resume asks for the choice alone.
+
+A collection that fits is read whole, with the notes of its watched videos.
+When only the notes make it too long and some of its videos are not watched yet, its transcripts are read alone, because a search would leave out the videos nobody watched.
+Research that was paid for and not committed yet, because a person's edit or a restart came first, is committed even when more videos were watched meanwhile, as long as the collection still holds every document it cites word for word; it is not bought again.
+It is looked for before a search of the footage is paid for, because the videos watched meanwhile can have made the collection too long to read whole.
 
 Before the proposal is recorded, the text of every cited page or document is written under `data/video/<productionId>/sources/<sha256>.txt`, the SHA-256 the source names as its `blob`.
 Only the production-service writes these files, once and atomically; a file whose text no longer matches its name is never read as evidence.
@@ -190,7 +257,7 @@ Every claim of a narrated run is assessed once per content, except a person's ow
   Scene summaries are written by themselves while footage is indexed (#519), so a run reads only those written before its production was created: one that arrives later changes no window and buys no verification again.
   Such a claim gets the verifier's instructions with a transcript addendum: the transcript does not say who speaks, and the neighbouring sentences and the model-written scene summary are context for reading the cited words, never evidence on their own.
   A source is a transcript when research over a collection made it (a `document` it retrieved itself), told from the source as stored, never cut from the stored text.
-  Its passage is missing, under today's rules, only when the transcript no longer says the quote, says it in more than one place, or the window would not hold it; the reasons then say the collection's transcript changed.
+  Its passage is missing, under today's rules, only when the transcript no longer says the quote, says it in more than one place, or the window would not hold it; the reasons then say the collection's transcript changed, or, when a passage from a note of what is seen (#537) is missing, its transcript or notes.
   The place read is then the one the collection says it now, which is the place research cited unless that occurrence of a line said in more than one place was itself corrected and exactly one other remains: the verifier then judges the quote in that other place, a changed window, so it is verified again.
   Its verification names the exact windows it was given and a transcript layout version, so a change to the sentences or the summary a window holds verifies it again, a regrouping that changes nothing a window holds keeps the verdict, and a change to the collection's record alone (its credits or rights) or to another collection buys nothing.
   A claim citing web pages gets the same instructions, input and fingerprint as before #408.
@@ -414,6 +481,7 @@ The writer has read words, not seen pictures, so a hold's purpose says what the 
 
 **What is kept.**
 A hold names a claim, the words said at the moment and a gentle move; the server finds the words inside a passage of that claim, or takes the claim's first passage when they are not there.
+For a claim that rests on something seen, it holds one of the pictures of its moments instead ([What is seen](#what-is-seen)).
 A card holds at most 60 characters and no number: nothing checks its words against evidence, and a number on screen reads as a fact.
 A picture that cannot be used is left out and its line keeps moving footage: it never refuses a script, holds the video or buys a call.
 The chosen pictures are stored in the scene's plan (`visual.pictures`) by line id, so a picture stays with its line through later revisions, and one whose line is gone or not narrated is not shown.
@@ -473,11 +541,12 @@ The words a scene is searched with are kept the same way, in a `search-footage` 
 Watching more videos, a new voice or a moved scene buys nothing.
 Changing a line chooses again for its scene only.
 The other scenes keep the film they were made with, which their `realize` record holds, while their lines' times, their choice or evidence, their pictures and the titles known in the films they show are the same.
+While the notes of a film a scene's moments were chosen from cannot be read, the run waits and the scene stays as it is ([What is seen](#what-is-seen)), because where that film's titles and credits are is not known without them.
 One of them is laid out again all the same when it shows a picture just chosen for another scene, as film near its evidence can when both scenes were waiting for a choice.
 The run view's report carries the choice, and the Story tab lists it as "Why these pictures"; a pass that ends before this step, such as one paused after an undo, carries the last report's.
 
 **When it cannot be made.**
-Nothing here stops a run or holds a review.
+A choice that cannot be made never stops a run or holds a review.
 A failed or unusable answer, or a budget that does not cover the calls, is an information finding (`footage_not_chosen`) that says which, and the scenes show the footage near what they cite.
 An answer that names none of the lines is unusable, and a scene none of whose lines is answered is not recorded as chosen: it is the only one asked for again.
 A line given only pictures that lines before it have is not answered either.
@@ -622,7 +691,7 @@ The rubric's own rules are the server's, not the critic's choice:
   A factual-accuracy finding is always material, whatever severity the critic gave it.
 - **In a run made from a source collection, a reading of the footage follows from its observations (#409).**
   Such a run's rubric adds `interpretation`: a line that interprets the footage (what a moment means, why someone acts, what a scene shows beyond what is said in it) follows from the observations that line cites and from what their quotes say, says nothing they do not support, and never presents its reading as something the footage states.
-  The critic is shown each cited observation with its quotes, each inside the transcript window the observation's verifier read it in (the sentences that hold the quoted words, up to three before and after them, and the scene's summary, laid out as the verifier's, #482), or marked as no longer in the collection's transcript, so a reading the verifier accepted on the sentences around a quote is judged on the same evidence.
+  The critic is shown each cited observation with its quotes, each inside the transcript window the observation's verifier read it in (the sentences that hold the quoted words, up to three before and after them, and the scene's summary, laid out as the verifier's, #482), or marked as no longer in the collection's transcript or notes, so a reading the verifier accepted on the sentences around a quote is judged on the same evidence.
   It is told the claims were read from the footage's transcript by another model rather than written from web pages, that a quote and the transcript around it are all it has of the footage, that the scene summary is context and never support on its own, and that a claim marked as the person's own statement has no quotes and is support like any other.
   A line that states no reading is judged by the other items only.
   An interpretation finding fails closed as a factual-accuracy one does: always material, never taken on by the person with the chapter, and settled only once no line automatic production wrote is left in it.
@@ -753,6 +822,7 @@ A scene is a script section, so its take is its section's narration; the engines
   A scene that also holds narrator lines is not realized: it is held with the material finding `dialogue_not_realized` naming the reason, so its take and captions stay as they are, and narration waits for it (#489).
   A narrator scene shows the film's footage near the evidence of the first observation it cites (`footageCandidates`) on the b-roll track, in pieces of at most 6 s, muted at -96 dB, under its narration and captions, and keeps the brand background and title card when no footage is found; where footage was chosen for its lines it shows that instead ([Footage under narration](#footage-under-narration), #536).
   Narrator footage comes only from the stretch of each film between its first and last spoken words, so opening titles and end credits are not shown under narration (#485).
+  Evidence that itself lies before the first word or after the last, as something only seen can (#537), is shown from there; titles known from the viewing stay out.
   Lines with a picture chosen for them show a held frame or a card there instead ([Pictures](#pictures), #513).
   Footage media the production does not use yet are registered as b-roll first.
   The render waits while a dialogue scene lacks its film clip, or while the pass reports one it cannot realize (the material finding `dialogue_not_realized`, for example without the source library), even when an earlier pass left its clip; the narrator's scenes are still narrated unless a mixed scene holds narration.
