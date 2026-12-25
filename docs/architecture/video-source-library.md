@@ -258,6 +258,7 @@ The log events are `[video library] scenes_media_summarised`, `scenes_media_fail
 
 ### Understanding: moments and stories
 
+How this method was chosen, what it was compared with and what it is worth on real footage is in its [evidence record](../research/video-studio/library-intelligence.md).
 Scene summaries are written from the dialogue alone, so what is only shown is not in them.
 Understanding watches each video with its dialogue, once, and keeps what an editor would want to find later (#534) and what only the pictures can tell (#539): its **moments**, and the **story** of the whole.
 It is made by itself for every video of every collection once its transcript and shots are there, beside scene summaries and never instead of them, and a video can be used before it is there.
@@ -460,6 +461,8 @@ These costs are not in the library's spending ledgers.
 A video that is watched, or understood again, changes what can be found, so the next search is a new one, without a restart.
 A video read since the server started is still searched while its drive is away.
 The request and what is found are never logged.
+
+Automatic production uses the same index, with its own choices: to pick the footage under each line of narration ([video-autopilot.md](video-autopilot.md#footage-under-narration), #536) and to find what to research in a collection too long to read whole ([video-autopilot.md](video-autopilot.md#finding-what-to-research), #537).
 
 `POST /api/video/library/collections/[id]/find` with `{ request }` (1 to 600 characters, not blank) answers `{ found, inOrder, watched, videos }`: each result's moments with their times, place, how they are told, kinds, what is seen, its reading and who is there, why it answers, its `picture` with its place, time and what it shows or null, and for a part of a story its `part`, with what the story says.
 When no video was watched yet, or none that was can be read because its drive is away, it is 409 `nothing_watched`; Claude not answering is 503 `claude_unavailable` with why (no Claude subscription signed in, its limit reached, the CLI not found), an answer that cannot be used 502 `unusable_answer`, and more than three searches at once 429 `busy`, which counts neither one that joins another nor one already answered.

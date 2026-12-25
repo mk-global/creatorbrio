@@ -4,19 +4,21 @@
  * Choose your footage (#498): the source library's collections on the left,
  * the chosen collection's films in the middle by season with what each is
  * ready for, a search for a moment in their dialogue, and Continue to story.
- * The films selected are the ones the video is made from; as many of a
- * collection's ready films as research reads are selected when it is opened.
+ * The films selected are the ones the video is made from; until the person
+ * chooses, as many of a collection's films as research can read or search are
+ * selected (#537).
  * Footage is added in Media Library, which this step leads to (#507).
  */
 import { useEffect, useMemo } from "react";
 import { ArrowRight, Library, Loader2 } from "lucide-react";
 
 import type { CreationDraft } from "@/lib/video/studio/creation-prefs";
-import { defaultFootage, likelyTooLong } from "@/lib/video/studio/footage-fit";
+import { footageAdvice, openingFootage } from "@/lib/video/studio/footage-fit";
 import { lengthWords } from "@/lib/video/studio/media-labels";
 import type { MediaView } from "@/lib/video/studio/types";
 import { cn } from "@/lib/utils";
 import { CollectionFrame } from "../library/CollectionCard";
+import { useUnderstanding } from "../library/useUnderstanding";
 import { CreateHeader } from "./CreateHeader";
 import { LibraryMediaCard } from "./LibraryMediaCard";
 import { MomentSearch } from "./MomentSearch";
@@ -39,16 +41,18 @@ export function LibraryScreen({ added, draft, onChange, onBack, onContinue, onMa
     if (draft.collectionId === null && list.length > 0) onChange({ ...draft, collectionId: (list.find((c) => c.mediaIds.length > 0) ?? list[0]).id, mediaIds: [], picked: false });
   }, [draft, list, onChange]);
 
-  // Opening a collection selects its ready videos, as many as one video's research reads, until the person chooses or clears them.
+  // Opening a collection selects its ready videos, as many as one video's research reads or searches, until the person chooses or clears them.
   const ready = chosen ? chosen.mediaIds.filter((id) => readiness.get(id)?.state === "ready") : [];
   const selected = chosen ? draft.mediaIds.filter((id) => chosen.mediaIds.includes(id) && readiness.get(id)?.state === "ready") : [];
   const wordsOf = (id: string) => readiness.get(id)?.words ?? 0;
-  const tooLong = likelyTooLong(selected, wordsOf);
+  const { understanding } = useUnderstanding(chosen?.id ?? null, ready.length);
+  const advice = footageAdvice(selected, wordsOf, understanding);
+  const opening = chosen ? openingFootage(draft, ready, wordsOf, understanding) : null;
   useEffect(() => {
-    if (chosen && !draft.picked && draft.mediaIds.length === 0 && ready.length > 0) onChange({ ...draft, mediaIds: defaultFootage(ready, wordsOf) });
-    // Only when the collection's readiness arrives.
+    if (opening) onChange({ ...draft, mediaIds: opening });
+    // Only when the collection's readiness, or what was watched of it, arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [chosen?.id, ready.join(",")]);
+  }, [chosen?.id, opening?.join(",")]);
 
   const toggle = (id: string) => onChange({ ...draft, picked: true, mediaIds: selected.includes(id) ? selected.filter((m) => m !== id) : chosen!.mediaIds.filter((m) => m === id || selected.includes(m)) });
   const indexing = folders.list.filter((f) => f.collectionId === chosen?.id && f.state !== "finished");
@@ -176,7 +180,7 @@ export function LibraryScreen({ added, draft, onChange, onBack, onContinue, onMa
             <>
               <span className="font-semibold text-ink">{selected.length === 1 ? "1 video" : `${selected.length} videos`}</span> selected
               {footageUs > 0 && <> · {lengthWords(footageUs)} of footage</>}
-              {tooLong && <span className="block text-alert">{selected.length === 1 ? "This video is likely longer than one video's research can read." : "This is likely more than one video's research can read: choose fewer videos."}</span>}
+              {advice && <span className={cn("block", advice.alert && "text-alert")}>{advice.text}</span>}
             </>
           )}
         </p>

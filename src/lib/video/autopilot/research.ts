@@ -291,5 +291,5 @@ export function researchOps(doc: Production, proposal: ResearchProposal): Produc
 
 /** Whether research has run for this production: its dossier holds a source research read. A person's own notes do not count. */
 export function hasResearch(doc: Production): boolean {
-  return doc.research?.sources.some((s) => s.retrievedBy === "source-retrieval") ?? false;
+  return doc.research?.sources.some((s) => s.retrievedBy !== "user") ?? false;
 }

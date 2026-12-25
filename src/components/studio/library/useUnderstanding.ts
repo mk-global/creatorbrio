@@ -10,14 +10,15 @@ import { useStudioApi } from "../workspace";
 /** Part of a video takes a minute or two, so this is asked less often than indexing is. */
 const POLL_MS = 10_000;
 
-/** `readyCount` changes when another video can be watched, so a finished collection is read again. */
-export function useUnderstanding(collectionId: string, readyCount: number) {
+/** Nothing is read for no collection. `readyCount` changes when another video can be watched, so a finished collection is read again. */
+export function useUnderstanding(collectionId: string | null, readyCount: number) {
   const api = useStudioApi();
   const [read, setRead] = useState<CollectionUnderstandingView | null>(null);
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((r) => r + 1), []);
 
   useEffect(() => {
+    if (collectionId === null) return;
     let current = true;
     let again: ReturnType<typeof setTimeout> | undefined;
     api.collectionUnderstanding(collectionId).then(
@@ -36,5 +37,5 @@ export function useUnderstanding(collectionId: string, readyCount: number) {
     };
   }, [api, collectionId, readyCount, round, reload]);
 
-  return { understanding: read?.collectionId === collectionId ? read : null, reload };
+  return { understanding: read && read.collectionId === collectionId ? read : null, reload };
 }

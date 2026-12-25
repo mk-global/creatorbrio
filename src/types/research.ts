@@ -38,7 +38,8 @@ export interface ResearchSource {
    */
   blob: string;
   reliability: (typeof SOURCE_RELIABILITY)[number];
-  retrievedBy: "user" | "source-retrieval";
+  /** `footage-notes`: written from what a video library's model saw in footage (#537), never a transcript, so never quotable as dialogue. */
+  retrievedBy: "user" | "source-retrieval" | "footage-notes";
 }
 
 export interface Claim {

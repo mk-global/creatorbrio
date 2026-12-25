@@ -51,6 +51,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 8, to: 9, migrate: (doc) => ({ ...doc, schemaVersion: 9 }) },
   // Version 10 (#514) only adds the optional picture shares of the playbook's mix.
   { from: 9, to: 10, migrate: (doc) => ({ ...doc, schemaVersion: 10 }) },
+  // Version 11 (#537) only adds a kind of research source, the notes of what is seen in footage.
+  { from: 10, to: 11, migrate: (doc) => ({ ...doc, schemaVersion: 11 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

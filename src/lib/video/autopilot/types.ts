@@ -103,6 +103,8 @@ export interface RunRecord {
     mediaIds?: string[];
     /** Whether the footage under narration is chosen for what each line means (#536). Set when the run starts: one started before shows the footage near its evidence, as it did. */
     choosesFootage?: true;
+    /** Whether research reads what is seen as well as what is said, and finds its scenes in a collection longer than one call reads (#537). Set when the run starts. */
+    readsSeen?: true;
   };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
@@ -136,7 +138,7 @@ export interface RunRecord {
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "narrate" | "search-footage" | "choose-footage" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "find-footage" | "narrate" | "search-footage" | "choose-footage" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);

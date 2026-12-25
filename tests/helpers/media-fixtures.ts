@@ -33,7 +33,7 @@ const FIXTURE_KINDS: Record<keyof typeof MEDIA, MediaKind> = {
 };
 
 /** Writes registry records for media ids directly, as a published import would leave them. */
-export async function registerMedia(dataDir: string, media: { mediaId: string; kind: MediaKind; durationUs?: number }[]): Promise<void> {
+export async function registerMedia(dataDir: string, media: { mediaId: string; kind: MediaKind; durationUs?: number; originalName?: string }[]): Promise<void> {
   for (const m of media) {
     const dir = path.join(dataDir, "video-media", "objects", m.mediaId);
     await mkdir(dir, { recursive: true });
@@ -42,7 +42,7 @@ export async function registerMedia(dataDir: string, media: { mediaId: string; k
       version: 1,
       mediaId: m.mediaId,
       kind: m.kind,
-      originalName: `${m.kind}-fixture.bin`,
+      originalName: m.originalName ?? `${m.kind}-fixture.bin`,
       extension: ".bin",
       sizeBytes: 1,
       importedAt: "2026-11-06T00:00:00.000Z",

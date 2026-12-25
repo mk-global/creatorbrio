@@ -8,6 +8,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { ProductionService } from "@/lib/video/autopilot/service";
 import { forgetPlan } from "@/lib/claude-subscription";
 import { analyserKey, SHOTS, SUBTITLES } from "@/lib/video/library/analysers";
 import type { CallOutcome } from "@/lib/video/library/scene-run";
@@ -296,6 +297,14 @@ describe("finding", () => {
     // Its drive is away: what was read of it still answers.
     await rm(understandingFile());
     expect((await one.find("letters", [FILM])).kept).toBe(true);
+  });
+
+  it("names a film as a run names one whose notes it cannot read (#537)", async () => {
+    const registry = new MediaRegistry({ dataDir });
+    const { nameOf } = await new MomentFinder(registry, { log: () => undefined }).holds([FILM]);
+    expect(nameOf(FILM)).not.toBe("");
+    const service = new ProductionService({} as never, registry, {} as never);
+    expect([await service.footageName(FILM), await service.footageName("0".repeat(64))]).toEqual([nameOf(FILM), null]);
   });
 
   it("keeps no answer that failed, and says which way it did", async () => {
