@@ -387,6 +387,7 @@ export interface FilmRules {
  * gives the moments, in turn, a line without any the nearest earlier line's, else the next one's. A moment is shown by
  * the shot around its picture (`aroundPicture`), or by the picture itself, held, where that was chosen or no stretch
  * around it is clear of what must not be shown; once it is on screen already, by the footage nearest it in its scene.
+ * A moment of a video the library cannot read now, as when its drive is away, is passed over, never held as a picture.
  */
 export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[], times: ReadonlyArray<LineTime & { lineId: string }>, fps: FrameRate, { never, asides = () => [], shotsOf, all = [] }: FilmRules): (frames: number, used: readonly SourceRange[], at: number) => Exclude<SceneShot, { kind: "card" }> | null {
   const byLine = new Map(chosen.map((l) => [l.lineId, l.moments]));
@@ -399,7 +400,7 @@ export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[
     const durationUs = framesToSourceSpanUs(frames, fps);
     // Those whose picture was not shown first, so a line goes through its moments in order and then comes back to the least shown.
     const shows = (m: ChosenMoment) => (used.some((r) => holdsPicture(r, m)) ? used.filter((r) => r.mediaId === m.mediaId && r.inUs < m.outUs && m.inUs < r.outUs).length : 0);
-    const turns = momentsAt(at + frames / 2).map((m, i) => ({ m, i, shown: shows(m) })).sort((a, b) => a.shown - b.shown || a.i - b.i);
+    const turns = momentsAt(at + frames / 2).filter((m) => library.analysis(m.mediaId)).map((m, i) => ({ m, i, shown: shows(m) })).sort((a, b) => a.shown - b.shown || a.i - b.i);
     const others = (m: ChosenMoment) => all.filter((o) => o.mediaId !== m.mediaId || o.atUs !== m.atUs);
     /** The others' whole moments, but of its own only their pictures. */
     const keep = (m: ChosenMoment): SourceRange[] => others(m).flatMap((o) => (o.mediaId === m.mediaId && o.momentId === m.momentId ? picturesOf([o]) : [o]));

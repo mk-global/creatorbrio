@@ -453,6 +453,7 @@ Each moment is read as the search over the library reads it ([Finding moments](v
 It reads at most 250,000 characters, script and notes: the first of what each line is offered, then the lines' others in turn until the next no longer fits.
 It can only name moments and pictures it was offered.
 A picture is not offered when its shot has words printed over it, when its moment has titles or a logo in it, or when the video shows some of its shot already: in a dialogue scene, a held frame, a scene the person edited or locked, or a scene that stands, whether that was chosen or not.
+Nothing is offered or shown of a video the library cannot read now, as when its drive is away, although its notes may still be known.
 A picture is taken once in a video; a moment can come back with another of its pictures.
 A dream, a memory, a recap or anything else that is not the story here and now is marked as that, is to be chosen only for a line that speaks of it so, and is marked in the list the person reads.
 

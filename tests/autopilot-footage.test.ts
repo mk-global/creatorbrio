@@ -274,6 +274,19 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect([bought("footage.search"), bought("footage.editor")]).toEqual([1, 1]);
   });
 
+  it("offers no footage of a video whose drive is away, though its notes are still known", async () => {
+    const away = { ...SEEN, mediaId: "b".repeat(64), moments: [storedMoment(SHOTS, 1, 9, 9, { seen: "A lantern, a letter, a boat and a door", kinds: ["action"], pictures: [{ atUs: 38 * S, shows: "a boat", use: [], means: "" }] })] };
+    expect(library.analysis(away.mediaId)).toBeNull();
+    await registerMedia(ws.workdir, [CLIP, away.mediaId].map((mediaId) => ({ mediaId, kind: "video" as const, durationUs: 64 * S })));
+    const index = new MomentIndex([...findablesOf(SEEN, "Signal", false), ...findablesOf(away, "Harbour", false)]);
+    const { run } = await pass({ moments: { holds: async () => ({ watched: [SEEN, away], index }) } });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const read = await readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8");
+    expect(read).toContain("Moments (4)");
+    expect(read).not.toContain("Harbour");
+    expect((await doc()).media.map((m) => m.mediaId)).not.toContain(away.mediaId);
+  });
+
   it("finds a moment that is left behind any number on screen already that fit the lines better", async () => {
     // Forty notes of the shot the dialogue scene plays, in the words searched with, and one other that shares a word.
     const shown = Array.from({ length: 40 }, (_, i) => storedMoment(SHOTS, 20 + i, 4, 4, { ...SEEN.moments[2], id: `m${String(20 + i).padStart(4, "0")}`, seen: "A lantern, a letter, a boat, a door, a title card and someone who warns another." }));

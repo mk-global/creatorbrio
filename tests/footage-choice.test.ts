@@ -253,6 +253,13 @@ describe("a scene's film", () => {
     expect([first, second, source(film(120, [first, second], 120))].map(seconds)).toEqual([[40, 44], [48, 52], [8, 12]]);
   });
 
+  it("passes over a moment of a video the library cannot read now, held or not", () => {
+    const away = { ...moment(40, 44, 41), mediaId: "b".repeat(64) };
+    const film = (...moments: ChosenMoment[]) => chosenFilm(library, [{ lineId: "a", moments, why: "" }], times, 30, rules())(120, [], 0);
+    expect([film(away), film({ ...away, hold: true })]).toEqual([null, null]);
+    expect(shown(film(away, moment(8, 12, 9)))).toEqual([8, 12]);
+  });
+
   it("holds the picture itself where that was chosen, once, and then goes on beside it", () => {
     const wide = libraryOf(shotsOf(60));
     const film = chosenFilm(wide, [{ lineId: "a", moments: [{ ...moment(20, 60, 41), hold: true }], why: "" }], times, 30, rules({}, wide));

@@ -2921,7 +2921,9 @@ export class Pass {
     ]);
     const titles = [...this.watched.values()].flatMap((w) => w.titles);
     const shotsOf = this.shotsIn(library);
-    const left = new Map(index.items.map((item) => [item, offeredPictures(item, shown, titles, shotsOf)] as const).filter(([, pictures]) => pictures.length > 0));
+    // A video whose drive is away can still be known by its notes, but none of its film can be laid out.
+    const here = index.items.filter((item) => library.analysis(item.mediaId));
+    const left = new Map(here.map((item) => [item, offeredPictures(item, shown, titles, shotsOf)] as const).filter(([, pictures]) => pictures.length > 0));
     if (left.size === 0) throw new Stop("failed", FOOTAGE_NONE_LEFT);
 
     const searches = new Map([...wanted].map(([sceneId, { fingerprint: choice }]) => [sceneId, fingerprint({ kind: "search-footage", unit: sceneId, inputs: { choice } })]));
