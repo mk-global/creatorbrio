@@ -52,6 +52,8 @@ it("asks once more for the same thing, and for the rest of a search rather than 
   const job = { id: "job-1", kind: "study", instruction: "the title", brandId: null, graphicId: null, reference: { id: "reference-1", animationId: "animation-1" }, stage: "studying", resultId: null } as unknown as MotionJob;
   expect(againOf(job)).toEqual({ kind: "study", instruction: "the title", brandId: null, referenceId: "reference-1", animationId: "animation-1" });
   expect(againOf({ ...job, kind: "search", reference: { id: "reference-1", animationId: null } })).toEqual({ kind: "search", instruction: "the title", brandId: null, referenceId: "reference-1", resume: true });
+  // Its brand may be gone, and the server knows which one it was begun for.
+  expect(againOf({ ...job, kind: "research", brandId: "brand-gone", researchId: "research-1", reference: undefined })).toEqual({ kind: "research", instruction: "the title", brandId: null, researchId: "research-1", resume: true });
   expect(againOf({ ...job, kind: "change", graphicId: "graphic-1", reference: undefined })).toEqual({ kind: "change", instruction: "the title", brandId: null, graphicId: "graphic-1" });
   expect(jobStage({ stage: "designing", resultId: null, progress: { done: 1, total: 5 } })).toBe("Graphic 2 of 5. Designing the animation");
 });

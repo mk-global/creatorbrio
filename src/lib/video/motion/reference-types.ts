@@ -81,7 +81,10 @@ export interface ReferenceSearch {
 export interface ReferenceView {
   id: string;
   name: string;
-  durationUs: number;
+  /** A public video on the web (#530); null for one on this computer. */
+  web: { videoId: string; channel: string } | null;
+  /** How long it is; null for a video on the web nobody has watched whole. */
+  durationUs: number | null;
   /** The upright size of its picture. */
   width: number;
   height: number;
@@ -95,8 +98,10 @@ export interface ReferenceView {
 export interface LearnedFrom {
   referenceId: string;
   animationId: string;
-  /** The video's file name. */
+  /** The video's file name, or its title. */
   name: string;
+  /** The public video it was, and whose. */
+  web?: { videoId: string; channel: string };
   startUs: number;
   endUs: number;
   technique: string;
@@ -107,6 +112,11 @@ export const SEARCH_CALLS = 2;
 export const mostCalls = (count: number): number => SEARCH_CALLS + count * 6;
 /** The most a search that stopped can still make, with `left` of what it found not made yet. */
 export const callsLeft = (search: Pick<ReferenceSearch, "count" | "looked">, left: number): number => mostCalls(search.looked ? left : search.count) - (search.looked ? SEARCH_CALLS : 0);
+
+/** The most requests to Gemini: one to look through a public video, and one for each graphic found. An overloaded Gemini may be asked each of them again. */
+export const watchCalls = (count: number, looked = false): number => count + (looked ? 0 : 1);
+/** The most calls to Claude that making this many graphics takes. */
+export const makeCalls = (count: number): number => count * 5;
 
 /** A moment of a video as people write it: 1:23.4 */
 export function clock(us: number): string {

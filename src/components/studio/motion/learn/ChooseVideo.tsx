@@ -1,8 +1,8 @@
 "use client";
 
-/** The first step of learning from a video (#529): a file on this computer, or one studied before. */
+/** The first step of learning from a video (#529): a file on this computer, a public one on YouTube (#530), or one studied before. */
 import { useEffect, useState } from "react";
-import { ChevronRight, FileVideo, Loader2 } from "lucide-react";
+import { ChevronRight, FileVideo, Globe, Loader2 } from "lucide-react";
 
 import { editedPhrase } from "@/lib/relative-time";
 import type { ReferenceView } from "@/lib/video/motion/reference-types";
@@ -10,13 +10,14 @@ import { clock } from "@/lib/video/studio/motion-library";
 import { FolderChooser } from "../../library/FolderChooser";
 import { useStudioApi } from "../../workspace";
 import { problemOf } from "../useMotion";
+import { AddressForm } from "./AddressForm";
 
 const saidOf = (r: ReferenceView): string => {
   const made = r.animations.filter((a) => a.graphicId).length;
-  return `${clock(r.durationUs)} long · ${made > 0 ? `${made} graphic${made === 1 ? "" : "s"} made` : r.animations.length > 0 ? "studied, nothing made yet" : "not studied yet"} · ${editedPhrase(r.updatedAt)}`;
+  return `${r.web ? `${r.web.channel || "YouTube"} · ` : ""}${r.durationUs === null ? "" : `${clock(r.durationUs)} long · `}${made > 0 ? `${made} graphic${made === 1 ? "" : "s"} made` : r.animations.length > 0 ? "studied, nothing made yet" : "not studied yet"} · ${editedPhrase(r.updatedAt)}`;
 };
 
-export function ChooseVideo({ onChosen }: { onChosen: (id: string) => void }) {
+export function ChooseVideo({ onChosen }: { onChosen: (id: string, atUs?: number | null) => void }) {
   const api = useStudioApi();
   const [path, setPath] = useState("");
   const [opening, setOpening] = useState(false);
@@ -67,27 +68,30 @@ export function ChooseVideo({ onChosen }: { onChosen: (id: string) => void }) {
           </button>
         </div>
       </section>
-      {studied.length > 0 && (
-        <section aria-labelledby="studied-videos">
-          <h2 id="studied-videos" className="type-section">
-            Videos you studied
-          </h2>
-          <ul className="mt-3 divide-y divide-rule">
-            {studied.map((r) => (
-              <li key={r.id}>
-                <button type="button" onClick={() => onChosen(r.id)} className="flex w-full items-center gap-3 rounded-[8px] px-2 py-3 text-left hover:bg-hover">
-                  <FileVideo className="size-5 shrink-0 text-graphite" aria-hidden />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[14.5px] font-medium text-ink">{r.name}</span>
-                    <span className="block text-[13px] text-graphite">{saidOf(r)}</span>
-                  </span>
-                  <ChevronRight className="size-4 shrink-0 text-graphite" aria-hidden />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <div className="space-y-8">
+        <AddressForm onChosen={onChosen} />
+        {studied.length > 0 && (
+          <section aria-labelledby="studied-videos">
+            <h2 id="studied-videos" className="type-section">
+              Videos you studied
+            </h2>
+            <ul className="mt-3 divide-y divide-rule">
+              {studied.map((r) => (
+                <li key={r.id}>
+                  <button type="button" onClick={() => onChosen(r.id)} className="flex w-full items-center gap-3 rounded-[8px] px-2 py-3 text-left hover:bg-hover">
+                    {r.web ? <Globe className="size-5 shrink-0 text-graphite" aria-hidden /> : <FileVideo className="size-5 shrink-0 text-graphite" aria-hidden />}
+                    <span className="min-w-0 flex-1">
+                      <span className="block truncate text-[14.5px] font-medium text-ink">{r.name}</span>
+                      <span className="block text-[13px] text-graphite">{saidOf(r)}</span>
+                    </span>
+                    <ChevronRight className="size-4 shrink-0 text-graphite" aria-hidden />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+      </div>
     </div>
   );
 }

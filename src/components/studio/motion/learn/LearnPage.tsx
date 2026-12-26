@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * Learn from a video (#529): choose it, have its best graphics found or point
+ * Learn from a video (#529), on this computer or public on YouTube (#530): choose it, have its best graphics found or point
  * at one, then compare each with the graphic made from it, correct and refine.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
@@ -14,45 +14,56 @@ import { Modal, ModalFooter } from "../../library/Modal";
 import { SectionPage } from "../../StudioNav";
 import { useStudioApi } from "../../workspace";
 import { JobList } from "../JobList";
-import { problemOf, useMotionRequests, type MotionLibraryState } from "../useMotion";
+import { problemOf, useMotionRequests, type MotionLibraryState, type OnLearn } from "../useMotion";
 import { AnimationCard } from "./AnimationCard";
 import { ChooseVideo } from "./ChooseVideo";
 import { SearchPanel } from "./SearchPanel";
 import { StretchPicker } from "./StretchPicker";
 import { useReference } from "./useReference";
-import { lookedThrough } from "./sent";
+import { lookedThrough, webLookedThrough } from "./sent";
+import { WebStretchPicker } from "./WebStretchPicker";
 import { callsLeft } from "@/lib/video/motion/reference-types";
+import { addressOf } from "@/lib/video/motion/youtube-address";
 
 interface Props {
   /** The video, or `new` to choose one. */
   id: string;
+  /** The moment its address named. */
+  atUs: number | null;
+  /** The animation to show first. */
+  animationId: string | null;
   library: MotionLibraryState;
   onLibrary: () => void;
-  onLearn: (referenceId: string, replace?: boolean) => void;
+  onLearn: OnLearn;
   onOpen: (graphicId: string) => void;
 }
 
-export function LearnPage({ id, library, onLibrary, onLearn, onOpen }: Props) {
-  if (id !== "new") return <Studied id={id} library={library} onLibrary={onLibrary} onLearn={onLearn} onOpen={onOpen} />;
+export function LearnPage(props: Props) {
+  const { id, onLibrary, onLearn } = props;
+  if (id !== "new") return <Studied {...props} />;
   return (
     <SectionPage>
       <Back onClick={onLibrary}>Motion Graphics</Back>
       <h1 className="type-title mt-3">Learn from a video</h1>
       <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">CreatorBrio studies how the graphics in it are built and how they move, and makes original ones for you that work the same way.</p>
-      <ChooseVideo onChosen={onLearn} />
+      <ChooseVideo onChosen={(chosen, moment) => onLearn(chosen, { atUs: moment })} />
     </SectionPage>
   );
 }
 
-function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
+function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }: Props) {
   const api = useStudioApi();
   const { toast } = useApp();
-  const { reference, setReference, error, reload, jobs } = useReference(id, library.jobs);
+  const { reference, corrected, error, reload, jobs } = useReference(id, library.jobs);
   const { ask, again, cancel, dismiss } = useMotionRequests(library);
   const [sending, setSending] = useState<"search" | "study" | "resume" | null>(null);
   const [problem, setProblem] = useState<{ at: "search" | "study" | "resume"; message: string } | null>(null);
   // The person's choice, or the newest there is.
-  const [chosen, setChosen] = useState<string | null | undefined>(undefined);
+  const [chosen, setChosen] = useState<string | null | undefined>(animationId ?? undefined);
+  const opened = reference !== null;
+  useEffect(() => {
+    if (opened && animationId) document.querySelector(`[data-animation="${CSS.escape(animationId)}"]`)?.scrollIntoView({ block: "start" });
+  }, [opened, animationId]);
   const [forgetting, setForgetting] = useState(false);
   const [forgetError, setForgetError] = useState<string | null>(null);
 
@@ -63,7 +74,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
         {error ? (
           <div role="alert" className="panel mt-6 flex flex-wrap items-center gap-3 px-5 py-4 text-[15px] text-ink">
             <span className="min-w-0 flex-1">{error.missing ? "This video is not among the ones you studied any more." : error.message}</span>
-            <button type="button" className="btn btn-quiet btn-sm" onClick={() => (error.missing ? onLearn("new", true) : void reload())}>
+            <button type="button" className="btn btn-quiet btn-sm" onClick={() => (error.missing ? onLearn("new", { replace: true }) : void reload())}>
               {error.missing ? "Choose a video" : "Try again"}
             </button>
           </div>
@@ -78,6 +89,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   }
 
   const { search } = reference;
+  const Picker = reference.web ? WebStretchPicker : StretchPicker;
   const running = jobs.filter((j) => j.status === "running");
   const searching = running.some((j) => j.kind === "search");
   const found = search?.found ?? [];
@@ -86,13 +98,13 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
   const left = animations.filter((a) => found.includes(a.id) && !a.graphicId && !a.problem);
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
-  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : lookedThrough(callsLeft(search, left.length));
+  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft(search, left.length));
   // How the last search ended, for a person who was not here when it did.
   const closing = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
   const nothing = search?.looked === true && found.length === 0 && !searching;
   const changing = library.jobs.filter((j) => j.kind === "change" && j.status !== "done" && j.status !== "cancelled" && animations.some((a) => a.graphicId === j.graphicId));
   const told = [...jobs, ...changing.filter((j) => !jobs.includes(j))].filter((j) => j.status === "running" || j.status === "failed");
-  const shown = chosen === undefined ? (animations.find((a) => a.technique || a.graphicId)?.id ?? animations[0]?.id ?? null) : chosen;
+  const shown = chosen === undefined || (chosen && !animations.some((a) => a.id === chosen)) ? (animations.find((a) => a.technique || a.graphicId)?.id ?? animations[0]?.id ?? null) : chosen;
 
   const request = async (at: "search" | "study" | "resume", body: Omit<MotionAsk, "referenceId">) => {
     setSending(at);
@@ -116,7 +128,18 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
       <div className="mt-3 flex items-start gap-4">
         <div className="min-w-0 flex-1">
           <h1 className="type-title break-words">{reference.name}</h1>
-          <p className="mt-2 text-[15px] text-graphite">{clock(reference.durationUs)} long. It stays where it is, and nothing of it goes into a graphic.</p>
+          <p className="mt-2 text-[15px] text-graphite">
+            {reference.web ? (
+              <>
+                <a href={addressOf(reference.web.videoId)} target="_blank" rel="noopener noreferrer" className="font-medium text-ink underline underline-offset-4">
+                  {reference.web.channel || "On YouTube"}
+                </a>
+                {reference.durationUs !== null && `, about ${clock(reference.durationUs)} long`}. It is watched on YouTube and never downloaded, and nothing of it goes into a graphic.
+              </>
+            ) : (
+              `${clock(reference.durationUs!)} long. It stays where it is, and nothing of it goes into a graphic.`
+            )}
+          </p>
         </div>
         <button type="button" className="btn btn-ghost btn-icon" aria-label="Forget this video" onClick={() => setForgetting(true)}>
           <Trash2 className="size-[18px]" aria-hidden />
@@ -163,7 +186,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
                 open={shown === a.id}
                 onToggle={() => setChosen(shown === a.id ? null : a.id)}
                 onAsk={ask}
-                onCorrected={setReference}
+                onCorrected={corrected}
                 onReload={reload}
                 onOpenGraphic={onOpen}
               />
@@ -175,16 +198,16 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
       <section aria-label="What to learn" className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="panel p-5 sm:p-6">
           <h2 className="mb-1 text-[17px] font-semibold text-ink">Its best graphics</h2>
-          <SearchPanel busy={searching} sending={sending === "search"} error={problem?.at === "search" ? problem.message : null} onSearch={({ count, ask: words, brandId }) => void request("search", { kind: "search", instruction: words, count, brandId })} />
+          <SearchPanel web={reference.web !== null} busy={searching} sending={sending === "search"} error={problem?.at === "search" ? problem.message : null} onSearch={({ count, ask: words, brandId }) => void request("search", { kind: "search", instruction: words, count, brandId })} />
         </div>
         <div className="panel p-5 sm:p-6">
           <h2 className="mb-3 text-[17px] font-semibold text-ink">One you have in mind</h2>
-          <StretchPicker reference={reference} sending={sending === "study"} error={problem?.at === "study" ? problem.message : null} onStudy={(stretch, words) => void request("study", { kind: "study", instruction: words, ...stretch })} />
+          <Picker reference={reference} atUs={atUs} sending={sending === "study"} error={problem?.at === "study" ? problem.message : null} onStudy={(stretch, words) => void request("study", { kind: "study", instruction: words, ...stretch })} />
         </div>
       </section>
 
       {forgetting && (
-        <Modal title="Forget this video?" description="What was read from it is removed. The video file stays where it is, and so do the graphics made from it." onClose={() => setForgetting(false)} width={480}>
+        <Modal title="Forget this video?" description={`What was read from it is removed. The video${reference.web ? "" : " file"} stays where it is, and so do the graphics made from it.`} onClose={() => setForgetting(false)} width={480}>
           <ModalFooter error={forgetError} onCancel={() => setForgetting(false)}>
             <button
               type="button"
@@ -193,7 +216,7 @@ function Studied({ id, library, onLibrary, onLearn, onOpen }: Props) {
                 void api.forgetReference(id).then(
                   () => {
                     toast("The video was forgotten.");
-                    onLearn("new", true);
+                    onLearn("new", { replace: true });
                   },
                   (e) => setForgetError(problemOf(e))
                 )

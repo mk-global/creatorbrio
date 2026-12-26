@@ -26,13 +26,19 @@ function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
   return status.versionWarning ? <span className="tag tag-alert">Untested version</span> : <span className="tag tag-ok">Contained</span>;
 }
 
+/** What setting a provider key does to the default Design Agent, said before the person sets one. */
+function PausesDesigning({ status }: { status?: DesignAgentStatus }) {
+  if (status?.profile !== "legacy" || status.legacyRefusedForProviderCredentials) return null;
+  return <p className="mt-2">While a key like this is set, designing by chat is paused unless you use the contained Design Agent, described under Design Agent protection on this page.</p>;
+}
+
 function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   if (!status) return <p>Whether the Design Agent runs inside Claude Code&apos;s sandbox, with only its own carousel in reach.</p>;
   if (status.profile === "legacy" && status.legacyRefusedForProviderCredentials) {
     return (
       <>
         <p>
-          A provider key, such as your ElevenLabs or Brave Search key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
+          A provider key, such as your ElevenLabs, Brave Search or Gemini key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
           one of these. You can still open, arrange and export existing work.
         </p>
         <div>
@@ -170,12 +176,34 @@ export default function SettingsPage() {
             <div>
               <p>To add it, put this line in .env.local in the CreatorBrio folder with your key, then restart CreatorBrio:</p>
               <Command>BRAVE_SEARCH_API_KEY=your-key</Command>
+              <PausesDesigning status={status.designAgent} />
             </div>
           )}
           <p>
             Searching with Claude and reading the pages use your Claude Code sign-in. To cap what one research run may spend in all, set RESEARCH_MAX_BUDGET_USD in
             .env.local as well.
           </p>
+        </Row>
+        <Row
+          id="gemini"
+          title="Videos on YouTube"
+          status={!status ? checking : status.webVideos?.configured ? <span className="tag tag-ok">Set up</span> : <span className="tag tag-neutral">Not set up</span>}
+        >
+          <p>
+            Optional. Motion Graphics can learn from public videos on YouTube, and research a subject&apos;s channels, with a Gemini API key of your own. Google&apos;s
+            Gemini watches the video; CreatorBrio never downloads it. Whether the key works is only known when a video is watched.
+          </p>
+          <p>
+            A key from Google AI Studio in a project without billing is free. Its requests are limited, it is often overloaded, and Google may use what it is sent to
+            improve its products.
+          </p>
+          {status && !status.webVideos?.configured && (
+            <div>
+              <p>To add it, put this line in .env.local in the CreatorBrio folder with your key, then restart CreatorBrio:</p>
+              <Command>GEMINI_API_KEY=your-key</Command>
+              <PausesDesigning status={status.designAgent} />
+            </div>
+          )}
         </Row>
         <Row
           title="Video Studio"
@@ -230,6 +258,12 @@ export default function SettingsPage() {
             chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
             corrected go to Claude too. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
             again, to compare the two. The video file, its sound, its name and its place on this computer are never sent.
+          </p>
+          <p>
+            When you ask it to learn from a public video on YouTube, YouTube is asked for its title and channel, and Google&apos;s Gemini is sent its address, the
+            seconds to watch, what you asked for and what it saw there before. When you research a subject, the subject goes to Claude, whose web search looks for channels and videos, and Gemini
+            is sent only the addresses of the videos found, the seconds to look at and what it saw there before; YouTube is asked for their titles and channels. What Gemini saw, and the names and descriptions of the graphics you have, go to Claude to choose and make new
+            ones. Your own videos, brands and scripts are never sent to Gemini. The original plays from YouTube only when you press play.
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, and the pages or transcripts it works from to Claude

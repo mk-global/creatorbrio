@@ -21,6 +21,8 @@ export interface AppStatus {
    * null when Claude Code is not found, because research cannot run without it.
    */
   research?: { search: { configured: boolean; provider?: "brave" | "claude" | null } };
+  /** Whether a Gemini key is set, with which public videos can be studied for motion graphics (#530). */
+  webVideos?: { configured: boolean };
   /** Which narration engines are set up here (#347): never a key or an address. */
   /** `local.voices`: what the local speech server offers, when it is set up and lists them (#502). */
   narration?: { engines: { elevenlabs: { configured: boolean }; local: { configured: boolean; voices?: string[] | null } } };

@@ -14,6 +14,7 @@ import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
 import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { ReferenceView } from "@/lib/video/motion/reference-types";
+import type { ResearchView } from "@/lib/video/motion/research-types";
 import type { CanvasLayout, ImageRef, MotionGraphic } from "@/lib/video/motion/types";
 import type {
   AppliedView,
@@ -67,6 +68,7 @@ export interface MotionAsk {
   graphicId?: string;
   brandId?: string | null;
   referenceId?: string;
+  researchId?: string;
   animationId?: string;
   startUs?: number;
   endUs?: number;
@@ -329,6 +331,29 @@ export class StudioApi {
   /** Names a video on this computer to learn from; it is read where it lies. */
   async addReference(path: string): Promise<ReferenceView> {
     return (await this.call<{ reference: ReferenceView }>("POST", "/api/video/motion/references", { path })).reference;
+  }
+
+  /** Names a public video on YouTube to learn from (#530), with the moment its address names. */
+  addPublicReference(address: string): Promise<{ reference: ReferenceView; atUs: number | null }> {
+    return this.call("POST", "/api/video/motion/references", { address });
+  }
+
+  /** The subjects that were researched (#530), the newest first. */
+  async researches(): Promise<ResearchView[]> {
+    return (await this.call<{ research: ResearchView[] }>("GET", "/api/video/motion/research")).research;
+  }
+
+  async research(id: string): Promise<ResearchView> {
+    return (await this.call<{ research: ResearchView }>("GET", `/api/video/motion/research/${enc(id)}`)).research;
+  }
+
+  /** Keeps a graphic a research made, or takes it out of the library. */
+  async decideResearch(id: string, animationId: string, verdict: "kept" | "discarded"): Promise<ResearchView> {
+    return (await this.call<{ research: ResearchView }>("POST", `/api/video/motion/research/${enc(id)}`, { animationId, verdict })).research;
+  }
+
+  forgetResearch(id: string): Promise<unknown> {
+    return this.call("DELETE", `/api/video/motion/research/${enc(id)}`);
   }
 
   async reference(id: string): Promise<ReferenceView> {

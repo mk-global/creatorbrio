@@ -23,4 +23,15 @@ describe("the animations kept of one video", () => {
     expect(ids(reference)).not.toContain("animation-3");
     expect(ids(reference)).toEqual(expect.arrayContaining(["animation-0", "animation-5", "animation-100", "animation-101"]));
   });
+
+  it("never lets go of what a search found and has still to make, though a study adds one more meanwhile (#530)", () => {
+    const reference = holding(Array.from({ length: KEPT }, (_, n) => animation(n, n < 4 ? null : `graphic-${n}`)));
+    reference.search = { count: 2, ask: "", looked: true, found: ["animation-0", "animation-1", "animation-2"] } as StoredReference["search"];
+    reference.animations[1].problem = { code: "failed", message: "It could not be made." };
+    addAnimations(reference, [animation(100, null), animation(101, null), animation(102, null)]);
+    expect(ids(reference)).toEqual(expect.arrayContaining(["animation-0", "animation-2", "animation-100", "animation-101", "animation-102"]));
+    // One that could not be made is over, and one no search waits for may go.
+    expect(ids(reference)).not.toContain("animation-1");
+    expect(ids(reference)).not.toContain("animation-3");
+  });
 });

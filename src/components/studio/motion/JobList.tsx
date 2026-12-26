@@ -5,14 +5,15 @@ import { Loader2, TriangleAlert } from "lucide-react";
 import { useState } from "react";
 
 import type { MotionJob } from "@/lib/video/motion/library-types";
-import { mostCalls, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
+import { REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { jobStage } from "@/lib/video/studio/motion-library";
+import { RESEARCH_LIMITS } from "@/lib/video/motion/research-types";
 import { cn } from "@/lib/utils";
-import { COMPARED_IF_THERE, lookedThrough } from "./learn/sent";
+import { COMPARED_IF_THERE, researched, searchSends, watchedAgain } from "./learn/sent";
 
-const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Look through a video" };
+const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Look through a video", research: "Research" };
 
-export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo, goingOn }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void; /** What going on with a search sends, where that is known. */ goingOn?: string }) {
+export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo, onOpenResearch, goingOn }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void; onOpenResearch?: (researchId: string) => void; /** What going on with a search sends, where that is known. */ goingOn?: string }) {
   // A second click while the first is on its way would ask, and use the plan, twice.
   const [asked, setAsked] = useState<string[]>([]);
   const again = (job: MotionJob) => {
@@ -20,7 +21,15 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
     void onAgain(job).finally(() => setAsked((ids) => ids.filter((id) => id !== job.id)));
   };
   /** What asking again sends of a video. */
-  const sent = (job: MotionJob) => (job.compared ? COMPARED_IF_THERE : !job.reference ? null : job.kind === "search" ? (goingOn ?? lookedThrough(mostCalls(REFERENCE_LIMITS.finds))) : "Asked again, it sends small pictures of the video to Claude again.");
+  const sent = (job: MotionJob): string | null => {
+    if (job.compared) return COMPARED_IF_THERE;
+    if (job.kind === "research") return goingOn ?? researched(RESEARCH_LIMITS.graphics);
+    if (!job.reference) return null;
+    if (job.kind === "search") return goingOn ?? searchSends(job.web === true, REFERENCE_LIMITS.finds);
+    // Making a graphic of what was read in a video on the web sends nothing of it.
+    if (job.web) return job.kind === "create" ? null : watchedAgain;
+    return "Asked again, it sends small pictures of the video to Claude again.";
+  };
   if (jobs.length === 0) return null;
   return (
     <ul className="space-y-2" aria-label="Being made">
@@ -42,7 +51,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
             {failed ? (
               <>
                 <button type="button" className="btn btn-quiet btn-sm" disabled={asked.includes(job.id)} onClick={() => again(job)}>
-                  {job.kind === "search" ? "Go on" : "Try again"}
+                  {job.kind === "search" || job.kind === "research" ? "Go on" : "Try again"}
                 </button>
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismiss(job)}>
                   Dismiss
@@ -55,9 +64,14 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
                     Open it
                   </button>
                 )}
-                {job.reference && onOpenVideo && (
+                {job.reference && !job.researchId && onOpenVideo && (
                   <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenVideo(job.reference!.id)}>
                     Show the video
+                  </button>
+                )}
+                {job.researchId && onOpenResearch && (
+                  <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenResearch(job.researchId!)}>
+                    Show it
                   </button>
                 )}
                 <button type="button" className="btn btn-ghost btn-sm" onClick={() => onCancel(job)}>

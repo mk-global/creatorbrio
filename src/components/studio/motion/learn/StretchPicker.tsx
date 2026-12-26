@@ -25,7 +25,8 @@ const STEPS = [
 
 export function StretchPicker({ reference, sending, error, onStudy }: { reference: ReferenceView; sending: boolean; error: string | null; onStudy: (stretch: Stretch, ask: string) => void }) {
   const id = useId();
-  const { durationUs } = reference;
+  // One on this computer was measured when it was chosen.
+  const durationUs = reference.durationUs!;
   const player = useRef<HTMLVideoElement>(null);
   const [at, setAt] = useState(0);
   const [typed, setTyped] = useState<string | null>(null);

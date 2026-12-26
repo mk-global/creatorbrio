@@ -1271,7 +1271,7 @@ describe("provider secrets", () => {
     const env = { PATH: "/usr/bin", HOME: "/home/x", BRAVE_SEARCH_API_KEY: "b", ELEVENLABS_API_KEY: "e" };
     expect(withoutProviderSecrets(env)).toEqual({ PATH: "/usr/bin", HOME: "/home/x" });
     expect(env.ELEVENLABS_API_KEY).toBe("e");
-    expect([...PROVIDER_SECRET_ENV]).toEqual(["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"]);
+    expect([...PROVIDER_SECRET_ENV]).toEqual(["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY"]);
   });
 
   it("never reach a Claude CLI started for a structured call, even when the caller passes them", async () => {

@@ -22,7 +22,9 @@ export interface MotionLibraryState {
   usage: MonthUsage | null;
   unreadable: number;
   error: string | null;
+  /** Reads everything again; resolves once the newest reading is shown. */
   reload(): Promise<void>;
+  /** Shows the requests as something the person did left them, and reads again. */
   setJobs(jobs: MotionJob[]): void;
 }
 
@@ -35,24 +37,37 @@ export function useMotionLibrary(): MotionLibraryState {
 
   const working = useRef(new Set<string>());
 
-  const reload = useCallback(async () => {
-    try {
-      const read = await api.motionLibrary();
+  // Answers can arrive out of order; only the newest reading is shown, so one from before a request was dismissed never brings it back.
+  const newest = useRef<Promise<void> | null>(null);
+
+  const reload = useCallback((): Promise<void> => {
+    const show = (read: Awaited<ReturnType<StudioApi["motionLibrary"]>>) => {
       // One that ended since it was last read is told wherever in the section the person is.
       for (const job of read.jobs) {
         if (job.status === "running") working.current.add(job.id);
         else if (working.current.delete(job.id) && job.status === "done") {
-          if (job.kind === "search" && job.note) toast(job.note);
+          if ((job.kind === "search" || job.kind === "research") && job.note) toast(job.note);
           const name = read.graphics.find((g) => g.id === job.resultId)?.name;
           if (name) toast(`${name} is ready.`);
         }
       }
       setState({ graphics: read.graphics, unreadable: read.unreadable, error: null, usage: read.usage });
       setJobs(read.jobs);
-    } catch (error) {
-      setState((s) => ({ ...s, error: problemOf(error) }));
-    }
+    };
+    const reading: Promise<void> = api.motionLibrary().then(
+      (read) => (reading === newest.current ? show(read) : newest.current!),
+      (error) => (reading === newest.current ? setState((s) => ({ ...s, error: problemOf(error) })) : newest.current!)
+    );
+    newest.current = reading;
+    return reading;
   }, [api, toast]);
+  const changed = useCallback(
+    (now: MotionJob[]) => {
+      setJobs(now);
+      void reload();
+    },
+    [reload]
+  );
   useEffect(() => {
     void reload();
   }, [reload]);
@@ -64,10 +79,12 @@ export function useMotionLibrary(): MotionLibraryState {
     if (!running) return;
     for (const j of jobs) if (j.status === "running") working.current.add(j.id);
     const timer = setInterval(() => {
+      const before = newest.current;
       api.motionJobs().then(
         (next) => {
+          if (newest.current !== before) return;
           const now = next.map((j) => `${j.id}${j.status}${j.resultId}${j.note}${j.progress?.done}`).join();
-          if (now !== seen.current && seen.current !== "") void reload();
+          if (now !== seen.current) void reload();
           else setJobs(next);
           seen.current = now;
         },
@@ -79,7 +96,7 @@ export function useMotionLibrary(): MotionLibraryState {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [api, running, reload]);
 
-  return { ...state, jobs, reload, setJobs };
+  return { ...state, jobs, reload, setJobs: changed };
 }
 
 /** Asking the designer, and what can be done about a request, for every page of the section. */
@@ -146,3 +163,6 @@ export function useDraftPreview(id: string, state: string, layout: CanvasLayout,
   const sameShape = result.key.startsWith(`${id}@`) && result.key.includes(`@${layout}@`);
   return { preview: sameShape ? result.preview : null, error: result.key === key ? result.error : null, busy: result.key !== key };
 }
+
+/** Opens a video that animations are learned from: at a moment its address named, or with one of its animations in view. */
+export type OnLearn = (referenceId: string, to?: { replace?: boolean; atUs?: number | null; animationId?: string }) => void;

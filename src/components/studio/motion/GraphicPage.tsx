@@ -6,7 +6,7 @@
  * shows at once and becomes a version when it is saved; a request saves first,
  * so nothing set is lost to it.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ArrowLeft, Clapperboard, Copy, Loader2, Save, Star, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
@@ -26,7 +26,7 @@ import { JobList } from "./JobList";
 import { LearnedFromLine } from "./learn/LearnedFromLine";
 import { MotionFields, type MotionByHandState } from "./MotionFields";
 import { UseInVideo, type OpenVideo } from "./UseInVideo";
-import { problemOf, useDraftPreview, type MotionLibraryState } from "./useMotion";
+import { problemOf, useDraftPreview, type MotionLibraryState, type OnLearn } from "./useMotion";
 import { VariationDialog } from "./VariationDialog";
 import { COMPARED_IF_THERE } from "./learn/sent";
 
@@ -41,7 +41,7 @@ interface Props {
   onLibrary: () => void;
   onOpen: (id: string) => void;
   onOpenVideo: OpenVideo;
-  onLearn: (referenceId: string) => void;
+  onLearn: OnLearn;
 }
 
 const sameEdits = (a: MotionByHandState, b: MotionByHandState) => JSON.stringify([a.values, a.style, a.speed]) === JSON.stringify([b.values, b.style, b.speed]);
@@ -64,8 +64,10 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
     [id]
   );
   /** Shows the graphic as it is now, with what is not saved yet laid over it: a change made meanwhile stays. */
+  const shown = useRef(0);
   const show = useCallback(
     (g: GraphicView) => {
+      shown.current++;
       const edits = unsaved.get(id);
       if (edits) {
         const next = rebaseEdits(g.content, edits.on, edits.set);
@@ -90,9 +92,11 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
   const stamp = summary?.updatedAt ?? "";
   useEffect(() => {
     let current = true;
+    const before = shown.current;
     api.motionGraphic(id).then(
       (g) => {
-        if (!current) return;
+        // What the person did meanwhile is newer than this answer; the library says when to read again.
+        if (!current || shown.current !== before) return;
         show(g);
         setError(null);
       },
@@ -271,7 +275,7 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
             )}
             <LastAnswer jobs={jobs} />
             <AskBox label="Ask for a change" placeholder="Make this animation slower and more sophisticated." value={ask} onChange={setAsk} onSend={() => void request(ask)} sending={asking} error={askError} action="Change it" rows={2}>
-              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}{graphic.learnedFrom && ` ${COMPARED_IF_THERE}`}</span>
+              <span className="text-[13px] text-graphite">{working ? "You can ask again; it is worked on next." : "The version you have now is kept."}{graphic.learnedFrom && !graphic.learnedFrom.web && ` ${COMPARED_IF_THERE}`}</span>
             </AskBox>
           </div>
         </div>

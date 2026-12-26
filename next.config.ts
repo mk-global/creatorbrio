@@ -8,6 +8,11 @@ import type { NextConfig } from "next";
  * frame of it on another site would send the same requests, so another site
  * could click its buttons through the frame. The app frames none of its own
  * pages (its iframes are `srcdoc` previews), so nothing else is affected.
+ *
+ * The one other site a page may frame is YouTube's player without cookies,
+ * where the Studio plays a public video that is studied (#530). Every page
+ * allows it, because moving to the Studio inside the app keeps the policy of
+ * the page that was opened first.
  */
 export function contentSecurityPolicy(fontSources: readonly string[]): string {
   return [
@@ -16,7 +21,7 @@ export function contentSecurityPolicy(fontSources: readonly string[]): string {
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     `font-src ${fontSources.join(" ")}`,
     "img-src 'self' data: blob: https:",
-    "frame-src 'self' blob:",
+    "frame-src 'self' blob: https://www.youtube-nocookie.com",
     "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com",
     "frame-ancestors 'self'",
   ].join("; ");

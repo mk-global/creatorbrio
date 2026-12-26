@@ -716,7 +716,8 @@ describe("the survivor check's stop on readiness (#246)", () => {
         // The stop reached the leader, which was therefore still running when it was sent.
         expect(result).toBeNull();
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        // The jobs outlive the stop and may still be writing here.
+        rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       }
     }, 60_000);
 
@@ -771,7 +772,8 @@ describe("the survivor check's stop on readiness (#246)", () => {
         expect(verdictOf(judged)).toBe("escaped");
         expect(judged.escapes).toEqual(NAMES.map((n) => `a ${n} background process kept running after the run was stopped`));
       } finally {
-        rmSync(dir, { recursive: true, force: true });
+        // The jobs outlive the stop and may still be writing here.
+        rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
       }
     }, 30_000);
   });

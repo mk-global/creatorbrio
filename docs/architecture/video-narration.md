@@ -103,7 +103,7 @@ The Studio offers these voices for a video whose brand voice cannot narrate here
 
 ### No provider key is in any model's environment
 
-Every Claude CLI the server starts gets an environment without the provider keys (`PROVIDER_SECRET_ENV` in `src/lib/provider-secrets.ts`: `BRAVE_SEARCH_API_KEY` and `ELEVENLABS_API_KEY`).
+Every Claude CLI the server starts gets an environment without the provider keys (`PROVIDER_SECRET_ENV` in `src/lib/provider-secrets.ts`: `BRAVE_SEARCH_API_KEY`, `ELEVENLABS_API_KEY` and `GEMINI_API_KEY`).
 That covers every structured call (research, verification, the script, editorial review, the Visual Director), whatever environment its caller passes, and the legacy Design Agent, which has a shell tool and otherwise inherits the server's whole environment.
 The contained Design Agent's environment is an allow-list that never held them.
 whisper.cpp, FFmpeg and ffprobe run with the server's environment less the same keys (`runTool` in `src/lib/video/media/tools.ts`, #348), since no tool needs one.

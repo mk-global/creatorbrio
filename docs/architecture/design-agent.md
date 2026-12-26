@@ -52,7 +52,7 @@ See [Provider keys and the legacy profile](#provider-keys-and-the-legacy-profile
 
 ### Provider keys and the legacy profile
 
-A provider credential is a setting in `PROVIDER_SECRET_ENV` (`src/lib/provider-secrets.ts`): today `BRAVE_SEARCH_API_KEY` and `ELEVENLABS_API_KEY`.
+A provider credential is a setting in `PROVIDER_SECRET_ENV` (`src/lib/provider-secrets.ts`): today `BRAVE_SEARCH_API_KEY`, `ELEVENLABS_API_KEY` and `GEMINI_API_KEY`.
 While one is configured, `POST /api/chat` refuses every legacy design, whether new, continued (`continueRunId`), resumed (`sessionId`) or retried (`retryRunId`).
 The refusal is `legacy_with_provider_credentials`.
 It comes before anything is planned, like `restart_required`: no Director call, no CLI, no slide changed, and a Continue offer already on the carousel is kept.

@@ -13,7 +13,8 @@ export function useReference(id: string, jobs: readonly MotionJob[]) {
   const api = useStudioApi();
   const [reference, setReference] = useState<ReferenceView | null>(null);
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null);
-  const about = jobs.filter((j) => j.reference?.id === id);
+  // A research is about this video only while it works on it.
+  const about = jobs.filter((j) => j.reference?.id === id && (j.kind !== "research" || j.status === "running"));
   const stamp = about.map((j) => `${j.id}${j.status}${j.stage}${j.resultId}${j.progress?.done}`).join();
   // Answers can arrive out of order; only the newest question's is shown.
   const asked = useRef(0);
@@ -33,5 +34,10 @@ export function useReference(id: string, jobs: readonly MotionJob[]) {
   useEffect(() => {
     void reload();
   }, [reload, stamp]);
-  return { reference, setReference, error, reload, jobs: about };
+  /** Shows the video as the person's correction left it, and reads again: an answer from before it is not shown. */
+  const corrected = (now: ReferenceView) => {
+    setReference(now);
+    void reload();
+  };
+  return { reference, corrected, error, reload, jobs: about };
 }
