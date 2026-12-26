@@ -324,8 +324,15 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       const field = (await tab.waitForSelector('::-p-aria([name="Ask for a change"][role="textbox"])', { timeout: 30_000 }))!;
       await field.type("Let it breathe");
       await tab.keyboard.press("Enter");
-      await shows("It has room to land now.");
+      // It would write over the title typed before, so it says what it would do and waits for a yes.
+      await shows("Nothing has changed yet. This would be done:");
       await shows("1.5 seconds of quiet after");
+      await shows(scene.title);
+      expect((await production()).revision).toBe(before.revision);
+      // Whether to do it in every video is not asked beside whether to do it at all.
+      expect(await tab.evaluate(() => document.body.innerText)).not.toContain("video from now on?");
+      await press("Go ahead");
+      await shows("It has room to land now.");
       await until("the change", async () => (await production()).production.storyboard.scenes[1].title === "With room");
       const changed = await settled(passes);
       expect(changed.state, JSON.stringify(changed)).toBe("idle");
@@ -369,6 +376,10 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect((await production()).revision).toBe(reviewed.revision);
       await (await tab.waitForSelector('::-p-aria([name="Let the point land"][role="checkbox"])', { timeout: 30_000 }))!.click();
       await press("Make 1 improvement");
+      // The idea is a new title for a scene whose title was typed: chosen or not, that is asked first.
+      await shows("Nothing has changed yet. This would be done:");
+      expect((await production()).revision).toBe(reviewed.revision);
+      await press("Go ahead");
       await until("the improvement", async () => (await production()).production.storyboard.scenes[1].title === "Plainly said");
       expect((await production()).production.storyboard.scenes[1].cut).toEqual(reviewed.production.storyboard.scenes[1].cut);
       expect((await settled(kept)).state).toBe("idle");

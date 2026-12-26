@@ -95,7 +95,8 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
             )}
             {turn.state === "declined" && <p className="mt-1.5 text-xs text-muted-foreground">Left as it was.</p>}
             {turn.undone && <p className="mt-1.5 text-xs text-muted-foreground">Taken back.</p>}
-            {turn.lesson && <LessonOffer lesson={turn.lesson} answered={turn.lessonAnswer ?? null} brandId={p.brandId} onAnswer={(said) => p.onAnswer(turn.id, said === "kept" ? "lesson_kept" : "lesson_left")} />}
+            {/* Offered once the change is there to judge, never beside the question whether to make it. */}
+            {turn.lesson && turn.state !== "asking" && turn.state !== "declined" && <LessonOffer lesson={turn.lesson} answered={turn.lessonAnswer ?? null} brandId={p.brandId} onAnswer={(said) => p.onAnswer(turn.id, said === "kept" ? "lesson_kept" : "lesson_left")} />}
             {last && turn.state === "changed" && !turn.undone && p.following && <p className="mt-1.5 text-xs text-muted-foreground">{p.following}</p>}
             {p.undoable === turn.id && !p.busy && (
               <button type="button" className={`${button} btn-quiet mt-2`} disabled={p.disabled} onClick={() => p.onAnswer(turn.id, "undo")}>

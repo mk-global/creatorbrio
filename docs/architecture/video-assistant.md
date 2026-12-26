@@ -109,6 +109,7 @@ A request that was being worked on when the server stopped is told as not done, 
 Logs hold ids, times and codes only.
 
 When a creator says something that is true of all their videos ("never do that"), the assistant offers it as a lesson.
+While a change waits for a yes, or was declined, nothing is offered: a lesson is asked about only once there is something to judge.
 It is kept for the brand only when they press the button, in words they can change first ([video-playbook.md](video-playbook.md)); otherwise it stays in this video.
 What they answered is kept with the conversation, so a lesson is offered once.
 
