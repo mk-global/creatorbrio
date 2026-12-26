@@ -1,0 +1,129 @@
+/**
+ * `/api/video/productions/[id]/assistant` (#556): the conversation beside the
+ * editor. A person's only: an agent works through its own runs.
+ *
+ * | Operation                                        | Route                         |
+ * |--------------------------------------------------|-------------------------------|
+ * | read the conversation                            | `GET assistant`               |
+ * | ask for a change, worked on in the background    | `POST assistant`              |
+ * | agree to a change or not, take one back, stop    | `POST assistant/[turnId]`     |
+ *
+ * Logs hold ids, times and codes, never what was asked, answered or changed.
+ */
+import { autopilotFor } from "@/lib/video/production/api/autopilot-handlers";
+import { authorize, run, type ApiContext } from "@/lib/video/production/api/handlers";
+import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
+import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { AutopilotController, readCollectionLibrary } from "../autopilot/controller";
+import { CollectionStore } from "../media/collections";
+import { scopeLibrary } from "../library/scoped";
+import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
+import { filmFinder } from "./film";
+import { ASSISTANT_LIMITS, type AssistantContext } from "./types";
+
+/** One per data directory, kept on `globalThis` as the run controller is, so a development reload goes on with the same one. */
+const assistants: Map<string, VideoAssistant> = ((globalThis as { __creatorbrioAssistants?: Map<string, VideoAssistant> }).__creatorbrioAssistants ??= new Map());
+let testCaller: AssistantDeps["caller"];
+/** A stand-in for the model, for tests of the routes. */
+export const setAssistantCaller = (caller: AssistantDeps["caller"]): void => {
+  testCaller = caller;
+  assistants.clear();
+};
+
+export function assistantFor(ctx: ApiContext): VideoAssistant {
+  let assistant = assistants.get(ctx.dataDir);
+  if (!assistant) {
+    assistant = new VideoAssistant({
+      store: ctx.store,
+      autopilot: autopilotFor(ctx),
+      follows: (state) => AutopilotController.follows(state as Parameters<typeof AutopilotController.follows>[0]),
+      understood: (mediaIds) => ctx.finder.understood(mediaIds),
+      finder: ({ collectionId, mediaIds }) => {
+        const chosen = async () => mediaIds ?? (await new CollectionStore(ctx.media).get(collectionId))?.mediaIds ?? [];
+        return filmFinder({
+          finder: ctx.finder,
+          collectionId,
+          mediaIds: chosen,
+          library: async () => {
+            const library = await readCollectionLibrary(ctx.media, collectionId);
+            return mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library;
+          },
+        });
+      },
+      now: ctx.now,
+      newId: ctx.newId,
+      ...(testCaller ? { caller: testCaller } : {}),
+    });
+    assistants.set(ctx.dataDir, assistant);
+  }
+  return assistant;
+}
+
+const STATUS = { busy: 409, not_found: 404, nothing_to_decide: 409, not_undoable: 409, not_following: 409, no_video: 409 } as const;
+const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
+
+const answering = (work: () => Promise<Response>): Promise<Response> =>
+  run(async () => {
+    try {
+      return await work();
+    } catch (error) {
+      if (error instanceof AssistantRefused) return errorResponse(STATUS[error.code], { code: error.code, message: error.message });
+      throw error;
+    }
+  });
+
+export function readConversation(request: Request, productionId: string): Promise<Response> {
+  return answering(async () => {
+    const { ctx } = await authorize(request, productionId, { human: true });
+    return okResponse({ assistant: await assistantFor(ctx).view(productionId) });
+  });
+}
+
+const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
+function words(value: unknown, name: string, max: number): string {
+  if (typeof value !== "string") throw invalid(`${name} must be text`);
+  const text = value.replace(/\r\n?/g, "\n").replace(/\t/g, " ").trim();
+  if (text === "") throw invalid(`${name} is empty`);
+  if (text.length > max) throw invalid(`${name} can be at most ${max.toLocaleString("en-US")} characters`);
+  if (CONTROL.test(text)) throw invalid(`${name} contains characters that cannot be stored`);
+  return text;
+}
+
+/** `{ text, context?: { frame?, clipId?, words? } }`. */
+export function askAssistant(request: Request, productionId: string): Promise<Response> {
+  return answering(async () => {
+    const { ctx } = await authorize(request, productionId, { human: true });
+    const fields = selectFields(await readJsonObject(request), ["text"], ["context"]);
+    const text = words(fields.text, "text", ASSISTANT_LIMITS.text);
+    const given = fields.context ?? {};
+    if (typeof given !== "object" || given === null || Array.isArray(given)) throw invalid("context must be an object");
+    const c = selectFields(given as Record<string, unknown>, [], ["frame", "clipId", "words"]);
+    const context: AssistantContext = {};
+    if (c.frame !== undefined) {
+      if (typeof c.frame !== "number" || !Number.isSafeInteger(c.frame) || c.frame < 0) throw invalid("context.frame must be a frame number");
+      context.frame = c.frame;
+    }
+    if (c.clipId !== undefined) {
+      if (typeof c.clipId !== "string" || !ID_PATTERN.test(c.clipId)) throw invalid("context.clipId must name a clip");
+      context.clipId = c.clipId;
+    }
+    if (c.words !== undefined) context.words = words(c.words, "context.words", ASSISTANT_LIMITS.words).replace(/\s+/g, " ");
+    const turn = await assistantFor(ctx).ask(productionId, text, context);
+    return okResponse({ turn }, 202);
+  });
+}
+
+/** `{ action: "agree" | "decline" | "undo" | "stop" | "lesson_kept" | "lesson_left" }`. */
+export function answerAssistant(request: Request, productionId: string, turnId: string): Promise<Response> {
+  return answering(async () => {
+    const { ctx } = await authorize(request, productionId, { human: true });
+    const { action } = selectFields(await readJsonObject(request), ["action"]);
+    const assistant = assistantFor(ctx);
+    if (action === "agree" || action === "decline") await assistant.decide(productionId, turnId, action === "agree");
+    else if (action === "undo") await assistant.undo(productionId, turnId);
+    else if (action === "stop") assistant.stop(productionId);
+    else if (action === "lesson_kept" || action === "lesson_left") await assistant.lessonAnswered(productionId, turnId, action === "lesson_kept" ? "kept" : "left");
+    else throw invalid("action must be agree, decline, undo, stop, lesson_kept or lesson_left");
+    return okResponse({ assistant: await assistant.view(productionId) });
+  });
+}

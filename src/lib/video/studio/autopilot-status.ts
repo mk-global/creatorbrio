@@ -29,12 +29,17 @@ export interface AutopilotStatus {
 }
 
 /** The panel's one-word state. A pass running or due is "Working"; an idle run whose latest pass left a material finding needs the person's decision, so it is not "Up to date". */
-export function autopilotStatus(run: Pick<AutopilotRunView, "state" | "active" | "report">): AutopilotStatus {
+export function autopilotStatus(run: Pick<AutopilotRunView, "state" | "active" | "report" | "renderDue">): AutopilotStatus {
   // A pass is running or due (an edit's debounce): the video is about to change.
   if (run.active || run.state === "running") return { label: "Working", tone: "neutral" };
   if (run.state === "idle" && run.report?.findings.some((f) => f.severity === "material")) return { label: "Needs your decision", tone: "decision" };
+  // The preview follows an edit at once and the finished video once editing stops (#556): until then the file there is, is of the version before.
+  if (run.state === "idle" && run.renderDue) return { label: "Preview up to date", tone: "neutral" };
   return { label: STATE_LABEL[run.state], tone: run.state === "failed" || run.state === "budget_exhausted" ? "attention" : "neutral" };
 }
+
+/** Said while the finished video waits for editing to stop. */
+export const RENDER_DUE = "The finished video is made again once you stop editing.";
 
 const STAGE_LABEL: Record<string, string> = { brief: "Planning", storyboard: "Outline ready", assembly: "Assembled", review: "Ready for your review" };
 
@@ -69,7 +74,7 @@ export interface PanelView {
  * `message` is a control's answer that still matches the run.
  */
 export function panelView(
-  run: Pick<AutopilotRunView, "state" | "active" | "report" | "reason">,
+  run: Pick<AutopilotRunView, "state" | "active" | "report" | "reason" | "renderDue">,
   stage: string,
   problem: string | null,
   message: string | null
@@ -90,7 +95,7 @@ export function panelView(
   // So does one whose pictures were not chosen when Resume can choose them again (#536).
   const held = run.state === "idle" && (known.label === "Needs your decision" || (run.report?.findings.some((f) => f.resumable) ?? false));
   const control: PanelControl = working ? "stop" : run.state === "paused_for_history" ? "continue" : run.state !== "idle" || held ? "resume" : null;
-  return { status: known, working, stage: stageLabel(stage, known), control, controlsEnabled: true, line: message ?? (run.reason ? reasonSentence(run.reason) : null) };
+  return { status: known, working, stage: stageLabel(stage, known), control, controlsEnabled: true, line: message ?? (run.reason ? reasonSentence(run.reason) : known.label === "Preview up to date" ? RENDER_DUE : null) };
 }
 
 /**

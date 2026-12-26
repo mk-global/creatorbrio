@@ -32,10 +32,11 @@ import type { ResearchDossier } from "./research";
  * playbook's mix (`brief.playbook.mix.pictures`); version 11 (#537) adds
  * research sources made from notes of what is seen in footage
  * (`ResearchSource.retrievedBy`); version 12 (#554) adds a video's direction
- * (`StoryStructure.direction`) and a scene's cut (`Scene.cut`). Older
- * documents migrate unchanged.
+ * (`StoryStructure.direction`) and a scene's cut (`Scene.cut`); version 13
+ * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`).
+ * Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 12 as const;
+export const PRODUCTION_SCHEMA_VERSION = 13 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -435,6 +436,8 @@ export interface SceneCut {
   room?: { beforeMs: number; afterMs: number };
   /** The film's sound under this scene's narration, in place of the video's. */
   filmSound?: FilmSound;
+  /** The narrator louder or quieter than usual in this scene, in decibels (#556). */
+  voiceDb?: number;
   /** The film to show while a line is said, in place of what was chosen for it. */
   footage?: PinnedFootage[];
 }

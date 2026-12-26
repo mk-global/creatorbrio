@@ -1,0 +1,527 @@
+/**
+ * The edits the assistant may make (#556): a short, closed list, each read
+ * strictly from the model's answer and then worked into a draft of the plan.
+ * A change says what a viewer would notice, never a clip or a frame. Footage
+ * is asked for in words and found in the video's own library; quoted words
+ * must be said there. What cannot be done is said back in words, so the
+ * model can put it right or the person is told.
+ */
+import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
+import { NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
+import { clipInWords } from "./digest";
+import { changedScenes, linesOf, type Draft } from "./draft";
+
+/** Lengths a change may ask for, in seconds. */
+export const SECONDS = { pause: { min: 0, max: 8 }, room: { min: 0, max: 3 }, moment: { min: 1.5, max: 20 }, hold: { min: 0, max: 8 }, fade: { min: 0, max: 4 } } as const;
+export const VOICE_LEVELS = { quieter: -5, normal: 0, louder: 3 } as const;
+export type VoiceLevel = keyof typeof VOICE_LEVELS;
+export const MAX_CHANGES = 40;
+
+export type Change =
+  | { do: "pause"; line: string; seconds: number }
+  | { do: "room"; scene: string; before: number | null; after: number | null }
+  | { do: "rewrite"; line: string; text: string; tone: NarrationTone | null }
+  | { do: "tone"; line: string; tone: NarrationTone }
+  | { do: "remove_line"; line: string }
+  | { do: "add_line"; line: string; place: "before" | "after"; text: string; tone: NarrationTone | null }
+  | { do: "footage"; line: string; find: string; still: boolean }
+  | { do: "card"; line: string; text: string }
+  | { do: "plain_picture"; line: string }
+  | { do: "moment"; scene: string | null; find: string; seconds: number }
+  | { do: "quote"; scene: string | null; words: string }
+  | { do: "remove_scene"; scene: string }
+  | { do: "move_scene"; scene: string; after: string | null }
+  | { do: "title"; scene: string; text: string }
+  | { do: "film_sound"; scene: string | null; level: FilmSound }
+  | { do: "voice"; scene: string | null; level: VoiceLevel }
+  | { do: "captions"; scene: string | null; show: boolean }
+  | { do: "ending"; hold: number; fade: number }
+  | { do: "remove_clip"; clip: string };
+
+const FIELDS: Record<Change["do"], readonly string[]> = {
+  pause: ["line", "seconds"],
+  room: ["scene", "before", "after"],
+  rewrite: ["line", "text", "tone"],
+  tone: ["line", "tone"],
+  remove_line: ["line"],
+  add_line: ["line", "place", "text", "tone"],
+  footage: ["line", "find", "still"],
+  card: ["line", "text"],
+  plain_picture: ["line"],
+  moment: ["scene", "find", "seconds"],
+  quote: ["scene", "words"],
+  remove_scene: ["scene"],
+  move_scene: ["scene", "after"],
+  title: ["scene", "text"],
+  film_sound: ["scene", "level"],
+  voice: ["scene", "level"],
+  captions: ["scene", "show"],
+  ending: ["hold", "fade"],
+  remove_clip: ["clip"],
+};
+/** Changes that name no scene when they are about the whole video, and those that then come first. */
+const WHOLE: ReadonlySet<string> = new Set(["film_sound", "voice", "captions", "moment", "quote"]);
+
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const CONTROL = /[\x00-\x1f\x7f\u200b-\u200f\u2028-\u202e\u2060-\u2069]/;
+const spoken = (v: unknown, max: number): string | null => {
+  const text = typeof v === "string" ? v.trim() : "";
+  return text !== "" && text.length <= max && !CONTROL.test(text) ? text : null;
+};
+
+/** One change as the model wrote it, or what is wrong with it. */
+export function readChange(value: unknown): { ok: true; change: Change } | { ok: false; message: string } {
+  const no = (message: string) => ({ ok: false as const, message });
+  if (!isRecord(value) || typeof value.do !== "string" || !Object.hasOwn(FIELDS, value.do)) return no(`a change must have "do" as one of: ${Object.keys(FIELDS).join(", ")}`);
+  const kind = value.do as Change["do"];
+  const out: Record<string, unknown> = { do: kind };
+  for (const field of FIELDS[kind]) {
+    const v = value[field];
+    const wrong = (rule: string) => no(`${kind}: "${field}" ${rule}`);
+    switch (field) {
+      case "line":
+      case "clip":
+      case "scene":
+      case "after":
+        if (field === "after" && kind === "room") {
+          if (v !== undefined && v !== null && !(typeof v === "number" && v >= SECONDS.room.min && v <= SECONDS.room.max)) return wrong(`is seconds from ${SECONDS.room.min} to ${SECONDS.room.max}, or null`);
+          out.after = v ?? null;
+          break;
+        }
+        if (typeof v === "string") out[field] = v.trim();
+        else if ((v === null || v === undefined) && (field === "after" || (field === "scene" && WHOLE.has(kind)))) out[field] = null;
+        else return wrong("names a part of the video by its label");
+        break;
+      case "before":
+        if (v !== undefined && v !== null && !(typeof v === "number" && v >= SECONDS.room.min && v <= SECONDS.room.max)) return wrong(`is seconds from ${SECONDS.room.min} to ${SECONDS.room.max}, or null`);
+        out.before = v ?? null;
+        break;
+      case "seconds":
+      case "hold":
+      case "fade": {
+        const { min, max } = SECONDS[field === "seconds" ? (kind as "pause" | "moment") : field];
+        if (typeof v !== "number" || !(v >= min && v <= max)) return wrong(`is a number of seconds from ${min} to ${max}`);
+        out[field] = v;
+        break;
+      }
+      case "text": {
+        const max = kind === "card" || kind === "title" ? 60 : SCRIPT_LIMITS.line;
+        const text = spoken(v, max);
+        if (!text) return wrong(`is one line of 1 to ${max} characters`);
+        out.text = text;
+        break;
+      }
+      case "find":
+      case "words": {
+        const text = spoken(v, 400);
+        if (!text) return wrong("is 1 to 400 characters");
+        out[field] = text;
+        break;
+      }
+      case "tone":
+        if (v === null || v === undefined) {
+          if (kind === "tone") return wrong(`is one of: ${NARRATION_TONES.join(", ")}`);
+          out.tone = null;
+        } else if (!(NARRATION_TONES as readonly unknown[]).includes(v)) return wrong(`is one of: ${NARRATION_TONES.join(", ")}`);
+        else out.tone = v;
+        break;
+      case "place":
+        if (v !== "before" && v !== "after") return wrong('is "before" or "after"');
+        out.place = v;
+        break;
+      case "still":
+        out.still = v === true;
+        break;
+      case "show":
+        if (typeof v !== "boolean") return wrong("is true or false");
+        out.show = v;
+        break;
+      case "level":
+        if (!(kind === "voice" ? Object.keys(VOICE_LEVELS) : (FILM_SOUNDS as readonly string[])).includes(v as string)) return wrong(`is one of: ${(kind === "voice" ? Object.keys(VOICE_LEVELS) : FILM_SOUNDS).join(", ")}`);
+        out.level = v;
+        break;
+    }
+  }
+  if (kind === "ending" && (out.fade as number) > (out.hold as number)) out.hold = out.fade;
+  return { ok: true, change: out as Change };
+}
+
+/** The labels the model reads, and what each stands for. */
+export interface Refs {
+  scenes: ReadonlyMap<string, string>;
+  lines: ReadonlyMap<string, string>;
+  clips: ReadonlyMap<string, string>;
+}
+
+/** A moment of film found for some words. */
+export interface FoundFilm {
+  source: SourceRange;
+  atUs: number;
+  /** What is seen there, for the person. */
+  shows: string;
+  /** Why the search thinks it answers. */
+  why?: string;
+}
+
+/** What needs the library: finding footage and the film's own words. */
+export interface Finder {
+  /** The moments that answer, the best first, whatever the video shows already. */
+  film(find: string): Promise<FoundFilm[]>;
+  /** What the searches made so far used, in US dollars. */
+  costUsd?(): number;
+  /** The stretch around a found moment that can play by itself, about `ms` long, clear of `avoid`. */
+  wordless(found: FoundFilm, ms: number, avoid: readonly SourceRange[]): Promise<SourceRange | null>;
+  words(said: string, near: readonly string[]): Promise<{ text: string; spoken: SpokenAnchor; range: SourceRange } | null>;
+}
+
+export interface Worked {
+  /** One plain sentence for each change made. */
+  changes: string[];
+  /** What the model must put right: labels that do not exist, words nobody says, no footage found. */
+  problems: string[];
+}
+
+const short = (text: string, max = 60): string => {
+  const chars = Array.from(text);
+  return chars.length <= max ? text : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
+};
+const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
+const quoted = (text: string) => `“${short(text)}”`;
+/** A line before and after, from where it first differs when its beginning is the same. */
+const reworded = (from: string, to: string): string => {
+  const [a, b] = [from.split(/\s+/), to.split(/\s+/)];
+  let same = 0;
+  while (same < a.length - 1 && same < b.length - 1 && a[same] === b[same]) same++;
+  if (a.slice(0, same).join(" ").length <= 30) return `${quoted(from)} is now ${quoted(to)}`;
+  return `In “${short(from, 30)}”: ${quoted(a.slice(same).join(" "))} is now ${quoted(b.slice(same).join(" "))}`;
+};
+const secs = (s: number) => `${Math.round(s * 10) / 10} ${s === 1 ? "second" : "seconds"}`;
+const ms = (s: number) => Math.round(s * 1000);
+const NOTHING: VideoDirection = { filmSound: "off", dialogueCaptions: false, ending: null };
+
+/** The film picked for each change that asked for some, by its place in the list; a change without a pick found nothing that serves. */
+export type Picks = ReadonlyMap<number, FoundFilm>;
+
+/** Works the changes into the draft, in order. `usedFilm` is what the video shows now. */
+export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs, tones }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number; /** Whether the video's voice says a line in a tone. */ tones: boolean }): Promise<Worked> {
+  const done: string[] = [];
+  const problems: string[] = [];
+  const used = [...usedFilm];
+  // A label names a part as it was read, so scenes and lines added on the way have none.
+  const sceneOf = (ref: string | null): Scene | null => draft.scenes.find((s) => s.id === refs.scenes.get(ref ?? "")) ?? null;
+  const holder = (lineId: string) => draft.scenes.find((s) => s.scriptLineIds.includes(lineId)) ?? null;
+  const cut = (scene: Scene, patch: Partial<SceneCut>) => {
+    const next = Object.fromEntries(Object.entries({ ...scene.cut, ...patch }).filter(([, v]) => v !== undefined && !(Array.isArray(v) && v.length === 0))) as SceneCut;
+    if (Object.keys(next).length > 0) scene.cut = next;
+    else delete scene.cut;
+  };
+  const directed = (patch: Partial<VideoDirection>): boolean => {
+    if (!draft.structure) return false;
+    draft.structure.direction = { ...(draft.structure.direction ?? NOTHING), ...patch };
+    return true;
+  };
+  /** Forgets what a scene's plan says of a line that is not in it any more. */
+  const forget = (scene: Scene, lineId: string) => {
+    if (scene.cut) cut(scene, { pauses: scene.cut.pauses?.filter((p) => p.lineId !== lineId), footage: scene.cut.footage?.filter((f) => f.lineId !== lineId) });
+    unpicture(scene, lineId);
+  };
+  const unpicture = (scene: Scene, lineId: string): boolean => {
+    const left = scene.visual.pictures?.filter((p) => p.lineId !== lineId) ?? [];
+    if (left.length === (scene.visual.pictures?.length ?? 0)) return false;
+    scene.visual = { ...scene.visual, pictures: left };
+    if (left.length === 0) delete scene.visual.pictures;
+    return true;
+  };
+  const removeScene = (scene: Scene): boolean => {
+    if (draft.scenes.length === 1) return false;
+    const lines = new Set(scene.scriptLineIds);
+    draft.scenes = draft.scenes.filter((s) => s !== scene);
+    for (const section of draft.sections) section.lines = section.lines.filter((l) => !lines.has(l.id));
+    if (draft.structure?.hookSceneId === scene.id) draft.structure.hookSceneId = draft.scenes[0].id;
+    return true;
+  };
+  const newScene = (title: string, lineIds: string[], lengthMs: number, extra: Pick<Scene, "cut">): Scene => ({
+    id: newId("scene"),
+    title,
+    purpose: "point",
+    scriptLineIds: lineIds,
+    durationTargetMs: { min: lengthMs, max: lengthMs },
+    visual: { mode: "title-card", description: "Chosen in the conversation beside the editor", layers: [] },
+    audio: { sfx: [] },
+    captions: { emphasisWordIds: [] },
+    slots: [],
+    frames: [],
+    status: "proposed",
+    approvals: [],
+    comments: [],
+    provenance: { by: "user", changeSetId: "draft" },
+    ...extra,
+  });
+  /** Adds a scene after one, or first; a scene with lines gets a section of its own, in the chapter of the scene before it. */
+  const place = (scene: Scene, after: Scene | null, lines: ScriptLine[]) => {
+    draft.scenes.splice(after ? draft.scenes.indexOf(after) + 1 : 0, 0, scene);
+    if (lines.length === 0) return;
+    // The section of the nearest scene before it that has one: a moment says nothing, so it has none.
+    const at = draft.scenes.indexOf(scene);
+    const before = draft.scenes.slice(0, at).reverse().flatMap((s) => s.scriptLineIds).map((id) => draft.sections.findIndex((x) => x.lines.some((l) => l.id === id))).find((i) => i >= 0) ?? -1;
+    const section = { id: newId("sec"), role: "point" as const, lines };
+    draft.sections.splice(before + 1, 0, section);
+    if (draft.chapters.length === 0) return;
+    const chapter = (before >= 0 && draft.chapters.find((c) => c.sectionIds.includes(draft.sections[before].id))) || draft.chapters[0];
+    chapter.sectionIds.splice(before >= 0 ? chapter.sectionIds.indexOf(draft.sections[before].id) + 1 : 0, 0, section.id);
+  };
+  const narrates = (line: ScriptLine) => line.speaker === "narrator" && !line.spoken;
+  const toned = (line: ScriptLine, tone: NarrationTone | null) => {
+    if (tone && tones) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
+  };
+
+  for (const [at, change] of changes.entries()) {
+    const lines = linesOf(draft.sections);
+    const bad = (message: string) => void problems.push(`${change.do}: ${message}`);
+    let line: ScriptLine | null = null;
+    let scene: Scene | null = null;
+    if ("line" in change) {
+      line = lines.get(refs.lines.get(change.line) ?? "") ?? null;
+      scene = line && holder(line.id);
+      if (!line || !scene) {
+        bad(`there is no line ${change.line} in the video`);
+        continue;
+      }
+      if (!narrates(line) && change.do !== "remove_line" && change.do !== "pause") {
+        bad(`${change.line} is the film's own words, which cannot be changed this way; quote other words, remove it, or change the scene's room`);
+        continue;
+      }
+    }
+    if ("scene" in change && change.scene !== null) {
+      scene = sceneOf(change.scene);
+      if (!scene) {
+        bad(`there is no scene ${change.scene} in the video`);
+        continue;
+      }
+    }
+    switch (change.do) {
+      case "pause": {
+        if (!narrates(line!)) {
+          bad(`${change.line} is the film's own words; give its scene room after it instead`);
+          break;
+        }
+        cut(scene!, { pauses: [...(scene!.cut?.pauses ?? []).filter((p) => p.lineId !== line!.id), { lineId: line!.id, ms: ms(change.seconds) }] });
+        done.push(change.seconds === 0 ? `No pause after ${quoted(line!.text)}` : `${secs(change.seconds)} of quiet after ${quoted(line!.text)}`);
+        break;
+      }
+      case "room": {
+        if (!scene!.scriptLineIds.some((id) => lines.get(id)?.spoken)) {
+          bad(`${change.scene} quotes no film, so it has no room to give; use a pause`);
+          break;
+        }
+        const now = scene!.cut?.room ?? { beforeMs: 500, afterMs: 1_100 };
+        const room = { beforeMs: change.before === null ? now.beforeMs : ms(change.before), afterMs: change.after === null ? now.afterMs : ms(change.after) };
+        cut(scene!, { room });
+        done.push(`The film plays up to ${secs(room.beforeMs / 1000)} before and ${secs(room.afterMs / 1000)} after ${quoted(lines.get(scene!.scriptLineIds[0])?.text ?? scene!.title)}`);
+        break;
+      }
+      case "rewrite": {
+        const old = line!.text;
+        if (old === change.text && !tones) {
+          bad(NO_TONES);
+          break;
+        }
+        line!.text = change.text;
+        line!.estimatedMs = speechMs(change.text);
+        toned(line!, change.tone);
+        done.push(old === change.text ? `${quoted(old)} is said in a ${change.tone ?? "new"} tone` : reworded(old, change.text));
+        break;
+      }
+      case "tone":
+        if (!tones) {
+          bad(NO_TONES);
+          break;
+        }
+        toned(line!, change.tone);
+        done.push(`${quoted(line!.text)} is said in a ${change.tone} tone`);
+        break;
+      case "remove_line": {
+        const text = line!.text;
+        if (scene!.scriptLineIds.length === 1) {
+          if (!removeScene(scene!)) {
+            bad("the last scene of a video cannot be removed");
+            break;
+          }
+        } else {
+          scene!.scriptLineIds = scene!.scriptLineIds.filter((id) => id !== line!.id);
+          for (const section of draft.sections) section.lines = section.lines.filter((l) => l.id !== line!.id);
+          forget(scene!, line!.id);
+        }
+        done.push(`Removed ${quoted(text)}`);
+        break;
+      }
+      case "add_line": {
+        const section = draft.sections.find((s) => s.lines.some((l) => l.id === line!.id))!;
+        if (section.lines.length >= SCRIPT_LIMITS.linesPerSection) {
+          bad(`the scene of ${change.line} has all the lines it can hold; rewrite one of them`);
+          break;
+        }
+        // It says no more than the line beside it rests on.
+        const added: ScriptLine = { id: newId("line"), speaker: "narrator", text: change.text, claimIds: [...line!.claimIds], estimatedMs: speechMs(change.text) };
+        toned(added, change.tone);
+        const step = change.place === "after" ? 1 : 0;
+        section.lines.splice(section.lines.findIndex((l) => l.id === line!.id) + step, 0, added);
+        const ids = [...scene!.scriptLineIds];
+        ids.splice(ids.indexOf(line!.id) + step, 0, added.id);
+        scene!.scriptLineIds = ids;
+        done.push(`Added ${quoted(change.text)}`);
+        break;
+      }
+      case "footage": {
+        const found = picks.get(at);
+        if (!found) {
+          bad(`no footage in the source videos answers "${short(change.find, 80)}"; describe something else that would serve, or leave the picture`);
+          break;
+        }
+        const pin: PinnedFootage = { lineId: line!.id, source: found.source, atUs: found.atUs, ...(change.still ? { hold: true } : {}) };
+        used.push(found.source);
+        // Chosen footage gives way to a picture on the same line, so asking for footage takes the picture away.
+        unpicture(scene!, line!.id);
+        cut(scene!, { footage: [...(scene!.cut?.footage ?? []).filter((f) => f.lineId !== line!.id), pin] });
+        done.push(`New ${change.still ? "still" : "footage"} under ${quoted(line!.text)}: ${short(found.shows, 110)}`);
+        break;
+      }
+      case "card":
+        unpicture(scene!, line!.id);
+        scene!.visual = { ...scene!.visual, pictures: [...(scene!.visual.pictures ?? []), { kind: "card", lineId: line!.id, text: change.text }] };
+        done.push(`The words ${quoted(change.text)} on screen under ${quoted(line!.text)}`);
+        break;
+      case "plain_picture": {
+        const had = unpicture(scene!, line!.id);
+        const pinned = scene!.cut?.footage?.some((f) => f.lineId === line!.id) ?? false;
+        if (!had && !pinned) {
+          bad(`${change.line} has no card, still or chosen footage to take away`);
+          break;
+        }
+        if (pinned) cut(scene!, { footage: scene!.cut!.footage!.filter((f) => f.lineId !== line!.id) });
+        done.push(`Took the ${had ? "card or still" : "chosen footage"} away from ${quoted(line!.text)}`);
+        break;
+      }
+      case "moment": {
+        const found = picks.get(at);
+        const source = found && await finder.wordless(found, ms(change.seconds), used);
+        if (!found || !source) {
+          bad(`no moment without talking, not shown already, answers "${short(change.find, 80)}"; describe another, or leave it out`);
+          break;
+        }
+        used.push(source);
+        const lengthMs = Math.round((source.outUs - source.inUs) / 1000);
+        place(newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
+        done.push(`${secs(lengthMs / 1000)} of film by itself ${scene ? "after" : "before everything else, ahead of"} ${quoted((scene ? [...scene.scriptLineIds].reverse() : (draft.scenes[1]?.scriptLineIds ?? [])).map((id) => lines.get(id)?.text).find(Boolean) ?? (scene ?? draft.scenes[1])?.title ?? "the opening")}: ${short(found.shows, 110)}`);
+        break;
+      }
+      case "quote": {
+        const near = [...new Set(draft.scenes.flatMap((s) => [...s.scriptLineIds.flatMap((id) => lines.get(id)?.spoken?.mediaId ?? []), ...(s.cut?.moment ? [s.cut.moment.mediaId] : [])]))];
+        const found = await finder.words(change.words, near);
+        if (!found) {
+          bad(`nobody says "${short(change.words, 80)}" word for word in the source videos; give at least four of the exact words, or leave it out`);
+          break;
+        }
+        if (found.text.length > SCRIPT_LIMITS.line) {
+          bad("the quotation is too long");
+          break;
+        }
+        const lengthMs = Math.round((found.range.outUs - found.range.inUs) / 1000);
+        const said: ScriptLine = { id: newId("line"), speaker: "on-camera", text: found.text, claimIds: [], estimatedMs: Math.max(1, lengthMs), spoken: found.spoken };
+        used.push(found.range);
+        place(newScene("The film's own words", [said.id], lengthMs, {}), scene, [said]);
+        done.push(`The film says ${quoted(found.text)}${scene ? "" : " first of all"}`);
+        break;
+      }
+      case "remove_scene": {
+        const what = scene!.scriptLineIds.map((id) => lines.get(id)?.text).find(Boolean) ?? scene!.title;
+        if (removeScene(scene!)) done.push(`Removed the scene that begins ${quoted(what)}`);
+        else bad("the last scene of a video cannot be removed");
+        break;
+      }
+      case "move_scene": {
+        const after = change.after === null ? null : sceneOf(change.after);
+        if (change.after !== null && (!after || after === scene)) {
+          bad(`there is no other scene ${change.after} to move it after`);
+          break;
+        }
+        draft.scenes = draft.scenes.filter((s) => s !== scene);
+        draft.scenes.splice(after ? draft.scenes.indexOf(after) + 1 : 0, 0, scene!);
+        if (draft.structure && !after) draft.structure.hookSceneId = scene!.id;
+        const what = lines.get(scene!.scriptLineIds[0])?.text ?? scene!.title;
+        done.push(`${quoted(what)} now ${after ? `comes after ${quoted(lines.get([...after.scriptLineIds].reverse()[0])?.text ?? after.title)}` : "opens the video"}`);
+        break;
+      }
+      case "title":
+        scene!.title = change.text;
+        done.push(`The title ${quoted(change.text)}`);
+        break;
+      case "film_sound":
+        if (scene) cut(scene, { filmSound: change.level });
+        else if (!directed({ filmSound: change.level })) {
+          bad("this video has no plan to change");
+          break;
+        }
+        done.push(`The film's own sound ${change.level === "off" ? "is off" : change.level === "quiet" ? "is quiet" : "is clearly heard"} under the narrator ${scene ? "in this scene" : "throughout"}`);
+        break;
+      case "voice": {
+        const db = VOICE_LEVELS[change.level];
+        for (const s of scene ? [scene] : draft.scenes.filter((x) => x.scriptLineIds.some((id) => lines.get(id) && narrates(lines.get(id)!)))) cut(s, { voiceDb: db === 0 ? undefined : db });
+        done.push(`The narrator is ${change.level === "normal" ? "back to the usual level" : change.level} ${scene ? "in this scene" : "throughout"}`);
+        break;
+      }
+      case "captions": {
+        const quotes = scene?.scriptLineIds.some((id) => lines.get(id)?.spoken) ?? false;
+        if (change.show && quotes && !draft.structure?.direction?.dialogueCaptions) {
+          bad("the film's own words are captioned in the whole video or not at all; show captions with scene null");
+          break;
+        }
+        for (const s of scene ? [scene] : draft.scenes) {
+          s.captions = { ...s.captions, hidden: true };
+          if (change.show) delete s.captions.hidden;
+        }
+        // Shown throughout means the film's own words too, also in a video made before they could be captioned.
+        if (!scene && (change.show || draft.structure?.direction)) directed({ dialogueCaptions: change.show });
+        done.push(`Captions ${change.show ? "shown" : "hidden"} ${scene ? "in this scene" : change.show && [...lines.values()].some((l) => l.spoken) ? "throughout, also for the film's own words" : "throughout"}`);
+        break;
+      }
+      case "ending":
+        if (!directed({ ending: change.hold === 0 ? null : { holdMs: ms(change.hold), fadeMs: ms(change.fade) } })) {
+          bad("this video has no plan to change");
+          break;
+        }
+        done.push(change.hold === 0 ? "The video ends on its last word" : `The last picture stays ${secs(change.hold)}${change.fade > 0 ? ` and fades over ${secs(change.fade)}` : ""}`);
+        break;
+      case "remove_clip": {
+        const clipId = refs.clips.get(change.clip);
+        if (!clipId) {
+          bad(`there is no clip ${change.clip}; clips placed by hand outside the scenes have a label, and so has the selected one`);
+          break;
+        }
+        draft.clips.add(clipId);
+        const clip = draft.doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === clipId);
+        done.push(clip ? `Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}` : "Removed the selected clip");
+        break;
+      }
+    }
+  }
+  return { changes: done, problems };
+}
+
+/** What the draft asks of the narrator's voice: every scene whose spoken words or tone are new is said again whole, because a take is a scene's; taking a line away uses the take there is. */
+export function narrationFor(draft: Draft): { scenes: string[]; characters: number } {
+  const was = linesOf(draft.doc.script?.sections ?? []);
+  const now = linesOf(draft.sections);
+  const stored = new Map((draft.doc.storyboard?.scenes ?? []).map((s) => [s.id, s]));
+  const changed = changedScenes(draft);
+  const out = draft.scenes.filter((scene) => {
+    if (stored.has(scene.id) && !changed.has(scene.id)) return false;
+    return scene.scriptLineIds.some((id) => {
+      const line = now.get(id);
+      if (!line || line.spoken || line.speaker !== "narrator") return false;
+      const old = was.get(id);
+      return !old || !stored.get(scene.id)?.scriptLineIds.includes(id) || old.text !== line.text || old.delivery?.tone !== line.delivery?.tone;
+    });
+  });
+  return { scenes: out.map((s) => s.id), characters: out.reduce((sum, s) => sum + s.scriptLineIds.reduce((n, id) => n + (now.get(id)?.spoken ? 0 : Array.from(now.get(id)?.text ?? "").length + 1), 0), 0) };
+}

@@ -76,7 +76,7 @@ export function cardStatus(production: Production, run: AutopilotRunView | null)
   if (status.label === "Working") return { label: "Generating", tone: "working" };
   if (status.tone === "decision" && !onlyAcceptedNotes(production, run)) return { label: "Needs your decision", tone: "decision" };
   if (status.tone === "attention") return { label: status.label, tone: "attention" };
-  if (run.state === "idle" && draftRendered(run)) return { label: production.stage === "review" ? "Ready to review" : "Draft ready", tone: "ready" };
+  if (run.state === "idle" && !run.renderDue && draftRendered(run)) return { label: production.stage === "review" ? "Ready to review" : "Draft ready", tone: "ready" };
   return { label: status.label, tone: "neutral" };
 }
 

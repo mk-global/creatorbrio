@@ -590,31 +590,54 @@ describe("history commands", () => {
     const reconciled = await doc();
     expect(reconciled.storyboard!.scenes[1].title).toBe("Hand edit");
 
-    // Undo the reconcile, then the hand edit, then redo the hand edit.
+    // One undo takes back the hand edit with what automatic production did because of it (#556), and one redo brings both back.
     expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
-    const afterUndo1 = await doc();
-    expect(afterUndo1.storyboard!.scenes[1].title).toBe("Hand edit");
-    expect(afterUndo1.storyboard!.scenes[1].status).toBe("proposed");
-    expect((await reconcile(c)).run.state).toBe("paused_for_history");
-    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
-
-    expect((await store.undo(ID, { changeSetId: "u2", at: AT })).status).toBe("applied");
     expect(productionSlice(await doc())).toEqual(productionSlice(produced));
-    expect((await reconcile(c)).report!.committedChangeSets).toBe(0);
+    expect((await reconcile(c)).run.state).toBe("paused_for_history");
+    expect(productionSlice(await doc())).toEqual(productionSlice(produced));
 
     expect((await store.redo(ID, { changeSetId: "r1", at: AT })).status).toBe("applied");
-    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
+    expect(productionSlice(await doc())).toEqual(productionSlice(reconciled));
     const paused = await reconcile(c);
     expect(paused.run.state).toBe("paused_for_history");
     expect(paused.report!.committedChangeSets).toBe(0);
-    expect(productionSlice(await doc())).toEqual(productionSlice(afterUndo1));
+    expect(productionSlice(await doc())).toEqual(productionSlice(reconciled));
 
-    // Continue: the person's choice, and the run realizes the edit again.
+    // Continue: the person's choice, and the run finds the edit made already.
     expect((await c.resume(ID)).ok).toBe(true);
     await c.idle(ID);
     const resumed = await doc();
     expect(resumed.storyboard!.scenes[1].status).toBe("realized");
     expect((await c.status(ID))!.run.state).toBe("idle");
+  });
+
+  it("takes an edit made while a pass runs back with one undo too, whatever started the pass (#556)", { timeout: 60_000 }, async () => {
+    await create();
+    let hold: Promise<void> | null = null;
+    let entered = () => undefined as void;
+    let release = () => undefined as void;
+    const c = controller({
+      brand: async () => {
+        entered();
+        await hold;
+        return { name: BRAND.name, colors: null };
+      },
+    });
+    await c.start(ID);
+    await c.idle(ID);
+    const produced = await doc();
+    hold = new Promise<void>((resolve) => (release = resolve));
+    const inPass = new Promise<void>((resolve) => (entered = resolve));
+    expect((await c.resume(ID)).ok).toBe(true);
+    await inPass;
+    await personEdit([{ op: "editScene", sceneId: "scene-2", patch: { title: "Hand edit" } }]);
+    c.notify(ID);
+    await new Promise((r) => setTimeout(r, 100));
+    release();
+    await c.idle(ID);
+    expect((await doc()).storyboard!.scenes[1].status).toBe("realized");
+    expect((await store.undo(ID, { changeSetId: "u1", at: AT })).status).toBe("applied");
+    expect(productionSlice(await doc())).toEqual(productionSlice(produced));
   });
 });
 

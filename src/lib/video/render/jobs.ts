@@ -156,6 +156,8 @@ export class RenderJobs {
   private readonly queue: { productionId: string; renderId: string }[] = [];
   /** The controller of the render this process is working on, by render id, from its claim to its last write. */
   private readonly active = new Map<string, AbortController>();
+  /** Renders someone joined while they were in progress. */
+  private readonly asked = new Set<string>();
   /** Serialises every read-modify-write of a job record in this process. */
   private readonly transitions = new Mutex();
   private readonly requests = new Mutex();
@@ -227,7 +229,24 @@ export class RenderJobs {
    * Snapshots an admitted production and queues its render, or returns the
    * render already queued or running for the same revision and profile.
    */
-  request(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
+  async request(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
+    const made = await this.requested(production, profileId);
+    if (!made.created) this.asked.add(made.job.renderId);
+    return made;
+  }
+
+  /** Whether someone asked for a render already in progress, so whoever began it no longer decides alone that it is not needed (#556). */
+  askedAgain(renderId: string): boolean {
+    return this.asked.has(renderId);
+  }
+
+  /** The newest finished render of exactly this document, or null (#556). */
+  async finished(production: Production, profileId: ExportProfileId): Promise<RenderJob | null> {
+    const hash = snapshotSha256(production);
+    return (await this.list(production.id)).find((j) => j.state === "succeeded" && j.profileId === profileId && j.snapshotSha256 === hash) ?? null;
+  }
+
+  private requested(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
     return this.requests.runExclusive(async () => {
       const hash = snapshotSha256(production);
       // A render whose cancel is still winding down will end cancelled: it is never handed to a new request.

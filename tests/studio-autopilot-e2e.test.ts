@@ -49,11 +49,24 @@ const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed"
 
 // The verifier, the editorial critic and the story director (who writes, revises a line and repairs a chapter) answer as the fixtures do; anything else (research's web
 // search among them) gets an answer it cannot use, as a machine with no network would.
+// The Assistant (#556) is answered as its call reads an answer: a signed-in subscription, then one result with JSON as its text.
 const STAND_IN = `#!/usr/bin/env node
+if (process.argv[2] === "auth") {
+  process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
+  process.exit(0);
+}
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
   const argv = process.argv.join(" ");
+  if (argv.includes("You are the editor sitting beside a video creator")) {
+    const calm = !input.includes("Add some music");
+    const answer = calm
+      ? { reply: "It has room to land now.", question: null, changes: [{ do: "pause", line: "L2", seconds: 1.5 }, { do: "title", scene: "S2", text: "With room" }], lesson: "Leave a silence after the main point." }
+      : { reply: "I cannot add music yet.", question: null, changes: [], lesson: null };
+    process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.05, result: JSON.stringify(answer) }) + "\\n");
+    return;
+  }
   const output = argv.includes("You are the fact verifier")
     ? ${JSON.stringify(VERDICT)}
     : argv.includes("You are the editorial critic")
@@ -81,7 +94,7 @@ async function until<T>(what: string, check: () => Promise<T | null | undefined 
 }
 
 type Step = { kind: string; unit: string; outcome: string };
-type Run = { state: string; active: boolean; passes: number; budget: { spentUsd: number }; report: { pass: number; steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
+type Run = { state: string; active: boolean; renderDue?: boolean; passes: number; budget: { spentUsd: number }; report: { pass: number; steps: Step[]; findings: { code: string; severity: string; message: string }[] } | null };
 
 describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
   let app: BuiltApp;
@@ -253,9 +266,13 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     expect([...new Set(withReport.map(([, revision]) => revision))]).toEqual([committed]);
     // Nor is the production the pass committed drawn under the report before it.
     expect([...new Set(drawn.filter(([, revision]) => revision === committed).map(([headline]) => headline.startsWith(heading)))]).toEqual([true]);
-    // Exactly that scene's realization and check, and the video's render and check: nothing else ran.
-    const ran = second.report!.steps.filter((s) => s.outcome === "ran").map((s) => `${s.kind}:${s.unit}`);
-    expect(ran.sort()).toEqual(["check-render:" + id, "check-scene:scene-2", "realize:scene-2", "render:" + id].sort());
+    // Exactly that scene's realization and check: nothing else ran.
+    const did = (r: Run) => r.report!.steps.filter((x) => x.outcome === "ran").map((x) => `${x.kind}:${x.unit}`).sort();
+    expect(did(second)).toEqual(["check-scene:scene-2", "realize:scene-2"]);
+    // The finished video follows once editing has stopped, and only it is made (#556).
+    expect(second.renderDue).toBe(true);
+    const finished = await settled(second.passes);
+    expect(did(finished)).toEqual([`check-render:${id}`, `render:${id}`]);
     expect((await production()).production.storyboard.scenes[1]).toMatchObject({ title: "Sunlight first", status: "realized" });
     // The edit cost no model call.
     expect(second.budget.spentUsd).toBeCloseTo(first.budget.spentUsd);
@@ -271,6 +288,74 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
     await (await byName('[name="Review and edit"][role="button"]')).click();
     await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "edit", { timeout: 30_000 });
     await byName("Scene 3 line 2");
+  });
+
+  it("changes the video from what a person says, shows it, and takes it back in one press (#556)", { timeout: 180_000 }, async () => {
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1440, height: 900 });
+    try {
+      type Doc = { revision: number; production: { storyboard: { scenes: { id: string; title: string; cut?: { pauses?: { ms: number }[] } }[]; structure: { direction?: object } }; timeline: { tracks: { clips: { start: number; duration: number }[] }[] } } };
+      const production = () => api<Doc>(`/api/video/productions/${id}`);
+      const before = await production();
+      const passes = (await run()).passes;
+      const scene = before.production.storyboard.scenes[1];
+      const press = async (name: string) => (await tab.waitForSelector(`::-p-aria([name="${name}"][role="button"])`, { timeout: 30_000 }))!.click();
+      const shows = (text: string) => tab.waitForFunction((t) => (document.querySelector('[role="tabpanel"]:not(.invisible)') as HTMLElement | null)?.innerText.includes(t), { timeout: 60_000 }, text);
+
+      await tab.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+      // Words highlighted in the second scene take the player there and go along.
+      await tab.waitForSelector('[aria-label="Scene 2 line 1"]', { timeout: 30_000 });
+      await tab.evaluate(() => {
+        const field = document.querySelector<HTMLTextAreaElement>('[aria-label="Scene 2 line 1"]')!;
+        field.focus();
+        field.setSelectionRange(0, 12);
+        field.dispatchEvent(new MouseEvent("mouseup", { bubbles: true }));
+      });
+      await (await tab.waitForSelector('[role="tab"][data-tab="assistant"]', { timeout: 30_000 }))!.click();
+      await shows("What would you like to change?");
+      await shows(scene.title);
+      await press("Leave out the highlighted words");
+      const field = (await tab.waitForSelector('::-p-aria([name="Ask for a change"][role="textbox"])', { timeout: 30_000 }))!;
+      await field.type("Let it breathe");
+      await tab.keyboard.press("Enter");
+      await shows("It has room to land now.");
+      await shows("1.5 seconds of quiet after");
+      await until("the change", async () => (await production()).production.storyboard.scenes[1].title === "With room");
+      const changed = await settled(passes);
+      expect(changed.state, JSON.stringify(changed)).toBe("idle");
+      expect(changed.budget.spentUsd).toBeCloseTo((await run()).budget.spentUsd);
+      // The page shows the video as it is now, without a reload.
+      await tab.waitForFunction(() => [...document.querySelectorAll('button[aria-label^="Go to scene 2, "]')].length > 0, { timeout: 30_000 });
+      await tab.waitForFunction((r) => Number(/Revision (\d+)/.exec(document.body.innerText)?.[1]) > r, { timeout: 30_000 }, before.revision);
+      // What was said of every video is only offered, and nothing is kept unless it is pressed.
+      await shows("video from now on?");
+
+      await press("Take this back");
+      await shows("Taken back.");
+      const back = await production();
+      expect(back.production.storyboard).toEqual(before.production.storyboard);
+      expect(back.production.timeline).toEqual(before.production.timeline);
+
+      // Only an answer changes nothing, and the conversation is there after a reload.
+      await field.type("Add some music");
+      await press("Send");
+      await shows("I cannot add music yet.");
+      expect((await production()).revision).toBe(back.revision);
+      await tab.reload({ waitUntil: "networkidle0" });
+      await (await tab.waitForSelector('[role="tab"][data-tab="assistant"]', { timeout: 30_000 }))!.click();
+      await shows("Let it breathe");
+      await shows("I cannot add music yet.");
+
+      // After an undo automatic production waits for the person; Continue has it on again for what follows.
+      const waited = await until("the pause", async () => {
+        const r = await run();
+        return r.state === "paused_for_history" && !r.active ? r : null;
+      });
+      await api(`/api/video/productions/${id}/autopilot/resume`, {});
+      expect((await settled(waited.passes)).state).toBe("idle");
+    } finally {
+      await tab.close();
+    }
   });
 
   it("sets the budget, stops a run and resumes it from the panel", { timeout: 300_000 }, async () => {
@@ -367,7 +452,9 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
       // The same field takes a second edit without the page being loaded again, once the
       // editor shows the pass's work, so the edit is made on the revision the pass left.
-      await page.waitForSelector('::-p-aria([name="Undo Automatic production"][role="button"])', { timeout: 30_000 });
+      // What the pass did is part of the edit's own step (#556), so the revision it left is what says it is shown.
+      const left = `Revision ${(await production()).revision}`;
+      await page.waitForFunction((r) => document.body.innerText.includes(r), { timeout: 30_000 }, left);
       const again = await byName("Scene 1 title");
       await again.click({ clickCount: 3 });
       await again.type("Wind down by ten");

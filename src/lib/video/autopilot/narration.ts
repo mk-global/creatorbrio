@@ -44,6 +44,8 @@ export interface SceneNarration {
   tailMs?: number;
   /** The parts of it played, with the silences between them, when the scene's plan pauses it (#554); absent plays it whole. */
   pieces?: readonly TakePiece[];
+  /** It says lines the scene no longer has (#556): `words` are those of the lines it still does, and only they are played. */
+  shortened?: true;
 }
 
 /** The silence after a scene's Eleven v4 take, by what the viewer hears next (`JOIN_TAIL_MS`). */

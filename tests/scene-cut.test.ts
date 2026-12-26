@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 // How a plan's cut is worked out (#554): a take played with other silences, the film's sound under the narrator, the room
 // around quoted words and captions phrased as thoughts. Synthetic words and audio only.
+import { sameSubject, spansFrom, spansKept } from "@/lib/video/autopilot/earlier-work";
 import { filmGain, releaseHolds, SILENT_DB, voiceSpans } from "@/lib/video/autopilot/film-sound";
 import { withPinned, withRoom, wordsSaid } from "@/lib/video/autopilot/scene-cut";
 import { piecesUs, quietIn, takePieces, wordsInPieces } from "@/lib/video/autopilot/take-pieces";
@@ -11,7 +12,7 @@ import { captionPhrases } from "@/lib/video/production/caption-phrases";
 import { admitProduction } from "@/lib/video/production";
 import { playedWords, wordCues } from "@/lib/video/production/narration";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
-import type { Scene, TranscriptWord } from "@/types/production";
+import type { Scene, ScriptLine, TranscriptWord } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 import { FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -59,6 +60,60 @@ describe("a take played with other silences", () => {
       expect(others).toEqual([]);
       expect([only.startUs, only.endUs].map((us) => Math.round(us / 20_000) / 50)).toEqual([1, 1.5]);
     }
+  });
+});
+
+describe("what an edit leaves of the work already done (#556)", () => {
+  const line = (id: string, text: string, tone?: "warm" | "serious") => ({ id, text, speakerId: "narrator", claimIds: [], ...(tone ? { delivery: { tone } } : {}) }) as unknown as ScriptLine;
+
+  it("finds the lines that are left in the take of all of them, only when they are said alike and in order", () => {
+    const was = [line("a", "He says no."), line("b", "She waits."), line("c", "They leave together.")];
+    expect(spansKept([was[0], was[2]], was)).toEqual([[0, 3], [5, 8]]);
+    expect(spansKept([was[1]], was)).toEqual([[3, 5]]);
+    expect(spansKept(was, was)).toBeNull();
+    expect(spansKept([was[2], was[0]], was)).toBeNull();
+    expect(spansKept([line("a", "He says yes.")], was)).toBeNull();
+    expect(spansKept([line("a", "He says no.", "warm")], was)).toBeNull();
+    expect(spansKept([line("new", "Something else.")], was)).toBeNull();
+  });
+
+  it("reads only spans a take can have from a stored record", () => {
+    expect(spansFrom("0-3,5-8", 8)).toEqual([[0, 3], [5, 8]]);
+    for (const bad of [undefined, "", "3-3", "5-8,0-3", "0-9", "0-3;5-8", "a-b"]) expect(spansFrom(bad, 8), String(bad)).toBeNull();
+  });
+
+  it("plays a take without the line removed from its middle, its start or its end, and nothing of it", () => {
+    const words = Array.from({ length: 6 }, (_, i) => ({ text: `w${i}`, startUs: 200_000 + i * S, endUs: 900_000 + i * S }));
+    const quiet = [{ startUs: 0, endUs: 200_000 }, ...words.map((w) => ({ startUs: w.endUs, endUs: w.endUs + 300_000 }))];
+    const take = { durationUs: 6.2 * S, words };
+    for (const spans of [[[0, 2], [4, 6]], [[2, 6]], [[0, 4]], [[2, 4]]] as Array<Array<[number, number]>>) {
+      const pieces = takePieces(take, [], new Map(), quiet, spans)!;
+      const kept = spans.flatMap(([a, b]) => words.slice(a, b));
+      for (const w of words) {
+        const heard = pieces.some((p) => p.inUs <= w.startUs && p.outUs >= w.endUs);
+        const silent = pieces.every((p) => p.outUs <= w.startUs || p.inUs >= w.endUs);
+        expect(kept.includes(w) ? heard : silent, `${w.text} in ${JSON.stringify(spans)}`).toBe(true);
+      }
+    }
+    // The pause asked for after the line before the cut is the silence heard there.
+    const [first, second] = takePieces(take, [], new Map([[0, 2_000]]), quiet, [[0, 2], [4, 6]])!;
+    expect(first.gapUs + (first.outUs - words[1].endUs) + (words[4].startUs - second.inUs)).toBe(2 * S);
+  });
+
+  it("ends before a word left out that is timed inside the quiet before it", () => {
+    const words = [{ text: "stay", startUs: 100_000, endUs: 900_000 }, { text: "gone", startUs: 1_030_000, endUs: 1_500_000 }, { text: "back", startUs: 2_000_000, endUs: 2_400_000 }];
+    const quiet = [{ startUs: 1_000_000, endUs: 1_100_000 }, { startUs: 1_550_000, endUs: 1_950_000 }];
+    const take = { durationUs: 2_500_000, words };
+    for (const spans of [[[0, 1]], [[0, 1], [2, 3]]] as Array<Array<[number, number]>>) {
+      const pieces = takePieces(take, [], new Map(), quiet, spans)!;
+      expect(wordsInPieces(words, pieces).map((w) => w.text)).toEqual(spans.map(([a]) => words[a].text));
+    }
+  });
+
+  it("knows a line reworded from a line about something else", () => {
+    expect(sameSubject("He erases the message before anyone hears it.", "He quietly erases the message before anyone hears it.")).toBe(true);
+    expect(sameSubject("He erases the message.", "The hospital closes its doors tonight.")).toBe(false);
+    expect(sameSubject("So he did.", "And it was.")).toBe(false);
   });
 });
 
@@ -202,12 +257,12 @@ describe("what a plan may say about its cut", () => {
   const direction = (value: unknown) => refused((doc) => ((doc as never as { storyboard: { structure?: unknown } }).storyboard.structure = { chapters: [], tensionCurve: [], direction: value })).filter((p) => p.includes(".direction"));
 
   it("takes a cut within its limits and refuses any other", () => {
-    for (const good of [{}, { pauses: [{ lineId: "l1", ms: 0 }, { lineId: "l2", ms: 8_000 }] }, { room: { beforeMs: 0, afterMs: 3_000 } }, { filmSound: "off" }, { moment: film(0, 60 * S) }, { footage: [{ lineId: "l1", source: film(0, 2), atUs: 1, hold: true }] }]) expect(cut(good), JSON.stringify(good)).toEqual([]);
+    for (const good of [{}, { pauses: [{ lineId: "l1", ms: 0 }, { lineId: "l2", ms: 8_000 }] }, { room: { beforeMs: 0, afterMs: 3_000 } }, { filmSound: "off" }, { voiceDb: -18 }, { voiceDb: 6 }, { moment: film(0, 60 * S) }, { footage: [{ lineId: "l1", source: film(0, 2), atUs: 1, hold: true }] }]) expect(cut(good), JSON.stringify(good)).toEqual([]);
     for (const bad of [
       [], { other: 1 },
       { pauses: [{ lineId: "l1", ms: -1 }] }, { pauses: [{ lineId: "l1", ms: 8_001 }] }, { pauses: [{ lineId: "l1", ms: 1.5 }] }, { pauses: [{ lineId: "l1" }] }, { pauses: [{ lineId: "l1", ms: 1 }, { lineId: "l1", ms: 2 }] },
       { room: { beforeMs: 0 } }, { room: { beforeMs: 0, afterMs: 3_001 } },
-      { filmSound: "loud" },
+      { filmSound: "loud" }, { voiceDb: -19 }, { voiceDb: 7 }, { voiceDb: "quiet" },
       { moment: film(5, 5) }, { moment: film(0, 60 * S + 1) }, { moment: { ...film(0, 5), mediaId: "a" } },
       { footage: [{ lineId: "l1", source: film(5, 9), atUs: 9 }] }, { footage: [{ lineId: "l1", source: film(5, 9), atUs: 6, hold: false }] }, { footage: [{ lineId: "l1", source: film(5, 9) }] },
     ]) expect(cut(bad), JSON.stringify(bad)).not.toEqual([]);

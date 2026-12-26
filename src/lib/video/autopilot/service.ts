@@ -108,10 +108,10 @@ export class ProductionService {
     });
   }
 
-  /** Keeps the service's own run as one undo step. */
-  keepRun(productionId: string, runId: string): Promise<MutationResult> {
+  /** Keeps the service's own run as one undo step, or, with `fold`, as part of the edit it followed (#556). */
+  keepRun(productionId: string, runId: string, fold = false): Promise<MutationResult> {
     if (!ProductionService.isServiceRun(runId)) throw new Error("not a service run id");
-    return this.#store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now() });
+    return this.#store.endRun(productionId, { runId, decision: "keep", changeSetId: `keep-${randomUUID()}`, at: this.#now(), ...(fold ? { fold } : {}) });
   }
 
   /**
@@ -212,6 +212,16 @@ export class ProductionService {
 
   requestRender(production: Production): Promise<{ created: boolean; job: RenderJob }> {
     return this.#renders.request(production, profileFor(production.format).id);
+  }
+
+  /** The finished render of exactly this document, when there is one (#556). */
+  finishedRender(production: Production): Promise<RenderJob | null> {
+    return this.#renders.finished(production, profileFor(production.format).id);
+  }
+
+  /** Whether someone else asked for this render too, as with Export (#556). */
+  renderAskedAgain(renderId: string): boolean {
+    return this.#renders.askedAgain(renderId);
   }
 
   readRender(productionId: string, renderId: string): Promise<RenderJob | null> {
