@@ -62,7 +62,7 @@ Most changes are made at once, because they cost nothing and one press takes the
 It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
-- changes or takes away words the creator typed in the script, or the title they gave a scene, when the request comes to more than that line or title and they had not highlighted most of the line; an improvement of a review always asks,
+- changes or takes away words the creator typed in the script, or the title they gave a scene, unless the request is about that line or title alone and they pointed at it: they highlighted most of it, were at its scene, quoted it, or gave the words to put there; an improvement of a review always asks,
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.
 

@@ -218,7 +218,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
     out.push(
       `THE CONVERSATION SO FAR (labels are those of now, not of then):\n${turns
         .slice(-TURNS_READ)
-        .map((t) => `CREATOR${t.about ? ` (at ${flat(t.about)})` : ""}: ${inset(t.asked)}\nYOU: ${[t.reply, ...(t.review?.ideas ?? []).map((i, n) => `Idea ${n + 1}, "${i.title}"${i.made ? " (made)" : ""}: ${i.problem} ${i.fix}`), t.asks, ...t.changes.map((c) => `- ${c}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
+        .map((t) => `CREATOR${t.about ? ` (at ${flat(t.about)})` : ""}: ${inset(t.asked)}\nYOU: ${[t.reply && inset(t.reply), ...(t.review?.ideas ?? []).map((i, n) => flat(`Idea ${n + 1}, "${i.title}"${i.made ? " (made)" : ""}: ${i.problem} ${i.fix}`)), t.asks && flat(t.asks), ...t.changes.map((c) => `- ${flat(c)}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
         .join("\n\n")}`
     );
   }

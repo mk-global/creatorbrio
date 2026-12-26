@@ -33,6 +33,7 @@ import { DEFAULT_NARRATION_MODELS, narrationCapabilities } from "../narration/co
 import { stepLabel } from "../studio/history-labels";
 import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
+import { sceneAt, sceneRanges } from "../studio/story";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
@@ -218,6 +219,8 @@ interface Asked {
   reply: string;
   lesson: string | null;
   words?: string;
+  /** The scene the creator was at, or whose clip they had selected. */
+  at?: string | null;
   /** The idea of a review each change belongs to (#557). */
   owners?: string[];
 }
@@ -483,7 +486,7 @@ export class VideoAssistant {
       const giveUp = attempt >= REPAIRS;
       if (problems.length === 0 || giveUp) {
         const picked = await this.pick(productionId, turn, doc, changes, reply, signal);
-        problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, was: changes.map((c) => replacedBy(doc, c, refs)), reply: picked.reply, lesson, words: context.words }, null, signal, giveUp ? problems : null)));
+        problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, was: changes.map((c) => replacedBy(doc, c, refs)), reply: picked.reply, lesson, words: context.words, at: sceneOf(doc, context) }, null, signal, giveUp ? problems : null)));
       }
       if (problems.length === 0 || giveUp) return;
       ask = repairInput(input, JSON.stringify({ reply, changes: list }), problems);
@@ -792,7 +795,7 @@ export class VideoAssistant {
       const result: Partial<StoredTurn> = { stage: null, reply: asked.reply || null, changes: [...made.changes, ...(length ? [length] : [])], missed: told, narration, lesson: asked.lesson };
       const byHand = held;
       const own = ownChanges(await this.stored(productionId));
-      const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: onlyAbout(asked), highlighted: asked.words });
+      const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: pointedAt(doc, asked, turn.asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
       const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
@@ -880,6 +883,28 @@ function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTu
 function onlyAbout({ changes, refs }: Pick<Asked, "changes" | "refs">): string | null {
   const about = new Set(changes.map((c) => ("line" in c ? (refs.lines.get(c.line) ?? null) : c.do === "title" || c.do === "remove_scene" ? titleOf(refs.scenes.get(c.scene) ?? "") : null)));
   return about.size === 1 ? [...about][0] : null;
+}
+
+/** The scene a request was made at: of the selected clip, else where the player is. */
+function sceneOf(doc: Production, context: AssistantContext): string | null {
+  const clip = context.clipId ? doc.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.id === context.clipId) : undefined;
+  return clip?.sceneId ?? (context.frame === undefined ? null : sceneAt(sceneRanges(doc), context.frame));
+}
+
+/**
+ * The one line or title the whole change is about, when the creator pointed at it: they were at its scene, quoted it, or
+ * gave the words to put there. A request about the whole video that comes down to one line is not about that line.
+ */
+function pointedAt(doc: Production, asked: Asked, said: string): string | null {
+  const only = onlyAbout(asked);
+  if (!only) return null;
+  const scene = (doc.storyboard?.scenes ?? []).find((s) => titleOf(s.id) === only || s.scriptLineIds.includes(only));
+  if (scene && scene.id === asked.at) return only;
+  const words = flat(linesOf(doc.script?.sections ?? []).get(only)?.text ?? scene?.title ?? "").toLowerCase();
+  const request = flat(said).toLowerCase();
+  const quoted = [...request.matchAll(/["“]([^"“”]{3,})["”]/g)].some((m) => words.includes(m[1].replace(/[.,;:!?]+$/, "")));
+  const given = asked.changes.some((c) => "text" in c && typeof c.text === "string" && request.includes(flat(c.text).toLowerCase()));
+  return quoted || given || (words.length > 0 && request.includes(words)) ? only : null;
 }
 
 /** What the change does to the video's length, said when it ends up outside what was asked for and further from it than it was, and always when it is outside and something is spoken again. */

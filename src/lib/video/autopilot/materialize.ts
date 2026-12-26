@@ -385,6 +385,31 @@ export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: s
   return canonicalJson(a) === canonicalJson(b);
 }
 
+/** A clip that is not automatic production's and would lie on another of its track in `doc`: the engine refuses that, and it is never moved or replaced. */
+export function inTheWay(doc: Production): Clip | null {
+  for (const track of doc.timeline.tracks) {
+    const clips = [...(track.clips as Clip[])].sort((a, b) => a.start - b.start);
+    for (const [i, clip] of clips.entries()) {
+      const on = clips.slice(i + 1).find((c) => c.start < clip.start + clip.duration);
+      const placed = on && [clip, on].find((c) => c.provenance.by !== "system");
+      if (placed) return placed;
+    }
+  }
+  return null;
+}
+
+/** What is said of a scene that waits for the person to move their clip (#556). */
+export function inTheWayFinding(doc: Production, clip: Clip, sceneId?: string): Finding {
+  const what = { audio: "a sound", still: "a still", video: "a piece of footage", graphics: clip.kind === "graphics" && clip.capability.id === CAPTIONS.id ? "a caption" : "a title or graphic" }[clip.kind];
+  const seconds = Math.floor(clip.start / doc.format.fps);
+  return {
+    code: "clip_in_the_way",
+    severity: "material",
+    ...(sceneId ? { sceneId } : {}),
+    message: `${what} you placed by hand at ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} is where ${sceneId ? "this scene" : "a scene"} has to go now; move it or take it away and automatic production goes on. Until then ${sceneId ? "the scene stays as it was" : "the scenes stay where they are"} and the video is not rendered again`,
+  };
+}
+
 /** Clips a person put on the timeline outside every scene: nothing in the plan says where they belong. */
 const placedApart = (doc: Production): Array<{ trackId: string; clip: Clip }> => doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.sceneId && c.provenance.by !== "system").map((clip) => ({ trackId: t.id, clip })));
 

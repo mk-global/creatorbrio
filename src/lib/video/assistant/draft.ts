@@ -95,7 +95,7 @@ export function typedTitles(history: readonly HistoryStep[], assistants: Readonl
 
 /**
  * The words a creator wrote themselves that the draft would change or take away without their having asked about them:
- * a request whose every change is about one line or title (`only`), or that highlighted most of a line, is about that; an idea of a review never is.
+ * a request about one line or title they pointed at (`only`), or that highlighted most of a line, is about that; an idea of a review never is.
  */
 export function typedLost(draft: Draft, typed: ReadonlySet<string>, about: { only?: string | null; highlighted?: string }): string[] {
   const now = linesOf(draft.sections);

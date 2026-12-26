@@ -24,7 +24,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -75,7 +75,7 @@ import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
@@ -3790,11 +3790,18 @@ export class Pass {
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
       const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
+      const after = provisional(working, ops);
+      const clip = inTheWay(after);
+      if (clip) {
+        this.findings.push(inTheWayFinding(this.doc, this.clipNow(clip), scene.id));
+        this.report("realize", scene.id, "skipped", "clip_in_the_way", started);
+        continue;
+      }
       const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
       batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
       pending.push({ sceneId: scene.id, changeSetId, fp, started, why, film });
       // Later scenes start after this one's clips: account for them without committing yet.
-      working = provisional(working, ops);
+      working = after;
     }
     const fresh = new Set(pending.filter((p) => ownedClips(this.doc, p.sceneId).length === 0).map((p) => p.sceneId));
     // Realizing is deterministic and spends nothing, so it needs no committing record: after a crash the
@@ -3823,12 +3830,23 @@ export class Pass {
     }
   }
 
+  /** A clip as the timeline has it now, where the person finds it. */
+  private clipNow(clip: Clip): Clip {
+    return this.doc.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.id === clip.id) ?? clip;
+  }
+
   /** `fresh`: the scenes this pass realized for the first time, which it put after everything else. */
   private async layout(fresh: ReadonlySet<string>): Promise<void> {
     const started = Date.now();
     const { ops, moved, apart } = layoutOps(this.doc, { fresh });
     if (ops.length === 0) {
       this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
+      return;
+    }
+    const clip = inTheWay(provisional(this.doc, ops));
+    if (clip) {
+      this.findings.push(inTheWayFinding(this.doc, this.clipNow(clip)));
+      this.report("layout", this.productionId, "skipped", "clip_in_the_way", started);
       return;
     }
     await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, ...(apart.length > 0 ? {} : { scope: { sceneIds: moved } }) }]);
@@ -3875,7 +3893,7 @@ export class Pass {
     // A dialogue scene is rendered only as the film saying its words (#483): one realized before it quoted the source, or
     // left as it was because the library could not be read, is not what the scene says now (#476). A dialogue clip an
     // earlier pass left is not enough when this pass found the scene cannot be realized (#489).
-    const unrealized = this.findings.find((f) => f.code === "dialogue_not_realized" || f.code === "moment_not_realized");
+    const unrealized = this.findings.find((f) => f.code === "dialogue_not_realized" || f.code === "moment_not_realized" || f.code === "clip_in_the_way");
     if (unrealized || scenes.some((s) => hasQuotedLine(this.doc, s) && !ownedClips(this.doc, s.id).some((o) => o.clip.id === `${s.id}-dialogue`))) {
       this.report("render", this.productionId, "skipped", unrealized?.code ?? "dialogue_not_realized", Date.now());
       return;
