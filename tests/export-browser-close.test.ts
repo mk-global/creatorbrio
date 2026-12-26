@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { describe, it, expect, beforeAll, beforeEach, afterAll } from "vitest";
 import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +26,9 @@ describe.skipIf((!browser && !inCi) || !censusAvailable)("closing the real expor
   let originalCwd: string;
   let work: string;
   let profiles: string;
+  let before: string[];
+  // The run's folder is shared: a profile an earlier test file left there is not this browser's.
+  const newProfiles = () => profilesInside(profiles).filter((name) => !before.includes(name));
 
   beforeAll(async () => {
     if (!browser) throw new Error("No Chromium or Chrome found: the export browser close tests must run in CI.");
@@ -40,6 +43,10 @@ describe.skipIf((!browser && !inCi) || !censusAvailable)("closing the real expor
     process.chdir(work);
   });
 
+  beforeEach(() => {
+    before = profilesInside(profiles);
+  });
+
   afterAll(async () => {
     process.chdir(originalCwd);
     if (previousExecutable === undefined) delete process.env.PUPPETEER_EXECUTABLE_PATH;
@@ -51,18 +58,18 @@ describe.skipIf((!browser && !inCi) || !censusAvailable)("closing the real expor
     const { exportSlide, closeExportBrowser } = await import("@/lib/export-slides");
     await exportSlide(slide(1), "1:1");
     expect(processesInside(profiles).length).toBeGreaterThan(0);
-    expect(profilesInside(profiles)).toHaveLength(1);
+    expect(newProfiles()).toHaveLength(1);
 
     const started = Date.now();
     await closeExportBrowser();
     expect(Date.now() - started).toBeLessThan(5_000);
     expect(processesInside(profiles)).toEqual([]);
-    expect(profilesInside(profiles)).toEqual([]);
+    expect(newProfiles()).toEqual([]);
 
     await expect(exportSlide(slide(2), "1:1")).resolves.toBeInstanceOf(Buffer);
     await closeExportBrowser();
     expect(processesInside(profiles)).toEqual([]);
-    expect(profilesInside(profiles)).toEqual([]);
+    expect(newProfiles()).toEqual([]);
   }, 60_000);
 
   it("closes a browser in the middle of an export, which fails, within its bound and leaving nothing behind", async () => {
@@ -87,7 +94,7 @@ describe.skipIf((!browser && !inCi) || !censusAvailable)("closing the real expor
     expect(closing).not.toBeNull();
     expect(closedAt - requestedAt).toBeLessThan(10_000);
     expect(processesInside(profiles)).toEqual([]);
-    expect(profilesInside(profiles)).toEqual([]);
+    expect(newProfiles()).toEqual([]);
   }, 90_000);
 
   it("returns at once when no export browser was launched", async () => {

@@ -422,7 +422,7 @@ describe("asking the designer", () => {
     expect((await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs[0]).toMatchObject({ id: "job-left", status: "failed", error: { code: "interrupted" } });
     // Its process id may belong to something else by now: after long enough it is told of all the same.
     const old = JSON.parse(await readFile(file, "utf8"));
-    old.jobs.push({ ...old.jobs[0], id: "job-old", status: "running", resultId: null, pid: process.ppid, createdAt: new Date(Date.now() - 4 * 3_600_000).toISOString() }, { ...old.jobs[0], id: "job-other", status: "running", resultId: null, pid: process.ppid, createdAt: new Date().toISOString() });
+    old.jobs.push({ ...old.jobs[0], id: "job-old", status: "running", resultId: null, pid: process.ppid, updatedAt: new Date(Date.now() - 4 * 3_600_000).toISOString() }, { ...old.jobs[0], id: "job-other", status: "running", resultId: null, pid: process.ppid, createdAt: new Date(Date.now() - 9 * 3_600_000).toISOString(), updatedAt: new Date().toISOString() });
     await writeFile(file, JSON.stringify(old));
     const told = (await call<{ jobs: MotionJob[] }>("jobs", "GET")).body.jobs;
     expect(told.find((j) => j.id === "job-old")).toMatchObject({ status: "failed", error: { code: "interrupted" } });

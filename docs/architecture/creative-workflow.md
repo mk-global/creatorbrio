@@ -243,7 +243,7 @@ results.json records under `serverEnvFiles` the names, never the values, of ever
 The allowlist is a list of exact names, each with the reason it is there, and not a pattern.
 It holds `CLAUDE_CLI_PATH` and `DISABLE_AUTOUPDATER`.
 It holds the four Design Agent and Director names (`DESIGN_AGENT_MAX_BUDGET_USD`, `DESIGN_AGENT_TIMEOUT_SECONDS`, `DESIGN_AGENT_INACTIVITY_SECONDS` and `DIRECTOR_MAX_BUDGET_USD`) and `IMAGE_SERVICE_URL`, which the harness overrides.
-`src/` also reads `BRAVE_SEARCH_API_KEY` and `RESEARCH_MAX_BUDGET_USD` for topic research (#252), and `ELEVENLABS_API_KEY` and `CREATORBRIO_LOCAL_NARRATION_URL` for video narration (#347), so the four names are not all it reads.
+`src/` also reads `BRAVE_SEARCH_API_KEY` and `RESEARCH_MAX_BUDGET_USD` for topic research (#252), and `ELEVENLABS_API_KEY` and `CREATORBRIO_LOCAL_NARRATION_URL` for video narration (#347), and `GEMINI_API_KEY` for public videos in Motion Graphics (#530), so the four names are not all it reads.
 The harness sets none of those, none is on the allowlist, and the acceptance scenarios do not run research or narration.
 A `.env` file that sets any of them therefore refuses a paid run, like any other name that is not on the list.
 It holds the model names `ANTHROPIC_MODEL`, `ANTHROPIC_SMALL_FAST_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL`, which the record fingerprints by name and value hash.

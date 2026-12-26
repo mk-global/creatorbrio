@@ -260,7 +260,7 @@ describe("planning a Reel cover", () => {
 describe("the app status", () => {
   it("reports Claude Code, image generation and the Design Agent profile without paths, URLs or secrets", async () => {
     const body = await (await statusRoute()).json();
-    expect(Object.keys(body).sort()).toEqual(["claude", "designAgent", "imageGeneration", "narration", "research", "server"]);
+    expect(Object.keys(body).sort()).toEqual(["claude", "designAgent", "imageGeneration", "narration", "research", "server", "webVideos"]);
     // Which narration engines are set up (#347): booleans, and what the local engine is missing (#349), never a key, an address or anything derived from them.
     expect(Object.keys(body.narration)).toEqual(["engines"]);
     expect(Object.keys(body.narration.engines).sort()).toEqual(["elevenlabs", "local"]);
@@ -272,6 +272,8 @@ describe("the app status", () => {
     // Topic research reports whether a Brave key is set (#252) and which web search it tries first (#256):
     // Claude's own whenever Claude Code is found, so a missing Brave key is not missing setup.
     expect(body.research).toEqual({ search: { configured: false, provider: body.claude.available ? "claude" : null } });
+    // Whether public videos can be studied (#530): one boolean, and no Gemini key is set here.
+    expect(body.webVideos).toEqual({ configured: false });
     expect(typeof body.claude.available).toBe("boolean");
     // No image-service token exists in the run's synthetic home, so a token in the person's own home is never read (#246).
     expect(body.imageGeneration.configured).toBe(false);
@@ -290,6 +292,17 @@ describe("the app status", () => {
       expect(raw).not.toContain("BSA-synthetic-status-key");
     } finally {
       delete process.env.BRAVE_SEARCH_API_KEY;
+    }
+  });
+
+  it("reports a Gemini key as set without ever returning it (#530)", async () => {
+    process.env.GEMINI_API_KEY = "synthetic-gemini-status-key";
+    try {
+      const raw = await (await statusRoute()).text();
+      expect(JSON.parse(raw).webVideos).toEqual({ configured: true });
+      expect(raw).not.toContain("synthetic-gemini-status-key");
+    } finally {
+      delete process.env.GEMINI_API_KEY;
     }
   });
 

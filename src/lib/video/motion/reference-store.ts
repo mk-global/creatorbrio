@@ -9,6 +9,7 @@ import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { displaySize } from "@/lib/video/render/placement";
 import type { ReferenceFile } from "./reference";
 import type { Seen } from "./technique";
+import type { WebVideo } from "./youtube";
 import type { LeftOut, ReferenceAnimation, ReferenceSearch, ReferenceView } from "./reference-types";
 
 const FOLDER = "motion-references";
@@ -21,7 +22,10 @@ export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: str
 export interface StoredReference {
   format: 1;
   id: string;
-  file: ReferenceFile;
+  /** The video on this computer. */
+  file?: ReferenceFile;
+  /** Or the public one on the web (#530). One of the two is there. */
+  web?: WebVideo;
   search: ReferenceSearch | null;
   /** What each part of the video that was already looked at holds, until all of it was: a search that stops pays for none of them twice. */
   seen?: Seen[][];
@@ -48,9 +52,11 @@ const fileOf = (id: string): string => {
 };
 
 /** A reference for the page: without its place on this computer, and without what was left out. */
-export function referenceView({ id, file, search, animations, createdAt, updatedAt }: StoredReference): ReferenceView {
+export function referenceView({ id, file, web, search, animations, createdAt, updatedAt }: StoredReference): ReferenceView {
   return {
-    id, name: file.name, durationUs: file.durationUs, ...displaySize(file.video), search,
+    id,
+    ...(file ? { name: file.name, web: null, durationUs: file.durationUs, ...displaySize(file.video) } : { name: web!.title, web: { videoId: web!.videoId, channel: web!.channel }, durationUs: web!.durationUs, width: web!.width, height: web!.height }),
+    search,
     animations: animations.map(({ leftOut, ask, ...animation }) => {
       void [leftOut, ask];
       return animation;
@@ -61,21 +67,26 @@ export function referenceView({ id, file, search, animations, createdAt, updated
 
 export async function listReferences(): Promise<ReferenceView[]> {
   const read = await Promise.all((await listData(FOLDER)).map((file) => readDataSafe<StoredReference | null>(file, null).catch(() => (console.error("[video motion] reference_unreadable", { file }), null))));
-  return read.filter((r) => r !== null).map(referenceView).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
+  return read.filter((r) => r?.file || r?.web).map((r) => r!).map(referenceView).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export async function getReference(id: string): Promise<StoredReference> {
   const reference = await readDataSafe<StoredReference | null>(fileOf(id), null);
-  if (!reference?.file || !Array.isArray(reference.animations)) throw new ReferenceNotFound();
+  if (!(reference?.file || reference?.web) || !Array.isArray(reference.animations)) throw new ReferenceNotFound();
   return reference;
 }
 
-export async function createReference(file: ReferenceFile): Promise<StoredReference> {
+export async function createReference(source: { file: ReferenceFile } | { web: WebVideo }): Promise<StoredReference> {
   const id = `reference-${randomUUID()}`;
   const at = new Date().toISOString();
-  const made: StoredReference = { format: 1, id, file, search: null, animations: [], createdAt: at, updatedAt: at };
+  const made: StoredReference = { format: 1, id, ...source, search: null, animations: [], createdAt: at, updatedAt: at };
   await mutateData<StoredReference, void>(fileOf(id), () => made, () => undefined);
   return made;
+}
+
+/** The reference a public video is already kept as; the one there is, whoever names it again. */
+export async function webReference(videoId: string): Promise<string | null> {
+  return (await listReferences()).find((r) => r.web?.videoId === videoId)?.id ?? null;
 }
 
 /** Changes a stored reference under its lock. */
@@ -109,11 +120,16 @@ export const newAnimation = (stretch: { startUs: number; endUs: number }, why: s
   id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null, ...(ask ? { ask } : {}),
 });
 
-/** Adds animations, and lets go of the oldest that nothing was made from when there are too many; a graphic never loses what it was learned from. */
+/**
+ * Adds animations, and lets go of the oldest that nothing was made from when
+ * there are too many. A graphic never loses what it was learned from, and what
+ * a search found stays until it was made or could not be.
+ */
 export function addAnimations(reference: StoredReference, added: StoredAnimation[]): void {
   reference.animations.push(...added);
+  const coming = new Set(reference.search?.found);
   for (let over = reference.animations.length - KEPT; over > 0; over--) {
-    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a));
+    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && (a.problem !== null || !coming.has(a.id)));
     if (at === -1) return;
     reference.animations.splice(at, 1);
   }

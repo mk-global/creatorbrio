@@ -4,7 +4,7 @@
  *
  * | Operation                                         | Route                          |
  * |---------------------------------------------------|--------------------------------|
- * | the ones studied, a new one by its path           | `GET`, `POST references`       |
+ * | the ones studied, a new one by its path or public address | `GET`, `POST references`       |
  * | read, correct a description, forget               | `GET`, `PUT`, `DELETE references/[id]` |
  * | play it; see a stretch as pictures                | `GET references/[id]/video`, `GET references/[id]/pictures` |
  *
@@ -17,10 +17,13 @@ import { authorize } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { serveFile } from "@/lib/video/production/api/media-handlers";
 import { BeingSearched, motionJobs, NotStudied, type JobRequest } from "./jobs";
-import { inspectReference, sameFile, stretchPicture } from "./reference";
-import { addAnimations, animationOf, changeAnimation, changeReference, createReference, deleteReference, getReference, listReferences, newAnimation, ReferenceConflict, referenceView } from "./reference-store";
+import { inspectReference, sameFile, stretchPicture, type ReferenceFile } from "./reference";
+import { addAnimations, animationOf, changeAnimation, changeReference, createReference, deleteReference, getReference, listReferences, newAnimation, ReferenceConflict, referenceView, webReference } from "./reference-store";
 import { DEFAULT_FINDS, REFERENCE_LIMITS } from "./reference-types";
+import { watchConfigured, WatchFailure } from "./gemini";
+import { getResearch } from "./research-store";
 import { answering, refuse, words } from "./requests";
+import { publicVideo, WebVideoFailure, youtubeVideo } from "./youtube";
 
 export function listStudied(request: Request): Promise<Response> {
   return answering(async () => {
@@ -29,18 +32,39 @@ export function listStudied(request: Request): Promise<Response> {
   });
 }
 
-/** `{ path }`: a video on this computer. The same file chosen again is the one there is. */
+/**
+ * `{ path }`: a video on this computer, or `{ address }`: a public YouTube
+ * video (#530), with `atUs` in the answer when the address names a moment. The
+ * same one chosen again is the one there is.
+ */
 export function addReference(request: Request): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const { path } = selectFields(await readJsonObject(request), ["path"]);
+    const { path, address } = selectFields(await readJsonObject(request), [], ["path", "address"]);
+    if ((path === undefined) === (address === undefined)) throw refuse("name a video by its path or by its address");
+    if (address !== undefined) return addPublic(words(address, "the address", 2_000), request.signal);
     const file = await inspectReference(ctx.media, path);
     for (const { id } of await listReferences()) {
       const known = await getReference(id).catch(() => null);
-      if (known && known.file.path === file.path && known.file.sizeBytes === file.sizeBytes && known.file.modifiedMs === file.modifiedMs) return okResponse({ reference: referenceView(known) });
+      if (known?.file && known.file.path === file.path && known.file.sizeBytes === file.sizeBytes && known.file.modifiedMs === file.modifiedMs) return okResponse({ reference: referenceView(known) });
     }
-    return okResponse({ reference: referenceView(await createReference(file)) }, 201);
+    return okResponse({ reference: referenceView(await createReference({ file })) }, 201);
   });
+}
+
+async function addPublic(address: string, signal: AbortSignal): Promise<Response> {
+  const named = youtubeVideo(address);
+  if (!named) throw new WebVideoFailure("not_an_address", "This is not the address of a YouTube video. Copy it from the address bar or from Share.");
+  const known = await webReference(named.videoId);
+  const reference = known ? await getReference(known) : await createReference({ web: await publicVideo(named.videoId, signal) });
+  return okResponse({ reference: referenceView(reference), atUs: named.atUs }, known ? 200 : 201);
+}
+
+/** The file of a video on this computer; one on the web has none here. */
+async function fileOf(id: string): Promise<ReferenceFile> {
+  const { file } = await getReference(id);
+  if (!file) throw new HttpFailure(errorResponse(409, { code: "not_on_this_computer", message: "This video is on the web and is played there." }));
+  return file;
 }
 
 export function readReference(request: Request, id: string): Promise<Response> {
@@ -75,17 +99,25 @@ export function correctReference(request: Request, id: string): Promise<Response
 export function forgetReference(request: Request, id: string): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    if (await motionJobs().searching(id)) throw new HttpFailure(errorResponse(409, { code: "being_studied", message: "This video is being looked through. Stop that first." }));
+    if ((await motionJobs().searching(id)) || (await researched(id))) throw new HttpFailure(errorResponse(409, { code: "being_studied", message: "This video is being looked through. Stop that first." }));
     await deleteReference(id);
     return okResponse({ deleted: true });
   });
+}
+
+/** Whether a research that is being worked on needs this video. */
+async function researched(id: string): Promise<boolean> {
+  for (const { researchId, status } of await motionJobs().list()) {
+    if (status === "running" && researchId && (await getResearch(researchId).catch(() => null))?.videos?.some((v) => v.referenceId === id)) return true;
+  }
+  return false;
 }
 
 /** The video itself, for the page's own `<video>`. */
 export function playReference(request: Request, id: string): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true, mediaRead: true });
-    const { file } = await getReference(id);
+    const file = await fileOf(id);
     await sameFile(file);
     return serveFile(request, file.path, file.sizeBytes, /\.webm$/i.test(file.path) ? "video/webm" : "video/mp4");
   });
@@ -95,7 +127,7 @@ export function playReference(request: Request, id: string): Promise<Response> {
 export function showStretch(request: Request, id: string): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true, mediaRead: true });
-    const { file } = await getReference(id);
+    const file = await fileOf(id);
     const query = new URL(request.url).searchParams;
     const at = (name: string) => (/^\d{1,15}$/.test(query.get(name) ?? "") ? Number(query.get(name)) : undefined);
     const picture = await stretchPicture(file, stretchOf(at("startUs"), at("endUs"), file.durationUs), request.signal).catch((error: unknown) => {
@@ -116,6 +148,11 @@ function stretchOf(startUs: unknown, endUs: unknown, durationUs: number): { star
   return { startUs, endUs: end };
 }
 
+/** Refuses work on an animation a research is studying or making just now: it would be paid for twice. */
+async function notUnderWay(animationId: string): Promise<void> {
+  if ((await motionJobs().list()).some((j) => j.status === "running" && j.kind === "research" && j.reference?.animationId === animationId)) throw new HttpFailure(errorResponse(409, { code: "being_researched", message: "Your research is working on this one now. Wait until it is done." }));
+}
+
 /**
  * What a request about a reference asks (`POST jobs`):
  * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
@@ -131,15 +168,20 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
   if (kind === "create") {
     if (typeof f.animationId !== "string") throw refuse("name the animation to learn from");
     if (!animationOf(reference, f.animationId).technique) throw new NotStudied();
+    await notUnderWay(f.animationId);
     return { request: { reference: { id, animationId: f.animationId }, instruction, brandId } };
   }
-  await sameFile(reference.file);
+  if (reference.file) await sameFile(reference.file);
+  else if (!watchConfigured()) throw new WatchFailure("watch_not_set_up");
+  // How long a video on the web is, only Gemini said: that is no reason to refuse a moment the person saw.
+  const durationUs = reference.file?.durationUs ?? 24 * 3600e6;
   if (kind === "study") {
     if (typeof f.animationId === "string") {
       const { ask = "" } = animationOf(reference, f.animationId);
+      await notUnderWay(f.animationId);
       return { request: { reference: { id, animationId: f.animationId }, instruction: instruction || ask, brandId } };
     }
-    const added = newAnimation(stretchOf(f.startUs, f.endUs, reference.file.durationUs), null, instruction);
+    const added = newAnimation(stretchOf(f.startUs, f.endUs, durationUs), null, instruction);
     return { request: { reference: { id, animationId: added.id }, instruction, brandId }, prepare: () => changeReference(id, (r) => addAnimations(r, [added])) };
   }
   if (await motionJobs().searching(id)) throw new BeingSearched();

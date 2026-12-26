@@ -125,7 +125,11 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
         <MotionLibrary
           graphicId={params.get("graphic")}
           learnFrom={params.get("learn")}
-          onLearn={(id, replace) => go({ section: "motion", learn: id }, replace)}
+          learnAtUs={/^\d{1,6}$/.test(params.get("at") ?? "") ? Number(params.get("at")) * 1e6 : null}
+          learnAnimation={params.get("animation")}
+          onLearn={(id, { replace, atUs, animationId } = {}) => go({ section: "motion", learn: id, ...(atUs ? { at: String(Math.floor(atUs / 1e6)) } : {}), ...(animationId ? { animation: animationId } : {}) }, replace)}
+          researchId={params.get("research")}
+          onResearch={(id, replace) => go({ section: "motion", research: id }, replace)}
           onOpen={(id) => go(id ? { section: "motion", graphic: id } : { section: "motion" })}
           onOpenVideo={(id, on) => go({ production: id, view: "edit", ...on })}
         />

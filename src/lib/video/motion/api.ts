@@ -31,6 +31,7 @@ import { graphicDocument, naturalFrames, PREVIEW_FPS } from "./document";
 import { motionJobs } from "./jobs";
 import { layOut } from "./layout";
 import { CATEGORIES, type GraphicDetails, type GraphicView, type LibraryGraphic, type MotionContent } from "./library-types";
+import { researchRequest } from "./research-api";
 import { referenceRequest } from "./references-api";
 import { REFERENCE_LIMITS } from "./reference-types";
 import { answering, refuse, words } from "./requests";
@@ -296,19 +297,24 @@ export function showPicture(request: Request): Promise<Response> {
 /**
  * `{ kind, instruction, graphicId?, brandId? }`: asks for a new graphic, or a
  * change or a variation of one. With `referenceId`, about a reference video:
- * `referenceRequest` says what each kind then takes.
+ * `referenceRequest` says what each kind then takes. Of kind `research`, about
+ * a subject: `researchRequest`.
  */
 export function startJob(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "resume"]);
+    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "resume", "researchId"]);
     const { kind } = f;
-    if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search") throw refuse("kind must be create, change, variation, study or search");
-    const looks = kind === "study" || kind === "search";
+    if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search" && kind !== "research") throw refuse("kind must be create, change, variation, study, search or research");
+    const looks = kind === "study" || kind === "search" || kind === "research";
     if ((kind === "create" || looks) !== (f.graphicId === undefined || f.graphicId === null)) throw refuse("a change or a variation names the graphic it starts from, and a new one names none");
     if (f.graphicId !== undefined && f.graphicId !== null && typeof f.graphicId !== "string") throw refuse("graphicId must be text");
     const instruction = words(f.instruction, "the description", looks ? REFERENCE_LIMITS.ask : MAX_INSTRUCTION, { lines: true, empty: looks });
     const brand = await brandId(f.brandId);
+    if (kind === "research") {
+      const { request: asked, prepare } = await researchRequest(f, brand);
+      return okResponse({ job: await motionJobs().start({ kind, graphicId: null, ...asked }, prepare) }, 202);
+    }
     const about = looks || (f.referenceId !== undefined && kind === "create") ? await referenceRequest(kind, f, instruction, brand) : { request: { instruction, brandId: brand } };
     const job = await motionJobs().start({ kind, graphicId: (f.graphicId as string | undefined) ?? null, ...about.request }, "prepare" in about ? about.prepare : undefined);
     return okResponse({ job }, 202);

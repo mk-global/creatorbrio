@@ -29,6 +29,10 @@ export const CATEGORY_LABELS: Record<MotionCategory, string> = {
 
 const STAGES: Record<JobStage, string> = {
   waiting: "Waiting for the one before it",
+  searching: "Searching the web for channels and videos",
+  watching: "Gemini is watching the video, which can take some minutes",
+  overloaded: "Gemini is overloaded. Asking again in a few minutes",
+  choosing: "Choosing the techniques worth having",
   finding: "Looking through the whole video",
   studying: "Looking closely at how it moves",
   designing: "Designing the animation",
@@ -38,14 +42,17 @@ const STAGES: Record<JobStage, string> = {
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
 export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" | "resultId" | "progress">): string =>
-  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `Graphic ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
+  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `${progress.of === "videos" ? "Video" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
 
-/** The request that asks for a job once more: the same, or for a search the rest of it. */
-export function againOf({ kind, instruction, brandId, graphicId, reference }: MotionJob): MotionAsk {
+/** The request that asks for a job once more: the same, or for a search or a research the rest of it. */
+export function againOf({ kind, instruction, brandId, graphicId, reference, researchId }: MotionJob): MotionAsk {
   return {
-    kind, instruction, brandId,
+    kind, instruction,
+    // A research goes on for the brand it was begun for, or for every brand when that one is gone.
+    brandId: researchId ? null : brandId,
     ...(graphicId ? { graphicId } : {}),
-    ...(reference ? { referenceId: reference.id, ...(reference.animationId ? { animationId: reference.animationId } : {}), ...(kind === "search" ? { resume: true as const } : {}) } : {}),
+    ...(researchId ? { researchId, resume: true as const } : {}),
+    ...(reference && !researchId ? { referenceId: reference.id, ...(reference.animationId ? { animationId: reference.animationId } : {}), ...(kind === "search" ? { resume: true as const } : {}) } : {}),
   };
 }
 
@@ -62,10 +69,10 @@ export function stretchAt(atUs: number, durationUs: number): { startUs: number; 
 }
 
 /** What this month's requests used, in a sentence; null while nothing was asked for. */
-export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0 }: MonthUsage): string | null {
-  if (calls === 0) return null;
+export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0, watched = 0 }: MonthUsage): string | null {
+  if (calls === 0 && watched === 0) return null;
   const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
-  return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription${outside > 0 ? "" : ", not billed separately"}. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.${outside > 0 ? ` ${n(outside, "call")} did not run on your plan alone and ${outside === 1 ? "was" : "were"} stopped: look at Usage in your claude.ai settings.` : ""}`;
+  return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription${outside > 0 ? "" : ", not billed separately"}. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.${watched > 0 ? ` Gemini was asked to watch ${watched === 1 ? "once" : `${watched} times`}.` : ""}${outside > 0 ? ` ${n(outside, "call")} did not run on your plan alone and ${outside === 1 ? "was" : "were"} stopped: look at Usage in your claude.ai settings.` : ""}`;
 }
 
 export interface LibraryFilter {

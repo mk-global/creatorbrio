@@ -1,6 +1,7 @@
 /**
  * Provider secrets CreatorBrio's server holds and no model's environment may
- * carry (#347): the Brave Search key (#252) and the ElevenLabs key. Every
+ * carry (#347): the Brave Search key (#252), the ElevenLabs key
+ * and the Gemini key (#530). Every
  * Claude CLI the server starts, the Design Agent and every structured call,
  * gets an environment without them, so neither a tool a model can run nor the
  * CLI process itself carries a provider key in its environment. That is an
@@ -16,7 +17,7 @@
  * fails when any source file reads or declares a setting named like a secret
  * that is neither listed here nor explained there as not being a provider's.
  */
-export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY"] as const;
+export const PROVIDER_SECRET_ENV = ["BRAVE_SEARCH_API_KEY", "ELEVENLABS_API_KEY", "GEMINI_API_KEY"] as const;
 
 /**
  * Every environment file Next.js can load from the application's root: the

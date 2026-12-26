@@ -59,7 +59,7 @@ The screens for making a video and the editor keep their own headers and do not 
   Who says what, only where that is sure, and the pictures to use elsewhere, each with what it shows and is good for, are folded under each moment; the people with their faces, storylines, connections and statements that matter later are folded under the synopsis (`StoryDetails.tsx`).
 - **Make a video from it** opens the footage step with that collection.
 
-**Motion Graphics** (`src/components/studio/motion/`) is the library of animated graphics made by describing them (#528); `?section=motion&graphic=<id>` is one of them, and `?section=motion&learn=new` or `learn=<id>` learns from a video (#529) ([video-motion-graphics.md](video-motion-graphics.md)).
+**Motion Graphics** (`src/components/studio/motion/`) is the library of animated graphics made by describing them (#528); `?section=motion&graphic=<id>` is one of them, and `?section=motion&learn=new` or `learn=<id>` learns from a video (#529, #530), and `research=new` or `research=<id>` researches a subject (#530) ([video-motion-graphics.md](video-motion-graphics.md)).
 
 ## Making a video
 
@@ -363,6 +363,7 @@ On the development Mac (Apple Silicon, 18 cores, with other workloads running), 
 - `tests/studio-length-e2e.test.ts`: a typed length and range to the brief's target, the length remembered, and one the other platform cannot have said and held, in a browser against the production build (#558).
 - `tests/usage-report.test.ts`, `tests/usage-api.test.ts`, `tests/usage-panel.test.ts`: what a video is made of (#514): the arithmetic on timings whose answer is known, the route, and the panel rendered.
 - `tests/motion-reference.test.ts`, `tests/motion-learn-page.test.ts`, `tests/motion-learn-e2e.test.ts`: learning from a video (#529), with a stand-in for Claude that has to read the pictures.
+- `tests/motion-web.test.ts`, `tests/motion-research.test.ts`, `tests/motion-research-e2e.test.ts`: public videos and researching a subject (#530), with stand-ins for Claude, YouTube and Gemini: addresses, refusals, waiting, going on after a restart, duplicates, what is sent, and keeping or discarding.
 - `tests/motion-design.test.ts`, `tests/motion-library.test.ts`, `tests/motion-in-video.test.ts`: motion graphics (#528): the format against hostile and careless input, layout and time, the library, its requests with a stand-in designer, placement, usage, and preview and export drawing the same pixels.
 - `tests/motion-graphics-e2e.test.ts`: a graphic made from words, changed, reused in a video with other words and exported, in a browser against the production build with a stand-in Claude CLI.
 - `tests/studio-e2e.test.ts`: the whole flow in a browser against the production build, with no Claude CLI on the server's PATH, and a graphic further on never seen before its first frame (#499); skipped without FFmpeg, Chromium or an up-to-date build.

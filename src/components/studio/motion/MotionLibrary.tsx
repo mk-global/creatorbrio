@@ -7,7 +7,7 @@
  * and holds nothing else back.
  */
 import { useMemo, useState } from "react";
-import { ChevronRight, Clapperboard, Loader2, RefreshCw, Search, Star } from "lucide-react";
+import { ChevronRight, Clapperboard, Loader2, RefreshCw, Search, Star, Telescope } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import { CATEGORIES } from "@/lib/video/motion/library-types";
@@ -19,8 +19,9 @@ import { GraphicCard } from "./GraphicCard";
 import { GraphicPage } from "./GraphicPage";
 import { JobList } from "./JobList";
 import { LearnPage } from "./learn/LearnPage";
+import { ResearchPage } from "./research/ResearchPage";
 import type { OpenVideo } from "./UseInVideo";
-import { problemOf, useMotionLibrary, useMotionRequests } from "./useMotion";
+import { problemOf, useMotionLibrary, useMotionRequests, type OnLearn } from "./useMotion";
 
 const IDEAS: { label: string; words: string }[] = [
   { label: "Introduce a character", words: "Create a cinematic character introduction with an animated photograph, a name and a short description." },
@@ -33,19 +34,27 @@ interface MotionLibraryProps {
   graphicId: string | null;
   /** The video being learned from; `new` to choose one. */
   learnFrom: string | null;
-  onLearn: (referenceId: string, replace?: boolean) => void;
+  /** The moment of it that its address named. */
+  learnAtUs: number | null;
+  /** The animation of it to show. */
+  learnAnimation: string | null;
+  onLearn: OnLearn;
+  /** The research that is open (#530); `new` to begin one. */
+  researchId: string | null;
+  onResearch: (id: string, replace?: boolean) => void;
   onOpen: (id: string | null) => void;
   onOpenVideo: OpenVideo;
 }
 
-export function MotionLibrary({ graphicId, learnFrom, onLearn, onOpen, onOpenVideo }: MotionLibraryProps) {
+export function MotionLibrary({ graphicId, learnFrom, learnAtUs, learnAnimation, onLearn, researchId, onResearch, onOpen, onOpenVideo }: MotionLibraryProps) {
   const library = useMotionLibrary();
   const [filter, setFilter] = useState(NO_FILTER);
   const [words, setWords] = useState("");
   const [brandId, setBrandId] = useState("");
   if (graphicId) return <GraphicPage key={graphicId} id={graphicId} library={library} onLibrary={() => onOpen(null)} onOpen={onOpen} onOpenVideo={onOpenVideo} onLearn={onLearn} />;
-  if (learnFrom) return <LearnPage key={learnFrom} id={learnFrom} library={library} onLibrary={() => onOpen(null)} onLearn={onLearn} onOpen={onOpen} />;
-  return <Overview library={library} filter={filter} setFilter={setFilter} words={words} setWords={setWords} brandId={brandId} setBrandId={setBrandId} onOpen={onOpen} onLearn={onLearn} />;
+  if (learnFrom) return <LearnPage key={`${learnFrom} ${learnAnimation}`} id={learnFrom} atUs={learnAtUs} animationId={learnAnimation} library={library} onLibrary={() => onOpen(null)} onLearn={onLearn} onOpen={onOpen} />;
+  if (researchId) return <ResearchPage key={researchId} id={researchId} library={library} onLibrary={() => onOpen(null)} onResearch={onResearch} onLearn={onLearn} onOpen={onOpen} />;
+  return <Overview library={library} filter={filter} setFilter={setFilter} words={words} setWords={setWords} brandId={brandId} setBrandId={setBrandId} onOpen={onOpen} onLearn={onLearn} onResearch={onResearch} />;
 }
 
 interface OverviewProps {
@@ -57,10 +66,11 @@ interface OverviewProps {
   brandId: string;
   setBrandId: (id: string) => void;
   onOpen: (id: string) => void;
-  onLearn: (referenceId: string) => void;
+  onLearn: OnLearn;
+  onResearch: (id: string) => void;
 }
 
-function Overview({ library, filter, setFilter, words, setWords, brandId, setBrandId, onOpen, onLearn }: OverviewProps) {
+function Overview({ library, filter, setFilter, words, setWords, brandId, setBrandId, onOpen, onLearn, onResearch }: OverviewProps) {
   const { brands } = useApp();
   const { ask, again, cancel, dismiss } = useMotionRequests(library);
   const [sending, setSending] = useState(false);
@@ -117,7 +127,15 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
         <Clapperboard className="size-5 shrink-0 text-create" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold text-ink">Learn from a video</span>
-          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video whose graphics you like. CreatorBrio finds the best ones, or studies the one you point at, and makes original graphics that move the same way.</span>
+          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video, here or on YouTube, whose graphics you like. CreatorBrio finds the best ones, or studies the one you point at, and makes original graphics that move the same way.</span>
+        </span>
+        <ChevronRight className="size-5 shrink-0 text-graphite" aria-hidden />
+      </button>
+      <button type="button" className="panel mt-3 flex w-full items-center gap-4 px-5 py-4 text-left hover:bg-hover sm:px-6" onClick={() => onResearch("new")}>
+        <Telescope className="size-5 shrink-0 text-create" aria-hidden />
+        <span className="min-w-0 flex-1">
+          <span className="block text-[15px] font-semibold text-ink">Research a subject</span>
+          <span className="mt-0.5 block text-[14px] text-graphite">Say what your videos are about. CreatorBrio finds successful channels, sees which graphics they use, and adds original ones to your library for you to keep or discard.</span>
         </span>
         <ChevronRight className="size-5 shrink-0 text-graphite" aria-hidden />
       </button>
@@ -129,7 +147,8 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           onDismiss={dismiss}
           onAgain={again}
           onOpen={onOpen}
-          onOpenVideo={onLearn}
+          onOpenVideo={(id) => onLearn(id)}
+          onOpenResearch={onResearch}
         />
       </div>
 

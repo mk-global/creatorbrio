@@ -17,6 +17,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import type { StoredReference } from "@/lib/video/motion/reference-store";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { answerHeld, holdAnswers, letGo, openHolding } from "./helpers/held-answers";
 import { chromiumPath } from "./helpers/native-pdf";
 import { makeReferenceClip } from "./helpers/reference-clips";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
@@ -165,6 +166,23 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     expect((await reference()).animations[2]).toMatchObject({ startUs: 29_500_000, endUs: 37_500_000, why: null, graphicId: null, technique: { name: "Label that appears at once" } });
     await shows("No graphic made yet");
     expect(problems).toEqual([]);
+  });
+
+  it("keeps a correction on the page when an older answer arrives after it", { timeout: 120_000 }, async () => {
+    const { id, animations } = await reference();
+    const [library, video] = ["/api/video/motion/graphics", `/api/video/motion/references/${id}`];
+    await openHolding(page, `${app.url}/studio?section=motion&learn=${id}&animation=${animations[2].id}`, library);
+    await shows("What was found");
+    await holdAnswers(page, video);
+    await letGo(page, library);
+    await answerHeld(page, video);
+    const line = 'textarea[aria-label="Line 1"]';
+    await page.locator(line).fill("0.0 s: It grows from its middle.");
+    await press("Save corrections");
+    await page.waitForFunction(() => ![...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save corrections"), { timeout: 30_000 });
+    await letGo(page, video);
+    expect(await page.$eval(line, (e) => (e as HTMLTextAreaElement).value)).toContain("It grows from its middle.");
+    expect((await reference()).animations[2].technique!.steps[0]).toContain("It grows from its middle.");
   });
 
   it("says on a graphic where it was learned, and gives it the look of the brand whose video it is placed in", { timeout: 240_000 }, async () => {

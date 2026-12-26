@@ -87,10 +87,10 @@ export interface MotionPreviewView {
 }
 
 /** `study` reads one animation in a reference video; `search` finds the best ones in a whole video and makes each (#529). */
-export type JobKind = "create" | "change" | "variation" | "study" | "search";
+export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research";
 /** The kinds that make one graphic. */
-export type MakeKind = Exclude<JobKind, "study" | "search">;
-export type JobStage = "waiting" | "studying" | "finding" | "designing" | "checking" | "looking" | "saving";
+export type MakeKind = Exclude<JobKind, "study" | "search" | "research">;
+export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "finding" | "designing" | "checking" | "looking" | "saving";
 export interface MotionJob {
   id: string;
   kind: JobKind;
@@ -98,12 +98,16 @@ export interface MotionJob {
   brandId: string | null;
   /** The graphic it changes or varies. */
   graphicId: string | null;
-  /** The reference video it is about, and the animation in it; a search names no animation. */
+  /** The reference video it is about, and the animation in it; a search names no animation. For a research, the one it is working on now. */
   reference?: { id: string; animationId: string | null };
   /** It changes or varies a graphic that was learned from a video, and is compared with that video. */
   compared?: true;
-  /** How many graphics a search makes, and how many are done with. */
-  progress?: { done: number; total: number };
+  /** How many graphics a search makes, or how many videos a research looks through first, and how many are done with. */
+  progress?: { done: number; total: number; of?: "videos" };
+  /** The video is on the web, so Gemini watches it (#530). */
+  web?: true;
+  /** The research into a subject it works on (#530). */
+  researchId?: string;
   status: "running" | "done" | "failed" | "cancelled";
   stage: JobStage;
   /** The graphic it made or changed, once saved: before its last look, so it can already be used. */
@@ -125,6 +129,8 @@ export interface MotionUsage {
   unpriced: number;
   /** Of `unpriced`, those stopped because they did not run on the plan alone. */
   outside?: number;
+  /** Requests to Gemini to watch public videos (#530), answered or not. */
+  watched?: number;
 }
 /** What the requests of one calendar month (UTC) used. */
 export interface MonthUsage extends MotionUsage {
