@@ -166,7 +166,8 @@ describe.skipIf(FFMPEG_MISSING)(`adding imported media to the timeline${FFMPEG_M
       [
         [clips[0], "voice"],
         [again, "voice"],
-        [clips[1], "music"],
+        // A second of sound is an effect: only what can play under a video counts as its music.
+        [clips[1], "sfx"],
       ].sort()
     );
     // Undo takes back the whole last placement.
