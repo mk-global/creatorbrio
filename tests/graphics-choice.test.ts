@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { asOffered, asOfferedAll, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsCheckInput, graphicsEditorInput, graphicsInReach, parseGraphicsCheck, parseGraphicsChoice, type GraphicsRequest, type GraphicsScene, type OfferedGraphic } from "@/lib/video/autopilot/graphics-choice";
+import { asOffered, asOfferedAll, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsCheckInput, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type GraphicsRequest, type GraphicsScene, type OfferedGraphic } from "@/lib/video/autopilot/graphics-choice";
 import { READ } from "@/lib/video/autopilot/graphics-layout";
 import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord, type OpenScene } from "@/lib/video/autopilot/graphics-plan";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
@@ -248,6 +248,19 @@ describe("the second reading", () => {
     expect(read(false)).toContain("It sits over the film.\nThe narrator says:\n- She says she is fine, and stops twice. [cites C1]\n  on screen: Ben alone at the wheel\n- Then it rests. [cites C1]\n  on screen: not known");
     expect(read(true)).toContain("It fills the picture.");
     expect(read(true)).not.toContain("on screen:");
+  });
+
+  it("reads what is on screen from the shots, between two frames of the scene", () => {
+    const moment = (startUs: number, endUs: number, seen: string, ...who: string[]) => ({ startUs, endUs, seen, people: who.map((name) => ({ who: name, basis: "named" })) });
+    const watched = [{ mediaId: "a", moments: [moment(0, 10, "a wheel turns", "Ben"), moment(10, 20, "x".repeat(400), "Ada", "Cleo"), moment(20, 30, "fog")] }] as unknown as Parameters<typeof onScreen>[3];
+    const film = (inUs: number, outUs: number, mediaId = "a") => ({ kind: "film" as const, frames: 10, source: { mediaId, inUs, outUs } });
+    const shots = [film(0, 10), film(10, 20), { kind: "hold" as const, frames: 10, mediaId: "a", frameUs: 25 }, { kind: "card" as const, frames: 10, text: "Nobody moves" }, film(0, 10, "b"), film(5, 15)];
+    expect(onScreen(shots, 0, 10, watched)).toBe("Ben: a wheel turns");
+    expect(onScreen(shots, 9, 21, watched)).toBe(`Ben: a wheel turns; then Ada and Cleo: ${"x".repeat(160)}; then fog`);
+    expect(onScreen(shots, 30, 50, watched)).toBe('a card that says "Nobody moves"; then film nobody has described, so who is in it is not known');
+    // A shot across two moments shows both.
+    expect(onScreen(shots, 50, 60, watched)).toMatch(/^Ben: .*; then Ada and Cleo: /);
+    expect(onScreen(shots, 60, 90, watched)).toBe("");
   });
 
   it("passes only what is plainly passed", () => {

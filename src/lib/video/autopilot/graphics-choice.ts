@@ -20,8 +20,10 @@ import type { CanvasLayout, Layer, MotionDesign, MotionInput } from "@/lib/video
 import { LIMITS } from "@/lib/video/production/limits";
 import type { VideoPlaybook } from "@/types/playbook";
 import type { OutputFormat } from "@/types/production";
+import type { MediaUnderstanding } from "@/types/understanding";
 import { isRecord } from "./editorial";
 import { READ, shortestSeconds } from "./graphics-layout";
+import { shotRanges, type SceneShot } from "./picture-layout";
 import { fit } from "./research";
 
 /** Raised when a prompt, a schema or how an answer is read changes. */
@@ -46,11 +48,35 @@ export interface GraphicsLine {
   text: string;
   /** About how long it is said. */
   seconds: number;
-  /** Who or what is on screen meanwhile, as far as it is known. */
+  /** Everything on screen meanwhile and who is in it, as far as it is known (`onScreen`). */
   shows?: string;
   claims: readonly CitedClaim[];
   /** Whether this call may put a graphic on it; otherwise it is there to be read. */
   asked: boolean;
+}
+
+const SEEN_CHARS = 160;
+/**
+ * What the shots of a scene show between two of its frames, in order: whoever a watched moment names there always whole,
+ * then what is seen in it. Film that was not watched is said to be that, so nobody is taken to be alone in it.
+ */
+export function onScreen(shots: readonly SceneShot[], from: number, to: number, watched: ReadonlyArray<Pick<MediaUnderstanding, "mediaId" | "moments">>): string {
+  const notes: string[] = [];
+  let at = 0;
+  for (const shot of shots) {
+    const start = at;
+    at += shot.frames;
+    if (start >= to || at <= from) continue;
+    if (shot.kind === "card") {
+      notes.push(`a card that says "${shot.text}"`);
+      continue;
+    }
+    const [film] = shotRanges([shot]);
+    const seen = watched.find((w) => w.mediaId === film.mediaId)?.moments.filter((m) => m.startUs < film.outUs && m.endUs > film.inUs) ?? [];
+    if (seen.length === 0) notes.push("film nobody has described, so who is in it is not known");
+    for (const m of seen) notes.push(`${m.people.length > 0 ? `${m.people.map((p) => p.who).join(" and ")}: ` : ""}${fit(m.seen, SEEN_CHARS)}`);
+  }
+  return [...new Set(notes)].join("; then ");
 }
 
 /** The script as the editor reads it, in order. */

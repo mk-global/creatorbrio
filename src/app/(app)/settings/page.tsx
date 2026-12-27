@@ -267,8 +267,8 @@ export default function SettingsPage() {
             ones. Your own videos, brands and scripts are never sent to Gemini. The original plays from YouTube only when you press play.
           </p>
           <p>
-            Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from and the names,
-            descriptions and example words of graphics in your library to Claude through Claude Code; for a video about a topic, the web is searched as it is for research. Narration text goes to ElevenLabs only when you choose an
+            Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about
+            the film on screen, and the names, descriptions and example words of graphics in your library to Claude through Claude Code; for a video about a topic, the web is searched as it is for research. Narration text goes to ElevenLabs only when you choose an
             ElevenLabs voice, for a video or for a sample you prepare in Brands.
           </p>
           <p>Fonts for slides load from Google Fonts.</p>

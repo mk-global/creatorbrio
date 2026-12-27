@@ -34,7 +34,7 @@ import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasur
 import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import { notShownFinding, placeGraphics, plannedIn, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
-import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
 import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
@@ -3588,7 +3588,7 @@ export class Pass {
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
       throw new Stop("failed", null);
     }
-    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
+    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan, await this.linesShown()), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
     const inReach = { ...request, graphics: graphicsInReach(request) };
     if (inReach.graphics.length === 0) throw new Stop("failed", [...NO_GRAPHICS_TO_READ][offered.length === 0 ? 0 : 1]);
     const input = graphicsEditorInput(inReach);
@@ -3665,22 +3665,40 @@ export class Pass {
     return passed;
   }
 
+  /**
+   * What is on screen while each line is said, by line id: read from the very cut the scenes are about to get, with the
+   * film pinned to a line, held or put in to fill the time, never from what was chosen for it. Empty where nothing is known.
+   */
+  private async linesShown(): Promise<Map<string, string>> {
+    if (!this.seen) return new Map();
+    const { watched } = this.seen;
+    const footageOf = await this.sceneFootage(await this.heldVideos());
+    return new Map(
+      (this.doc.storyboard?.scenes ?? []).flatMap((scene) => {
+        const footage = footageOf.get(scene.id);
+        if (footage?.kind !== "footage" && footage?.kind !== "shots") return [];
+        const { frames, lines } = this.saidLines(scene);
+        const lengths = footagePieces(this.doc, frames);
+        const shots = footage.kind === "shots" ? footage.shots : footage.pieces.map((source, i): SceneShot => ({ kind: "film", frames: lengths[i], source }));
+        return lines.map(({ lineId, from, to }) => [lineId, onScreen(shots, from, to, watched)] as const);
+      })
+    );
+  }
+
   /** The whole script as the graphics' editor reads it, with what each scene shows already. */
-  private graphicsScenes(plan: GraphicsPlan): GraphicsScene[] {
+  private graphicsScenes(plan: GraphicsPlan, shown: ReadonlyMap<string, string>): GraphicsScene[] {
     const text = new Map(this.scriptLines().map((l) => [l.id, l]));
     const asked = new Set(plan.asks.flatMap((a) => a.lines.map((l) => l.lineId)));
     const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
-    const seen = new Map((this.seen?.index.items ?? []).flatMap((item) => (item.part === null ? [[`${item.mediaId}/${item.moments[0].id}`, item.text] as const] : [])));
     return (this.doc.storyboard?.scenes ?? []).map((scene): GraphicsScene => {
       const { id: sceneId, title } = scene;
       if (hasQuotedLine(this.doc, scene) || momentOf(scene)) return { kind: "dialogue", sceneId, title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id)?.text ?? "" })) };
-      const film = new Map((this.footageChoice.get(sceneId) ?? []).map((l) => [l.lineId, l.moments.flatMap((m) => seen.get(`${m.mediaId}/${m.momentId}`) ?? [])]));
       const stay = plan.graphics.filter((g) => !g.removed && !lapsed.has(g) && scene.scriptLineIds.includes(g.fromLineId));
       return {
         kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
         lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
-          const shows = film.get(lineId) ?? [];
-          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows.length > 0 ? { shows: fit(shows.join("; then "), LIMITS.text.reason) } : {}) };
+          const shows = shown.get(lineId);
+          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
         }),
         has: [
           ...(this.run.source ? [] : [`a card with the title "${title}" on a plain ground, no film`]),
