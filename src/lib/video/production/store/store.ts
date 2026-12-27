@@ -452,7 +452,7 @@ export class ProductionStore {
     return this.mutate(productionId, "begin_run", run.runId, (h) => beginRun(h, run), { ...pre, takeRun: true });
   }
 
-  endRun(productionId: string, args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string }, pre: Precondition = {}): Promise<MutationResult> {
+  endRun(productionId: string, args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string; fold?: boolean }, pre: Precondition = {}): Promise<MutationResult> {
     return this.mutate(productionId, "end_run", args.runId, (h, c) => endRun(h, args, c), pre);
   }
 

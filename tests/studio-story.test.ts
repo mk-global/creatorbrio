@@ -164,9 +164,10 @@ describe("the story of the video (#515)", () => {
 
 it("moves between the left panel's tabs with the arrow keys, Home and End", () => {
   expect(tabForKey("story", "ArrowRight")).toBe("media");
-  expect(tabForKey("properties", "ArrowRight")).toBe("story");
-  expect(tabForKey("story", "ArrowLeft")).toBe("properties");
+  expect(tabForKey("properties", "ArrowRight")).toBe("assistant");
+  expect(tabForKey("assistant", "ArrowRight")).toBe("story");
+  expect(tabForKey("story", "ArrowLeft")).toBe("assistant");
   expect(tabForKey("media", "Home")).toBe("story");
-  expect(tabForKey("media", "End")).toBe("properties");
+  expect(tabForKey("media", "End")).toBe("assistant");
   expect(tabForKey("media", "a")).toBeNull();
 });

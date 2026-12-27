@@ -47,6 +47,43 @@ export function expectedNarratedMs(doc: Production, takes: ReadonlyMap<string, S
 
 const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 
+/** How long the scenes last as they stand, in milliseconds: not what a person placed beyond them. */
+export function scenesMs(doc: Production): number {
+  const frames = (doc.storyboard?.scenes ?? []).reduce((sum, s) => {
+    const owned = ownedClips(doc, s.id).map((o) => o.clip);
+    return owned.length === 0 ? sum : sum + Math.max(...owned.map((c) => c.start + c.duration)) - Math.min(...owned.map((c) => c.start));
+  }, 0);
+  return (frames * 1000) / doc.format.fps;
+}
+
+/** How much longer than the accepted miss a new one may be: a tenth of it, at least a second (#451). */
+const missTolerance = (missMs: number) => Math.max(1000, missMs * 0.1);
+
+/**
+ * Whether the length a person accepted still covers what is expected now
+ * (#451): the same target, missed on the same side, by no more than what they
+ * accepted and a tolerance. A miss that shrinks is always covered.
+ */
+export function stillAccepted(accepted: { expectedMs: number; target: { min: number; max: number } }, ms: number, target: { min: number; max: number }): boolean {
+  if (accepted.target.min !== target.min || accepted.target.max !== target.max) return false;
+  const [was, now] = [missOf(accepted.expectedMs, target), missOf(ms, target)];
+  if (now === 0) return true;
+  return Math.sign(was) === Math.sign(now) && Math.abs(now) <= Math.abs(was) + missTolerance(Math.abs(was));
+}
+
+const missOf = (ms: number, target: { min: number; max: number }) => (ms < target.min ? ms - target.min : ms > target.max ? ms - target.max : 0);
+
+/**
+ * Whether a video that already misses the accepted target, `was` long now, is taken further from it: takes seldom last
+ * exactly what was estimated, so the video may miss it by more than was shown, and a change that adds nothing to that is
+ * covered. No tolerance here, so small edits cannot add up (#451).
+ */
+export function takenFurther(accepted: { min: number; max: number }, was: number, ms: number, target: { min: number; max: number }): boolean {
+  if (accepted.min !== target.min || accepted.max !== target.max) return true;
+  const [before, now] = [missOf(was, target), missOf(ms, target)];
+  return now !== 0 && (Math.sign(before) !== Math.sign(now) || Math.abs(now) > Math.abs(before));
+}
+
 /** The code of the warning before narration is bought (#402), which Resume accepts once a report shows it. */
 export const LENGTH_WARNING = "narration_expected_off_target";
 
@@ -61,7 +98,7 @@ export function expectedLengthFinding(ms: number, target: { min: number; max: nu
   return {
     code: LENGTH_WARNING,
     severity: "material",
-    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated and the video is silent until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
+    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
   };
 }
 

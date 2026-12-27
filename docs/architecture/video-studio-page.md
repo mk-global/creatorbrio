@@ -169,8 +169,8 @@ The page draws that plan, not its own interpretation of the timeline.
 
 ### The editor's panels
 
-The left panel holds three tabs, one shown at a time (`WorkspacePanels.tsx`, #499), and the player has the rest of the row.
-All three stay mounted, so an unsaved draft and a scroll position are kept; the ones not shown are invisible, and so out of reach of the keyboard and assistive technology.
+The left panel holds four tabs, one shown at a time (`WorkspacePanels.tsx`, #499), and the player has the rest of the row.
+All stay mounted, so an unsaved draft and a scroll position are kept; the ones not shown are invisible, and so out of reach of the keyboard and assistive technology.
 
 - **Story** (`StoryPanel.tsx`) is the script as the [Outline](#automatic-production) edits it, placed on the timeline: its chapters, when each scene plays, and who says each line.
   Under it, **Why these pictures** lists the pictures automatic production chose for each narrated line and what they add, and says which are held still and which are a dream, a memory or a recap (`ChosenFootage.tsx`, #536).
@@ -182,9 +182,10 @@ All three stay mounted, so an unsaved draft and a scroll position are kept; the 
 - **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.
   A video there also has **Use a frame** ([Held frames](#held-frames)).
 - **Properties** is the Inspector: the selected clip's properties, or what can be added.
+- **Assistant** changes the video from what the person says in ordinary words (#556, [video-assistant.md](video-assistant.md)).
 
 A video with a script or an automatic run opens on Story, any other on Media.
-Selecting a clip opens Properties, except when placing media selects it, so several files can be placed one after another.
+Selecting a clip opens Properties, except when placing media selects it, so several files can be placed one after another, and while the Assistant is open, where the selected clip goes along with what is asked.
 
 ### Timeline
 

@@ -9,7 +9,7 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import puppeteer, { type Browser, type HTTPRequest, type Page } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { STARTERS } from "@/lib/video/motion/starters";
@@ -59,6 +59,14 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
   const problems: string[] = [];
 
   const press = (name: string, role = "button") => page.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(30_000).click();
+  /** Dismisses the request that asked for these words and could not be made: a toast has a button of the same name, and can lie over the list. */
+  const dismissFailure = async (words: string) => {
+    await page.waitForFunction(() => !document.querySelector('[role="status"] button[aria-label="Dismiss"]'), { timeout: 30_000 });
+    const row = await page.waitForFunction((t) => [...document.querySelectorAll('ul[aria-label="Being made"] li')].find((li) => (li as HTMLElement).innerText.includes(t)), { timeout: 30_000 }, words);
+    await (row as ElementHandle<HTMLLIElement>).$('::-p-aria([name="Dismiss"][role="button"])').then((button) => button!.click());
+    // Gone from what is stored as well: a dismissal that was lost is told apart from a press that missed.
+    await expect.poll(async () => (await stored("motion-jobs.json")).jobs.some((j: { instruction: string }) => j.instruction === words), { timeout: 30_000 }).toBe(false);
+  };
   const fill = (name: string, value: string) => page.locator(`::-p-aria([name="${name}"][role="textbox"])`).setTimeout(30_000).fill(value);
   const shows = (text: string, timeout = 30_000) =>
     page.waitForFunction((t) => document.body.innerText.includes(t), { timeout }, text).catch(async () => {
@@ -215,7 +223,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.setRequestInterception(false);
     await shows("This one cannot be made");
     expect((await stored("motion-jobs.json")).jobs.filter((j: { status: string }) => j.status === "failed")).toHaveLength(1);
-    await press("Dismiss");
+    await dismissFailure("This one cannot be made");
     await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
   });
 
@@ -230,7 +238,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.locator("form textarea").fill("One more name on a dark ground");
     await press("Create it");
     await answerHeld(page, library);
-    await press("Dismiss");
+    await dismissFailure("This too cannot be made");
     await page.waitForFunction(() => !document.body.innerText.includes("This too cannot be made"), { timeout: 30_000 });
     // Seen even when the next look at the requests takes it away again.
     await page.evaluate(() => {

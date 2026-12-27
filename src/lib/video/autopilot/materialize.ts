@@ -167,13 +167,16 @@ function shotClips(doc: Production, scene: Scene, shots: readonly SceneShot[], b
   });
 }
 
+/** The narrator's level where the scene's plan asks for another than usual (#556). */
+const voiceGain = (scene: Scene): Keyframe<number>[] => (scene.cut?.voiceDb ? [{ frame: 0, value: scene.cut.voiceDb, ease: "hold" }] : []);
+
 /** A narrated scene's take as a clip from `start`: the whole take, its frames the source span's to the nearest frame. */
 function voiceClip(doc: Production, scene: Scene, narration: SceneNarration, start: number, sceneFrames: number): Omit<AudioClip, "provenance"> {
   const fps = doc.format.fps;
   const whole = Math.max(1, Math.round((narration.durationUs * fps) / MICROSECONDS_PER_SECOND));
   const duration = Math.min(whole, sceneFrames);
   const outUs = duration === whole ? narration.durationUs : framesToSourceSpanUs(duration, fps);
-  return { kind: "audio", id: `${scene.id}-voice`, start, duration, source: { mediaId: narration.mediaId, inUs: 0, outUs }, gainDb: [], sceneId: scene.id };
+  return { kind: "audio", id: `${scene.id}-voice`, start, duration, source: { mediaId: narration.mediaId, inUs: 0, outUs }, gainDb: voiceGain(scene), sceneId: scene.id };
 }
 
 /** A narrated scene's take as the clips it plays: the whole take, or its pieces with their silences between them (#554). A piece's frames are rounded down, so it never reaches the word after it. */
@@ -187,7 +190,7 @@ function voiceClips(doc: Production, scene: Scene, narration: SceneNarration, st
     const duration = Math.min(Math.max(1, Math.floor(((piece.outUs - piece.inUs) * fps) / MICROSECONDS_PER_SECOND)), sceneFrames - at);
     if (duration < 1) return [];
     const source = { mediaId: narration.mediaId, inUs: piece.inUs, outUs: piece.inUs + framesToSourceSpanUs(duration, fps) };
-    return [{ kind: "audio", id: i === 0 ? `${scene.id}-voice` : `${scene.id}-voice-${i + 1}`, start: start + at, duration, source, gainDb: [], sceneId: scene.id }];
+    return [{ kind: "audio", id: i === 0 ? `${scene.id}-voice` : `${scene.id}-voice-${i + 1}`, start: start + at, duration, source, gainDb: voiceGain(scene), sceneId: scene.id }];
   });
 }
 
@@ -382,21 +385,90 @@ export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: s
   return canonicalJson(a) === canonicalJson(b);
 }
 
-/** Moves whole scenes so they follow one another in storyboard order from frame 0; empty when already so. */
-export function layoutOps(doc: Production): { ops: ProductionOp[]; moved: string[] } {
+/** Clips a person put on the timeline outside every scene: nothing in the plan says where they belong. */
+const placedApart = (doc: Production): Array<{ trackId: string; clip: Clip }> => doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => !c.sceneId && c.provenance.by !== "system").map((clip) => ({ trackId: t.id, clip })));
+
+export interface Layout {
+  ops: ProductionOp[];
+  /** The scenes that move. */
+  moved: string[];
+  /** The clips a person placed outside the scenes that move with them (#556), each with its new start. */
+  apart: Array<{ clip: Clip; start: number }>;
+  /** Of those, the ones that would then lie on another clip of their track. */
+  blocked: Clip[];
+}
+
+/**
+ * Moves whole scenes so they follow one another in storyboard order from frame 0; empty when already so.
+ *
+ * What a person placed outside the scenes keeps its place in the film (#556): it moves with the scene it starts in, or,
+ * after the last scene, with the end. Over a scene that is taken out it starts where the film goes on. One that runs
+ * over several scenes stays where it is when their order changes, as music under a whole video does.
+ *
+ * `order` lays them out in another order, or without the scenes it leaves out; `without` are clips about to be removed,
+ * whose scene keeps its room; `fresh` are scenes put after everything else a moment ago, which no clip was placed over.
+ */
+export function layoutOps(doc: Production, options: { order?: readonly string[]; without?: ReadonlySet<string>; fresh?: ReadonlySet<string> } = {}): Layout {
   const ops: ProductionOp[] = [];
   const moved: string[] = [];
+  const order = options.order ?? (doc.storyboard?.scenes ?? []).map((s) => s.id);
+  const spans = (doc.storyboard?.scenes ?? []).flatMap(({ id }) => {
+    const owned = ownedClips(doc, id);
+    if (owned.length === 0) return [];
+    return [{ id, owned, start: Math.min(...owned.map((o) => o.clip.start)), end: Math.max(...owned.map((o) => o.clip.start + o.clip.duration)) }];
+  });
+  const to = new Map<string, number>();
   let cursor = 0;
-  for (const scene of doc.storyboard?.scenes ?? []) {
-    const owned = ownedClips(doc, scene.id);
-    if (owned.length === 0) continue;
-    const start = Math.min(...owned.map((o) => o.clip.start));
-    const length = Math.max(...owned.map((o) => o.clip.start + o.clip.duration)) - start;
-    if (start !== cursor) {
-      moved.push(scene.id);
-      for (const o of owned) ops.push({ op: "moveClip", clipId: o.clip.id, start: o.clip.start - start + cursor });
+  for (const id of order) {
+    const span = spans.find((s) => s.id === id);
+    if (!span) continue;
+    to.set(id, cursor);
+    if (span.start !== cursor) {
+      moved.push(id);
+      for (const o of span.owned) if (!options.without?.has(o.clip.id)) ops.push({ op: "moveClip", clipId: o.clip.id, start: o.clip.start - span.start + cursor });
     }
-    cursor += length;
+    cursor += span.end - span.start;
   }
-  return { ops, moved };
+  const settled = spans.filter((s) => !options.fresh?.has(s.id)).sort((a, b) => a.start - b.start);
+  const apart: Layout["apart"] = [];
+  const last = settled.at(-1);
+  for (const { clip } of last ? placedApart(doc) : []) {
+    if (options.without?.has(clip.id)) continue;
+    const start = placeOf(clip, settled, to, cursor);
+    if (start === clip.start) continue;
+    apart.push({ clip, start });
+    ops.push({ op: "moveClip", clipId: clip.id, start });
+  }
+  return { ops, moved, apart, blocked: blockedBy(doc, ops, options) };
+}
+
+/** Where a clip outside the scenes starts once they are laid out at `to`, ending at `end`. */
+function placeOf(clip: Clip, settled: ReadonlyArray<{ id: string; start: number; end: number }>, to: ReadonlyMap<string, number>, end: number): number {
+  const shift = (s: { id: string; start: number }) => to.get(s.id)! - s.start;
+  const under = settled.filter((s) => s.start < clip.start + clip.duration && s.end > clip.start);
+  const kept = under.filter((s) => to.has(s.id));
+  if (kept.length > 1 && kept.some((s, i) => i > 0 && to.get(s.id)! < to.get(kept[i - 1].id)!)) return clip.start;
+  const over = settled.find((s) => clip.start >= s.start && clip.start < s.end);
+  if (over && to.has(over.id)) return Math.max(0, clip.start + shift(over));
+  if (over) {
+    const next = settled.find((s) => s.start >= over.end && to.has(s.id));
+    return next ? to.get(next.id)! : end;
+  }
+  const before = settled.findLast((s) => s.end <= clip.start);
+  if (!before) return clip.start;
+  // After every scene it belongs to the end of the video, whichever scene is last now.
+  if (before === settled.at(-1)) return Math.max(0, clip.start + end - before.end);
+  return to.has(before.id) ? Math.max(0, clip.start + shift(before)) : clip.start;
+}
+
+/** The clips a person placed outside the scenes that would lie on another clip of their track after `ops`. */
+function blockedBy(doc: Production, ops: readonly ProductionOp[], options: { order?: readonly string[]; without?: ReadonlySet<string> }): Clip[] {
+  const starts = new Map(ops.flatMap((op) => (op.op === "moveClip" ? [[op.clipId, op.start] as const] : [])));
+  const kept = options.order && new Set(options.order);
+  const mine = new Set(placedApart(doc).map((o) => o.clip.id));
+  return doc.timeline.tracks.flatMap((t) => {
+    const clips = (t.clips as Clip[]).filter((c) => !options.without?.has(c.id) && (!c.sceneId || !kept || kept.has(c.sceneId)));
+    const at = (c: Clip) => starts.get(c.id) ?? c.start;
+    return clips.filter((c) => mine.has(c.id) && clips.some((o) => o !== c && at(o) < at(c) + c.duration && at(c) < at(o) + o.duration));
+  });
 }

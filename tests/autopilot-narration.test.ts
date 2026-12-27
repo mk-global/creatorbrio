@@ -278,6 +278,29 @@ describe("a narrated run", () => {
     expect(later.report.committedChangeSets).toBe(0);
   });
 
+  it("plays one scene's narration quieter where its plan says so, buys nothing for it, and exports it at that level (#556)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await targetTheNarrationMeets();
+    await pass();
+    const before = await doc();
+    const [scene, ...others] = speakingScenes(before);
+    const bought = engine.requests.length;
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, voiceDb: -5 } } }]);
+
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(engine.requests.length).toBe(bought);
+    expect(ran(report, "realize")).toEqual([scene.id]);
+    const after = await doc();
+    expect(voiceClip(after, scene)!).toMatchObject({ source: voiceClip(before, scene)!.source, gainDb: [{ frame: 0, value: -5 }] });
+    for (const s of others) expect(voiceClip(after, s)).toEqual(voiceClip(before, s));
+    // What the preview draws and the export mixes is one plan, and it holds the level.
+    const { plan } = await compiledCaptions(after, scene);
+    const level = (s: Scene) => Math.max(...plan.audio.find((a) => a.clipId === voiceClip(after, s)!.id)!.envelope.map((p) => p.gain));
+    expect(level(scene)).toBeCloseTo(10 ** (-5 / 20), 3);
+    for (const s of others) expect(level(s)).toBeCloseTo(1, 3);
+  });
+
   it("re-narrates and re-times only the scene whose line a claim correction rewrote", { timeout: 60_000 }, async () => {
     await ws.create();
     await targetTheNarrationMeets();
@@ -487,8 +510,11 @@ describe("a narrated run", () => {
     expect(said(after, scene)).not.toContain(line.text);
     // The scene still says its other lines, so it has a take: one without the held line.
     const placed = voiceClip(after, scene)!;
-    expect(placed.source.mediaId).not.toBe(take);
-    expect((await transcriptOf(placed.source.mediaId)).words.map((w) => w.text).join(" ")).toBe(said(after, scene));
+    // The take it had, played without the held line (#556): nothing of it is heard, and nothing was narrated again.
+    const words = (await transcriptOf(take)).words;
+    const heard = (track(after, STUDIO_TRACKS.narration)!.clips as AudioClip[]).filter((k) => k.sceneId === scene.id).flatMap((k) => words.filter((w) => w.startUs >= k.source.inUs && w.startUs < k.source.outUs).map((w) => w.text));
+    expect(placed.source.mediaId).toBe(take);
+    expect(heard.join(" ")).toBe(said(after, scene));
     expect(cuesOf(captionClip(after, scene)).map((c) => c.text).join(" ")).toBe(said(after, scene));
     expect((await compiledCaptions(after, scene)).text).toBe(said(after, scene));
   });

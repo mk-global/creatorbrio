@@ -231,6 +231,10 @@ A run view carries no paths, owners, raw model answers or provider messages.
 It does carry text a model wrote for the person to read: findings quote the script's lines and claims and give the reviews' problems and suggested fixes, and `report.footage` says why each line's pictures were chosen, in at most 200 characters a line.
 How a run decides what to do is in [video-autopilot.md](video-autopilot.md).
 
+### The assistant
+
+`/api/video/productions/[id]/assistant` and `.../assistant/[turnId]` (#556) take a person's request in ordinary words and answer with a change set of their own; see [video-assistant.md](video-assistant.md#api).
+
 ### Confirmation
 
 Commands that replace content or end a run need `expectedGeneration`: the `generation` from the caller's latest read, or from the `production_corrupt` error for recovery.

@@ -158,7 +158,7 @@ describe("realizing scenes through the engine", () => {
       expect(scene.advance).toMatchObject({ policy: ADVANCE.policy });
     }
     // Realized one after another, so the layout has nothing to do.
-    expect(layoutOps(d)).toEqual({ ops: [], moved: [] });
+    expect(layoutOps(d)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
   });
 
   it("re-realizes only the title card when a person changes a scene's title", async () => {

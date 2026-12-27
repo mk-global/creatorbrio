@@ -126,6 +126,8 @@ export function useAutopilotRun(api: StudioApi, session: ProductionSession, prod
   return {
     state,
     busy,
+    /** Reads the run now, e.g. after something else changed the production. */
+    refresh: read,
     stop: () => control(() => api.stopAutopilot(productionId)),
     resume: () => control(() => api.resumeAutopilot(productionId)),
     retryNarration: (sceneId: string) => control(() => api.retryAutopilotNarration(productionId, sceneId)),

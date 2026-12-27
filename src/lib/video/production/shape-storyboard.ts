@@ -203,7 +203,7 @@ const LAYER_FIELDS: Record<string, { required: readonly string[]; optional: read
 };
 
 /** The longest pause, room around dialogue and ending a plan may ask for, in milliseconds (#554). */
-export const CUT_LIMITS = { pauseMs: 8_000, roomMs: 3_000, holdMs: 8_000, fadeMs: 4_000, momentMs: 60_000 } as const;
+export const CUT_LIMITS = { pauseMs: 8_000, roomMs: 3_000, holdMs: 8_000, fadeMs: 4_000, momentMs: 60_000, voiceDb: { min: -18, max: 6 } } as const;
 
 function checkDirection(issues: Issues, value: unknown, path: string): void {
   const o = shape(issues, value, path, ["filmSound", "dialogueCaptions", "ending"]);
@@ -246,7 +246,7 @@ export function checkLaidTake(issues: Issues, value: unknown, path: string): voi
 
 /** A scene's cut (#554). As with pictures, a line it names is not checked to exist. */
 function checkCut(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, [], ["pauses", "moment", "room", "filmSound", "footage"]);
+  const o = shape(issues, value, path, [], ["pauses", "moment", "room", "filmSound", "voiceDb", "footage"]);
   if (!o) return;
   /** A line named once at most. */
   const once = (list: unknown, name: string, check: (item: Rec, p: string) => void, required: readonly string[], optional: readonly string[] = []) => {
@@ -271,6 +271,7 @@ function checkCut(issues: Issues, value: unknown, path: string): void {
     if (room) for (const side of ["beforeMs", "afterMs"]) int(issues, room[side], at(p, side), 0, CUT_LIMITS.roomMs);
   }
   if (has(o, "filmSound")) oneOf(issues, o.filmSound, at(path, "filmSound"), FILM_SOUNDS);
+  if (has(o, "voiceDb")) num(issues, o.voiceDb, at(path, "voiceDb"), CUT_LIMITS.voiceDb.min, CUT_LIMITS.voiceDb.max);
   if (has(o, "footage")) {
     once(
       o.footage,

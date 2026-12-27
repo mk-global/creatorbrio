@@ -37,6 +37,12 @@ describe("the panel's state", () => {
     expect(autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edited", severity: "info", message: "kept" }]) })).toEqual({ label: "Up to date", tone: "neutral" });
   });
 
+  it("says that only the preview is up to date while the finished video waits for editing to stop (#556)", () => {
+    const due = { state: "idle" as const, active: false, report: report([reused]), renderDue: true, reason: null };
+    expect(panelView(due, "review", null, null)).toMatchObject({ status: { label: "Preview up to date" }, stage: null, line: "The finished video is made again once you stop editing." });
+    expect(autopilotStatus({ ...due, active: true }).label).toBe("Working");
+  });
+
   it("asks for a decision when an idle run's latest pass left a material finding", () => {
     const status = autopilotStatus({ state: "idle", active: false, report: report([reused], [{ code: "hand_edit_kept", severity: "material", message: "will not overwrite your edit", sceneId: "scene-2" }]) });
     // Nothing failed, so it is the brand's Warning, not an Alert (#335).

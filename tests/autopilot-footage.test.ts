@@ -308,7 +308,7 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect([notChosen(next.report)!.resumable, bought("footage.editor")]).toEqual([undefined, 1]);
 
     await answer("footage-editor", { lines: [{ line: "L1", shots: [], why: "Nothing fits." }, { line: "L3", shots: [shot(1)], why: "They leave." }] });
-    await edit([{ op: "editScriptLine", lineId: (await doc()).storyboard!.scenes[1].scriptLineIds[1], text: "And yet nobody in the room moves at all, and not one of them says what they must be thinking about by now." }]);
+    await edit([{ op: "editScriptLine", lineId: (await doc()).storyboard!.scenes[1].scriptLineIds[1], text: "Outside, the harbour lights come on one after another, and the last ferry of the evening pulls away from the pier." }]);
     const freed = await pass(boat);
     expect(bought("footage.editor")).toBe(2);
     expect(freed.report.footage!.find((f) => f.sceneId === "scene-3")!.lines[0].moments.map((m) => m.momentId)).toEqual(["m0005"]);

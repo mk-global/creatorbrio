@@ -93,7 +93,8 @@ export class StudioApi {
     return res;
   }
 
-  private async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
+  /** One JSON request; a part of the Studio with calls of its own (`assistant.ts`) makes them through here. */
+  async call<T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown): Promise<T> {
     return parseJson(await (await this.send(method, path, body)).text()) as T;
   }
 

@@ -20,7 +20,7 @@ import { voiceSnapshot } from "@/lib/video/narration/config";
 import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "../brief-limits";
-import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, type ControlResult, type RunStatus } from "../../autopilot/controller";
+import { autopilotController, readCollectionLibrary, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, RENDER_IDLE_MS, type ControlResult, type RunStatus } from "../../autopilot/controller";
 import { readCollection } from "../../autopilot/source-research";
 import { scopeLibrary } from "../../library/scoped";
 import { aimedSeconds, durationRange, leastRangeWidth, NEW_PRODUCTION_FORMATS, newAutopilotProduction, rangeProblem, type NewProductionFormat, type SecondsRange } from "../new-production";
@@ -35,12 +35,12 @@ import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 export function autopilotFor(ctx: ApiContext) {
-  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now });
+  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now, renderIdleMs: RENDER_IDLE_MS });
 }
 
 /** Called after a change set, history command or run end someone applied; a production without a run is left alone. */
-export function notifyAutopilot(ctx: ApiContext, productionId: string, cause: "edit" | "history" = "edit"): void {
-  autopilotFor(ctx).notify(productionId, cause);
+export function notifyAutopilot(ctx: ApiContext, productionId: string, cause: "edit" | "history" = "edit", options?: { soon?: boolean }): void {
+  autopilotFor(ctx).notify(productionId, cause, ...(options ? [options] : []));
 }
 
 /** What a client sees of a run. */
@@ -76,6 +76,8 @@ export function runView(status: RunStatus) {
     },
     // The source the run reads (#498): its collection and, when the person chose some, its media; null for web research.
     source: r.source ? { collectionId: r.source.collectionId, mediaIds: r.source.mediaIds ?? null } : null,
+    // The finished video waits until the person stops editing (#556).
+    ...(r.renderDue ? { renderDue: true } : {}),
     // While a pass runs, the steps it has run so far (#498), so the Studio shows real progress before the pass reports.
     progress: status.progress ? { startedAt: status.progress.startedAt, steps: status.progress.steps.map((s) => ({ kind: s.kind, unit: s.unit, outcome: s.outcome })), current: status.progress.current } : null,
   };

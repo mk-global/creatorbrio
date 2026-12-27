@@ -429,7 +429,7 @@ describe("a hold at the edge of its scene", () => {
     expect(placed(longer, "images")).toEqual([["a", 0, 60], ["h", 60, 90], ["b", 150, 150]]);
     for (const q of [shorter, longer]) {
       expect(of(q, "scene-2")).toEqual(of(p, "scene-2"));
-      expect(layoutOps(q)).toEqual({ ops: [], moved: [] });
+      expect(layoutOps(q)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
     }
   });
 
@@ -440,7 +440,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, plan);
     expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
     expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
-    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
   });
 
   it("plays the source in its own scene where only the next scene's clip follows it", () => {
@@ -450,7 +450,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, plan);
     expect(clipOf(after, "h")).toMatchObject({ kind: "video", start: 0, duration: 150, source: { mediaId: FILM, inUs: us(60) }, audio: MUTED, sceneId: "scene-1" });
     expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
-    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
   });
 
   it("takes nothing from the scene before it either, where it opens its scene", () => {
@@ -459,7 +459,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, planReturnToMotion(p, "h", LIBRARY).plan);
     expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
     expect(of(after, "scene-1")).toEqual(of(p, "scene-1"));
-    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
   });
 });
 
@@ -560,7 +560,7 @@ describe("using a frame from Media", () => {
     expect(placed(after, "images")).toEqual([["a", 0, 120], ["clip-new", 120, 30], ["b", 150, 150]]);
     expect(clipOf(after, "clip-new")).toMatchObject({ sceneId: "scene-1" });
     expect(second(after)).toEqual(second(p));
-    expect(layoutOps(after)).toEqual({ ops: [], moved: [] });
+    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
   });
 
   it("says why it cannot be placed", () => {

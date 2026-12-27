@@ -58,6 +58,10 @@ import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./
 
 export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
 export const NOTIFY_DEBOUNCE_MS = 4_000;
+/** How long after the last edit the finished video is made again (#556): a render of several minutes for every step of a conversation would hold up the next one. */
+export const RENDER_IDLE_MS = 45_000;
+/** A pass that makes the finished video once editing has stopped. */
+const EDITING_STOPPED = "editing_stopped";
 /**
  * The longest notices can keep postponing a pass: a stream of edits closer
  * together than the debounce delays it, never starves it.
@@ -107,6 +111,11 @@ export interface ControllerOptions {
   routes?: () => Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }>;
   debounceMs?: number;
   maxWaitMs?: number;
+  /**
+   * How long after an edit the finished video waits to be made (#556): meanwhile passes leave it, and an edit made while
+   * a pass is rendering ends that render, so the edit is dealt with at once. Absent or 0: every pass renders and waits.
+   */
+  renderIdleMs?: number;
   pollMs?: number;
   /** Milliseconds between looks at the footage a run waits for (#544). */
   soundPollMs?: number;
@@ -196,20 +205,22 @@ export class AutopilotController {
   private closed = false;
   /** The runs waiting for their footage's sound, by production, each with its next look (#544). */
   private readonly listening = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The productions whose finished video waits until editing stops, each with when that is (#556). */
+  private readonly settling = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly now: () => string;
   private readonly brand: (brandId: string) => Promise<BrandFacts | null>;
   private readonly routes: NonNullable<ControllerOptions["routes"]>;
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
   readonly #media: Pick<MediaRegistry, "get">;
   readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
@@ -246,6 +257,8 @@ export class AutopilotController {
     const e = this.entries.get(productionId);
     // A pass is active while it runs or is about to: a scheduled timer counts.
     const active = e?.running != null || e?.timer != null;
+    // The wait for editing to stop is lost with the server; the finished video it was for is still due.
+    if (run.state === "idle" && run.renderDue && !active && this.#tuning.renderIdleMs && !this.settling.has(productionId)) this.settle(productionId);
     const shown = run.state === "running" && !active ? { ...run, state: "interrupted" as const, reason: "the server stopped while this run was working; press Resume to go on" } : run;
     return { run: shown, active, report: await ledger.latestReport(), progress: e?.pass ? e.pass.progress() : null };
   }
@@ -276,14 +289,14 @@ export class AutopilotController {
    * coalesced pass. Edits are debounced; a history command asks for a pass at
    * once, because its pause depends on a pass seeing it.
    */
-  notify(productionId: string, cause: "edit" | "history" = "edit"): void {
+  notify(productionId: string, cause: "edit" | "history" = "edit", options: { soon?: boolean } = {}): void {
     if (this.closed) return;
     this.reading.set(productionId, (this.reading.get(productionId) ?? 0) + 1);
     void (async () => {
       const run = await this.ledger(productionId).readRun();
       if (!run || !LISTENING.has(run.state)) return;
       if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
-      this.schedule(productionId, cause, cause === "history" ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
+      this.schedule(productionId, cause, cause === "history" || options.soon ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
     })()
       .catch((error) => log("notify_failed", { productionId, name: (error as Error)?.name }))
       .finally(() => {
@@ -340,6 +353,7 @@ export class AutopilotController {
     e.abort?.abort();
     if (e.running) await e.running;
     this.stopListening(productionId);
+    this.stopSettling(productionId);
     await ledger.updateRun((latest) => (latest!.state === "stopped" ? latest! : { ...latest!, state: "stopped", reason: null, updatedAt: this.now() }));
     return true;
   }
@@ -428,6 +442,17 @@ export class AutopilotController {
     }
   }
 
+  /** The person asked for a change after being told that these scenes are spoken again (#556): a length warning for buying them, and no others, is accepted as it is found. */
+  async acceptLength(productionId: string, scenes: readonly string[]): Promise<void> {
+    const ledger = this.ledger(productionId);
+    if (await ledger.readRun()) await ledger.updateRun((r) => ({ ...r!, lengthGranted: { id: randomUUID(), scenes: [...new Set([...(r!.lengthGranted?.scenes ?? []), ...scenes])] }, updatedAt: this.now() }));
+  }
+
+  /** Whether a forward edit is followed by itself in this state; anything else waits for the person's Resume. */
+  static follows(state: RunRecord["state"]): boolean {
+    return LISTENING.has(state);
+  }
+
   async setBudget(productionId: string, capUsd: number): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const ledger = this.ledger(productionId);
@@ -479,6 +504,7 @@ export class AutopilotController {
     }
     await Promise.all([...this.entries.values()].map((e) => e.running));
     for (const productionId of [...this.listening.keys()]) this.stopListening(productionId);
+    for (const productionId of [...this.settling.keys()]) this.stopSettling(productionId);
     this.entries.clear();
   }
 
@@ -497,6 +523,7 @@ export class AutopilotController {
     if (this.closed) return;
     const e = this.entry(productionId);
     if (e.stopping > 0) return;
+    this.stopSettling(productionId);
     if (e.running) {
       const follow = trigger === "resume" ? RESUME_WHILE_RUNNING : trigger;
       if (e.followUp === null || e.followUp === "edit" || REVIVES.has(follow)) e.followUp = follow;
@@ -633,9 +660,32 @@ export class AutopilotController {
     this.listening.set(productionId, timer);
   }
 
+  /** Makes the finished video once no edit has come for a while (#556). Lost with the server, and begun again when the run is next read (`status`). */
+  private settle(productionId: string): void {
+    this.stopSettling(productionId);
+    if (this.closed) return;
+    const timer = setTimeout(() => {
+      this.settling.delete(productionId);
+      this.schedule(productionId, EDITING_STOPPED, 0);
+    }, this.#tuning.renderIdleMs ?? 0);
+    timer.unref?.();
+    this.settling.set(productionId, timer);
+  }
+
+  private stopSettling(productionId: string): void {
+    clearTimeout(this.settling.get(productionId));
+    this.settling.delete(productionId);
+  }
+
   private stopListening(productionId: string): void {
     clearTimeout(this.listening.get(productionId));
     this.listening.delete(productionId);
+  }
+
+  /** Whether an edit or a history command waits for the running pass to end. */
+  private editWaits(productionId: string): boolean {
+    const e = this.entries.get(productionId);
+    return e !== undefined && e.dirty && (e.followUp === "edit" || e.followUp === "history");
   }
 
   /** Runs passes until one ends without a concurrent change, holding the production's lease. */
@@ -651,7 +701,7 @@ export class AutopilotController {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
         // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
-        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null }));
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(trigger === "edit" ? { editOpen: true as const } : {}) }));
         if (run.state !== "running") return;
         const routes = await this.routes();
         if (!routes.ok) {
@@ -699,6 +749,10 @@ export class AutopilotController {
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
             ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
+            // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too;
+            // what the person asks for otherwise, as narration by its budget, is a step of its own.
+            followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (last === "person" && (trigger === "history" || (run.editOpen === true && trigger !== "start" && trigger !== "narration_budget"))),
+            ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit" || trigger === "history", superseded: () => this.editWaits(productionId) } : {}),
           },
           run,
           productionId,
@@ -713,7 +767,10 @@ export class AutopilotController {
           if (entry && entry.pass === pass) entry.pass = null;
         }
         log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
-        if (!outcome.retry) return;
+        if (!outcome.retry) {
+          if (this.#tuning.renderIdleMs && outcome.run.renderDue && outcome.run.state === "idle" && !this.editWaits(productionId)) this.settle(productionId);
+          return;
+        }
       }
       await ledger.updateRun((r) => ({ ...r!, state: "waiting", reason: "the production kept changing; the next edit tries again", updatedAt: this.now() }));
     } finally {

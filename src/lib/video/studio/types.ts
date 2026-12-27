@@ -221,6 +221,8 @@ export interface AutopilotRunView {
   } | null;
   /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
   source?: { collectionId: string; mediaIds: string[] | null } | null;
+  /** The video changed since its finished file was made, which is made again once the person stops editing (#556). */
+  renderDue?: boolean;
   /** While a pass runs: when it started, the steps it has run so far, in order, and the phase under way, named by its kind of step (#498). */
   progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[]; current?: StepKind | null } | null;
 }

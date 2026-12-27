@@ -2,8 +2,8 @@
 
 /**
  * The editor below its header (#499): the automatic run's status, then the
- * left panel (Story, Media and Properties, one at a time) beside the player,
- * over the timeline. All three tabs stay mounted, so an unsaved draft, a
+ * left panel (Story, Media, Properties and the Assistant, one at a time)
+ * beside the player, over the timeline. All tabs stay mounted, so an unsaved draft, a
  * message or a scroll position is there when the person comes back; the ones
  * not shown are invisible, which takes them out of reach of the keyboard and
  * assistive technology.
@@ -11,6 +11,8 @@
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
 
 import { cn } from "@/lib/utils";
+import { AssistantPanel } from "./assistant/AssistantPanel";
+import { useHighlight } from "./assistant/useHighlight";
 import { AutopilotPanel } from "./AutopilotPanel";
 import { Inspector } from "./Inspector";
 import { MediaBin } from "./MediaBin";
@@ -20,12 +22,13 @@ import { Timeline } from "./Timeline";
 import { useAutopilotRun } from "./useAutopilotRun";
 import { useWorkspace } from "./workspace";
 
-export type PanelTab = "story" | "media" | "properties";
+export type PanelTab = "story" | "media" | "properties" | "assistant";
 
 const TABS: { id: PanelTab; label: string }[] = [
   { id: "story", label: "Story" },
   { id: "media", label: "Media" },
   { id: "properties", label: "Properties" },
+  { id: "assistant", label: "Assistant" },
 ];
 
 /** The tab a key moves to from `tab`, as a tab list's arrow keys do; null for any other key. */
@@ -40,7 +43,17 @@ export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: Pa
   const autopilot = useAutopilotRun(api, session, state.view.production.id);
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
-  const panels: Record<PanelTab, ReactNode> = { story: <StoryPanel run={autopilot.state} />, media: <MediaBin />, properties: <Inspector /> };
+  // Words highlighted in the story go along with what the person asks next.
+  const highlight = useHighlight();
+  const panels: Record<PanelTab, ReactNode> = {
+    story: (
+      <div className="grid min-h-0 min-w-0" onSelect={highlight.onSelect} onMouseUp={highlight.onSelect}>
+        <StoryPanel run={autopilot.state} />
+      </div>
+    ),
+    media: <MediaBin />, properties: <Inspector />,
+    assistant: <AssistantPanel run={autopilot.state} refreshRun={autopilot.refresh} words={highlight.words} onWordsUsed={highlight.clear} />,
+  };
 
   const onKeyDown = (e: KeyboardEvent) => {
     const next = tabForKey(tab, e.key);
