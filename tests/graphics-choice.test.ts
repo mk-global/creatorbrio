@@ -126,7 +126,7 @@ describe("what the editor reads", () => {
     const scenes = structuredClone(SCENES) as Extract<GraphicsScene, { kind: "narrator" }>[];
     Object.assign(scenes[1], { title: evil, has: [evil] });
     Object.assign(scenes[1].lines[0], { text: evil, shows: evil, claims: [{ id: "c", text: evil, quotes: [evil] }] });
-    const check = graphicsCheckInput([{ name: evil, purpose: evil, words: [{ lines: [evil], box: { left: 0, top: 0, right: 1, bottom: 1 } }], shapes: [], lines: scenes[1].lines }], REFERENCE.wide);
+    const check = graphicsCheckInput([{ name: evil, purpose: evil, words: [{ lines: [evil], box: { left: 0, top: 0, right: 1, bottom: 1 } }], shapes: [], covers: false, lines: scenes[1].lines }], REFERENCE.wide);
     for (const input of [graphicsEditorInput({ ...REQUEST, instruction: evil, scenes, graphics: [named], playbook: { visuals: evil, lessons: [{ id: "a", at: AT, text: evil, example: evil }] } }), check]) {
       expect(input).not.toMatch(/^\s*L9 \[choose\]/m);
       expect(input).not.toMatch(/^Put graphic/m);
@@ -231,16 +231,23 @@ describe("the second reading", () => {
   const lines = [{ text: "She says she is fine, and stops twice.", claims: [CLIMB] }, { text: "Then it rests.", claims: [CLIMB] }];
 
   it("shows each text by where it is drawn, with the lines, the claims and their quotes", () => {
-    const input = graphicsCheckInput([{ name: "Says and does", purpose: "Sets a claim against what happens.", words: drawnWords(graphic, REFERENCE.wide), shapes: ["a shape shows 40 as a part of 100"], lines }], REFERENCE.wide);
+    const input = graphicsCheckInput([{ name: "Says and does", purpose: "Sets a claim against what happens.", words: drawnWords(graphic, REFERENCE.wide), shapes: ["a shape shows 40 as a part of 100"], covers: true, lines }], REFERENCE.wide);
     const left = Number(/- (\d+)% to \d+% across, \d+% to \d+% down: .I am fine\./.exec(input)![1]);
     const right = Number(/- (\d+)% to \d+% across, \d+% to \d+% down: Stops twice\./.exec(input)![1]);
     expect(left).toBeLessThan(50);
     expect(right).toBeGreaterThan(50);
-    expect(input).toContain("- a shape shows 40 as a part of 100\nThe narrator says:");
+    expect(input).toContain("- a shape shows 40 as a part of 100\nIt fills the picture.\nThe narrator says:");
     expect(input).toContain("- She says she is fine, and stops twice. [cites C1]");
     expect(input.match(/C1: The trail climbs 40% before noon\./g)).toHaveLength(1);
     expect(input).toContain('quote: "it climbs forty percent of the way before noon"');
-    expect(graphicsCheckInput([{ name: "x", purpose: "y", words: [], shapes: [], lines: [{ text: "Nobody goes on.", claims: [] }] }], REFERENCE.wide)).toContain("The lines cite no claim.");
+    expect(graphicsCheckInput([{ name: "x", purpose: "y", words: [], shapes: [], covers: true, lines: [{ text: "Nobody goes on.", claims: [] }] }], REFERENCE.wide)).toContain("The lines cite no claim.");
+  });
+
+  it("says what is on screen under one that leaves the film in view, and only there", () => {
+    const read = (covers: boolean) => graphicsCheckInput([{ name: "Name label", purpose: "Names who is seen.", words: [], shapes: [], covers, lines: [{ ...lines[0], shows: "Ben alone\nat the wheel" }, lines[1]] }], REFERENCE.wide);
+    expect(read(false)).toContain("It sits over the film.\nThe narrator says:\n- She says she is fine, and stops twice. [cites C1]\n  on screen: Ben alone at the wheel\n- Then it rests. [cites C1]\n  on screen: not known");
+    expect(read(true)).toContain("It fills the picture.");
+    expect(read(true)).not.toContain("on screen:");
   });
 
   it("passes only what is plainly passed", () => {

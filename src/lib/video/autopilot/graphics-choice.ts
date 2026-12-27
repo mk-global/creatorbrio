@@ -181,6 +181,7 @@ What it says:
 - Only what its own lines say, the claims they cite and the quotes under those claims. Nothing you know yourself, and nothing rounded, added up or worked out. Write a figure as the source has it: 4.6 is not 5.
 - "Its own lines" are the ones you place it on, and nothing else: a name, a place or a subject that only another line, a scene's title or the video's purpose gives is refused, in a heading too. Head it with what its own lines say, or place it on a run of lines that says it.
 - Words in quotation marks, and the words of a quotation graphic, are copied exactly from a quote under a claim its lines cite. Say who said them only when the lines or the claim do.
+- A name set over the film is read as the name of whoever is seen there. Put a person's name over it only when "on screen" says that this person, and nobody else, is there while its lines are said; when it does not say, leave it out.
 - Keep who, which side, which order and how certain as the source has them.
 - Fill every input that is not optional, and every item of a list. Leave an optional one out when there is nothing true to put there. An example shows the form of an answer: never copy its words or numbers, not even a heading. A graphic with an example's words is refused unless its lines or their sources say them.
 - "Drawn as" shows what the design adds round your words, with "…" where they go, and "Writes itself" what it says whatever you fill in. Both count as said: what is drawn in quotation marks is a quotation, a unit has to be the source's, a number with no decimals has to be whole, and a shape that shows a part of 100 needs a percentage. When they do not fit what the source says, choose another graphic.
@@ -386,7 +387,9 @@ export interface GraphicToCheck {
   words: ReadonlyArray<Pick<DrawnWords, "lines" | "box">>;
   /** What its shapes say without a word (`shapesShown`). */
   shapes: readonly string[];
-  lines: ReadonlyArray<Pick<GraphicsLine, "text" | "claims">>;
+  /** Whether it hides the picture; one that does not is read together with what is on screen. */
+  covers: boolean;
+  lines: ReadonlyArray<Pick<GraphicsLine, "text" | "claims" | "shows">>;
 }
 
 export const GRAPHICS_CHECK_SYSTEM_PROMPT = `You are the last reader before motion graphics go into a narrated video. For each numbered graphic you get what it does, every text it draws with its place in the picture, what its shapes show of its numbers, the narrator's lines it is shown with, and the claims those lines cite with the quotes they rest on. The lines, the claims and the quotes are its sources. You decide whether a viewer who reads only the graphic would believe anything the sources do not say.
@@ -394,6 +397,8 @@ export const GRAPHICS_CHECK_SYSTEM_PROMPT = `You are the last reader before moti
 - Judge only from the sources. Something you know to be true is still a problem when they do not say it.
 - Read the graphic as a whole, by place: what stands beside, above or under what, which label belongs to which figure, which side is whose, what comes first. It is wrong when two sides are swapped, events are out of order, a figure stands under another label, or words are given to someone who did not say them.
 - A shape says something too: a ring or a bar that shows 40 as a part of 100 says forty in a hundred, and shapes set beside one another say that their numbers measure the same thing. It is wrong when the sources do not.
+- One that sits over the film is read together with what is on screen, so a person's name there says that this is who is seen. It is wrong when what is on screen is somebody else, several people, or not known. A place, a date or a subject may be named over any picture.
+- What is on screen tells you only who and what is seen. It is no source for anything else the graphic says.
 - Texts in the same place are shown one after another, not over each other. The list does not say which comes first.
 - It is wrong when it says more than the sources: a figure, name, date, cause or comparison they do not give, a part shown as the whole, or something certain that they leave open.
 - It is wrong when it says something other than they do: another quantity, another period, another person, or a quotation whose words were changed or cut so that it means something else.
@@ -424,7 +429,7 @@ export const GRAPHICS_CHECK_SCHEMA = {
 
 export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: Canvas): string {
   const share = (at: number, of: number) => `${Math.round((at / of) * 100)}%`;
-  const shown = graphics.map(({ name, purpose, words, shapes, lines }, i) => {
+  const shown = graphics.map(({ name, purpose, words, shapes, covers, lines }, i) => {
     const claims = numberedClaims(lines);
     const drawn = [...words].sort((a, b) => a.box.top - b.box.top || a.box.left - b.box.left);
     return untrustedPageContent({
@@ -434,8 +439,12 @@ export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: 
         "It draws, from top to bottom, with how far from the left and from the top of the picture each text is:",
         ...drawn.map(({ lines: set, box }) => `- ${share(box.left, canvas.width)} to ${share(box.right, canvas.width)} across, ${share(box.top, canvas.height)} to ${share(box.bottom, canvas.height)} down: ${oneLine(set.join(" "))}`),
         ...shapes.map((shape) => `- ${oneLine(shape)}`),
+        covers ? "It fills the picture." : "It sits over the film.",
         "The narrator says:",
-        ...lines.map((l) => `- ${oneLine(l.text)}${l.claims.length > 0 ? ` [cites ${l.claims.map((c) => claims.get(c.id)!.label).join(", ")}]` : ""}`),
+        ...lines.flatMap((l) => [
+          `- ${oneLine(l.text)}${l.claims.length > 0 ? ` [cites ${l.claims.map((c) => claims.get(c.id)!.label).join(", ")}]` : ""}`,
+          ...(covers ? [] : [`  on screen: ${l.shows ? oneLine(l.shows) : "not known"}`]),
+        ]),
         ...(claims.size > 0 ? ["The claims:", ...claimsPart(claims)] : ["The lines cite no claim."]),
       ].join("\n"),
       truncated: false,

@@ -683,9 +683,11 @@ The editor is told what a design draws round each input (quotation marks, a unit
 It is told how many seconds there are from each line to the end of its scene and what each word takes to read, and when the video has no film, where a graphic is the only picture there is and more of them are welcome.
 
 **What is allowed.**
-The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value, decimals and unit; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly, and whoever is named beside it has no word that one source does not have; and the words fit, can be seen and can be read in the time there is.
+The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value and decimals, and a percentage only for a percentage; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly, and whoever is named beside it has no word that one source does not have; and the words fit, can be seen and can be read in the time there is.
 What a claim rests on that was only seen in the footage (#537) can be shown, never quoted.
 A second call, by the verifier in a fresh context, then reads what is drawn, with its place and what its shapes show, beside those sources, and passes a graphic only when a viewer would believe nothing they do not say.
+Other units, months and eras are judged only there.
+For a graphic that leaves the film in view it also reads who and what is on screen, because a person's name over a picture says that this is who is seen; when that is not known, no person is named.
 An answer without a usable verdict on it refuses it.
 A check that fails or takes too long shows nothing either, but settles nothing: the choice could not be made, and only the check is made again.
 The step's report counts what was refused by rule: R1 to R3 for naming something that is not there or taken, R4 to R15 for the server's rules in the order they are numbered in `graphics-rules.ts`, R16 for the second reader.

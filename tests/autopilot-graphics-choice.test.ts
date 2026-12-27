@@ -286,6 +286,32 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
     });
   });
 
+  describe("with two graphics", () => {
+    const BOTH = { graphics: [FORTY, chooses("lower-third", "L3", { name: "The door itself" })] };
+    it.each([[[true, false], ["statistic"]], [[false, true], ["lower-third"]]] as const)("gives each its own verdict: %j", async (oks, kinds) => {
+      await answer("graphics-editor", BOTH);
+      await answer("graphics-check", passes(...oks));
+      expect(step(await pass())[0].why).toBe("1 graphic chosen for 2 scenes from 5 read; 1 refused by rule: R16 1");
+      expect(entries(await doc()).map((g) => g.kind)).toEqual(kinds);
+    });
+    it("has each read with its own words, and with the film it leaves in view", async () => {
+      await answer("graphics-editor", BOTH);
+      await answer("graphics-check", passes(true, true));
+      await pass();
+      const [first, second] = (await read("graphics-check")).split("Title: Graphic 2");
+      expect(first).toContain("It fills the picture.");
+      expect(first).not.toContain("on screen:");
+      expect(second).toContain("The door itself");
+      expect(second).not.toContain("go on all the same");
+      expect(second).toContain("It sits over the film.");
+      expect(second).toContain("  on screen: ");
+    });
+  });
+  it("refuses a figure that only the next line of its scene says", async () => {
+    await answer("graphics-editor", { graphics: [chooses("lower-third", "L1", { name: "Forty percent" })] });
+    expect(step(await pass())[0].why).toMatch(/^0 graphics chosen .* 1 refused by rule: R\d+ 1$/);
+  });
+
   it("tells the second reader what a shape shows", async () => {
     await pass();
     expect(await read("graphics-check")).toContain("a shape shows 40 as a part of 100");

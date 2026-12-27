@@ -52,6 +52,7 @@ They are one change, made like any request, with the same questions first, and i
 An improvement is left out and told when the words, scene, picture or setting it would replace was changed since the review, so nothing is put over newer work.
 One with more than ten changes counts as one that cannot be made, never as its first ten.
 An improvement is made whole or not at all: one that no longer fits with the others, because something it changes was removed or replaced by an earlier one, or because it would take away or set anew what an earlier one is made on, is left out with every part of it, is told by its title and stays on offer.
+It reads the words of title cards and lower thirds; of a motion graphic (#528, #531) it knows only that one is selected, not what it says, so one is changed or removed by selecting it, or in Properties.
 A review clears a graphic only when it still shows the words a new one starts with; what a person wrote or placed is taken away only when they ask.
 Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
 

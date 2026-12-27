@@ -3612,7 +3612,7 @@ export class Pass {
     let checkUsd = 0;
     let checked: ReturnType<typeof parseGraphicsCheck> = null;
     if (passed.length > 0) {
-      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g }, lines }, graphic }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), lines })), format);
+      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g, covers }, lines }, graphic }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), covers, lines })), format);
       const check = await this.callModel({ ...call, what: "the check of the motion graphics", role: "verifier", systemPrompt: GRAPHICS_CHECK_SYSTEM_PROMPT, schema: GRAPHICS_CHECK_SCHEMA, input: drawn });
       checkUsd = check.costUsd;
       checked = parseGraphicsCheck(check.output, passed.length);
