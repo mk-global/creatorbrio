@@ -9,9 +9,9 @@ How the product works now is in the architecture documents it links to.
 |---|---|---|
 | [#554](https://github.com/mk-global/creatorbrio/issues/554) | How a video is cut, in its plan: silences, moments of film, film sound, captions as thoughts, an ending | [PR #561](https://github.com/mk-global/creatorbrio/pull/561), `f40eb08` |
 | [#555](https://github.com/mk-global/creatorbrio/issues/555) | Scripts that leave room, and a voice that keeps its context and tone | [PR #563](https://github.com/mk-global/creatorbrio/pull/563), `347ffbc` |
-| [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | [PR #565](https://github.com/mk-global/creatorbrio/pull/565) |
-| [#557](https://github.com/mk-global/creatorbrio/issues/557) | A review of the whole video, whose ideas can be made | its pull request, linked from the ticket |
-| [#566](https://github.com/mk-global/creatorbrio/issues/566) | One take that cannot be had no longer silences a whole video | the pull request of #557 |
+| [#556](https://github.com/mk-global/creatorbrio/issues/556), with [#451](https://github.com/mk-global/creatorbrio/issues/451) | Changing a video by talking to it; an accepted length stays accepted | [PR #565](https://github.com/mk-global/creatorbrio/pull/565), `52f3f0f` |
+| [#557](https://github.com/mk-global/creatorbrio/issues/557) | A review of the whole video, whose ideas can be made | [PR #568](https://github.com/mk-global/creatorbrio/pull/568), `7bcce9f` |
+| [#566](https://github.com/mk-global/creatorbrio/issues/566) | One take that cannot be had no longer silences a whole video | [PR #568](https://github.com/mk-global/creatorbrio/pull/568), `7bcce9f` |
 | [#558](https://github.com/mk-global/creatorbrio/issues/558) | A length of the creator's own | [PR #560](https://github.com/mk-global/creatorbrio/pull/560), `e29a9dd` |
 | [#559](https://github.com/mk-global/creatorbrio/issues/559) | The creator's own music, and this record | the pull request that adds this file |
 
