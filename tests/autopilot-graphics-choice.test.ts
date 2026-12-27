@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile, rm, writeFile } from "node:fs/promises";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Whole passes that choose motion graphics for what the narrator says (#531): the editor's call, the server's rules, the
@@ -27,6 +28,7 @@ import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { heldBy } from "@/lib/video/production/changes";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { sceneSpan } from "@/lib/video/production/scene-span";
+import type { VideoPlaybook } from "@/types/playbook";
 import type { Clip, GraphicsClip, Production } from "@/types/production";
 import { AT, autopilotWorkspace, BRAND, PRODUCTION_ID as ID, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { registerMedia } from "./helpers/media-fixtures";
@@ -68,7 +70,7 @@ let calls: ModelCall[];
 let instead: (call: ModelCall) => ModelOutcome | null;
 
 const answer = (role: string, output: unknown) => writeFile(path.join(ws.fakeDir, `output-${role}.json`), JSON.stringify(output));
-beforeEach(async () => {
+async function begin(playbook?: VideoPlaybook) {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
@@ -84,17 +86,18 @@ beforeEach(async () => {
   const record = JSON.parse(await readFile(file, "utf8"));
   Object.assign(record.facts, { video: { width: 1920, height: 1080, rotation: 0, dynamicRange: "sdr", fps: 30 }, audio: { sampleRate: 48_000, channels: 2 } });
   await writeFile(file, JSON.stringify(record));
-  const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Why they open the door", fromCollection: true }));
+  const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Why they open the door", fromCollection: true, ...(playbook ? { playbook } : {}) }));
   if (created.status !== "applied") throw new Error(created.status);
-});
+}
+beforeEach(() => begin());
 afterEach(async () => {
   vi.restoreAllMocks();
   await ws.dispose();
 });
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
-interface PassOptions { characters?: number | null; graphics?: PassDeps["graphics"]; choosing?: boolean; capUsd?: number; state?: string }
-async function pass({ characters = 100_000, graphics = async () => starters(), choosing = true, capUsd = 8, state = "idle" }: PassOptions = {}) {
+interface PassOptions { characters?: number | null; graphics?: PassDeps["graphics"]; choosing?: boolean; capUsd?: number; state?: string; look?: PassDeps["brand"]["look"] }
+async function pass({ characters = 100_000, graphics = async () => starters(), choosing = true, capUsd = 8, state = "idle", look = LOOK }: PassOptions = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
@@ -108,7 +111,7 @@ async function pass({ characters = 100_000, graphics = async () => starters(), c
   const deps: PassDeps = {
     service, ledger: l, library: footage, graphics,
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: async (call: ModelCall) => (calls.push(call), instead(call) ?? real.call(call)) }) as ModelRuntime,
-    brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" }, look: LOOK },
+    brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" }, look },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
     checkRender: async () => [], search: () => [], retrieve: async () => [], measureFrames: async (_, at) => at.map(() => null),
     narration: { installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: { ready: async () => ({ ok: true, identity: "stand-in" }), transcribe: async () => "" } },
@@ -483,5 +486,95 @@ describe("a choice that was made", { timeout: 120_000 }, () => {
     await pass();
     expect([entries(await doc()), planned(await doc()), asked(CHOOSING)]).toEqual([[], [], 1]);
     expect(sceneSpan(await doc(), "scene-2")).not.toBeNull();
+  });
+});
+
+describe("what a brand prefers", { timeout: 120_000 }, () => {
+  const NIGHT = { colors: { primary: "#dbeafe", secondary: "#93c5fd", accent: "#facc15", background: "#0b1020", surface: "#16203a" }, fonts: { heading: "Montserrat", body: "Lora" } };
+  const CALM: VideoPlaybook = { graphics: { energy: "calm", pace: "slower", size: "larger", kinds: { statistic: "never" } } };
+  const QUICK: VideoPlaybook = { graphics: { energy: "high", pace: "faster", size: "smaller", kinds: { quote: "never" } } };
+  // One for them all: the starters are put in a library once for each server.
+  let folder: string;
+  beforeAll(async () => {
+    folder = await mkdtemp(path.join(tmpdir(), "graphics-library-"));
+  });
+  afterAll(() => rm(folder, { recursive: true, force: true }));
+  /** The library's own storage, in the test's folder. */
+  const library = async (): Promise<LibraryGraphic[]> => {
+    const { libraryGraphics } = await import("@/lib/video/motion/store");
+    const cwd = vi.spyOn(process, "cwd").mockReturnValue(folder);
+    try {
+      return await libraryGraphics();
+    } finally {
+      cwd.mockRestore();
+    }
+  };
+  const files = async () => {
+    const at = path.join(folder, "data", "motion-graphics");
+    return Object.fromEntries(await Promise.all((await readdir(at)).sort().map(async (name) => [name, await readFile(path.join(at, name), "utf8")])));
+  };
+  /** Asks for the number on L2, or, where no number may be shown, for a label with it, and for the same label on L3. */
+  const choosing = (call: ModelCall): ModelOutcome | null => {
+    if (!call.systemPrompt.includes(CHOOSING)) return null;
+    const numbered = (name: string) => Number(new RegExp(`^(\\d+)\\. ${name} \\(`, "m").exec(call.input)?.[1] ?? 0);
+    const label = (from: string, name: string) => ({ graphic: numbered("Sweep name label"), from, to: from, lands: "", values: { name }, why: "It is the point of the line." });
+    const number = numbered("Counting percentage");
+    return { status: "succeeded", output: { graphics: [number ? { ...FORTY, graphic: number } : label("L2", "Forty percent"), label("L3", "The door itself")] }, costUsd: 0.04, model: "opus" };
+  };
+  /** A new video about the same subject, for a brand. */
+  const video = async (playbook: VideoPlaybook, look: PassOptions["look"]) => {
+    await ws.dispose();
+    await begin(playbook);
+    await answer("graphics-check", passes(true, true));
+    instead = choosing;
+    expect(finished(await pass({ look, graphics: library }))).toBe("ran");
+    const made = await doc();
+    return { made, clips: planned(made).map((c) => c.capability.params as unknown as MotionGraphic), read: calls.find((c) => c.systemPrompt.includes(CHOOSING))!.input };
+  };
+
+  it("gives two brands with one subject graphics of another look, pace, size and kind, from library files that stay as they are", async () => {
+    await library();
+    const before = await files();
+    expect(Object.keys(before)).toContain("starter-lower-third.json");
+    const [calm, quick] = [await video(CALM, LOOK), await video(QUICK, NIGHT)];
+    expect(await files()).toEqual(before);
+
+    // One is never shown a number, the other is.
+    expect([entries(calm.made), entries(quick.made)].map((own) => own.map((g) => g.kind))).toEqual([["lower-third", "lower-third"], ["statistic", "lower-third"]]);
+    expect(calm.read).not.toContain("(statistic;");
+    expect(quick.read).not.toContain("(quote;");
+    expect([calm.read, quick.read].map((read) => /Energy of the motion graphics: \w+/.exec(read)?.[0])).toEqual(["Energy of the motion graphics: calm", "Energy of the motion graphics: high"]);
+
+    // The same label from the same file, saying the same.
+    const [a, b] = [calm, quick].map(({ clips }) => clips[1]);
+    expect([a.design, a.values, a.from]).toEqual([b.design, b.values, b.from]);
+    expect(a.design).toEqual(JSON.parse(before["starter-lower-third.json"]).content.design);
+    expect([a.speed, b.speed, a.place.scale, b.place.scale]).toEqual([0.85, 1.2, 1.15, 0.85]);
+    expect([a.style.palette!.surface, b.style.palette!.surface]).toEqual([LOOK.colors.surface, NIGHT.colors.surface]);
+    expect([a.style.fonts!.heading, b.style.fonts!.heading]).toEqual(["serif", "geometric"]);
+    // The clips are what the plan holds, at the pace that was asked for.
+    expect(entries(quick.made)[0].graphic.speed).toBe(1.2);
+    const seconds = planned(quick.made).map((c) => c.duration / quick.made.format.fps);
+    expect(seconds.every((s) => s > 1)).toBe(true);
+  });
+
+  it("changes no video that is made, whatever the brand says since, and comes after what the person sets in it", async () => {
+    await video(CALM, LOOK);
+    const before = await doc();
+    const again = await pass({ look: NIGHT, graphics: library });
+    expect([again.committedChangeSets, await doc()]).toEqual([0, before]);
+    const clip = planned(before)[1];
+    await edit({ op: "setGraphicParams", clipId: clip.id, params: { ...(clip.capability.params as object), speed: 1, place: { x: 0, y: 0, scale: 1 } } });
+    await pass({ look: NIGHT, graphics: library });
+    expect(planned(await doc())[1].capability.params).toMatchObject({ speed: 1, place: { x: 0, y: 0, scale: 1 }, style: { palette: { surface: LOOK.colors.surface } } });
+    expect(entries(await doc())[1].graphic).toMatchObject({ speed: 0.85, place: { scale: 1.15 } });
+  });
+
+  it("makes the video without any when every kind this library has is never chosen, and asks nobody", async () => {
+    await ws.dispose();
+    await begin({ graphics: { kinds: Object.fromEntries(starters().map((g) => [g.category, "never"])) } });
+    const report = await pass();
+    expect(step(report)).toEqual([expect.objectContaining({ outcome: "skipped", why: "the library has no motion graphic this video can use" })]);
+    expect([notChosen(report), asked(CHOOSING), finished(report)]).toEqual([[], 0, "ran"]);
   });
 });

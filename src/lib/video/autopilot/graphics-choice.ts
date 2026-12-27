@@ -10,7 +10,7 @@
  */
 import { untrustedPageContent } from "@/lib/source-text";
 import type { Canvas } from "@/lib/video/capabilities/safe-zone";
-import { coverage } from "@/lib/video/motion/coverage";
+import { covers } from "@/lib/video/motion/coverage";
 import { BINDING, NO_PLACEMENT } from "@/lib/video/motion/design";
 import { layoutFor } from "@/lib/video/motion/layout";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
@@ -114,10 +114,10 @@ function writtenBy(design: MotionDesign, layout: CanvasLayout): Written {
 }
 
 /** What the editor is told of how a library graphic is shown in this format. */
-export function asOffered(graphic: LibraryGraphic, { fps, ...canvas }: Pick<OutputFormat, "width" | "height" | "fps">): OfferedGraphic {
+export function asOffered(graphic: LibraryGraphic, format: Pick<OutputFormat, "width" | "height" | "fps">): OfferedGraphic {
   const { design, values, style, speed } = graphic.content;
   const shown = { design, values, style, speed, place: NO_PLACEMENT };
-  return { graphic, covers: coverage(shown, { canvas, fps, durationFrames: Math.max(1, Math.round((design.duration / speed) * fps)) }) !== null, seconds: shortestSeconds(shown, canvas), written: writtenBy(design, layoutFor(canvas)) };
+  return { graphic, covers: covers(shown, format), seconds: shortestSeconds(shown, format), written: writtenBy(design, layoutFor(format)) };
 }
 
 /** Those of the library's graphics the editor can be told of: one that is damaged is left out alone. */
@@ -177,6 +177,7 @@ When to use one:
 
 What it says:
 - Only what its own lines say, the claims they cite and the quotes under those claims. Nothing you know yourself, and nothing rounded, added up or worked out. Write a figure as the source has it: 4.6 is not 5.
+- "Its own lines" are the ones you place it on, and nothing else: a name, a place or a subject that only another line, a scene's title or the video's purpose gives is refused, in a heading too. Head it with what its own lines say, or place it on a run of lines that says it.
 - Words in quotation marks, and the words of a quotation graphic, are copied exactly from a quote under a claim its lines cite. Say who said them only when the lines or the claim do.
 - Keep who, which side, which order and how certain as the source has them.
 - Fill every input that is not optional, and every item of a list. Leave an optional one out when there is nothing true to put there. An example shows the form of an answer: never copy its words or numbers, not even a heading. A graphic with an example's words is refused unless its lines or their sources say them.
@@ -306,11 +307,12 @@ function graphicText({ graphic, covers, seconds, written }: OfferedGraphic, n: n
 /** What the creator likes, as far as it bears on graphics. */
 function preferencesPart(playbook: VideoPlaybook | undefined, fromFootage: boolean): string[] {
   if (!playbook) return [];
-  const { visuals, pacing, avoid, lessons = [], mix } = playbook;
+  const { visuals, pacing, avoid, lessons = [], mix, graphics } = playbook;
   return [
     ...(visuals ? [`Pictures: ${oneLine(visuals)}`] : []),
     ...(pacing ? [`Pacing: ${oneLine(pacing)}`] : []),
     ...(avoid ? [`Avoid: ${oneLine(avoid)}`] : []),
+    ...(graphics?.energy && graphics.energy !== "any" ? [`Energy of the motion graphics: ${graphics.energy}`] : []),
     ...(fromFootage && mix?.pictures ? [`Share of the pictures that are original cards and drawings, as a preference: about ${mix.pictures.graphics}%`] : []),
     ...lessons.map(({ text, example }) => `Lesson: ${oneLine(text)}${example ? ` For example: ${oneLine(example)}` : ""}`),
   ];

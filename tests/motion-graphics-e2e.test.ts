@@ -223,6 +223,16 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.setRequestInterception(false);
     await shows("This one cannot be made");
     expect((await stored("motion-jobs.json")).jobs.filter((j: { status: string }) => j.status === "failed")).toHaveLength(1);
+    // Nor does a dismissal that does not arrive take it away, and the page says so (#531).
+    await page.waitForFunction(() => !document.querySelector('[role="status"] button[aria-label="Dismiss"]'), { timeout: 30_000 });
+    await page.setRequestInterception(true);
+    const lose = (r: HTTPRequest) => void (r.method() === "POST" && new URL(r.url()).pathname.startsWith("/api/video/motion/jobs/") ? r.abort() : r.continue());
+    page.on("request", lose);
+    await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('ul[aria-label="Being made"] li')].find((li) => li.innerText.includes("This one cannot be made"))!.querySelectorAll("button").forEach((b) => b.innerText === "Dismiss" && b.click()));
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('[role="status"]')?.innerText.includes("The app did not answer."), { timeout: 30_000 });
+    page.off("request", lose);
+    await page.setRequestInterception(false);
+    await shows("This one cannot be made");
     await dismissFailure("This one cannot be made");
     await page.waitForFunction(() => !document.body.innerText.includes("This one cannot be made"), { timeout: 30_000 });
   });

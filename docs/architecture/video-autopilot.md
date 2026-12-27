@@ -678,6 +678,7 @@ In a run started since #531 (`choosesGraphics` on the run), one editor's call re
 It is never asked for a scene where the film speaks, one that is a moment of film, or one the person keeps.
 It is offered at most 40 graphics, favourites first: those for every brand or this one that say what they are for, need no picture and fit this format with their own example, and ones that leave the film in view only in a video made from footage.
 One whose example could never be read or has no room above the captions is not offered, and a damaged file is left out alone.
+A kind the video's playbook never wants is not offered, and the others are offered at its pace, so the seconds the editor reads are those they need; its energy is advice, and its size is applied to what was chosen ([video-motion-graphics.md](video-motion-graphics.md#chosen-automatically)).
 The editor is told what a design draws round each input (quotation marks, a unit, a shape) and what it writes by itself.
 
 **What is allowed.**
@@ -763,6 +764,7 @@ The script's record names its review (`outputs.story`), and each call is stored 
 **The playbook** ([video-playbook.md](video-playbook.md)) is read by the researcher, to choose what to look for, and by the writer, the story editor, the chapter critic and the repairer.
 The fact verifier never sees it.
 Its preferred seconds and picture shares are the brand's, or the balance the person chose for this video, and guide the writer's choices without ever being a quota ([The balance of one video](video-playbook.md#the-balance-of-one-video), #514).
+What it says of motion graphics is for the step that chooses them only; where the brand says nothing of these, a start copies in what two of its videos taught ([What two videos teach](video-playbook.md#what-two-videos-teach), #531).
 
 ### Length
 

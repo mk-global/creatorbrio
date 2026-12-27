@@ -177,6 +177,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               form={playbookForm}
               onChange={setPlaybookForm}
               lessons={lessons}
+              storedGraphics={base?.playbook?.graphics}
               onRemoveImported={
                 imported ? (lesson) => setImported({ ...imported, brand: { ...imported.brand, playbook: { ...imported.brand.playbook, lessons: lessons.filter((l) => l !== lesson) } } }) : undefined
               }

@@ -12,7 +12,7 @@ import { DEFAULT_SAMPLE } from "@/lib/voice-auditions";
 import { admitProduction } from "@/lib/video/production/admit";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { scriptInput, scriptBudget } from "@/lib/video/autopilot/script";
-import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type PlaybookMix } from "@/types/playbook";
+import { GRAPHIC_KINDS, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type PlaybookMix } from "@/types/playbook";
 
 const lesson = { id: "l1", text: "Name the person before the clip.", example: "That's June.", at: "2026-12-23T10:00:00.000Z" };
 const made = (playbook: Parameters<typeof newAutopilotProduction>[0]["playbook"]) =>
@@ -152,6 +152,45 @@ describe("what is on screen (#514)", () => {
     expect(mixFromForm(fillMixWithStarter(form))).toEqual({ ok: true, mix: { dialogueSeconds: 60, breathingSeconds: 0, pictures: STARTER_PLAYBOOK.mix.pictures } });
     const kept = typed({ stills: "100" });
     expect(fillMixWithStarter(kept)).toEqual(kept);
+  });
+});
+
+describe("how its motion graphics are (#531)", () => {
+  const graphics = { energy: "calm", pace: "slower", size: "larger", kinds: { quote: "never", list: "allowed" } } as const;
+
+  it("is an energy, a pace, a size and kinds, each of them or none, by the same rules for a brand and for a video", () => {
+    for (const some of [graphics, { energy: "high" }, { energy: "any" }, { pace: "as-designed" }, { size: "smaller" }, { kinds: { title: "never" } }] as const) {
+      expect(pickBrandPlaybook({ playbook: { graphics: some } })).toEqual({ ok: true, playbook: { graphics: some } });
+      expect(admitProduction(made({ graphics: some })).ok).toBe(true);
+    }
+    for (const [bad, said] of [[null, "are left out"], ["fast", "are left out"], [[], "are left out"], [{}, "are left out"], [{ colour: "red" }, "are left out"], [{ pace: "fast" }, "pace is slower, as-designed or faster"], [{ pace: "" }, "pace is"], [{ energy: 3 }, "energy is calm, medium, high or any"], [{ size: "huge" }, "size is"], [{ kinds: {} }, "never or allowed"], [{ kinds: ["quote"] }, "never or allowed"], [{ kinds: { quote: true } }, "never or allowed"], [{ kinds: { memes: "never" } }, "never or allowed"], [{ kinds: { transition: "never" } }, "never or allowed"]] as const) {
+      expect(playbookProblem({ graphics: bad }), JSON.stringify(bad)).toContain(said);
+      expect(pickBrandPlaybook({ playbook: { graphics: bad } }).ok).toBe(false);
+      expect(admitProduction(made({ graphics: bad } as never)).ok).toBe(false);
+    }
+  });
+
+  it("is copied into the video, and told to nobody who writes or judges its script", () => {
+    const brand: BrandPlaybook = { tone: "Dry", graphics: structuredClone(graphics) as BrandPlaybook["graphics"] };
+    const copy = playbookSnapshot(brand)!;
+    brand.graphics!.kinds!.quote = "allowed";
+    expect(copy).toEqual({ tone: "Dry", graphics });
+    expect(playbookFacts(copy, { min: 270_000, max: 330_000 }, true)).toEqual({ tone: "Dry" });
+    const written = (playbook: BrandPlaybook) => {
+      const doc = made(playbook);
+      return scriptInput(doc, "Second Look", [], scriptBudget(doc, { wpm: 150, takes: 0 } as never));
+    };
+    expect(written(copy)).toBe(written({ tone: "Dry" }));
+  });
+
+  it("is filled in as chosen, and changed by nothing else on the form", () => {
+    const stored: BrandPlaybook = { tone: "Dry", graphics };
+    const form = playbookFormOf(stored);
+    expect(playbookFromForm(form, stored)).toEqual({ ok: true, playbook: stored });
+    expect(playbookFromForm(fillWithStarter(form), stored)).toMatchObject({ playbook: { graphics } });
+    expect(playbookFromForm({ ...form, graphics: {} }, stored)).toEqual({ ok: true, playbook: { tone: "Dry" } });
+    expect(playbookFromForm({ ...playbookFormOf(undefined), graphics: { pace: "faster" } }, undefined)).toEqual({ ok: true, playbook: { graphics: { pace: "faster" } } });
+    expect(GRAPHIC_KINDS).not.toContain("transition");
   });
 });
 

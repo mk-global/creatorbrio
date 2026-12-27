@@ -68,7 +68,7 @@ interface Scope {
 }
 
 /** Text smaller than this on the reference canvas is hard to read on a phone. */
-const READABLE = 26;
+export const READABLE = 26;
 
 export function pick<T>(value: Resp<T>, layout: CanvasLayout): T {
   return typeof value === "object" && value !== null && "wide" in value && "tall" in value ? value[layout] : (value as T);

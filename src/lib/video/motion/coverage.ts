@@ -5,6 +5,7 @@
  * graphic is counted unless it certainly cannot be seen.
  */
 import type { ClipFrame } from "@/lib/video/capabilities/types";
+import type { OutputFormat } from "@/types/production";
 import { layoutFor } from "./layout";
 import { TimeMap } from "./timing";
 import type { Color, Fill, Layer, MotionGraphic } from "./types";
@@ -58,3 +59,7 @@ export function coverage(graphic: MotionGraphic, clip: ClipFrame): { fromFrame: 
   }
   return best;
 }
+
+/** Whether a graphic shown at its own length fills the picture, or leaves the film in view. */
+export const covers = (graphic: MotionGraphic, { fps, ...canvas }: Pick<OutputFormat, "width" | "height" | "fps">): boolean =>
+  coverage(graphic, { canvas, fps, durationFrames: Math.max(1, Math.round((graphic.design.duration / graphic.speed) * fps)) }) !== null;

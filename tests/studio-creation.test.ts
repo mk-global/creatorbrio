@@ -36,6 +36,7 @@ import { buildStartRequest, STUDIO_BUDGET_USD, type StartChoices } from "@/lib/v
 import { mixFormOf } from "@/lib/playbook-form";
 import { mixProblem, STARTER_PLAYBOOK } from "@/lib/video-playbook";
 import type { Brand } from "@/types/brand";
+import type { BrandPlaybook } from "@/types/playbook";
 
 const direction = (over: Partial<CreativeDirection> = {}): CreativeDirection => ({ kind: "source", presetId: "character-analysis", direction: "Follow the doctor who trusts no one.", additional: "", ...over });
 
@@ -337,6 +338,7 @@ describe("a local voice for a video whose brand voice cannot narrate here (#502)
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands: [{ id: "b", name: "" }] as unknown as Brand[],
+        learned: [],
         voice: voiceFor({}, listed(["af_heart", "bm_george"])),
         sending: false,
         error: null,
@@ -522,6 +524,7 @@ describe("the creative direction screen's production panel (#498)", () => {
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
+        learned: [],
         voice: voiceFor({ narration: { engine: "local", voiceId: "af_heart" } }, engines(false, true)),
         sending: false,
         error: null,
@@ -732,7 +735,7 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
   const plain = { id: "p", name: "Plain", updatedAt: "2026-12-23T10:00:00.000Z" } as unknown as Brand;
   const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand" as const, localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
   const render = (over: Record<string, unknown> = {}) =>
-    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values, onChange: () => {}, brands: [brand, plain], voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v1", voiceName: "June" } }, engines(true, true)), sending: false, error: null, onGenerate: () => {}, ...over }));
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values, onChange: () => {}, brands: [brand, plain], learned: [], voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v1", voiceName: "June" } }, engines(true, true)), sending: false, error: null, onGenerate: () => {}, ...over }));
 
   it("starts from the brand, never from what this browser remembers over it", () => {
     const stale = { ...DEFAULT_PREFS, brandId: "b", narration: false, dialogue: "more" as const, savedAt: "2026-12-22T10:00:00.000Z" };
@@ -764,6 +767,32 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "balanced" } })).toContain("Set one up");
   });
 
+  it("shows what the brand's videos taught where it says nothing itself, with the switch to leave it out (#531)", () => {
+    const from: [string, string] = ["The lighthouse", "The harbour"];
+    const learned = [{ setting: "pace", value: "faster", from }, { setting: "kinds", kind: "quote", value: "never", from }, { setting: "energy", value: "calm", from }] as const;
+    const shown = (playbook: BrandPlaybook | undefined, over: Record<string, unknown> = {}) => render({ brands: [{ ...brand, playbook }], learned, ...over });
+    for (const html of [shown(undefined), shown({ tone: "Dry" })]) {
+      expect(html).toContain("Used for this video");
+      expect(html).toContain("Motion graphics, learned from your videos");
+      expect(html).toContain("Faster than designed. Never: quotes.");
+      expect(html).not.toContain("None yet");
+      // An energy is only offered on the Brands screen.
+      expect(html).not.toContain("calm");
+    }
+    const own = shown({ graphics: { pace: "slower", kinds: { list: "never" } } });
+    expect(own).toContain("Slower than designed. Never: lists.");
+    expect(own).toContain(">Never: quotes.");
+    // What the brand says itself comes first, and is something to use or not also when it is that nothing is changed.
+    const none = shown({ graphics: { pace: "as-designed", kinds: { quote: "allowed" } } });
+    expect(none).toContain("As designed, of any kind.");
+    expect(none).toContain("Used for this video");
+    expect(none).not.toContain("learned from your videos");
+    expect(shown(undefined, { learned: "unread" })).toMatch(/Used for this video.*This could not be read now\./);
+    expect(shown(undefined, { learned: null })).toContain("Reading what this brand’s videos teach…");
+    expect(shown(undefined, { learned: learned.slice(2) })).toContain("None yet");
+    expect(shown({ music: { mediaId: "media-1", name: "Tide.mp3", level: "quiet" } }, { learned: [] })).toContain("Tide.mp3, quiet.");
+  });
+
   it("leaves the playbook out only when it was turned off", () => {
     const used = buildStartRequest(choices({ playbook: true }));
     expect(used.ok && "playbook" in used.request).toBe(false);
@@ -777,7 +806,7 @@ describe("the balance of one video (#514)", () => {
   const brand = { id: "b", name: "Second Look", updatedAt: "2026-12-24T10:00:00.000Z", playbook: { tone: "Dry", mix: brandMix } } as unknown as Brand;
   const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand", localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
   const render = (over: Record<string, unknown> = {}) =>
-    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], learned: [], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
 
   it("offers simple choices the server accepts, each with its film on screen as long as its dialogue is heard", () => {
     expect(BALANCES.map((b) => b.label)).toEqual(["Mostly narration", "Balanced", "More from the footage"]);

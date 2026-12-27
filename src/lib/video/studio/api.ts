@@ -10,7 +10,7 @@
  * `network_error`.
  */
 import type { Production } from "@/types/production";
-import type { PlaybookLesson, PlaybookMix } from "@/types/playbook";
+import type { LearnedPreference, PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
 import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { ReferenceView } from "@/lib/video/motion/reference-types";
@@ -270,6 +270,11 @@ export class StudioApi {
   /** Keeps a lesson for a brand's next videos. */
   async keepLesson(brandId: string, lesson: { text: string; example?: string }): Promise<PlaybookLesson> {
     return this.call("POST", `/api/brands/${enc(brandId)}/lessons`, lesson);
+  }
+
+  /** What a brand's videos teach about its motion graphics (#531). */
+  async learnedGraphics(brandId: string): Promise<LearnedPreference[]> {
+    return (await this.call<{ learned: LearnedPreference[] }>("GET", `/api/brands/${enc(brandId)}/graphics`)).learned;
   }
 
   // -- motion graphics (#528) ----------------------------------------------------

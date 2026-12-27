@@ -22,7 +22,7 @@ When the app puts a starter's own design right, a library gets it once, only in 
 The library is a set of reusable, editable designs, however each was made: by hand, in words, learned from a video, or found by research (the owner's principle of 2026-12-25).
 
 - **A graphic is for every brand unless it belongs to one.** What is made belongs to every brand unless the person says otherwise. A graphic of one brand is for a design that is that brand's own.
-- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays.
+- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays. A brand's pace, size and kinds are in the same place in that order for the graphics chosen automatically ([below](#chosen-automatically)).
 - **A video keeps what it has.** Its copy, with its look, is changed only by the person in that video. A newer version of the design that is taken from the library keeps the video's look.
 - What changes from use to use is an input or a setting of the use: words, pictures, colours, typefaces, pace, length, place and size. A second graphic is needed only for a different design, never for other content or another brand.
 
@@ -247,6 +247,15 @@ A save by hand names the version it was made on and is refused with `graphic_cha
 Automatic production chooses graphics from the library for what the narrator says (#531).
 It goes by a graphic's `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, so what those say decides whether and how well one is used.
 It takes the graphic in the look of the video's brand, copies it whole into the video's plan and never writes to the library.
+What the brand prefers (`playbook.graphics`, [video-playbook.md](video-playbook.md#what-it-holds)) is applied to that copy as it is chosen (`graphics-rules.ts`), from the video's own copy of the playbook:
+
+- **Pace** is a step from the graphic's own speed, to 0.85 or 1.2 of it.
+- **Size** makes one that leaves the film in view 0.85 or 1.15 as large, from the edges of the picture it stands nearest to, so a label at the lower left stays there.
+  One that would leave the part of the picture that is always seen, have no room above the captions or, made smaller, have text too small to read stays as designed.
+- **Kinds** the brand never wants are not offered. A person can still put one in a video.
+
+So one library file gives two brands different graphics, and there is no second file for a brand.
+Where the brand says nothing, correcting the pace or size of graphics the same way in two of its videos, or deleting every one of a kind in both, decides for the next ones ([What two videos teach](video-playbook.md#what-two-videos-teach)).
 A graphic that needs a picture, a transition, one without a purpose and a use, and one whose own example does not fit the video's format are not offered.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 
@@ -255,10 +264,6 @@ What may be said on one, when it is shown and what a person's edit keeps are in 
 A graphic whose ground hides the film counts as original work, and as still frames of the film when it shows a frame of it ([video-usage-report.md](video-usage-report.md)).
 A label over footage changes nothing: the film under it is still what is seen.
 The media a graphic shows are inputs of the render plan like any clip's, so their collection's credits and internal-only marking reach the export.
-
-## What the next assignments build on
-
-- **A brand's own preferences (#531)** for pace, energy, size and kinds of graphics come between the video's settings and the graphic's. They do not exist yet, and nothing here is a stub for them.
 
 ## Known limits
 

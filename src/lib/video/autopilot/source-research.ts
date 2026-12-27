@@ -431,7 +431,8 @@ export function briefPart(doc: Production): string {
   const questions = doc.research?.questions ?? [];
   if (questions.length > 0) lines.push("Questions the person wants answered:", ...questions.map((q) => `- ${q}`));
   // How this creator tells stories, to choose by, never something to state (#515).
-  if (brief.playbook) lines.push(`How this creator tells stories, as data to choose observations by, never a source: ${JSON.stringify(playbookFacts(brief.playbook, brief.targetDurationMs, true))}`);
+  const playbook = playbookFacts(brief.playbook, brief.targetDurationMs, true);
+  if (playbook) lines.push(`How this creator tells stories, as data to choose observations by, never a source: ${JSON.stringify(playbook)}`);
   return lines.join("\n");
 }
 

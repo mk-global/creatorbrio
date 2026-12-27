@@ -9,17 +9,19 @@
  * The rules keep the numbers they are counted under: R4 to R15, and for what is
  * offered in the first place F1 to F8.
  */
+import { PACE_SPEED } from "@/lib/video-playbook";
 import { inBrandOf } from "@/lib/video/motion/brand";
 import { MOTION, undrawable } from "@/lib/video/motion/capability";
-import { coverage } from "@/lib/video/motion/coverage";
+import { covers } from "@/lib/video/motion/coverage";
 import { BINDING, contentOf, NO_PLACEMENT, readMotionGraphic } from "@/lib/video/motion/design";
-import { layOut, layoutFor, type LaidNode } from "@/lib/video/motion/layout";
+import { layOut, layoutFor, READABLE, type LaidNode } from "@/lib/video/motion/layout";
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
-import { dimWords, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
+import { dimWords, drawnBox, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
 import { readable } from "@/lib/video/motion/readable";
-import type { FieldInput, Layer, MotionDesign, MotionFieldValue, MotionGraphic, MotionInput, MotionValue, MotionValues, StyleOverride } from "@/lib/video/motion/types";
+import { MOTION_LIMITS, type FieldInput, type Layer, type MotionDesign, type MotionFieldValue, type MotionGraphic, type MotionInput, type MotionValue, type MotionValues, type StyleOverride } from "@/lib/video/motion/types";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
+import type { PlaybookGraphics } from "@/types/playbook";
 import type { JsonValue, OutputFormat, PlannedGraphic } from "@/types/production";
 import { isFigureWord, isPercentage, isShare, ITEM_NUMBER, kindsOf, strayFigure } from "./figures";
 import { placeGraphics, shortestSeconds, type SceneShown } from "./graphics-layout";
@@ -43,6 +45,8 @@ export interface GraphicUse {
   format: Format;
   /** The look of the video's brand. */
   brand?: Look;
+  /** How large the video's graphics are over the film. */
+  size?: PlaybookGraphics["size"];
   /** From where its first line begins to the end of the scene or the next graphic. */
   seconds: number;
 }
@@ -200,7 +204,6 @@ function literalsOf(layer: Layer): string[] {
 }
 
 const framesOf = ({ design, speed }: Pick<MotionGraphic, "design" | "speed">, fps: number): number => Math.max(1, Math.round((design.duration / speed) * fps));
-const covers = (graphic: MotionGraphic, { fps, ...canvas }: Format): boolean => coverage(graphic, { canvas, fps, durationFrames: framesOf(graphic, fps) }) !== null;
 
 // -- the rules ----------------------------------------------------------------------
 
@@ -263,6 +266,8 @@ function unfounded(graphic: MotionGraphic, { category, content }: GraphicUse["gr
   const evidence = sources.claims.flatMap((c) => c.quotes);
   const texts = [...sources.lines, ...sources.claims.map((c) => c.text), ...evidence];
   const said = (words: string) => texts.some((t) => says(t, words));
+  // "Ada Voss, night watchman" for "the night watchman, Ada Voss": who it was and what they were, both in one source.
+  const named = (words: string) => said(words) || texts.some((t) => words.split(",").every((part) => folded(part) !== "" && says(t, part)));
 
   const examples = new Set([{}, content.values].flatMap((values) => textsOf(contentOf(content.design, values))).map(folded));
   const example = textsOf(graphic.values).find((t) => examples.has(folded(t)) && !said(t));
@@ -284,7 +289,7 @@ function unfounded(graphic: MotionGraphic, { category, content }: GraphicUse["gr
   const quotations = [...words.flatMap(quotedIn), ...quoted];
   const changed = quotations.find((q) => !evidence.some((e) => quotes(e, q)));
   if (changed) return no(10, `"${changed}" is not quoted from its evidence`);
-  const other = isQuote ? words.find((t) => !quoted.includes(t) && folded(t) !== "" && !said(t)) : undefined;
+  const other = isQuote ? words.find((t) => !quoted.includes(t) && folded(t) !== "" && !named(t)) : undefined;
   return other ? no(11, `"${other}" beside the quotation is not in its lines and sources`) : null;
 }
 
@@ -319,8 +324,35 @@ function inLook(graphic: MotionGraphic, format: Format, own: StyleOverride): Mot
   return { ...graphic, style: readable(graphic, format, own) };
 }
 
-/** A library graphic filled for its lines and in the video's look, or the first of R4 to R15 it breaks. */
-export function judgeGraphic({ graphic: chosen, values: given, sources, format, brand, seconds }: GraphicUse): Judged {
+/** How much larger a graphic is at the size a brand likes. */
+const SIZE = { smaller: 0.85, "as-designed": 1, larger: 1.15 } as const;
+
+/** A library graphic at the video's pace; the library's own is left as it is. */
+function atPace(graphic: LibraryGraphic, pace: PlaybookGraphics["pace"] = "as-designed"): LibraryGraphic {
+  const { min, max } = MOTION_LIMITS.speed;
+  const { content } = graphic;
+  return pace === "as-designed" ? graphic : { ...graphic, content: { ...content, speed: Math.min(max, Math.max(min, Math.round(content.speed * PACE_SPEED[pace] * 100) / 100)) } };
+}
+
+/** A graphic over the film at the size a brand likes, on the edges of the picture it stands nearest to; as designed when it covers the film or would no longer fit or be read. */
+function inSize(graphic: MotionGraphic, format: Format, seconds: number, size: PlaybookGraphics["size"] = "as-designed"): MotionGraphic {
+  const box = size === "as-designed" || covers(graphic, format) ? null : drawnBox(graphic, format);
+  if (!box) return graphic;
+  const scale = SIZE[size];
+  /** How far it moves, in percent, for the edge it is nearest to, or its middle, to stay where it is. */
+  const kept = (from: number, to: number, whole: number): number => {
+    const nearer = whole - to - from;
+    const still = Math.abs(nearer) < whole * 0.02 ? (from + to) / 2 : nearer > 0 ? from : to;
+    return Math.round((still / whole - 0.5) * (1 - scale) * 1000) / 10;
+  };
+  const sized = { ...graphic, place: { x: kept(box.left, box.right, format.width), y: kept(box.top, box.bottom, format.height), scale } };
+  // Larger never makes words harder to read, however small they were designed.
+  const small = scale < 1 && drawnLayers(graphic, format).some((d) => d.size > 0 && d.size * scale < READABLE);
+  return small || misfit(sized, format) || unreadable(sized, format, seconds) ? graphic : sized;
+}
+
+/** A library graphic filled for its lines and in the video's look and size, or the first of R4 to R15 it breaks. */
+export function judgeGraphic({ graphic: chosen, values: given, sources, format, brand, size, seconds }: GraphicUse): Judged {
   const { design, style, speed } = chosen.content;
   const full = filled(design, given);
   if ("why" in full) return no(4, full.why);
@@ -330,7 +362,7 @@ export function judgeGraphic({ graphic: chosen, values: given, sources, format, 
   const heavy = undrawable(read.value)[0];
   if (heavy) return no(7, `it cannot be drawn: ${heavy.message}`);
   const graphic = inLook(read.value, format, style);
-  return misfit(graphic, format) ?? unfounded(graphic, chosen, sources, format) ?? unreadable(graphic, format, seconds) ?? { ok: true, graphic };
+  return misfit(graphic, format) ?? unfounded(graphic, chosen, sources, format) ?? unreadable(graphic, format, seconds) ?? { ok: true, graphic: inSize(graphic, format, seconds, size) };
 }
 
 // -- what is offered ------------------------------------------------------------------
@@ -343,13 +375,15 @@ export interface OfferedFor {
   brand?: Look;
   /** The kinds this video never shows. */
   never?: readonly MotionCategory[];
+  /** How fast its graphics move. */
+  pace?: PlaybookGraphics["pace"];
   /** The video is made from footage, so a graphic may lie over it. */
   footage: boolean;
   format: Format;
 }
 
-/** The library's graphics a video may be offered, F1 to F8, the most wanted first. */
-export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], footage, format }: OfferedFor): LibraryGraphic[] {
+/** The library's graphics a video may be offered, F1 to F8, at its pace, the most wanted first. */
+export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], pace, footage, format }: OfferedFor): LibraryGraphic[] {
   const fits = (g: LibraryGraphic): boolean => {
     const { design, values, speed, style } = g.content;
     const read = readMotionGraphic({ design, values, style: inBrandOf(g, brand).style, speed });
@@ -368,12 +402,13 @@ export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, b
     fits(g);
   const rank = (g: LibraryGraphic) => (g.favourite ? 0 : g.brandId === brandId ? 1 : 2);
   return library
-    .filter((g) => {
+    .flatMap((g) => {
       try {
-        return wanted(g);
+        const own = atPace(g, pace);
+        return wanted(own) ? [own] : [];
       } catch {
         // A damaged file is left out alone, as in the library.
-        return false;
+        return [];
       }
     })
     .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))

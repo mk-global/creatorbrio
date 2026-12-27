@@ -83,6 +83,7 @@ import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
 import { sceneSpan } from "@/lib/video/production/scene-span";
+import { GRAPHIC_KINDS } from "@/types/playbook";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type PlannedGraphic, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VideoMusic, type VoiceSettings } from "@/types/production";
 import type { Brand, BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
@@ -3577,9 +3578,11 @@ export class Pass {
     const { format, brandId, brief } = this.doc;
     const { look } = this.deps.brand;
     const fromFootage = this.run.source !== undefined;
+    const { kinds = {}, pace } = brief.playbook?.graphics ?? {};
+    const never = GRAPHIC_KINDS.filter((kind) => kinds[kind] === "never");
     let offered: OfferedGraphic[];
     try {
-      offered = asOfferedAll(offeredGraphics((await this.deps.graphics?.()) ?? [], { brandId, ...(look ? { brand: look } : {}), footage: fromFootage, format }), format);
+      offered = asOfferedAll(offeredGraphics((await this.deps.graphics?.()) ?? [], { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, format }), format);
     } catch (error) {
       this.deps.log("graphics_unreadable", { productionId: this.productionId, name: (error as Error)?.name });
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
@@ -3632,8 +3635,9 @@ export class Pass {
 
   /** The proposed graphics the server's rules allow (R4 to R15), in the order they are said; each other one's rule is added to `refused`. */
   private judged(proposed: readonly ProposedGraphic[], plan: GraphicsPlan, refused: number[]): Array<{ proposed: ProposedGraphic; graphic: PlannedGraphic["graphic"] }> {
-    const { format } = this.doc;
+    const { format, brief } = this.doc;
     const { look } = this.deps.brand;
+    const size = brief.playbook?.graphics?.size;
     const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
     const passed: ReturnType<Pass["judged"]> = [];
     for (const scene of this.doc.storyboard?.scenes ?? []) {
@@ -3647,7 +3651,7 @@ export class Pass {
       for (const p of own.sort((a, b) => from(b.lines[0].id) - from(a.lines[0].id))) {
         const at = from(p.lines[0].id);
         const seconds = (Math.min(frames, ...begins.filter((b) => b > at)) - at) / format.fps;
-        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, format, ...(look ? { brand: look } : {}), seconds });
+        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
         if (!verdict.ok) {
           refused.push(verdict.rule);
           this.deps.log("graphic_refused", { productionId: this.productionId, graphic: p.offered.graphic.id, rule: verdict.rule });

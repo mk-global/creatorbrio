@@ -20,6 +20,7 @@ import { DEFAULT_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { planTrim } from "@/lib/video/studio/edits";
 import type { Clip, Production } from "@/types/production";
+import { graphicsVideo, learnedGraphic, remove, set, type GraphicsVideo } from "./helpers/graphics-videos";
 import { registerFixtureMedia, registerMedia } from "./helpers/media-fixtures";
 import { fakePipeline } from "./helpers/render-fixtures";
 
@@ -102,6 +103,7 @@ beforeAll(async () => {
     restore: await import(`${base}/productions/[id]/labels/[name]/restore/route`),
     decision: await import(`${base}/productions/[id]/runs/[runId]/decision/route`),
     recover: await import(`${base}/productions/[id]/recover/route`),
+    learned: (await import("@/app/api/brands/[id]/graphics/route")) as unknown as Routes[string],
   } as Routes;
   handlers = await import("@/lib/video/production/api/handlers");
   autopilot = await import("@/lib/video/production/api/autopilot-handlers");
@@ -999,7 +1001,7 @@ describe("a video starts from its brand's playbook (#512)", () => {
   it("copies the brand's playbook when it is made, keeps that copy when the brand changes, and gives the next video the new one", { timeout: 60_000 }, async () => {
     const { createBrand, updateBrandById, addBrandLesson } = await import("@/lib/brand");
     await writeFile(path.join(fakeDir, "scenario"), "hang");
-    const first = await createBrand({ name: "Second Look", playbook: { tone: "Dry", channelName: "Second Look" } });
+    const first = await createBrand({ name: "Second Look", playbook: { tone: "Dry", channelName: "Second Look", graphics: { pace: "slower", kinds: { quote: "never" } } } });
     const second = await createBrand({ name: "Quiet Hour", playbook: { tone: "Tender" } });
     const none = await createBrand({ name: "Plain" });
     const briefOf = async (id: string) => (await human("production", of(id))).body.production.brief as Production["brief"];
@@ -1009,7 +1011,8 @@ describe("a video starts from its brand's playbook (#512)", () => {
       return id;
     };
     const one = await begin(first.id);
-    expect((await briefOf(one)).playbook).toEqual({ tone: "Dry" });
+    const copied = { tone: "Dry", graphics: { pace: "slower", kinds: { quote: "never" } } };
+    expect((await briefOf(one)).playbook).toEqual(copied);
     // The creator's words stay the creator's words.
     expect((await briefOf(one)).objective?.value).toBe("Why June lies");
     expect((await briefOf(await begin(second.id))).playbook).toEqual({ tone: "Tender" });
@@ -1017,10 +1020,104 @@ describe("a video starts from its brand's playbook (#512)", () => {
     expect(await briefOf(await begin(first.id, { playbook: false }))).not.toHaveProperty("playbook");
 
     const lesson = await addBrandLesson(first.id, { text: "Name the person first." });
-    await updateBrandById(first.id, { playbook: { tone: "Deadpan" } });
-    expect((await briefOf(one)).playbook).toEqual({ tone: "Dry" });
-    expect((await briefOf(await begin(first.id))).playbook).toEqual({ tone: "Deadpan", lessons: [lesson] });
+    await updateBrandById(first.id, { playbook: { tone: "Deadpan", graphics: { pace: "faster" } } });
+    expect((await briefOf(one)).playbook).toEqual(copied);
+    expect((await briefOf(await begin(first.id))).playbook).toEqual({ tone: "Deadpan", graphics: { pace: "faster" }, lessons: [lesson] });
     expect((await human("start", { body: { instruction: "x", format: "youtube", playbook: "yes" } })).body.error.code).toBe("invalid_field");
+  });
+});
+
+describe("a video starts from what its brand's earlier ones taught (#531)", () => {
+  /** Two videos of a brand whose graphics the person made faster and whose quotations they deleted. */
+  const teach = async (brandId: string) => {
+    for (const [i, name] of ["The harbour", "The lighthouse"].entries()) {
+      const video: GraphicsVideo = { id: `taught-${i}`, name, brandId, hour: i, graphics: ["lower-third", "quote"] };
+      const created = await handlers.apiContext().store.create(remove(set(graphicsVideo(video), 1, { speed: 1.4 }), 2));
+      expect(created.status).toBe("applied");
+    }
+  };
+  const begin = async (brandId: string, over: Record<string, unknown> = {}) => {
+    const id = await start({ instruction: "Why the light turns", format: "youtube", brandId, narration: false, ...over });
+    await human("stop", { ...of(id), body: {} });
+    return ((await human("production", of(id))).body.production as Production).brief.playbook;
+  };
+  const learned = async (id: string) => (await human("learned", of(id))).body;
+  const from = ["The lighthouse", "The harbour"];
+  const TAUGHT = { learned: [{ setting: "pace", value: "faster", from }, { setting: "kinds", kind: "quote", value: "never", from }] };
+
+  it("with the brand's own words before it, none of it without the playbook, and nothing for another brand", { timeout: 90_000 }, async () => {
+    const { createBrand, updateBrandById, getBrandById } = await import("@/lib/brand");
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const [brand, other] = [await createBrand({ name: "Coast" }), await createBrand({ name: "Inland" })];
+    expect(await learned(brand.id)).toEqual({ learned: [] });
+    await teach(brand.id);
+
+    expect(await learned(brand.id)).toEqual(TAUGHT);
+    expect(await learned(other.id)).toEqual({ learned: [] });
+    expect(await begin(brand.id)).toEqual({ graphics: { pace: "faster", kinds: { quote: "never" } } });
+    expect(await begin(other.id)).toBeUndefined();
+    expect(await begin(brand.id, { playbook: false })).toBeUndefined();
+    // Nothing of it is written into the brand.
+    expect(await getBrandById(brand.id)).toEqual(brand);
+
+    // Removed is what the brand says itself, and stays: the videos still teach what they did.
+    await updateBrandById(brand.id, { playbook: { tone: "Dry", graphics: { pace: "as-designed", kinds: { quote: "allowed" } } } });
+    expect(await learned(brand.id)).toEqual(TAUGHT);
+    expect(await begin(brand.id)).toEqual({ tone: "Dry", graphics: { pace: "as-designed", kinds: { quote: "allowed" } } });
+  });
+
+  it("with nothing offered from graphics that are another brand's", async () => {
+    const { createBrand } = await import("@/lib/brand");
+    const [brand, other] = [await createBrand({ name: "Coast" }), await createBrand({ name: "Inland" })];
+    const folder = path.join(workdir, "data", "motion-graphics");
+    await mkdir(folder, { recursive: true });
+    const library = [learnedGraphic(1, "Slow tide.mp4", "calm"), learnedGraphic(2, "Quiet pier.mp4", "calm", other.id)];
+    try {
+      for (const graphic of library) await writeFile(path.join(folder, `${graphic.id}.json`), JSON.stringify(graphic));
+      expect(await learned(brand.id)).toEqual({ learned: [] });
+      expect(await learned(other.id)).toEqual({ learned: [{ setting: "energy", value: "calm", from: ["Quiet pier.mp4", "Slow tide.mp4"] }] });
+    } finally {
+      for (const { id } of library) await rm(path.join(folder, `${id}.json`), { force: true });
+    }
+  });
+
+  it("is for a person to read, of a brand there is", async () => {
+    const { createBrand } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Coast" });
+    expect((await call("learned", of(brand.id))).status).toBe(401);
+    await human("collection", { body: { production: (await import("./helpers/production-fixtures")).footageProduction() } });
+    const { token } = (await human("runs", { body: {}, ...of("prod-footage") })).body;
+    expect((await call("learned", { token, ...of(brand.id) })).status).toBe(403);
+    expect((await human("learned", of("no-brand"))).status).toBe(404);
+  });
+
+  it("reads past a production that is damaged, and starts without any of it when the videos cannot be read or take too long", { timeout: 90_000 }, async () => {
+    const { createBrand } = await import("@/lib/brand");
+    await writeFile(path.join(fakeDir, "scenario"), "hang");
+    const brand = await createBrand({ name: "Coast" });
+    await teach(brand.id);
+    const { store } = handlers.apiContext();
+    const [broken, headless] = [graphicsVideo({ id: "taught-2", name: "Broken", brandId: brand.id, hour: 9, graphics: ["quote"] }), graphicsVideo({ id: "taught-3", name: "Headless", brandId: brand.id, hour: 9, graphics: ["quote"] })];
+    for (const video of [broken, headless]) await store.create(video);
+    const folder = path.join(store.root, broken.id, "journal");
+    for (const file of await readdir(folder)) await writeFile(path.join(folder, file), "{");
+    await rm(path.join(store.root, headless.id, "snapshots"), { recursive: true });
+    await restartApi();
+    expect(await learned(brand.id)).toEqual(TAUGHT);
+
+    const quiet = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const now = handlers.apiContext().store;
+    const reading = vi.spyOn(now, "journal").mockImplementation(() => new Promise(() => undefined));
+    try {
+      expect(await begin(brand.id)).toBeUndefined();
+      expect((await human("learned", of(brand.id))).status).toBe(503);
+      reading.mockRejectedValue(new Error("the disk is gone"));
+      expect(await begin(brand.id)).toBeUndefined();
+      expect(quiet.mock.calls.filter(([what]) => String(what).includes("learned_unreadable"))).toHaveLength(3);
+    } finally {
+      reading.mockRestore();
+      quiet.mockRestore();
+    }
   });
 });
 

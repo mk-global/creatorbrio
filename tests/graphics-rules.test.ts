@@ -9,6 +9,7 @@ import { isShare, ITEM_NUMBER, strayFigure } from "@/lib/video/autopilot/figures
 import { judgeGraphic, offeredGraphics, shapesShown, type GraphicSources, type GraphicUse } from "@/lib/video/autopilot/graphics-rules";
 import { readMotionGraphic } from "@/lib/video/motion/design";
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
+import { drawnBox, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { REFERENCE, type FieldInput, type Layer, type MotionDesign, type MotionInput, type MotionValues } from "@/lib/video/motion/types";
 
@@ -459,6 +460,10 @@ describe("quotations (R10, R11)", () => {
     expect(quote("We left the lights on", "Captain Ada Voss")).toBe(11);
     expect(quote("nobody came", "He can", cited("He can't.", "nobody came"))).toBe(11);
     expect(quote("nobody came", "Ada Voss", cited("It is Ada Voss's log.", "nobody came"))).toBeNull();
+    // What they were may follow the name, when one source says both.
+    expect(quote("We left the lights on for the boats", "Ada Voss, night watchman")).toBeNull();
+    expect(quote("We left the lights on for the boats", "Ada Voss, harbour master")).toBe(11);
+    expect(quote("We left the lights on for the boats", "Ada Voss, harbour master", cited("The harbour master agreed.", "We left the lights on for the boats", "the night watchman, Ada Voss"))).toBe(11);
     // Under a short quotation the name is the longer text, and stands for none of it.
     expect(quote("nobody came", "the night watchman, Ada Voss")).toBeNull();
     expect(quote("lights were left on", "the night watchman, Ada Voss")).toBe(10);
@@ -526,6 +531,68 @@ describe("reading it in the video (R12 to R15)", () => {
   });
 });
 
+describe("the size a brand likes", () => {
+  const said = from("Ada Voss, harbour pilot, came home with 40 percent of the boats.");
+  const shown = (chosen: LibraryGraphic, size: GraphicUse["size"], rest: Partial<GraphicUse> = {}) => {
+    const judged = judgeGraphic({ graphic: chosen, values: { name: "Ada Voss", role: "harbour pilot" }, sources: said, format: WIDE, seconds: 60, size, ...rest });
+    if (!judged.ok) throw new Error(judged.why);
+    return judged.graphic;
+  };
+  const text = (x: number, size: number) => {
+    const d = design("lower-third");
+    const [group] = d.layers as unknown as [{ box: unknown; children: Array<Record<string, unknown>> }];
+    group.box = { x, y: 60, w: 760, h: 170 };
+    group.children[3].size = size;
+    return graphic(d, "lower-third");
+  };
+
+  it.each([["wide", WIDE], ["tall", TALL]] as const)("changes a graphic over the film and nothing of its design, on the edges it stands on, %s", (_, format) => {
+    const label = starter("lower-third");
+    const plain = shown(label, undefined, { format });
+    expect(shown(label, "as-designed", { format })).toEqual(plain);
+    const was = drawnBox(plain, format)!;
+    for (const [size, scale] of [["smaller", 0.85], ["larger", 1.15]] as const) {
+      const now = shown(label, size, { format });
+      expect(now).toEqual({ ...plain, place: { ...now.place, scale } });
+      const box = drawnBox(now, format)!;
+      expect(box.right - box.left).toBeCloseTo((was.right - was.left) * scale, 0);
+      // Still at the left and at the bottom, where it was made to stand.
+      expect(Math.abs(box.left - was.left)).toBeLessThan(3);
+      expect(Math.abs(box.bottom - was.bottom)).toBeLessThan(3);
+      expect(drawnWords(now, format).every((w) => keepsTo(w.box, wordArea(format, false)))).toBe(true);
+    }
+  });
+  it("keeps one at the right and the top there, and one in the middle there", () => {
+    const at = (x: number, size: GraphicUse["size"]) => drawnBox(shown(text(x, 40), size), WIDE)!;
+    expect(Math.abs(at(1040, "larger").right - at(1040, undefined).right)).toBeLessThan(3);
+    expect(Math.abs(at(1040, "larger").top - at(1040, undefined).top)).toBeLessThan(3);
+    const [middle, smaller] = [at(580, undefined), at(580, "smaller")];
+    expect(Math.abs(smaller.left + smaller.right - middle.left - middle.right)).toBeLessThan(6);
+  });
+
+  it("stays as designed when it would no longer fit or be read, and when it covers the film", () => {
+    // Its role is 32 as designed, so 27 when smaller; one of 28 would be under what can be read.
+    expect(shown(text(120, 32), "smaller").place.scale).toBe(0.85);
+    expect(shown(text(120, 28), "smaller").place).toEqual({ x: 0, y: 0, scale: 1 });
+    // Larger is easier to read, also for one whose own text is small.
+    expect(shown(text(120, 21), "larger").place.scale).toBe(1.15);
+    const wide = text(60, 32);
+    Object.assign((wide.content.design.layers[0] as unknown as { children: Array<{ box: object }> }).children[2].box, { x: 1000 });
+    (wide.content.design.layers[0] as unknown as { children: Array<{ box: { w: number } }> }).children[0].box.w = 1790;
+    expect(shown(wide, undefined).place.scale).toBe(1);
+    expect(shown(wide, "larger").place.scale).toBe(1);
+    // Taller, it would have no room above the captions.
+    const tall = (h: number) => {
+      const own = structuredClone(starter("lower-third"));
+      (own.content.design.layers as unknown[]).unshift({ type: "rect", box: { x: 120, y: 950 - h, w: 760, h }, fill: "$surface" });
+      return shown(own, "larger").place.scale;
+    };
+    expect([tall(400), tall(590)]).toEqual([1.15, 1]);
+    const full = shown(starter("statistic"), "larger", { values: { value: 40, label: "of the boats" } });
+    expect(full.place).toEqual({ x: 0, y: 0, scale: 1 });
+  });
+});
+
 describe("what is offered (F1 to F8)", () => {
   const ids = (library: LibraryGraphic[], rest: Partial<Parameters<typeof offeredGraphics>[1]> = {}) => offeredGraphics(library, { brandId: "north", footage: true, format: WIDE, ...rest }).map((g) => g.id);
   const one = (id: string, rest: Partial<LibraryGraphic> = {}, from = starter("statistic")) => ({ ...from, id, ...rest });
@@ -569,6 +636,17 @@ describe("what is offered (F1 to F8)", () => {
     const library = [one("covers"), one("over", {}, starter("lower-third"))];
     expect(ids(library)).toEqual(["covers", "over"]);
     expect(ids(library, { footage: false })).toEqual(["covers"]);
+  });
+
+  it("moves at the pace the video's brand likes, as a step from its own, within what can be drawn, and leaves the library's alone", () => {
+    const at = (speed: number) => ({ ...one(`at-${speed}`), content: { ...starter("statistic").content, speed } });
+    const library = [at(0.25), at(1), at(1.15), at(4)];
+    const before = structuredClone(library);
+    const speeds = (pace?: "slower" | "as-designed" | "faster") => Object.fromEntries(offeredGraphics(library, { brandId: "north", footage: true, format: WIDE, pace }).map((g) => [g.id, g.content.speed]));
+    expect(speeds("slower")).toEqual({ "at-0.25": 0.25, "at-1": 0.85, "at-1.15": 0.98, "at-4": 3.4 });
+    expect(speeds("faster")).toEqual({ "at-0.25": 0.3, "at-1": 1.2, "at-1.15": 1.38, "at-4": 4 });
+    for (const pace of [undefined, "as-designed"] as const) expect(speeds(pace)).toEqual({ "at-0.25": 0.25, "at-1": 1, "at-1.15": 1.15, "at-4": 4 });
+    expect(library).toEqual(before);
   });
 
   it("F8: puts favourites first, then the brand's own, then the newest, and offers at most forty", () => {

@@ -6,8 +6,9 @@ import { X } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { fillWithStarter, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
-import { PLAYBOOK_KEYS, type LessonNote, type PlaybookLesson } from "@/types/playbook";
+import { PLAYBOOK_KEYS, type LessonNote, type PlaybookGraphics, type PlaybookLesson } from "@/types/playbook";
 import { BrandMusicField } from "./BrandMusicField";
+import { GraphicsFields } from "./GraphicsFields";
 import { MixFields } from "./MixFields";
 
 const label = "mb-1.5 block text-[14px] font-semibold";
@@ -18,7 +19,14 @@ const hint = "mt-1.5 text-[13px] text-graphite";
  * creator's words. Every part is optional. A video takes a copy when it is
  * made, so editing this changes the next video and none already made.
  */
-export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImported }: { brandId: string | null; form: PlaybookForm; onChange: (form: PlaybookForm) => void; lessons: readonly LessonNote[]; onRemoveImported?: (lesson: LessonNote) => void }) {
+export function PlaybookFields({ brandId, form, onChange, lessons, storedGraphics, onRemoveImported }: {
+  brandId: string | null;
+  form: PlaybookForm;
+  onChange: (form: PlaybookForm) => void;
+  lessons: readonly LessonNote[];
+  storedGraphics?: PlaybookGraphics;
+  onRemoveImported?: (lesson: LessonNote) => void;
+}) {
   const gaps = PLAYBOOK_KEYS.some((k) => k !== "examples" && k !== "captions" && form.text[k].trim() === "");
   return (
     <div className="mt-4 max-w-[720px] space-y-7">
@@ -31,7 +39,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImpor
         </div>
       )}
       {PLAYBOOK_GROUPS.map((group) => (
-        <fieldset key={group.id}>
+        <fieldset key={group.id} className="min-w-0">
           <legend className="text-[15px] font-semibold">{group.title}</legend>
           {group.id === "channel" && (
             <div className="mt-3 grid gap-4 sm:grid-cols-2">
@@ -60,6 +68,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImpor
             <div className="mt-4">
               <MixFields id="playbook" form={form} onChange={onChange} />
               <BrandMusicField music={form.music} onChange={(music) => onChange({ ...form, music })} />
+              <GraphicsFields brandId={brandId} graphics={form.graphics} stored={storedGraphics} onChange={(graphics) => onChange({ ...form, graphics })} />
             </div>
           )}
           {group.id === "learned" && (onRemoveImported ? <LessonList lessons={lessons} onRemove={onRemoveImported} /> : brandId && <Lessons brandId={brandId} lessons={lessons as readonly PlaybookLesson[]} />)}

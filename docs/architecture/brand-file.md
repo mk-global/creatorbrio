@@ -55,6 +55,7 @@ For a starter that already tells stories, choose **Fill the gaps with the commen
 | `playbook.mix` | `dialogueSeconds` and `breathingSeconds`, whole seconds of a five-minute video. The rest is narration. |
 | `playbook.mix.pictures` | `dialogue`, `moving`, `stills`, `graphics` and `other`, whole percents that add up to 100: all five, or none for no preference. |
 | `playbook.music` | `mediaId`, `name` and `level` (`quiet` or `present`) of a file in the media library, found again by its content. On a computer without that file, new videos have no music until it is imported there. Leave `mediaId` empty for none. |
+| `playbook.graphics` | How the motion graphics chosen for its videos are: `energy` `calm`, `medium`, `high` or `any`; `pace` `slower`, `as-designed` or `faster`; `size` `smaller`, `as-designed` or `larger`, for those that leave the film in view; and in `kinds`, for each of `character`, `title`, `lower-third`, `timeline`, `comparison`, `statistic`, `quote`, `list`, `explainer`, `wellness`, `other`, `never` or `allowed`. Empty is no preference, so what the brand's videos [taught](video-playbook.md#what-two-videos-teach) applies; that is in a file only once it was kept. |
 | `playbook.lessons` | At most 30 of `{ "text", "example" }`, at most 400 and 600 characters. |
 
 What each part of the playbook is for is in [video-playbook.md](video-playbook.md).
@@ -138,6 +139,24 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
       "mediaId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
       "name": "Slow morning.wav",
       "level": "quiet"
+    },
+    "graphics": {
+      "energy": "calm",
+      "pace": "slower",
+      "size": "as-designed",
+      "kinds": {
+        "character": "",
+        "title": "",
+        "lower-third": "",
+        "timeline": "",
+        "comparison": "",
+        "statistic": "",
+        "quote": "never",
+        "list": "",
+        "explainer": "",
+        "wellness": "never",
+        "other": ""
+      }
     },
     "lessons": [
       {

@@ -26,7 +26,7 @@ import { JobList } from "./JobList";
 import { LearnedFromLine } from "./learn/LearnedFromLine";
 import { MotionFields, type MotionByHandState } from "./MotionFields";
 import { UseInVideo, type OpenVideo } from "./UseInVideo";
-import { problemOf, useDraftPreview, type MotionLibraryState, type OnLearn } from "./useMotion";
+import { problemOf, useDraftPreview, useMotionRequests, type MotionLibraryState, type OnLearn } from "./useMotion";
 import { VariationDialog } from "./VariationDialog";
 import { COMPARED_IF_THERE } from "./learn/sent";
 
@@ -52,6 +52,7 @@ const unsaved = new Map<string, { set: MotionByHandState; on: MotionContent }>()
 export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLearn }: Props) {
   const api = useStudioApi();
   const { toast, brands } = useApp();
+  const { cancel, dismiss } = useMotionRequests(library);
   const [graphic, setGraphic] = useState<GraphicView | null>(null);
   const [error, setError] = useState<{ missing: boolean; message: string } | null>(null);
   const [draft, keepDraft] = useState<MotionByHandState | null>(() => unsaved.get(id)?.set ?? null);
@@ -267,9 +268,9 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
               <div className="mb-4">
                 <JobList
                   jobs={jobs.filter((j) => j.status === "running" || j.status === "failed")}
-                  onCancel={(j) => void api.controlMotionJob(j.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" }))}
-                  onDismiss={(j) => void api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined)}
-                  onAgain={(j) => request(j.instruction).then((asked) => (asked ? api.controlMotionJob(j.id, "dismiss").then(library.setJobs, () => undefined) : undefined))}
+                  onCancel={cancel}
+                  onDismiss={dismiss}
+                  onAgain={(j) => request(j.instruction).then((asked) => (asked ? dismiss(j) : undefined))}
                 />
               </div>
             )}

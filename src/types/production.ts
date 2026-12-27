@@ -38,7 +38,8 @@ import type { ResearchDossier } from "./research";
  * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`);
  * version 14 (#559) adds the video's music (`StoryStructure.music`); version 15
  * (#531) adds the motion graphics chosen for it (`StoryStructure.graphics`,
- * `GraphicsClip.plannedAt`).
+ * `GraphicsClip.plannedAt`) and how its brand likes them
+ * (`brief.playbook.graphics`).
  * Older documents migrate unchanged.
  */
 export const PRODUCTION_SCHEMA_VERSION = 15 as const;

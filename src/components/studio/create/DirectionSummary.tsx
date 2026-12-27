@@ -9,6 +9,7 @@
  */
 import { ChevronDown, Film, Globe, Loader2, Sparkles } from "lucide-react";
 
+import type { LearnedRead } from "@/components/brands/useLearned";
 import { brandDisplayName } from "@/lib/brand-display";
 import { defaultNarrationCharacters, MAX_BUDGET_USD, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
 import type { MixForm } from "@/lib/playbook-form";
@@ -36,7 +37,7 @@ export interface SummaryValues extends LengthChoice {
   localVoice: string | null;
   budgetUsd: string;
   narrationCharacters: string;
-  /** Whether the video starts from the brand's Video Playbook (#512). */
+  /** Whether the video starts from the brand's Video Playbook (#512) and what its videos taught (#531). */
   playbook?: boolean;
 }
 
@@ -55,6 +56,7 @@ export function DirectionSummary({
   values,
   onChange,
   brands,
+  learned,
   voice,
   sending,
   error,
@@ -65,6 +67,8 @@ export function DirectionSummary({
   values: SummaryValues;
   onChange: (next: Partial<SummaryValues>) => void;
   brands: readonly Brand[];
+  /** What the chosen brand's videos teach about its motion graphics (#531). */
+  learned: LearnedRead;
   voice: VoiceChoice;
   sending: boolean;
   error: string | null;
@@ -125,7 +129,7 @@ export function DirectionSummary({
           ))}
         </select>
       </Row>
-      <PlaybookRow brand={brand} on={values.playbook === true} onChange={(playbook) => onChange({ playbook })} />
+      <PlaybookRow brand={brand} learned={learned} on={values.playbook === true} onChange={(playbook) => onChange({ playbook })} />
       <Row label="Narration">
         <label className="flex cursor-pointer items-center justify-between gap-3">
           <span className="min-w-0">
