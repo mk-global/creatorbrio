@@ -32,9 +32,14 @@ const FAR = 8_000;
 const has = (o: Obj, key: string) => Object.prototype.hasOwnProperty.call(o, key) && o[key] !== null;
 
 class DesignReader extends Reader {
-  /** `pictures`: what the labels a designer was shown stand for (`shownDesign`). */
-  constructor(readonly lenient: boolean, readonly pictures: readonly ImageValue[] = []) {
+  readonly lenient: boolean;
+  /** What the labels a designer was shown stand for (`shownDesign`). */
+  readonly pictures: readonly ImageValue[];
+
+  constructor(lenient: boolean, pictures: readonly ImageValue[] = []) {
     super();
+    this.lenient = lenient;
+    this.pictures = pictures;
   }
 
   override object(value: JsonValue | undefined, path: string, required: readonly string[], optional: readonly string[] = []): Obj | null {
@@ -98,8 +103,12 @@ interface Scope {
 }
 
 class DesignParser {
+  private readonly r: DesignReader;
   private layers = 0;
-  constructor(private readonly r: DesignReader) {}
+
+  constructor(r: DesignReader) {
+    this.r = r;
+  }
 
   design(value: JsonValue | undefined, path: string): MotionDesign | null {
     const { r } = this;

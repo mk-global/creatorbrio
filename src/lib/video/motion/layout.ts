@@ -99,9 +99,13 @@ export function layOut(graphic: Pick<MotionGraphic, "design" | "values" | "style
 class Layout {
   readonly warnings: LayoutWarning[] = [];
   private readonly fonts: { heading: MotionFontId; body: MotionFontId };
+  private readonly graphic: Pick<MotionGraphic, "design" | "style">;
+  private readonly layout: CanvasLayout;
   private characters = 0;
 
-  constructor(private readonly graphic: Pick<MotionGraphic, "design" | "style">, private readonly layout: CanvasLayout) {
+  constructor(graphic: Pick<MotionGraphic, "design" | "style">, layout: CanvasLayout) {
+    this.graphic = graphic;
+    this.layout = layout;
     this.fonts = styleOf(graphic).fonts;
   }
 
