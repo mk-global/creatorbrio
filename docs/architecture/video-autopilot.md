@@ -442,7 +442,10 @@ What only a run made from a source collection is told or reads has versions of i
 Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
 A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
 A stored script or revision that is not valid (its shape and limits as the answer was checked, and every claim it cites in the dossier, or no proposal at all because the record is damaged) is never committed or bought again.
-An invalid script stops the run as `failed`, with a next step (a new production, or a changed instruction or target length through the Production API and then Resume), and so does a script whose three attempts are used up.
+A script the answer's checks refuse goes back to its writer once in the same pass (#574, `correctionInput`): it reads everything it read before, then why it was refused and the refused answer, both as untrusted content.
+That call is one of the script's three attempts, reserved, charged and capped like the first, and the report keeps the refusal as a `skipped` step with its cost.
+When the second answer is refused too, or no attempt or budget is left for one, the run stops as `failed` with the refusal, and Resume tries again while an attempt is left.
+An invalid stored script stops the run as `failed`, with a next step (a new production, or a changed instruction or target length through the Production API and then Resume), and so does a script whose three attempts are used up.
 An invalid revision leaves its line as it is, with a material finding that says to rewrite the line in the Outline.
 The parsers refuse a line citing more than six claims, as the stored shape does.
 
@@ -464,14 +467,15 @@ Raising the source script's version buys no new script for a run whose script is
 
 What may be quoted is decided by the server.
 Each evidence quote of each claim the director may cite is resolved by the span resolution claim verification reads windows from (`evidenceSpan` in `verification.ts`, one routine for both): in the document its source was recorded from, found by the source's `blob`, while that document is still the collection's, else at the one place the collection's transcript says it as whole words.
-A quote that resolves is offered for quotation when its footage is registered as video and the production uses it, if at all, as a-roll or b-roll, so the change set that anchors lines to it is admitted.
+A quote that resolves is offered for quotation when it has the four words a quotation needs (#574), its footage is registered as video and the production uses it, if at all, as a-roll or b-roll, so the change set that anchors lines to it is admitted.
+A claim whose quotes are all shorter is still one the narrator may cite, with no passage to quote.
 The director sees each offered passage under its claim as the transcript's words inside an untrusted-content block, with the footage it is in (F1, F2, ...) and the seconds its words are said at, which the server prints outside the block.
 
 A dialogue section has one to three lines, each naming a claim and quoting part of one of its offered passages.
 The server resolves each quotation inside that passage's span, never on its own: the first place inside the span where the collection's transcript says it as whole words (`quotationIn`), so a phrase said more than once resolves to the place the evidence cites.
 The model never supplies a word, a word id or an anchor.
 A quoted line is `speaker: "on-camera"` (the transcript does not say who speaks), its text is the resolved words, its `spoken` anchor names them, and it cites the claim it quotes.
-The whole script is refused, as a failed step Resume retries, when a quotation is not whole words of an offered passage of its claim or holds fewer than four words, or when a dialogue section's lines are not from one media, in order and without overlap, at most 5 seconds apart and at most 20 seconds from the first line's start to the last line's end.
+The whole script is refused when a quotation is not whole words of an offered passage of its claim or holds fewer than four words, or when a dialogue section's lines are not from one media, in order and without overlap, at most 5 seconds apart and at most 20 seconds from the first line's start to the last line's end.
 A dialogue scene's planned length is that stretch ([Length](#length)), and the director is told that each second of dialogue takes the words a second of narration would.
 Each footage a quoted line anchors to is registered in the production as `a-roll` in the script's change set; one it already uses keeps its role.
 

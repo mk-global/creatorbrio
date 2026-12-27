@@ -606,11 +606,12 @@ describe("a narrated video sized for its voice (#396)", () => {
       rates.push((await measuredRate(storeRoot(), VOICE)).wpm);
       return pass();
     };
-    for (const [id, count, wpm] of [["auto-x", 0, 0], ["auto-y", 3, 100], ["auto-z", 4, 160]] as const) {
+    // The first pass attempts it twice, the second time with why it was refused (#574), and the next once.
+    for (const [id, count, wpm, reason] of [["auto-x", 0, 0, "the script was not usable"], ["auto-y", 3, 100, "the script was not usable"], ["auto-z", 4, 160, "the script was attempted 3 times without being kept"]] as const) {
       if (count > 0) await earlierTakes(id, count, new Paced(wpm));
       const { run } = await attempt();
       expect(run.state).toBe("failed");
-      expect(run.reason).toContain("the script was not usable");
+      expect(run.reason).toContain(reason);
     }
     await earlierTakes("auto-w", 9, new Paced(120));
     const { run } = await attempt();
