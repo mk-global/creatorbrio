@@ -21,13 +21,16 @@
  *     the capability would refuse cues past the clip's new length);
  *   - the engine drops the gain keyframes a trim or split cuts away, so the
  *     same change set sets the level at the cut again (otherwise the later
- *     half of muted footage would be heard, #513).
+ *     half of muted footage would be heard, #513);
+ *   - a motion graphic automatic production placed stays whole and in its
+ *     scene (#531): what is said there is what it is about.
  * The server stays the judge: a refusal is shown by the workspace and the
  * timeline draws what the store holds.
  */
 import { isAutomaticCaption } from "@/lib/video/production/caption-source";
 import { easeAt } from "@/lib/video/production/framing";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { isPlanned, sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Keyframe, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
@@ -78,24 +81,33 @@ export function overlaps(track: Track, clipId: string, start: number, duration: 
   return track.clips.some((c) => c.id !== clipId && c.start < start + duration && start < clipEnd(c));
 }
 
-/** The starts a clip can move to without leaving the free space around it: `[prev end, next start - duration]`. */
-export function moveRange(track: Track, clipId: string): { min: number; max: number } | null {
+/** The scene a graphic automatic production placed stays in (#531), in frames; null for any other clip. */
+export function plannedRange(production: Production, clip: Clip): { start: number; end: number } | null {
+  return isPlanned(clip) && clip.sceneId !== undefined ? sceneSpan(production, clip.sceneId) : null;
+}
+
+/** The starts a clip can move to without leaving the free space around it, or `within`: `[prev end, next start - duration]`. */
+export function moveRange(track: Track, clipId: string, within: { start: number; end: number } | null = null): { min: number; max: number } | null {
   const clip = track.clips.find((c) => c.id === clipId);
   if (!clip) return null;
   const { prev, next } = neighbours(track, clipId);
-  return { min: prev ? clipEnd(prev) : 0, max: next ? next.start - clip.duration : Number.POSITIVE_INFINITY };
+  const range = {
+    min: Math.max(prev ? clipEnd(prev) : 0, within?.start ?? 0),
+    max: Math.min(next?.start ?? Number.POSITIVE_INFINITY, within?.end ?? Number.POSITIVE_INFINITY) - clip.duration,
+  };
+  return range.min <= range.max ? range : null;
 }
 
-/** The free start on the lane nearest to `start` for a clip of its length; ties go to the earlier one. */
-export function nearestFreeStart(track: Track, clipId: string, start: number): number | null {
+/** The free start on the lane, `within` a stretch of it when one is given, nearest to `start` for a clip of its length; ties go to the earlier one. */
+export function nearestFreeStart(track: Track, clipId: string, start: number, within: { start: number; end: number } | null = null): number | null {
   const clip = track.clips.find((c) => c.id === clipId);
   if (!clip) return null;
   const others = laneClips(track).filter((c) => c.id !== clipId);
   let best: number | null = null;
-  let cursor = 0;
+  let cursor = within?.start ?? 0;
   const consider = (from: number, to: number) => {
     // A gap [from, to) holds the clip when it starts in [from, to - duration].
-    const last = to - clip.duration;
+    const last = Math.min(to, within?.end ?? Number.POSITIVE_INFINITY) - clip.duration;
     if (last < from) return;
     const candidate = Math.min(Math.max(start, from), last);
     if (best === null || Math.abs(candidate - start) < Math.abs(best - start)) best = candidate;
@@ -142,10 +154,11 @@ export function trimRange(production: Production, clipId: string, edge: Edge, me
   const { track, clip } = found;
   const { prev, next } = neighbours(track, clipId);
   const limits = sourceLimits(clip, production.format.fps, mediaDurationUs);
+  const within = plannedRange(production, clip);
   const range =
     edge === "in"
-      ? { min: Math.max(0, prev ? clipEnd(prev) : 0, limits.earliestStart ?? 0), max: clipEnd(clip) - 1 }
-      : { min: clip.start + 1, max: Math.min(next ? next.start : Number.POSITIVE_INFINITY, limits.latestEnd ?? Number.POSITIVE_INFINITY) };
+      ? { min: Math.max(0, prev ? clipEnd(prev) : 0, limits.earliestStart ?? 0, within?.start ?? 0), max: clipEnd(clip) - 1 }
+      : { min: clip.start + 1, max: Math.min(next ? next.start : Number.POSITIVE_INFINITY, limits.latestEnd ?? Number.POSITIVE_INFINITY, within?.end ?? Number.POSITIVE_INFINITY) };
   return range.min <= range.max ? range : null;
 }
 
@@ -229,7 +242,7 @@ export function keepGain(clip: Clip, clipId: string, from: number, to: number): 
 export function planMove(production: Production, clipId: string, start: number): Edit | null {
   const found = findClip(production, clipId);
   if (!found) return null;
-  const to = nearestFreeStart(found.track, clipId, Math.max(0, Math.round(start)));
+  const to = nearestFreeStart(found.track, clipId, Math.max(0, Math.round(start)), plannedRange(production, found.clip));
   if (to === null || to === found.clip.start) return null;
   return { summary: "Move clip", ops: [{ op: "moveClip", clipId, start: to }] };
 }
@@ -243,7 +256,7 @@ export function planMoveGesture(production: Production, clipId: string, startSec
 export function planNudge(production: Production, clipId: string, deltaFrames: number): Edit | null {
   const found = findClip(production, clipId);
   if (!found || deltaFrames === 0) return null;
-  const range = moveRange(found.track, clipId);
+  const range = moveRange(found.track, clipId, plannedRange(production, found.clip));
   if (!range) return null;
   const to = Math.min(Math.max(found.clip.start + Math.round(deltaFrames), range.min), range.max);
   if (to === found.clip.start) return null;
@@ -341,13 +354,13 @@ export function newClipId(production: Production, clipId: string): string {
   }
 }
 
-/** Splits a clip at `atFrame` (the playhead) when it falls strictly inside the clip. */
+/** Splits a clip at `atFrame` (the playhead) when it falls strictly inside the clip. A graphic from the plan stays whole (#531). */
 export function planSplit(production: Production, clipId: string, atFrame: number): Edit | null {
   const found = findClip(production, clipId);
   if (!found) return null;
   const { clip } = found;
   const at = Math.round(atFrame);
-  if (at <= clip.start || at >= clipEnd(clip)) return null;
+  if (isPlanned(clip) || at <= clip.start || at >= clipEnd(clip)) return null;
   const newClipId_ = newClipId(production, clipId);
   const ops: ProductionOp[] = [{ op: "splitClip", clipId, atFrame: at, newClipId: newClipId_ }];
   const left = rebaseCaptionParams(clip, 0, at - clip.start);
@@ -377,7 +390,8 @@ export function planRemove(production: Production, clipId: string): Edit | null 
  * Swaps a clip with its neighbour before (`earlier`) or after (`later`) it on
  * the lane, in one change set. The pair keeps its overall span and the gap
  * between the two, so nothing else on the lane is touched; overlap is checked
- * on the final state only, so the two moves are one op list.
+ * on the final state only, so the two moves are one op list. A graphic from
+ * the plan is not swapped out of its scene (#531).
  */
 export function planReorder(production: Production, clipId: string, direction: "earlier" | "later"): Edit | null {
   const found = findClip(production, clipId);
@@ -385,14 +399,20 @@ export function planReorder(production: Production, clipId: string, direction: "
   const { prev, next } = neighbours(found.track, clipId);
   const [first, second] = direction === "earlier" ? [prev, found.clip] : [found.clip, next];
   if (!first || !second) return null;
+  const moves = swap(first, second);
+  const leaves = (clip: Clip, start: number) => {
+    const range = plannedRange(production, clip);
+    return range !== null && (start < range.start || start + clip.duration > range.end);
+  };
+  if (leaves(second, moves[0].start) || leaves(first, moves[1].start)) return null;
   return {
     summary: direction === "earlier" ? "Move clip earlier" : "Move clip later",
-    ops: [...swap(first, second), ...(found.track.id === STUDIO_TRACKS.narration ? captionsAlong(production, first, second) : [])],
+    ops: [...moves, ...(found.track.id === STUDIO_TRACKS.narration ? captionsAlong(production, first, second) : [])],
   };
 }
 
 /** The moves that swap two neighbouring clips of a lane, keeping the gap between them. */
-function swap(first: Clip, second: Clip): ProductionOp[] {
+function swap(first: Clip, second: Clip): Extract<ProductionOp, { op: "moveClip" }>[] {
   const gap = second.start - clipEnd(first);
   return [
     { op: "moveClip", clipId: second.id, start: first.start },

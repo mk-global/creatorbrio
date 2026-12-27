@@ -9,7 +9,8 @@
  * 3. agent changes must belong to the open agent run, and actor rules apply;
  * 4. every operation is applied, in order, to a private copy;
  * 5. the engine stamps the server-owned fields (revision, update time, who
- *    decided each script line's words and claims);
+ *    decided each script line's words and claims, what a person did to the
+ *    plan's motion graphics);
  * 6. the guards check locked, approved and out-of-scope scenes (`scope.ts`);
  * 7. the whole result is admitted with `admitProduction()`.
  *
@@ -22,7 +23,9 @@
 import { PRODUCTION_STAGES, type Clip, type Production, type ProductionStage, type Scene } from "@/types/production";
 import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
+import { syncPlannedGraphics } from "../planned-graphics";
 import type { AdmissionIssue } from "../primitives";
+import { isPlanned } from "../scene-span";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
 import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
 import { stampLineAuthors } from "./line-authorship";
@@ -216,9 +219,17 @@ function heldClipIssues(production: Production, draft: Production): ChangeIssue[
       issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes, removes or replaces it` });
     } else if (realizationDigest(production, scene.id) !== realizationDigest(draft, scene.id)) {
       issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes its clips` });
+    } else if (plannedContent(production, scene.id) !== plannedContent(draft, scene.id)) {
+      issues.push({ opIndex: null, path: `storyboard.scenes.${scene.id}`, code: "forbidden", message: `this scene was ${held}; automatic production never changes its graphics` });
     }
   }
   return issues;
+}
+
+/** The plan's motion graphics in a scene, which its digest leaves out (#531), but for when they start. */
+function plannedContent(doc: Production, sceneId: string): string {
+  const clips = doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === sceneId && isPlanned(c)).map((c) => ({ track: t.id, clip: { ...c, start: undefined, provenance: undefined } })));
+  return canonicalJson(clips.sort((a, b) => (a.clip.id < b.clip.id ? -1 : 1)));
 }
 
 /** A scene's content for the held-scene comparison: everything but stamps the engine itself rewrites. */
@@ -283,6 +294,24 @@ function actorIssues(ops: ProductionOp[], by: Actor): ChangeIssue[] {
 }
 
 /**
+ * What only automatic production does with the plan's motion graphics (#531): it says which clips are theirs, and such a
+ * clip stays whole and in its scene, because half of one, or one elsewhere, would no longer be held to what its lines say.
+ * Nor may the structure that holds the list be taken away, because what the person changed or deleted would go with it.
+ */
+function plannedIssues(production: Production, ops: ProductionOp[]): ChangeIssue[] {
+  const planned = new Set(production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter(isPlanned).map((c) => c.id)));
+  const structured = production.storyboard?.structure?.graphics?.length ? ops.findLastIndex((op) => op.op === "setStoryStructure") : -1;
+  return ops.flatMap((op, i): ChangeIssue[] => {
+    const refuse = (path: string, message: string): ChangeIssue[] => [{ opIndex: i, path: `ops[${i}].${path}`, code: "forbidden", message }];
+    if (op.op === "setStoryStructure" && i === structured && op.structure === null) return refuse("structure", "the story structure holds the video's motion graphics and cannot be taken away");
+    if (op.op === "insertClip" && isPlanned(op.clip)) return refuse("clip.plannedAt", "only automatic production places a graphic from the plan");
+    if (op.op === "splitClip" && planned.has(op.clipId)) return refuse("clipId", "a graphic automatic production placed cannot be split");
+    if (op.op === "setClipScene" && planned.has(op.clipId)) return refuse("clipId", "a graphic automatic production placed stays in its scene");
+    return [];
+  });
+}
+
+/**
  * Stamps the server-owned fields on a candidate and admits it. The only way a
  * new production state is produced.
  */
@@ -322,7 +351,7 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     return { status: "rejected", stage: "change_set", issues: [{ opIndex: null, path: "runId", code: "forbidden", message: `${cs.by === "agent" ? "agent" : "automatic"} changes must belong to an open run` }] };
   }
 
-  const actor = [...actorIssues(cs.ops, cs.by), ...(cs.by === "system" ? systemStateIssues(production, cs.ops) : [])];
+  const actor = [...actorIssues(cs.ops, cs.by), ...(cs.by === "system" ? systemStateIssues(production, cs.ops) : plannedIssues(production, cs.ops))];
   if (actor.length > 0) return { status: "rejected", stage: "operations", issues: actor };
 
   let scope: ScopeTarget[] | null = scopeTargets(cs.scope);
@@ -358,7 +387,10 @@ export function applyChangeSet(production: Production, input: unknown, options: 
     if (scene?.realization) scene.realization.fingerprint = realizationDigest(state.draft, sceneId);
   }
 
-  if (cs.by !== "system") unlistRemovedClips(state.draft, state.realized ?? []);
+  if (cs.by !== "system") {
+    unlistRemovedClips(state.draft, state.realized ?? []);
+    syncPlannedGraphics(production, state.draft);
+  }
 
   const guard = [
     ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),

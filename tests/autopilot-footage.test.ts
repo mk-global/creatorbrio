@@ -412,6 +412,8 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     await pass(seeing(untitled));
     expect((await clips()).some(showsTitle)).toBe(true);
     const before = await laidFor();
+    // The digest scenes made before their words were timed (#531) were kept with: another one would lay all of them out again.
+    expect(before).toBe("f4128d93daab340e102099acd82ac42d221fa4a9a01544edaaf705feb229db68");
     // A title the scenes do not show moves nothing, and is remembered with the film they keep.
     expect((await pass()).report.committedChangeSets).toBe(0);
     expect(await laidFor()).not.toBe(before);

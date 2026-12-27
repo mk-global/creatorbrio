@@ -670,6 +670,28 @@ Holding a frame of film that is heard moves what follows, but not the pieces aut
 **Use as music** is refused with a message while the run does not follow edits, because nothing would lay the new music.
 A file that is gone from the library leaves the video without music and is reported (`music_missing`), as is music that has no passage to play under (`music_nowhere`); neither stops a run.
 
+### Motion graphics
+
+A graphic chosen for the video is an entry in its plan, `storyboard.structure.graphics` (#531, schema 15): the graphic itself, filled and in its look, the first and last line it is about, the words it should be complete on, and what the person changed of it since.
+Its clip lies over its narrator scene on a track of its own (`t-motion`), above the captions and below the closing fade, and every pass lays it out again from the entry (`graphics-layout.ts`), so it follows its words when they are said again:
+
+- It is complete as the words it lands on are said, never starts before its first line, and never makes its scene longer.
+- It is shown for as long as its lines, but no longer than its design lasts and no shorter than its words can be read: 0.3 seconds for each, and at least 0.8 for a text.
+- Two are never shown at once: one ends where the next begins, or begins earlier.
+  Between two that need the same time the later is left out, but never one the person changed.
+- One that fills the picture hides the captions while it is shown; the SRT and VTT files keep them.
+  One over the film moves up from the captions said meanwhile, and is left out where there is no room above them or no film behind it.
+
+One that is left out stays in the plan and is reported (`graphic_not_shown`, information).
+One whose lines, or the claims behind them, say something else since is not laid out ([video-rendering.md](video-rendering.md)).
+
+What a person does to its clip is theirs, never makes the scene theirs, and is kept when the narration is made again: when it begins, counted from where it would be, how long it is, its place in the picture, its look and its words.
+Moving it or changing its length keeps both when it begins and how long it is, and it is not moved or cut again for a graphic they did not change.
+Changing its look, pace or words alone moves nothing, because they saw it where it is.
+Where they put it in the picture it stays, also over the captions and also where it was designed ("As designed" in the inspector).
+One moved out of its scene through the API is brought back into it, and one they deleted does not come back.
+A scene's `realize` step reads its graphics only when it has some, so every other scene's evidence is as it was.
+
 ### The story as a whole
 
 A source script can have good chapters and still not be a story (#515).

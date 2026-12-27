@@ -35,6 +35,7 @@ const STAGE_OF: Record<StepKind, StageId> = {
   "find-footage": "research",
   "search-footage": "assemble",
   "choose-footage": "assemble",
+  "choose-graphics": "assemble",
   background: "assemble",
   realize: "assemble",
   layout: "assemble",

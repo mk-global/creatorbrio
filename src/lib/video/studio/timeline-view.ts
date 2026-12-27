@@ -20,6 +20,7 @@ const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.music]: "Music",
   [STUDIO_TRACKS.titles]: "Titles",
   [STUDIO_TRACKS.captions]: "Captions",
+  [STUDIO_TRACKS.motion]: "Motion graphics",
   [STUDIO_TRACKS.narration]: "Narration",
   [STUDIO_TRACKS.sounds]: "Sounds",
 };

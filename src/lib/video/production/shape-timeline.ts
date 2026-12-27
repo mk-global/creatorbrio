@@ -128,7 +128,7 @@ const CLIP_BASE = ["kind", "id", "start", "duration", "provenance"] as const;
 const CLIP_FIELDS = {
   video: { required: [...CLIP_BASE, "source"], optional: ["sceneId", "speed", "framing", "effects", "audio", "transitionIn"] },
   still: { required: [...CLIP_BASE, "mediaId"], optional: ["sceneId", "frameUs", "framing", "effects", "transitionIn"] },
-  graphics: { required: [...CLIP_BASE, "capability", "layer"], optional: ["sceneId", "renderCacheKey", "transitionIn"] },
+  graphics: { required: [...CLIP_BASE, "capability", "layer"], optional: ["sceneId", "renderCacheKey", "transitionIn", "plannedAt"] },
   audio: {
     required: [...CLIP_BASE, "source", "gainDb"],
     optional: ["sceneId", "speed", "fadeInFrames", "fadeOutFrames", "processing"],
@@ -192,6 +192,7 @@ function checkClip(issues: Issues, value: unknown, path: string, trackKind: (typ
       checkCapabilityCall(issues, o.capability, at(path, "capability"));
       oneOf(issues, o.layer, at(path, "layer"), GRAPHICS_LAYERS);
       if (has(o, "renderCacheKey")) sha256(issues, o.renderCacheKey, at(path, "renderCacheKey"));
+      if (has(o, "plannedAt")) int(issues, o.plannedAt, at(path, "plannedAt"), -MAX_FRAME, MAX_FRAME);
       break;
     }
     case "audio": {

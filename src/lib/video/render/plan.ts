@@ -172,11 +172,12 @@ export interface CompileIssue {
 
 /**
  * Something the plan leaves out that a person would otherwise wonder about,
- * which does not stop the export (#348): a narration take that is not heard,
- * with why, naming its clip.
+ * which does not stop the export: a narration take that is not heard (#348),
+ * or a graphic whose lines no longer bear it out (#531), with why, naming its
+ * clip.
  */
 export interface CompileNotice {
-  code: "narration_not_heard";
+  code: "narration_not_heard" | "graphic_withheld";
   path: string;
   message: string;
   clipId: string;

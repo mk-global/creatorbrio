@@ -167,6 +167,7 @@ The page draws that plan, not its own interpretation of the timeline.
   The app's Content-Security-Policy allows `data:` fonts on every page, since slide previews carry their fonts the same way ([#249](https://github.com/mk-global/creatorbrio/issues/249)); `/studio` still has its own rule, which now sends the same policy (`next.config.ts`, tested in `tests/app-csp.test.ts`).
 - **Gain above 1** cannot be played by a media element and is played at 1; no Studio edit produces one today.
 - **Narration not heard.** A narration take the compiler leaves out of the mix (its scene's lines say other words now, or it has no word timings or no scene) is named under the picture with why, and a button selects its clip (`PreviewNotices.tsx`, from the preview answer's `notices`, #348).
+- **Graphic not shown.** A motion graphic from the plan whose lines, or the claims behind them, no longer bear it out is named in the same place (#531). In the timeline such a graphic stays inside its scene and cannot be split.
 
 ### The editor's panels
 

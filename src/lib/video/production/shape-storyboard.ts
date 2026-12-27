@@ -22,6 +22,7 @@ import {
   GRAPHICS_LAYERS,
 } from "@/types/production";
 import { storyPlanProblem } from "@/lib/story-plan";
+import { CATEGORIES } from "@/lib/video/motion/library-types";
 import { LIMITS } from "./limits";
 import {
   array,
@@ -31,6 +32,7 @@ import {
   id,
   int,
   isPlainObject,
+  jsonValue,
   num,
   oneOf,
   pattern,
@@ -55,7 +57,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
   array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => checkScene(issues, s, at(at(path, "scenes"), i)));
   if (o.structure !== null) {
     const sp = at(path, "structure");
-    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction", "music"]);
+    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction", "music", "graphics"]);
     if (st) {
       oneOf(issues, st.pattern, at(sp, "pattern"), STORY_PATTERNS);
       id(issues, st.hookSceneId, at(sp, "hookSceneId"));
@@ -67,9 +69,40 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
       }
       if (has(st, "direction")) checkDirection(issues, st.direction, at(sp, "direction"));
       if (has(st, "music")) checkMusic(issues, st.music, at(sp, "music"));
+      if (has(st, "graphics")) array(issues, st.graphics, at(sp, "graphics"), C.graphics)?.forEach((g, i) => checkPlannedGraphic(issues, g, at(at(sp, "graphics"), i)));
     }
   }
   oneOf(issues, o.status, at(path, "status"), ["draft", "in-review", "approved", "locked"]);
+}
+
+/** A motion graphic as far as every reader of it needs; its design is checked in full by the capability (`invariants.ts`). */
+function checkGraphic(issues: Issues, value: unknown, path: string): void {
+  if (!jsonValue(issues, value, path)) return;
+  const g = isPlainObject(value) ? value : {};
+  if (!isPlainObject(g.design) || !Array.isArray(g.design.inputs) || !g.design.inputs.every(isPlainObject) || (has(g, "values") && !isPlainObject(g.values))) issues.add(path, "invalid_value", "expected a motion graphic with its design");
+}
+
+/** A motion graphic in the plan (#531). Lines it names that are gone are no error: it is passed over. */
+function checkPlannedGraphic(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, ["id", "fromLineId", "toLineId", "basis", "kind", "graphic", "why"], ["landsOn", "changed", "removed"]);
+  if (!o) return;
+  for (const field of ["id", "fromLineId", "toLineId"]) id(issues, o[field], at(path, field));
+  sha256(issues, o.basis, at(path, "basis"));
+  oneOf(issues, o.kind, at(path, "kind"), CATEGORIES);
+  checkGraphic(issues, o.graphic, at(path, "graphic"));
+  if (has(o, "landsOn")) text(issues, o.landsOn, at(path, "landsOn"), T.line);
+  text(issues, o.why, at(path, "why"), T.intent);
+  if (has(o, "changed")) {
+    const cp = at(path, "changed");
+    const changed = shape(issues, o.changed, cp, [], ["graphic", "placed", "offset", "duration"]);
+    if (changed) {
+      if (has(changed, "graphic")) checkGraphic(issues, changed.graphic, at(cp, "graphic"));
+      if (has(changed, "placed") && changed.placed !== true) issues.add(at(cp, "placed"), "invalid_value", "expected true, or no placed");
+      if (has(changed, "offset")) int(issues, changed.offset, at(cp, "offset"), -Number.MAX_SAFE_INTEGER, Number.MAX_SAFE_INTEGER);
+      if (has(changed, "duration")) int(issues, changed.duration, at(cp, "duration"), 1, Number.MAX_SAFE_INTEGER);
+    }
+  }
+  if (has(o, "removed") && o.removed !== true) issues.add(at(path, "removed"), "invalid_value", "expected true, or no removed");
 }
 
 const SCENE_REQUIRED = [

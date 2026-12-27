@@ -26,6 +26,9 @@
  * a moment of film without narration, the film's sound under the narrator,
  * captions of the film's own words and the fade a video ends with. A
  * production without them gets exactly the clips it always got.
+ *
+ * The motion graphics of the plan (#531) lie over a narrator scene, on a track
+ * of their own above its captions, where `graphics-layout.ts` places them.
  */
 import { randomUUID } from "node:crypto";
 import { writeFile, mkdir, rename, rm } from "node:fs/promises";
@@ -33,12 +36,13 @@ import path from "node:path";
 import sharp from "sharp";
 
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { isPlanned, sceneSpan } from "@/lib/video/production/scene-span";
 import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { CAPTION_LIMITS, captionWords, cuesOfText } from "@/lib/video/capabilities/captions";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
-import type { AudioClip, Clip, GraphicsClip, Keyframe, Production, Scene, SourceRange, StillClip, VideoClip } from "@/types/production";
+import type { AudioClip, Clip, GraphicsClip, JsonValue, Keyframe, Production, Scene, SourceRange, StillClip, VideoClip } from "@/types/production";
 import { canonicalJson } from "@/lib/video/production/changes";
 import { directsCut, playedWords, sceneCaption, sceneLines, wordCues, type TakeWord } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
@@ -48,12 +52,14 @@ import { momentOf } from "./scene-cut";
 import { SILENT_DB } from "./film-sound";
 import { piecesUs } from "./take-pieces";
 import type { SceneShot } from "./picture-layout";
+import type { PlacedGraphic } from "./graphics-layout";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
 export const TITLE_CARD = { id: "graphics.title-card", version: "1.0.0" } as const;
 export const CAPTIONS = { id: "captions.timed", version: "1.0.0" } as const;
 export const FADE = { id: "graphics.fade", version: "1.0.0" } as const;
+const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
 export const BACKGROUND_LABEL = "Brand background";
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
@@ -279,10 +285,10 @@ export function realizeBlockers(doc: Production, scene: Scene, narration: SceneN
   return findings;
 }
 
-type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance"> | Omit<VideoClip, "provenance">;
+export type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance"> | Omit<VideoClip, "provenance">;
 
-/** The clips a scene's realization should have, starting at `start`, with its take when it is narrated and its film footage when it has some (#483). */
-export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null): Array<{ trackId: string; clip: DesiredClip }> {
+/** The clips a scene's realization should have, starting at `start`, with its take when it is narrated, its film footage when it has some (#483) and its motion graphics where they were placed (#531). */
+export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): Array<{ trackId: string; clip: DesiredClip }> {
   const duration = framesFor(doc, sceneMs(scene, narration, footage));
   // A dialogue scene is the film saying its words: nothing is laid over it but their captions, in a video that has them (#554). Its whole frames, rounded down, so its source never ends after the snapped range (#489).
   const { direction, fadeFrames } = directionOf(doc, scene);
@@ -330,6 +336,9 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
   if (caption.length > 0 && cues !== null && cues.length > 0 && !scene.captions.hidden) clips.push(captionClip(doc, scene, start, duration, cues));
   if (narration) clips.push(...voiceClips(doc, scene, narration, start, duration).map((clip) => ({ trackId: STUDIO_TRACKS.narration, clip })));
   clips.push(...fade(duration));
+  for (const g of graphics) {
+    clips.push({ trackId: STUDIO_TRACKS.motion, clip: { kind: "graphics", id: g.id, start: start + g.start, duration: g.duration, capability: { ...MOTION, params: g.graphic as unknown as JsonValue }, layer: "front", sceneId: scene.id, plannedAt: g.plannedAt } });
+  }
   return clips;
 }
 
@@ -338,10 +347,11 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
  * replaced, stale owned clips are removed, then the realization is recorded
  * and the scene advanced to `realized` under `policy`.
  */
-export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null, footage: SceneFootage | null = null): ProductionOp[] {
+export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): ProductionOp[] {
   const owned = ownedClips(doc, scene.id);
-  const start = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : timelineEnd(doc);
-  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage);
+  const span = sceneSpan(doc, scene.id);
+  const start = span?.start ?? timelineEnd(doc);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage, graphics);
   const ops: ProductionOp[] = [];
   const wanted = new Set(desired.map((d) => d.clip.id));
   for (const o of owned) if (!wanted.has(o.clip.id)) ops.push({ op: "removeClip", clipId: o.clip.id, ripple: false });
@@ -357,8 +367,8 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
   // The next piece of the plan's music stays where it is when it goes on from
   // one that began earlier, and any music when it would run into one (#559); so
   // does no other clip.
-  if (owned.length > 0) {
-    const oldEnd = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
+  if (span) {
+    const oldEnd = span.end;
     const newEnd = Math.max(start, ...desired.map((d) => d.clip.start + d.clip.duration));
     const delta = newEnd - oldEnd;
     if (delta !== 0) {
@@ -383,24 +393,40 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
 }
 
 /** Whether a scene's clips are exactly what realizing it now would give. */
-export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null, footage: SceneFootage | null = null): boolean {
+export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): boolean {
   if (!scene.realization || scene.status !== "realized") return false;
   const owned = ownedClips(doc, scene.id);
-  if (owned.length === 0) return false;
-  const start = Math.min(...owned.map((o) => o.clip.start));
-  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage);
+  const span = sceneSpan(doc, scene.id);
+  if (!span) return false;
+  const desired = desiredClips(doc, scene, backgroundId, span.start, narration, footage, graphics);
   const a = owned.map((o) => ({ trackId: o.trackId, clip: clipSlice(o.clip) })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   const b = desired.map((d) => ({ trackId: d.trackId, clip: d.clip })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   return canonicalJson(a) === canonicalJson(b);
 }
 
-/** A clip that is not automatic production's and would lie on another of its track in `doc`: the engine refuses that, and it is never moved or replaced. */
+/**
+ * The plan's motion graphics that lie out of their scene, or whose lines another scene says now (#531), taken off before
+ * any scene is realized so that they are never where another scene's go: each is laid out again with its scene.
+ */
+export function strayGraphics(doc: Production, { id: sceneId, realization, scriptLineIds }: Scene): ProductionOp[] {
+  const span = sceneSpan(doc, sceneId);
+  const moved = new Set(doc.storyboard?.structure?.graphics?.filter((g) => !scriptLineIds.includes(g.fromLineId)).map((g) => g.id));
+  const stray = ownedClips(doc, sceneId).flatMap(({ clip }) => (isPlanned(clip) && span && (moved.has(clip.id) || clip.start < span.start || clip.start + clip.duration > span.end) ? [clip.id] : []));
+  if (stray.length === 0 || !realization) return [];
+  const { clipIds, take } = realization;
+  return [...stray.map((clipId): ProductionOp => ({ op: "removeClip", clipId, ripple: false })), { op: "setSceneRealization", sceneId, realization: { clipIds: clipIds.filter((id) => !stray.includes(id)), ...(take ? { take } : {}) } }];
+}
+
+/**
+ * A clip that is not automatic production's to move and would lie on another of its track in `doc`: the engine refuses
+ * that, and it is never moved or replaced. One a person placed, or a motion graphic of a scene they keep.
+ */
 export function inTheWay(doc: Production): Clip | null {
   for (const track of doc.timeline.tracks) {
     const clips = [...(track.clips as Clip[])].sort((a, b) => a.start - b.start);
     for (const [i, clip] of clips.entries()) {
       const on = clips.slice(i + 1).find((c) => c.start < clip.start + clip.duration);
-      const placed = on && [clip, on].find((c) => c.provenance.by !== "system");
+      const placed = on && [clip, on].find((c) => c.provenance.by !== "system" || isPlanned(c));
       if (placed) return placed;
     }
   }
@@ -409,13 +435,14 @@ export function inTheWay(doc: Production): Clip | null {
 
 /** What is said of a scene that waits for the person to move their clip (#556). */
 export function inTheWayFinding(doc: Production, clip: Clip, sceneId?: string): Finding {
-  const what = { audio: "a sound", still: "a still", video: "a piece of footage", graphics: clip.kind === "graphics" && clip.capability.id === CAPTIONS.id ? "a caption" : "a title or graphic" }[clip.kind];
+  const kind = { audio: "a sound", still: "a still", video: "a piece of footage", graphics: clip.kind === "graphics" && clip.capability.id === CAPTIONS.id ? "a caption" : "a title or graphic" }[clip.kind];
+  const what = isPlanned(clip) ? "the motion graphic" : `${kind} you placed by hand`;
   const seconds = Math.floor(clip.start / doc.format.fps);
   return {
     code: "clip_in_the_way",
     severity: "material",
     ...(sceneId ? { sceneId } : {}),
-    message: `${what} you placed by hand at ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} is where ${sceneId ? "this scene" : "a scene"} has to go now; move it or take it away and automatic production goes on. Until then ${sceneId ? "the scene stays as it was" : "the scenes stay where they are"} and the video is not rendered again`,
+    message: `${what} at ${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")} is where ${sceneId ? "this scene" : "a scene"} has to go now; move it or take it away and automatic production goes on. Until then ${sceneId ? "the scene stays as it was" : "the scenes stay where they are"} and the video is not rendered again`,
   };
 }
 
@@ -452,9 +479,8 @@ export function layoutOps(doc: Production, options: { order?: readonly string[];
   const moved: string[] = [];
   const order = options.order ?? (doc.storyboard?.scenes ?? []).map((s) => s.id);
   const spans = (doc.storyboard?.scenes ?? []).flatMap(({ id }) => {
-    const owned = ownedClips(doc, id);
-    if (owned.length === 0) return [];
-    return [{ id, owned, start: Math.min(...owned.map((o) => o.clip.start)), end: Math.max(...owned.map((o) => o.clip.start + o.clip.duration)) }];
+    const span = sceneSpan(doc, id);
+    return span ? [{ id, owned: ownedClips(doc, id), ...span }] : [];
   });
   const to = new Map<string, number>();
   let cursor = 0;
@@ -464,7 +490,8 @@ export function layoutOps(doc: Production, options: { order?: readonly string[];
     to.set(id, cursor);
     if (span.start !== cursor) {
       moved.push(id);
-      for (const o of span.owned) if (!options.without?.has(o.clip.id)) ops.push({ op: "moveClip", clipId: o.clip.id, start: o.clip.start - span.start + cursor });
+      // A graphic of the plan can start before its scene when it was put there: it goes no earlier than the video does (#531).
+      for (const o of span.owned) if (!options.without?.has(o.clip.id)) ops.push({ op: "moveClip", clipId: o.clip.id, start: Math.max(0, o.clip.start - span.start + cursor) });
     }
     cursor += span.end - span.start;
   }

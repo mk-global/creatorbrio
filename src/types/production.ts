@@ -13,6 +13,8 @@
  */
 
 import type { AssetRelationship, BriefItem, BriefValue } from "./creative-brief";
+import type { MotionCategory } from "@/lib/video/motion/library-types";
+import type { MotionGraphic } from "@/lib/video/motion/types";
 import type { VideoPlaybook } from "./playbook";
 import type { ResearchDossier } from "./research";
 
@@ -33,10 +35,13 @@ import type { ResearchDossier } from "./research";
  * research sources made from notes of what is seen in footage
  * (`ResearchSource.retrievedBy`); version 12 (#554) adds a video's direction
  * (`StoryStructure.direction`) and a scene's cut (`Scene.cut`); version 13
- * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`).
+ * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`);
+ * version 14 (#559) adds the video's music (`StoryStructure.music`); version 15
+ * (#531) adds the motion graphics chosen for it (`StoryStructure.graphics`,
+ * `GraphicsClip.plannedAt`).
  * Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 14 as const;
+export const PRODUCTION_SCHEMA_VERSION = 15 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -409,6 +414,38 @@ export interface StoryStructure {
   direction?: VideoDirection;
   /** The creator's own music under the video (#559); absent, there is none but what they place by hand. */
   music?: VideoMusic;
+  /** The motion graphics automatic production chose (#531). Only it chooses them; the engine keeps what a person then changed (`syncPlannedGraphics`). */
+  graphics?: PlannedGraphic[];
+}
+
+/**
+ * A motion graphic in the plan (#531): what was chosen for a few lines of one
+ * narrated scene, filled and in its look, and what the person changed of it
+ * since. Its clip is laid out again from this by every pass. Its scene is that
+ * of its first line. A graphic whose lines are gone is passed over.
+ */
+export interface PlannedGraphic {
+  /** Also the id of its clip. */
+  id: string;
+  /** The first and the last of the lines it is about, in one scene. */
+  fromLineId: string;
+  toLineId: string;
+  /** What those lines and the claims they cite said when its words were checked against them (`graphicBasis`). */
+  basis: string;
+  /** What kind of graphic it was when chosen. */
+  kind: MotionCategory;
+  /** The graphic as chosen; never changed afterwards. */
+  graphic: MotionGraphic;
+  /** The words of its lines it is complete on; absent, it starts with its first line. */
+  landsOn?: string;
+  why: string;
+  /**
+   * What the person changed on its clip: the graphic itself, whether its place in the picture is theirs (`placed`), and,
+   * in frames, how far from `plannedAt` it begins and how long it is, as they left both when they changed either.
+   */
+  changed?: { graphic?: MotionGraphic; placed?: true; offset?: number; duration?: number };
+  /** The person deleted its clip: it is never laid out again. */
+  removed?: true;
 }
 
 /** How present music is under the narrator. */
@@ -668,6 +705,11 @@ export interface GraphicsClip extends ClipBase {
   capability: CapabilityCall;
   layer: GraphicsLayer;
   renderCacheKey?: string;
+  /**
+   * On the clip of a graphic in the plan (#531): the frame, counted from its scene's start, that automatic production
+   * wanted it to start at, before it was kept inside the scene; it may be negative. Set only by automatic production.
+   */
+  plannedAt?: number;
   transitionIn?: TransitionRef;
 }
 

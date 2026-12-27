@@ -8,7 +8,8 @@
  * it must refuse these itself: a claim's verdict names a `basis` that is a
  * plain content hash anyone can compute, and an automatic advance is only
  * ever believed because the engine stamped it. Neither may arrive inside a
- * document a person made up.
+ * document a person made up. Nor may a motion graphic of the plan, or the mark
+ * of its clip (#531), which say that its words were checked against the script.
  *
  * Automatic production creates its productions in process, through the store
  * and never through that route (`startAutopilot`), and its own commits and
@@ -30,6 +31,18 @@ export function automaticRecordIssues(input: unknown): ChangeIssue[] {
   };
 
   if (has(input, "stageAdvance")) refuse("stageAdvance", "an automatic advance");
+
+  const structure = isPlainObject(input.storyboard) ? input.storyboard.structure : undefined;
+  if (isPlainObject(structure) && has(structure, "graphics")) refuse("storyboard.structure.graphics", "a motion graphic in the plan");
+  const tracks = isPlainObject(input.timeline) ? input.timeline.tracks : undefined;
+  if (Array.isArray(tracks)) {
+    tracks.forEach((track, i) => {
+      if (!isPlainObject(track) || !Array.isArray(track.clips)) return;
+      track.clips.forEach((clip, j) => {
+        if (isPlainObject(clip) && has(clip, "plannedAt")) refuse(at(at(at(at(at("timeline", "tracks"), i), "clips"), j), "plannedAt"), "where a graphic was planned");
+      });
+    });
+  }
 
   const scenes = isPlainObject(input.storyboard) ? input.storyboard.scenes : undefined;
   if (Array.isArray(scenes)) {

@@ -24,7 +24,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, strayGraphics, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -33,7 +33,8 @@ import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
 import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
-import { fillTime, layoutPictures, lineTimes, shotRanges, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
+import { notShownFinding, placeGraphics, plannedIn, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
+import { fillTime, layoutPictures, lineTimes, shotRanges, wordTimes, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
@@ -75,6 +76,7 @@ import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
+import { sceneSpan } from "@/lib/video/production/scene-span";
 import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VideoMusic, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
@@ -3233,14 +3235,16 @@ export class Pass {
     return ms > 0 ? { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms } } : {};
   }
 
-  /** A narrator scene's length in frames, and when each line it narrates now is said in it. */
-  private saidLines(scene: Scene): { frames: number; lines: Array<{ lineId: string; text: string; from: number; to: number }> } {
+  /** A narrator scene's length in frames, and when each line it narrates now, and each of its words, is said in it. */
+  private saidLines(scene: Scene): { frames: number; lines: SaidLine[] } {
     const frames = framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null));
     const lines = spokenLines(this.doc, scene, this.narratableIds());
     const take = this.narration.get(scene.id);
     const words = take?.pieces ? wordsInPieces(take.words, take.pieces) : (take?.words ?? null);
-    const times = lineTimes(lines.map((l) => l.text), words, frames, this.doc.format.fps);
-    return { frames, lines: lines.map((l, i) => ({ lineId: l.id, text: l.text, ...times[i] })) };
+    const texts = lines.map((l) => l.text);
+    const times = lineTimes(texts, words, frames, this.doc.format.fps);
+    const each = wordTimes(texts, words, frames, this.doc.format.fps);
+    return { frames, lines: lines.map((l, i) => ({ lineId: l.id, text: l.text, ...times[i], words: each[i] })) };
   }
 
   /**
@@ -3463,6 +3467,7 @@ export class Pass {
 
   private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null) {
     const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+    const graphics = plannedIn(this.doc, scene);
     return fingerprint({
       kind: "realize",
       unit: sceneId,
@@ -3477,8 +3482,19 @@ export class Pass {
         ...(narration ? { narration: narration.mediaId } : {}),
         // Only a scene of a run made from a source collection shown with film footage names it (#483): a generated scene's evidence is unchanged.
         ...(footage ? { footage } : {}),
+        // Only a scene with motion graphics in the plan names them (#531), as chosen: what the person changed of one is theirs, and no reason to say that their scene is out of date.
+        ...(graphics.length > 0 ? { graphics: graphics.map(({ id, fromLineId, toLineId, basis, graphic, landsOn }) => ({ id, fromLineId, toLineId, basis, graphic, landsOn })) } : {}),
       },
     });
+  }
+
+  /** Where a scene's motion graphics go now (#531): none in one that narrates nothing, and none that `working` still has in a scene the person keeps. */
+  private sceneGraphics(scene: Scene, backgroundId: string, footage: SceneFootage | null, working: Production): GraphicsLayout {
+    const kept = new Set(working.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId !== scene.id).map((c) => c.id)));
+    const shown = shownGraphics(this.doc, scene, this.narratableIds()).filter((s) => !kept.has(s.entry.id));
+    if (shown.length === 0) return { placed: [], left: [] };
+    const { frames, lines } = this.saidLines(scene);
+    return placeGraphics(shown, { format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage), backgroundId });
   }
 
   /**
@@ -3673,7 +3689,10 @@ export class Pass {
       const choice = this.choiceFor(scene).filter((l) => l.moments.length > 0);
       const sound = this.filmSoundOf(scene);
       const pictures = (scene.visual.pictures ?? []).map((p) => [p, p.kind === "hold" && held.has(p.mediaId) ? { size: held.get(p.mediaId) } : null]);
-      const inputs = { said: this.saidLines(scene), choice, cites: choice.length > 0 ? null : cites, pictures, format: { width, height, fps }, ...(sound ? { sound } : {}) };
+      const { frames, lines } = this.saidLines(scene);
+      // Lines, not words: the digest a scene made before its words were timed (#531) was kept with.
+      const said = { frames, lines: lines.map(({ lineId, text, from, to }) => ({ lineId, text, from, to })) };
+      const inputs = { said, choice, cites: choice.length > 0 ? null : cites, pictures, format: { width, height, fps }, ...(sound ? { sound } : {}) };
       // The titles of the films it shows, which for a scene citing nothing are those of a neighbour's evidence.
       const titles = (film: SceneFootage) => [...new Set(filmOf(film).map((r) => r.mediaId))].sort().map((id) => this.titlesFor(scene.id, id));
       const laidFor = (film: SceneFootage) => digest({ ...inputs, titles: titles(film) });
@@ -3781,12 +3800,19 @@ export class Pass {
     const scenes = this.doc.storyboard?.scenes ?? [];
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
-    const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
+    const batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string; film: Partial<StepRecord> & { outputs: Record<string, string> } }> = [];
     const footageOf = await this.registerFootage(await this.sceneFootage(await this.heldVideos()));
     await this.placeFadeTrack();
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
+    /** A change made before a scene's own. */
+    const first = (what: string, ops: ProductionOp[], sceneIds?: string[]) => {
+      batches.push({ id: `cs-${what}-${digest([this.doc.revision, ops]).slice(0, 16)}`, ops, ...(sceneIds ? { scope: { sceneIds } } : {}) });
+      working = provisional(working, ops);
+    };
+    const strays = keepNarrated ? [] : scenes.filter((s) => heldBy(this.doc, s) === null).flatMap((s) => strayGraphics(this.doc, s).map((op) => ({ sceneId: s.id, op })));
+    if (strays.length > 0) first("graphics", strays.map((s) => s.op), [...new Set(strays.map((s) => s.sceneId))]);
     for (const scene of scenes) {
       const started = Date.now();
       // The engine's rule: a scene the person marked, edited by hand or filled
@@ -3821,19 +3847,26 @@ export class Pass {
         this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
         continue;
       }
+      const { placed: graphics, left } = this.sceneGraphics(scene, backgroundId, footage, working);
+      this.findings.push(...left.map((l) => notShownFinding(scene.id, l)));
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       // The film is recorded with what it was laid out for, so the scene can keep it (`keptFilm`).
       const laidFor = footage && this.laidFor.get(scene.id)?.(footage);
       const film = laidFor ? { proposal: footage, outputs: { laidFor } } : { outputs: {} as Record<string, string> };
-      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage)) {
+      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage, graphics)) {
         await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded" || record.outputs.laidFor !== film.outputs.laidFor) await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { ...film, outputs: { ...film.outputs, realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
       }
+      // Above the captions, which a graphic that fills the picture hides, and under the closing fade.
+      if (graphics.length > 0 && !working.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.motion)) {
+        const fade = working.timeline.tracks.findIndex((t) => t.id === STUDIO_TRACKS.fade);
+        first("motion-track", [{ op: "addTrack", track: { id: STUDIO_TRACKS.motion, kind: "graphics", hidden: false, clips: [] }, index: fade === -1 ? working.timeline.tracks.length : fade }]);
+      }
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
-      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage, graphics);
       const after = provisional(working, ops);
       const clip = inTheWay(after);
       if (clip) {
@@ -4000,11 +4033,8 @@ export class Pass {
       const job = await this.deps.service.readRender(this.productionId, video.renderId);
       // The middle of each scene's clips as they are: a scene the person kept may not be its target length.
       const sceneFrames = scenes.flatMap((s) => {
-        const owned = ownedClips(this.doc, s.id);
-        if (owned.length === 0) return [];
-        const start = Math.min(...owned.map((o) => o.clip.start));
-        const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
-        return [{ sceneId: s.id, frame: start + Math.floor((end - start) / 2) }];
+        const span = sceneSpan(this.doc, s.id);
+        return span ? [{ sceneId: s.id, frame: span.start + Math.floor((span.end - span.start) / 2) }] : [];
       });
       // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
       // unless they turned it down until it is hardly heard.
@@ -4071,6 +4101,7 @@ export class Pass {
 function provisional(doc: Production, ops: ProductionOp[]): Production {
   const tracks = doc.timeline.tracks.map((t) => ({ ...t, clips: [...t.clips] }));
   for (const op of ops) {
+    if (op.op === "addTrack") tracks.splice(op.index, 0, { ...op.track, clips: [...op.track.clips] } as (typeof tracks)[number]);
     if (op.op === "removeClip") for (const t of tracks) t.clips = t.clips.filter((c) => c.id !== op.clipId) as typeof t.clips;
     if (op.op === "moveClip") {
       for (const t of tracks) t.clips = t.clips.map((c) => (c.id === op.clipId ? { ...c, start: op.start } : c)) as typeof t.clips;
@@ -4130,9 +4161,8 @@ function legacyHoldDigest(doc: Production): string {
 
 /** A scene's clips with their starts relative to the scene's first frame. */
 function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
-  const owned = ownedClips(doc, sceneId);
-  const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
-  return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
+  const first = sceneSpan(doc, sceneId)?.start ?? 0;
+  return ownedClips(doc, sceneId).map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
 }
 
 /**

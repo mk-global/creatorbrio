@@ -45,6 +45,8 @@ export const LIMITS = {
     scriptLineIdsPerScene: 2_000,
     layers: 32,
     pictures: 32,
+    /** Motion graphics in the plan (#531): a safety bound, not a quota. */
+    graphics: 200,
     sfxCues: 64,
     slots: 32,
     candidates: 50,
