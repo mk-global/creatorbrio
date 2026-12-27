@@ -1014,7 +1014,9 @@ A scene is a script section, so its take is its section's narration; the engines
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and the silence after it, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the estimate made when the scene's lines were written, at the voice's rate then ([Length](#length)), and later scenes ripple as for any change of length.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered), it waits without narration while the takes already placed stay, and with none placed the video is silent, with the finding that says why (#566); a scene whose text cannot be shown, and the chapters an editorial finding holds, wait in the same way.
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered), it waits without narration while the takes already placed stay, and with none placed the video is silent, with the finding that says why (#566).
+  A take paid for and not placed yet, because the voice ran out after it, is placed with those that stay.
+  A scene whose text cannot be shown, and the chapters an editorial finding holds, wait in the same way.
   A video longer than the format is silent as a whole, and the takes bought are kept.
   Before each purchase the pass looks whether the video was edited since it read it, and starts again if so, so words that were just changed are not paid for (#566); a take already asked for is kept and used again when its words come back.
 - **Unchanged, nothing is spent.**

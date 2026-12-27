@@ -785,6 +785,11 @@ describe("when nothing can be changed (#556)", () => {
       expect(await at("Make the whole video a little shorter", context, remove)).toMatchObject({ state: "asking", asks: "You wrote “Words I chose myself.” yourself, and this changes it or takes it away." });
     }
     expect(line("line-4")!.text).toBe("Words I chose myself.");
+    // Also with the player at that line, where only a request about that place is about it.
+    edit([{ op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "in-oven", start: 0, duration: 60, sceneId: "scene-2", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front" } } as ProductionOp]);
+    expect((await at("Make the whole video a little shorter", { clipId: "in-oven" }, remove)).asks).toContain("You wrote “Words I chose myself.” yourself");
+    expect((await at("Take this out", { clipId: "in-oven" }, remove)).asks).not.toContain("You wrote");
+    edit([{ op: "removeClip", clipId: "in-oven", ripple: false }]);
     // Quoted, or given the words to put there, it is about that line.
     expect((await at("Take out “words I chose”", {}, remove)).state).toBe("changed");
     await assistant.undo(ID, (await assistant.view(ID)).turns.at(-1)!.id);
@@ -1003,6 +1008,50 @@ describe("a review of the whole video (#557)", () => {
     expect(line("line-2")).toBeDefined();
     expect(turns.at(-1)!.missed).toEqual([expect.stringMatching(/^“One line for two”, because it no longer fits/)]);
     expect(turns.find((t) => t.id === second.id)!.review!.ideas.map((i) => i.made)).toEqual([true, false]);
+  });
+
+  it("leaves out an idea that takes away what one before it is made on, and one whose level another sets", async () => {
+    const GONE = idea("Leave the oven out", { do: "remove_scene", scene: "S2" });
+    const MERGE = idea("Say it once", { do: "remove_line", line: "L2" }, { do: "rewrite", line: "L3", text: "The owner is up, and the oven is cold.", tone: null });
+    const REST = idea("Rest on the oven", { do: "pause", line: "L3", seconds: 2 });
+    const MORE = idea("Say why", { do: "add_line", line: "L3", place: "after", text: "Nobody had lit it.", tone: null });
+    const SOFT = idea("Softer here", { do: "voice", scene: "S1", level: "quieter" });
+    const LOUD = idea("Louder throughout", { do: "voice", scene: null, level: "louder" });
+    for (const [first, second] of [[MERGE, GONE], [REST, GONE], [MORE, GONE], [SOFT, LOUD], [LOUD, SOFT]]) {
+      const before = plan();
+      const { id } = await review(false, { works: "The first line.", ideas: [first, second, NAME] });
+      await assistant.apply(ID, id, ["idea-1", "idea-2", "idea-3"]);
+      const turns = await settle();
+      const made = turns.at(-1)!;
+      expect(made.state, first.title).toBe("changed");
+      expect(made.missed, first.title).toEqual([expect.stringMatching(new RegExp(`^“${second.title}”, because it no longer fits`))]);
+      expect(turns.find((t) => t.id === id)!.review!.ideas.map((i) => i.made), first.title).toEqual([true, false, true]);
+      await assistant.undo(ID, made.id);
+      expect(plan()).toBe(before);
+    }
+    // What is taken away with a scene stays taken away, so the two fit.
+    const CUT = idea("One line less", { do: "remove_line", line: "L3" });
+    const { id } = await review(false, { works: "The first line.", ideas: [CUT, GONE] });
+    await assistant.apply(ID, id, ["idea-1", "idea-2"]);
+    expect((await settle()).at(-1)).toMatchObject({ state: "changed", missed: [] });
+  });
+
+  it("never offers an idea with more changes than one may hold as if it were whole", async () => {
+    const many = idea("Rest everywhere", ...Array.from({ length: 11 }, (_, i) => ({ do: "pause", line: "L1", seconds: 1 + i / 10 })));
+    const turn = await review(false, { works: "The first line.", ideas: [many, NAME] }, { ideas: [] });
+    expect(turn.review!.ideas.map((i) => i.title)).toEqual(["A better title"]);
+    expect(heard[1]).toContain("an idea has at most 10 changes, and this one has 11");
+  });
+
+  it("asks again before it takes a title the creator typed that came back with the version before", async () => {
+    edit([{ op: "editScene", sceneId: "scene-1", patch: { title: "My own title" } }]);
+    const turn = await review(true, { works: "The first line.", ideas: [NAME] });
+    await assistant.decide(ID, turn.id, true);
+    await settle();
+    expect(scenes()[0].title).toBe("Before dawn");
+    await assistant.goBack(ID, turn.id);
+    expect(scenes()[0].title).toBe("My own title");
+    expect(await review(true, { works: "The first line.", ideas: [NAME] })).toMatchObject({ state: "asking", asks: expect.stringContaining("You wrote “My own title” yourself") });
   });
 
   it("puts one of two ideas in the same place, and never offers one twice", async () => {

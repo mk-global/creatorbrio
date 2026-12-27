@@ -2444,7 +2444,7 @@ export class Pass {
     const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
     if (unfit.length > 0) return this.waitForText(unfit.map((o) => o.scene), speaking, waits, engineName, voice, ok, fix, started);
     const takes = new Map<string, SceneNarration>();
-    const waitForTake = (code: string, message: string, silent: string, about: Pick<Finding, "sceneId" | "retryCharacters"> = {}) => this.waitForTake(code, message, silent, started, () => this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix), speaking, waits, about);
+    const waitForTake = (code: string, message: string, silent: string, about: Pick<Finding, "sceneId" | "retryCharacters"> = {}) => this.waitForTake(code, message, silent, started, () => this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix, true), speaking, waits, about);
     // Scenes an editorial finding holds are laid out silent, so they count as they are.
     const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
     let engine: NarrationEngine | null = null;
@@ -2510,7 +2510,7 @@ export class Pass {
         if (warning) {
           this.report("narrate", scene.id, "skipped", "the video is expected to miss its length, so nothing is bought until you decide", at);
           // What is narrated already stays in the video (#451): only the scenes this pass would have narrated wait.
-          await this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix);
+          await this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix, true);
           this.findings.push(this.narration.size > 0 ? { ...warning, message: `${warning.message}. Until then ${this.quietScenes(speaking, waits)}` } : warning);
           return;
         }
@@ -2675,16 +2675,29 @@ export class Pass {
     this.report("narrate", this.productionId, "skipped", "narration_waits_for_text", started);
   }
 
-  /** Keeps, for this pass, the current take of each speaking scene not excluded or waiting whose take is already placed; buys nothing. */
-  private async keepPlacedTakes(excluded: readonly Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null): Promise<void> {
+  /**
+   * Keeps, for this pass, the current take of each speaking scene not excluded or waiting whose take is already placed; buys
+   * nothing. With `bought`, a video that keeps some gets those paid for and not placed yet too (#566), as far as it still
+   * fits the format: a voice that ran out after the first of two scenes leaves only the second without narration.
+   */
+  private async keepPlacedTakes(excluded: readonly Scene[], speaking: ReadonlyArray<{ scene: Scene; text: string }>, waits: (scene: Scene) => boolean, engineName: NarrationEngineName, voice: VoiceSettings, ok: ReadonlySet<string>, fix: { voice: VoiceSettings; dropped: number } | null, bought = false): Promise<void> {
     this.narration.clear();
+    const unplaced: Array<[Scene, SceneNarration]> = [];
+    const none = new Set<string>();
     for (const { scene, text } of speaking) {
       if (waits(scene) || excluded.includes(scene)) continue;
       const { record } = await this.narrateStep(engineName, voice, scene, sectionDirection(voice, this.doc, scene, ok), text);
       const take = record?.status === "succeeded" ? await this.recordedTake(record) : null;
-      if (take && this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
+      if (!take) none.add(scene.id);
+      else if (this.placedTake(scene.id) === take.mediaId) this.narration.set(scene.id, take);
+      else unplaced.push([scene, take]);
     }
-    if (this.narration.size > 0) await this.fixVoice(fix);
+    if (this.narration.size === 0) return;
+    const all = new Map([...this.narration, ...unplaced.map(([scene, take]) => [scene.id, take] as const)]);
+    const adds = bought && unplaced.length > 0 && lengthFinding(this.doc, all, none)?.severity !== "material";
+    if (adds) for (const [scene, take] of unplaced) this.narration.set(scene.id, take);
+    await this.fixVoice(fix);
+    if (adds) await this.placeNarrationMedia(unplaced.map(([scene]) => scene));
   }
 
   /** The take on a scene's own narration clip, by media id, or null when it has none. */

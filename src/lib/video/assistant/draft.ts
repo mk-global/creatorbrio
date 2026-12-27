@@ -79,17 +79,21 @@ export const titleOf = (sceneId: string): string => `title of ${sceneId}`;
 
 /**
  * The scenes whose title a creator wrote themselves (`titleOf`), as the video's history has it: a title says nothing of
- * who wrote it. One that came back with an earlier version is not told apart, so it is not counted.
+ * who wrote it. One that came back with an earlier version is theirs when those are words they gave that scene.
  */
 export function typedTitles(history: readonly HistoryStep[], assistants: ReadonlySet<string>): Set<string> {
   const typed = new Set<string>();
+  const given = new Set<string>();
   const titles = (doc: Production) => new Map((doc.storyboard?.scenes ?? []).map((s) => [s.id, s.title]));
   for (const step of history) {
     const was = titles(step.before);
-    const byHand = step.runId === null && !step.label.startsWith("Restore ") && !step.changeSetIds.some((id) => assistants.has(id));
+    const back = step.label.startsWith("Restore ");
+    const byHand = step.runId === null && !back && !step.changeSetIds.some((id) => assistants.has(id));
     for (const [id, title] of titles(step.after)) {
       if (!was.has(id) || was.get(id) === title) continue;
-      if (byHand) typed.add(titleOf(id));
+      const words = JSON.stringify([id, title]);
+      if (byHand) given.add(words);
+      if (byHand || (back && given.has(words))) typed.add(titleOf(id));
       else typed.delete(titleOf(id));
     }
   }

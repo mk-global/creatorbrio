@@ -50,7 +50,8 @@ Every improvement is worked into a copy of the plan and tried before it is shown
 The person makes one, several or all.
 They are one change, made like any request, with the same questions first, and it is one step to undo.
 An improvement is left out and told when the words, scene, picture or setting it would replace was changed since the review, so nothing is put over newer work.
-An improvement is made whole or not at all: one that no longer fits with the others, because something it changes was removed or replaced by an earlier one, is left out with every part of it, is told by its title and stays on offer.
+One with more than ten changes counts as one that cannot be made, never as its first ten.
+An improvement is made whole or not at all: one that no longer fits with the others, because something it changes was removed or replaced by an earlier one, or because it would take away or set anew what an earlier one is made on, is left out with every part of it, is told by its title and stays on offer.
 A review clears a graphic only when it still shows the words a new one starts with; what a person wrote or placed is taken away only when they ask.
 Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
 
@@ -64,7 +65,7 @@ Most changes are made at once, because they cost nothing and one press takes the
 It asks before it
 
 - replaces clips the creator edited by hand in a scene it has to cut again,
-- changes or takes away words the creator typed in the script, or the title they gave a scene, unless the request is about that line or title alone and they pointed at it: they highlighted most of it, were at its scene, quoted it, or gave the words to put there; an improvement of a review always asks,
+- changes or takes away words the creator typed in the script, or the title they gave a scene, unless the request is about that line or title alone and they pointed at it: they highlighted most of it, were at its scene without naming the whole video, quoted it, or gave the words to put there; an improvement of a review always asks,
 - replaces or takes away music the creator placed or changed on the timeline,
 - gives a video made before #554 the newer cut, which cuts all of it again,
 - has more than 1,200 characters or three scenes narrated again by a voice that may charge, or more than is left of the video's narration limit.

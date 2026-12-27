@@ -206,6 +206,8 @@ export interface Worked {
   problems: string[];
   /** The changes that could not be made, by their place in the list. */
   failed: number[];
+  /** Which later change took away what an earlier one was made on, both by their place in the list. */
+  undone: Array<{ by: number; of: number }>;
 }
 
 const short = (text: string, max = 60): string => {
@@ -234,6 +236,9 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
   const done: string[] = [];
   const problems: string[] = [];
   const failed: number[] = [];
+  const undone: Worked["undone"] = [];
+  /** The lines and scenes each change was made on, while they are in the draft. */
+  let madeOn: Array<{ at: number; id: string }> = [];
   const used = [...usedFilm];
   // A label names a part as it was read, so scenes and lines added on the way have none.
   const sceneOf = (ref: string | null): Scene | null => draft.scenes.find((s) => s.id === refs.scenes.get(ref ?? "")) ?? null;
@@ -286,12 +291,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     ...extra,
   });
   /** Adds a scene after one, or first; a scene with lines gets a section of its own, in the chapter of the scene before it. */
-  const place = (scene: Scene, after: Scene | null, lines: ScriptLine[]) => {
+  const place = (at: number, scene: Scene, after: Scene | null, lines: ScriptLine[]) => {
+    madeOn.push({ at, id: scene.id });
     draft.scenes.splice(after ? draft.scenes.indexOf(after) + 1 : 0, 0, scene);
     if (lines.length === 0) return;
     // The section of the nearest scene before it that has one: a moment says nothing, so it has none.
-    const at = draft.scenes.indexOf(scene);
-    const before = draft.scenes.slice(0, at).reverse().flatMap((s) => s.scriptLineIds).map((id) => draft.sections.findIndex((x) => x.lines.some((l) => l.id === id))).find((i) => i >= 0) ?? -1;
+    const before = draft.scenes.slice(0, draft.scenes.indexOf(scene)).reverse().flatMap((s) => s.scriptLineIds).map((id) => draft.sections.findIndex((x) => x.lines.some((l) => l.id === id))).find((i) => i >= 0) ?? -1;
     const section = { id: newId("sec"), role: "point" as const, lines };
     draft.sections.splice(before + 1, 0, section);
     if (draft.chapters.length === 0) return;
@@ -303,7 +308,15 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     if (tone && tones) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
   };
 
+  /** Notes what the change before took away of what those before it were made on. */
+  const tookAway = (by: number) => {
+    const there = new Set([...linesOf(draft.sections).keys(), ...draft.scenes.map((s) => s.id)]);
+    undone.push(...madeOn.filter((m) => !there.has(m.id) && m.at !== by).map((m) => ({ by, of: m.at })));
+    madeOn = madeOn.filter((m) => there.has(m.id));
+  };
+
   for (const [at, change] of changes.entries()) {
+    if (at > 0) tookAway(at - 1);
     const lines = linesOf(draft.sections);
     const bad = (message: string) => {
       problems.push(`${change.do}: ${message}`);
@@ -329,6 +342,11 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         bad(`there is no scene ${change.scene} in the video`);
         continue;
       }
+    }
+    // What is taken away stays taken away, whatever goes after it, and a line that is added is what counts, not the one beside it.
+    if (change.do !== "remove_line" && change.do !== "remove_scene" && change.do !== "add_line" && change.do !== "moment" && change.do !== "quote") {
+      const on = line?.id ?? scene?.id;
+      if (on) madeOn.push({ at, id: on });
     }
     switch (change.do) {
       case "pause": {
@@ -400,6 +418,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         const ids = [...scene!.scriptLineIds];
         ids.splice(ids.indexOf(line!.id) + step, 0, added.id);
         scene!.scriptLineIds = ids;
+        madeOn.push({ at, id: added.id });
         done.push(`Added ${quoted(change.text)}`);
         break;
       }
@@ -442,7 +461,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         used.push(source);
         const lengthMs = Math.round((source.outUs - source.inUs) / 1000);
-        place(newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
+        place(at, newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
         done.push(`${secs(lengthMs / 1000)} of film by itself ${scene ? "after" : "before everything else, ahead of"} ${quoted((scene ? [...scene.scriptLineIds].reverse() : (draft.scenes[1]?.scriptLineIds ?? [])).map((id) => lines.get(id)?.text).find(Boolean) ?? (scene ?? draft.scenes[1])?.title ?? "the opening")}: ${short(found.shows, 110)}`);
         break;
       }
@@ -460,7 +479,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         const lengthMs = Math.round((found.range.outUs - found.range.inUs) / 1000);
         const said: ScriptLine = { id: newId("line"), speaker: "on-camera", text: found.text, claimIds: [], estimatedMs: Math.max(1, lengthMs), spoken: found.spoken };
         used.push(found.range);
-        place(newScene("The film's own words", [said.id], lengthMs, {}), scene, [said]);
+        place(at, newScene("The film's own words", [said.id], lengthMs, {}), scene, [said]);
         done.push(`The film says ${quoted(found.text)}${scene ? "" : " first of all"}`);
         break;
       }
@@ -598,7 +617,8 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
       }
     }
   }
-  return { changes: done, problems, failed };
+  tookAway(changes.length - 1);
+  return { changes: done, problems, failed, undone };
 }
 
 /** What the draft asks of the narrator's voice: every scene whose spoken words or tone are new is said again whole, because a take is a scene's; taking a line away uses the take there is. */

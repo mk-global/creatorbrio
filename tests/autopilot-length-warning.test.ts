@@ -569,6 +569,39 @@ describe("an edit while automatic production is on (#556)", () => {
     expect(await voices()).toEqual(all);
   });
 
+  it("plays a take that was paid for when the voice runs out before the next one, and names only the scene that waits (#566)", { timeout: 180_000 }, async () => {
+    const engine = new StandInNarrationEngine({ plan: "creator" });
+    let refused: NarrationError | null = null;
+    const c = await narratedRun(engine, { narration: () => ({ ...narrating(engine)(), engine: () => (refused ? new StandInNarrationEngine({ refuse: refused }) : engine) }) });
+    const voices = async () => new Set((await doc()).timeline.tracks.find((t) => t.id === "t-narration")!.clips.map((k) => k.sceneId));
+    const all = await voices();
+    const [first, second] = speaking(await doc()).map((o) => o.scene);
+    const place = (await doc()).storyboard!.scenes.findIndex((s) => s.id === second.id) + 1;
+    const narrate = engine.narrate.bind(engine);
+    let sent = 0;
+    const spy = vi.spyOn(engine, "narrate").mockImplementation(async (request) => {
+      if (++sent === 1) return narrate(request);
+      throw (refused = new NarrationError("user-correctable", "quota", "The voice service has no characters left this month"));
+    });
+    await personEdit(c, [
+      { op: "editScriptLine", lineId: first.scriptLineIds[0], text: "Light in the morning sets the clock you sleep by.", claimIds: [] },
+      { op: "editScriptLine", lineId: second.scriptLineIds[0], text: "A walk before nine is enough for most people.", claimIds: [] },
+    ]);
+    await settled(c);
+    const bought = engine.requests.length;
+    await c.resume(ID);
+    const told = await settled(c);
+    expect(told.report!.findings.find((f) => f.code === "narration_quota")!.message).toContain(`Meanwhile scene ${place} is without narration and the others keep theirs`);
+    expect(await voices()).toEqual(new Set([...all].filter((id) => id !== second.id)));
+    // The take in the video is the one of the new words, and what waited is all that is bought later.
+    spy.mockRestore();
+    refused = null;
+    await c.resume(ID);
+    await settled(c);
+    expect(engine.requests).toHaveLength(bought + 1);
+    expect(await voices()).toEqual(all);
+  });
+
   it("never pays for words that were changed while it was narrating the scenes before them (#566)", { timeout: 180_000 }, async () => {
     const engine = new StandInNarrationEngine({ plan: "creator" });
     const c = await silentRun(engine);

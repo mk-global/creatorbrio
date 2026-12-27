@@ -179,11 +179,17 @@ function placeOf(change: Change): string | null {
   return `${change.do} ${"clip" in change ? change.clip : "scene" in change ? change.scene : ""}`;
 }
 
+/** Whether two changes set the same thing, so the second leaves nothing of the first, there or in one scene of it. */
+function sameThing(a: Change, b: Change): boolean {
+  if (placeOf(b) !== null && placeOf(a) === placeOf(b)) return true;
+  // The level of the voice and the captions are each scene's own, also when they are set for all of them.
+  if ((a.do === "voice" || a.do === "captions") && a.do === b.do) return a.scene === null || b.scene === null;
+  // New words may bring a tone of their own.
+  return a.do === "tone" && b.do === "rewrite" && b.tone !== null && a.line === b.line;
+}
+
 /** Whether a change replaces what an earlier idea does. */
-const taken = ({ changes, owners }: OfReview) => (i: number): boolean => {
-  const place = placeOf(changes[i]);
-  return place !== null && changes.some((c, k) => k < i && owners[k] !== owners[i] && placeOf(c) === place);
-};
+const taken = ({ changes, owners }: OfReview) => (i: number): boolean => changes.some((c, k) => k < i && owners[k] !== owners[i] && sameThing(c, changes[i]));
 
 /** Whether the video's voice says a line in a tone; a video whose voice is not chosen yet may get one that does. */
 function saysTones({ voice }: Production): boolean {
@@ -238,6 +244,14 @@ interface Made {
   /** The clips placed by hand outside the scenes that have nowhere to go when the scenes move. */
   blocked: Clip[];
   failed: number[];
+  undone: Array<{ by: number; of: number }>;
+}
+
+/** Which changes of a review's ideas go because they do not fit with the others: those that cannot be made, and else the first that takes away what another idea is made on. */
+function misfits({ owners }: OfReview, { failed, undone }: Made): number[] {
+  if (failed.length > 0) return failed;
+  const over = undone.filter(({ by, of }) => owners[by] !== owners[of]).map(({ by }) => by);
+  return over.length > 0 ? [Math.min(...over)] : [];
 }
 
 export class VideoAssistant {
@@ -550,7 +564,7 @@ export class VideoAssistant {
       const raw = (Array.isArray(answer.ideas) ? answer.ideas : []).slice(0, REVIEW_LIMITS.ideas - ideas.length).filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null);
       const read = raw.map((idea) => {
         const list = (Array.isArray(idea.changes) ? idea.changes : []).slice(0, REVIEW_LIMITS.changes).map(readChange);
-        return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: list.flatMap((r) => (r.ok ? [] : [r.message])) };
+        return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: [...(Array.isArray(idea.changes) && idea.changes.length > REVIEW_LIMITS.changes ? [`an idea has at most ${REVIEW_LIMITS.changes} changes, and this one has ${idea.changes.length}`] : []), ...list.flatMap((r) => (r.ok ? [] : [r.message]))] };
       });
       const chosen = await this.chooseForReview(productionId, turn, doc, read, signal);
       const refused: Array<{ idea: unknown; why: string[] }> = [];
@@ -766,10 +780,13 @@ export class VideoAssistant {
         unfitting.push(...left);
       }
       let made = await make(live);
-      // An idea one change of which cannot be made beside the others is left out whole, and the rest worked in anew.
-      while (live.owners && made.failed.length > 0) {
-        const { failed } = made;
-        const { live: apart, left } = without({ ...live, owners: live.owners }, (i) => failed.includes(i));
+      // An idea one change of which cannot be made beside the others, or would undo one of theirs, is left out whole, and the rest worked in anew.
+      for (;;) {
+        if (!live.owners) break;
+        const ideas: OfReview = { ...live, owners: live.owners };
+        const out = misfits(ideas, made);
+        if (out.length === 0) break;
+        const { live: apart, left } = without(ideas, (i) => out.includes(i));
         live = apart;
         unfitting.push(...left);
         made = await make(live);
@@ -901,6 +918,9 @@ function sceneOf(doc: Production, context: AssistantContext): string | null {
   return clip?.sceneId ?? (context.frame === undefined ? null : sceneAt(sceneRanges(doc), context.frame));
 }
 
+/** A request that names the whole video is not about where the player happens to be. */
+const ALL_OF_IT = /\b(whole|entire|overall|throughout|everything|everywhere)\b|\b(the|my|this) (video|film)\b|\ball (of )?(the |my |these )?(scenes|lines|titles)\b/i;
+
 /**
  * The one line or title the whole change is about, when the creator pointed at it: they were at its scene, quoted it, or
  * gave the words to put there. A request about the whole video that comes down to one line is not about that line.
@@ -909,7 +929,7 @@ function pointedAt(doc: Production, asked: Asked, said: string): string | null {
   const only = onlyAbout(asked);
   if (!only) return null;
   const scene = (doc.storyboard?.scenes ?? []).find((s) => titleOf(s.id) === only || s.scriptLineIds.includes(only));
-  if (scene && scene.id === asked.at) return only;
+  if (scene && scene.id === asked.at && !ALL_OF_IT.test(said)) return only;
   const words = flat(linesOf(doc.script?.sections ?? []).get(only)?.text ?? scene?.title ?? "").toLowerCase();
   const request = flat(said).toLowerCase();
   const quoted = [...request.matchAll(/["“]([^"“”]{3,})["”]/g)].some((m) => words.includes(m[1].replace(/[.,;:!?]+$/, "")));
