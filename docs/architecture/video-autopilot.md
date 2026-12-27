@@ -680,9 +680,10 @@ It is offered at most 40 graphics, favourites first: those for every brand or th
 One whose example could never be read or has no room above the captions is not offered, and a damaged file is left out alone.
 A kind the video's playbook never wants is not offered, and the others are offered at its pace, so the seconds the editor reads are those they need; its energy is advice, and its size is applied to what was chosen ([video-motion-graphics.md](video-motion-graphics.md#chosen-automatically)).
 The editor is told what a design draws round each input (quotation marks, a unit, a shape) and what it writes by itself.
+It is told how many seconds there are from each line to the end of its scene and what each word takes to read, and when the video has no film, where a graphic is the only picture there is and more of them are welcome.
 
 **What is allowed.**
-The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value, decimals and unit; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly; and the words fit, can be seen and can be read in the time there is.
+The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value, decimals and unit; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly, and whoever is named beside it has no word that one source does not have; and the words fit, can be seen and can be read in the time there is.
 What a claim rests on that was only seen in the footage (#537) can be shown, never quoted.
 A second call, by the verifier in a fresh context, then reads what is drawn, with its place and what its shapes show, beside those sources, and passes a graphic only when a viewer would believe nothing they do not say.
 An answer without a usable verdict on it refuses it.

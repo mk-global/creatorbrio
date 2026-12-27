@@ -21,7 +21,7 @@ import { LIMITS } from "@/lib/video/production/limits";
 import type { VideoPlaybook } from "@/types/playbook";
 import type { OutputFormat } from "@/types/production";
 import { isRecord } from "./editorial";
-import { shortestSeconds } from "./graphics-layout";
+import { READ, shortestSeconds } from "./graphics-layout";
 import { fit } from "./research";
 
 /** Raised when a prompt, a schema or how an answer is read changes. */
@@ -166,14 +166,16 @@ export const GRAPHICS_EDITOR_SYSTEM_PROMPT = `You are the editor who decides whe
 
 Most lines need none. Ask of each: would a viewer who only hears it lose something they need? If not, leave it alone. Two graphics that earn their place beat ten that do not, and an empty list is a good answer.
 
+A video without film is different, and the script says so when it is one. Between your graphics the viewer looks at one plain background with a title, so a graphic is the only picture there is. Give each scene its best one wherever a design truly fits what it says, up to one for every scene. All the rest still holds: nothing that only writes out the narration, and nothing bent to suit a design.
+
 When to use one:
 - For what the ear cannot hold: a number that matters, the order of events, names that are easily mixed up, two things set against each other.
 - Never to write out what the narrator is saying. The one exception is a quotation worth reading word for word.
 - Never over a picture that already does the work, or over the face or the thing the line is about. "Fills the picture" hides everything under it; "sits over the film" leaves it in view, and needs film there. "Already there" says what a scene shows without you: do not say it twice.
-- Never two back to back. Let the viewer return to the film between them.
-- Use a design once. Use it again only as a motif the viewer is meant to recognise, for the same kind of thing.
+- Never two back to back: at least a line without one stands between them.
+- Use a design once. Use it again only as a motif the viewer is meant to recognise, for the same kind of thing, or in a video without film with another design between.
 - Go by a graphic's "use when" and "avoid when". When none fits the thought, choose none: never bend what is said to suit a design.
-- It has to be read while the narrator talks. From the start of its first line to the end of the scene there must be at least the seconds it needs, and more when you fill it with more than its example.
+- It has to be read while the narrator talks. A line you may choose says how many seconds there are from its start to the end of its scene. A graphic needs the seconds it gives for its example, and ${READ.word} s more for each word you add to that; one that needs more than there is, is refused. So keep a quotation to the clause that matters, still word for word, and begin a graphic with much to read early in its scene.
 
 What it says:
 - Only what its own lines say, the claims they cite and the quotes under those claims. Nothing you know yourself, and nothing rounded, added up or worked out. Write a figure as the source has it: 4.6 is not 5.
@@ -242,11 +244,11 @@ function numberedClaims(lines: ReadonlyArray<Pick<GraphicsLine, "claims">>): Map
   return found;
 }
 
-function scriptPart({ instruction, scenes, taken }: Pick<GraphicsRequest, "instruction" | "scenes" | "taken">): string {
+function scriptPart({ instruction, scenes, taken, fromFootage }: Pick<GraphicsRequest, "instruction" | "scenes" | "taken" | "fromFootage">): string {
   const lines = labelled(scenes);
   const claims = numberedClaims(lines.map((l) => l.line));
   const labels = new Map(lines.map((l) => [l.line, l.label]));
-  const out = [`What the video is for: ${oneLine(instruction)}`];
+  const out = [`What the video is for: ${oneLine(instruction)}`, ...(fromFootage ? [] : ["This video has no film."])];
   for (const scene of scenes) {
     out.push("", scene.kind === "narrator" ? `Scene "${oneLine(scene.title)}"` : `Scene "${oneLine(scene.title)}": the film plays with its own words`);
     if (scene.kind === "dialogue") {
@@ -254,9 +256,10 @@ function scriptPart({ instruction, scenes, taken }: Pick<GraphicsRequest, "instr
       continue;
     }
     if (scene.has.length > 0) out.push(`  Already there: ${list(scene.has)}`);
-    for (const line of scene.lines) {
+    for (const [i, line] of scene.lines.entries()) {
+      const left = scene.lines.slice(i).reduce((sum, l) => sum + l.seconds, 0);
       const cited = line.claims.map((c) => claims.get(c.id)!.label);
-      const notes = [...(taken.has(line.id) ? ["taken"] : line.asked ? ["choose"] : []), ...(cited.length > 0 ? [`cites ${cited.join(", ")}`] : [])];
+      const notes = [...(taken.has(line.id) ? ["taken"] : line.asked ? ["choose"] : []), ...(cited.length > 0 ? [`cites ${cited.join(", ")}`] : []), ...(line.asked && !taken.has(line.id) ? [`${Math.floor(left)} s to the end of the scene`] : [])];
       out.push(`  ${labels.get(line)}${notes.length > 0 ? ` [${notes.join("; ")}]` : ""} narrator, ${line.seconds.toFixed(0)} s: ${oneLine(line.text)}`);
       if (line.shows) out.push(`    on screen: ${oneLine(line.shows)}`);
     }

@@ -28,7 +28,7 @@ import type { LineTime } from "./picture-layout";
 import type { Finding } from "./types";
 
 /** The least time a text can be read in, and what each of its words takes, in seconds: the narrator is speaking meanwhile. */
-const READ = { least: 0.8, word: 0.3 } as const;
+export const READ = { least: 0.8, word: 0.3 } as const;
 /** How long a graphic stands still at least between its opening and its closing, in seconds. */
 const LEAST_STILL = 0.5;
 /** The space between a graphic over the film and the captions, on a canvas whose shorter side is 1080. */

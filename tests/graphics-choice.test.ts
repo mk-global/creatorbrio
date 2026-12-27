@@ -7,6 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { asOffered, asOfferedAll, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsCheckInput, graphicsEditorInput, graphicsInReach, parseGraphicsCheck, parseGraphicsChoice, type GraphicsRequest, type GraphicsScene, type OfferedGraphic } from "@/lib/video/autopilot/graphics-choice";
+import { READ } from "@/lib/video/autopilot/graphics-layout";
 import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord, type OpenScene } from "@/lib/video/autopilot/graphics-plan";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
 import { drawnWords } from "@/lib/video/motion/measure";
@@ -44,10 +45,20 @@ describe("what the editor reads", () => {
     const input = graphicsEditorInput(REQUEST);
     expect(input).toContain('film: "Leave it."');
     expect(input).toContain("Already there: a held picture of the ridge");
-    expect(input).toContain("L1 [choose; cites C1] narrator, 5 s: The trail climbs forty percent of the way before noon.");
+    expect(input).toContain("L1 [choose; cites C1; 9 s to the end of the scene] narrator, 5 s: The trail climbs forty percent of the way before noon.");
     expect(input).toContain("on screen: a hut in fog");
     expect(input).toContain("L4 narrator, 3 s: This scene is kept.");
     expect(input.match(/C1: The trail climbs 40% before noon\.\n {2}quote: "it climbs forty percent/g)).toHaveLength(1);
+  });
+
+  it("says how long there is to read a graphic from each line it may choose, what a word costs, and when there is no film", () => {
+    const input = graphicsEditorInput(REQUEST);
+    expect(input).toContain("L2 [choose; cites C1; 4 s to the end of the scene]");
+    expect(input).toContain("L4 narrator, 3 s:");
+    expect(graphicsEditorInput({ ...REQUEST, taken: new Set(["l2"]) })).toContain("L2 [taken; cites C1] narrator");
+    expect(GRAPHICS_EDITOR_SYSTEM_PROMPT).toContain(`${READ.word} s more for each word`);
+    expect(input).not.toContain("This video has no film.");
+    expect(graphicsEditorInput({ ...REQUEST, fromFootage: false })).toContain("This video has no film.");
   });
 
   it("is each graphic by number, with what it is for, how long it needs, and inputs whose examples are not to be copied", () => {

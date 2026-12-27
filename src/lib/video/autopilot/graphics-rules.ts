@@ -266,8 +266,8 @@ function unfounded(graphic: MotionGraphic, { category, content }: GraphicUse["gr
   const evidence = sources.claims.flatMap((c) => c.quotes);
   const texts = [...sources.lines, ...sources.claims.map((c) => c.text), ...evidence];
   const said = (words: string) => texts.some((t) => says(t, words));
-  // "Ada Voss, night watchman" for "the night watchman, Ada Voss": who it was and what they were, both in one source.
-  const named = (words: string) => said(words) || texts.some((t) => words.split(",").every((part) => folded(part) !== "" && says(t, part)));
+  // Who is named need not be named in the source's order ("the night watchman, Ada Voss"), but no word of it is added; that it is who said it, the check judges.
+  const named = (words: string) => said(words) || texts.some((t) => folded(words).split(" ").every((word) => says(t, word)));
 
   const examples = new Set([{}, content.values].flatMap((values) => textsOf(contentOf(content.design, values))).map(folded));
   const example = textsOf(graphic.values).find((t) => examples.has(folded(t)) && !said(t));

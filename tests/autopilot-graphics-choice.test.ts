@@ -177,7 +177,7 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
     // The editor has the whole script, the film's words with it, and is asked about the narrator's lines only.
     const editor = await read("graphics-editor");
     expect(editor).toContain(`film: "${WARNING}"`);
-    expect(editor.match(/ \[choose; cites C1\] narrator/g)).toHaveLength(3);
+    expect(editor.match(/ \[choose; cites C1; \d+ s to the end of the scene\] narrator/g)).toHaveLength(3);
     expect(editor).toContain(`quote: "${WARNING}"`);
     // The second reader has what is drawn and what it rests on.
     const check = await read("graphics-check");
@@ -455,7 +455,7 @@ describe("a choice that was made", { timeout: 120_000 }, () => {
     await pass();
     const editor = await read("graphics-editor");
     expect(editor.match(/ \[choose/g)).toHaveLength(1);
-    expect(editor).toMatch(/L2 \[choose; cites C1\]/);
+    expect(editor).toMatch(/L2 \[choose; cites C1; /);
     const [entry, ...others] = entries(await doc());
     expect(others).toEqual([]);
     expect(entry).toMatchObject({ fromLineId: line, graphic: { values: { value: 60 }, speed: 1 }, changed: { offset: 6, graphic: { values: { value: 60 }, speed: 1.2 } } });

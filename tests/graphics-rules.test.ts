@@ -462,6 +462,7 @@ describe("quotations (R10, R11)", () => {
     expect(quote("nobody came", "Ada Voss", cited("It is Ada Voss's log.", "nobody came"))).toBeNull();
     // What they were may follow the name, when one source says both.
     expect(quote("We left the lights on for the boats", "Ada Voss, night watchman")).toBeNull();
+    expect(quote("We left the lights on for the boats", "Watchman Ada Voss")).toBeNull();
     expect(quote("We left the lights on for the boats", "Ada Voss, harbour master")).toBe(11);
     expect(quote("We left the lights on for the boats", "Ada Voss, harbour master", cited("The harbour master agreed.", "We left the lights on for the boats", "the night watchman, Ada Voss"))).toBe(11);
     // Under a short quotation the name is the longer text, and stands for none of it.
