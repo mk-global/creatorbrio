@@ -242,6 +242,14 @@ Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, ke
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
 
+## Chosen automatically
+
+Automatic production chooses graphics from the library for what the narrator says (#531).
+It goes by a graphic's `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, so what those say decides whether and how well one is used.
+It takes the graphic in the look of the video's brand, copies it whole into the video's plan and never writes to the library.
+A graphic that needs a picture, a transition, one without a purpose and a use, and one whose own example does not fit the video's format are not offered.
+What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
+
 ## In the usage report
 
 A graphic whose ground hides the film counts as original work, and as still frames of the film when it shows a frame of it ([video-usage-report.md](video-usage-report.md)).
@@ -250,9 +258,7 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 
 ## What the next assignments build on
 
-- **Choosing graphics automatically (#531)** reads `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, and places one with `placeGraphic()`. A brand's own preferences for pace and energy come between the video's settings and the graphic's there.
-
-That does not exist yet, and nothing here is a stub for it.
+- **A brand's own preferences (#531)** for pace, energy, size and kinds of graphics come between the video's settings and the graphic's. They do not exist yet, and nothing here is a stub for them.
 
 ## Known limits
 

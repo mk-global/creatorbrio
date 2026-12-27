@@ -88,7 +88,8 @@ async function refresh(id: string, design: MotionDesign): Promise<void> {
   }
 }
 
-export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unreadable: number }> {
+/** Every graphic that can be read, and how many cannot. */
+async function readAll(): Promise<{ graphics: LibraryGraphic[]; unreadable: number }> {
   // The starters are an addition: a damaged record of them never closes the library.
   await seed().catch(() => console.error("[video motion] starters_unreadable"));
   let unreadable = 0;
@@ -96,7 +97,8 @@ export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unre
     (await listData(FOLDER)).map(async (file) => {
       try {
         const graphic = await readDataSafe<LibraryGraphic | null>(file, null);
-        return graphic && summaryOf(graphic);
+        if (graphic && !graphic.content?.design) throw new Error("it holds no graphic");
+        return graphic;
       } catch {
         // One damaged file hides one graphic; the person is told there is one.
         console.error("[video motion] graphic_unreadable", { file });
@@ -105,8 +107,16 @@ export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unre
       }
     })
   );
-  return { graphics: graphics.filter((g) => g !== null).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name)), unreadable };
+  return { graphics: graphics.filter((g) => g !== null), unreadable };
 }
+
+export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unreadable: number }> {
+  const { graphics, unreadable } = await readAll();
+  return { graphics: graphics.map(summaryOf).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name)), unreadable };
+}
+
+/** The whole library, for automatic production to choose from (#531). */
+export const libraryGraphics = async (): Promise<LibraryGraphic[]> => (await readAll()).graphics;
 
 export function summaryOf(g: LibraryGraphic): GraphicSummary {
   const { id, name, description, category, tags, collection, favourite, brandId, parentId, origin, revision, updatedAt, content } = g;

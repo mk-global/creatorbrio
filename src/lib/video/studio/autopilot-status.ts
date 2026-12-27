@@ -135,6 +135,7 @@ const STEP_LABEL: Record<string, string> = {
   narrate: "Narrate",
   "find-footage": "Find scenes",
   "choose-footage": "Choose footage",
+  "choose-graphics": "Choose graphics",
   background: "Brand background",
   realize: "Scene",
   layout: "Scene order",

@@ -90,10 +90,12 @@ function texts(nodes: readonly LaidNode[], time: TimeMap): Array<{ words: number
     let [from, to] = [shown, gone];
     for (const track of layer.tracks ?? []) {
       if ((track.prop !== "opacity" && track.prop !== "reveal") || track.loop) continue;
+      // On its way from one key to the next, or, held, all at once at the next.
+      const leaves = (i: number) => time.later(track.keys[track.keys[i + 1][2] === "hold" ? i + 1 : i][0], delay);
       const appears = track.keys.findIndex((k) => k[1] > 0);
-      if (appears > 0) from = Math.max(from, time.later(track.keys[appears - 1][0], delay));
+      if (appears > 0) from = Math.max(from, leaves(appears - 1));
       const last = track.keys.findLastIndex((k) => k[1] > 0);
-      if (last >= 0 && last < track.keys.length - 1) to = Math.min(to, time.later(track.keys[last][0], delay));
+      if (last >= 0 && last < track.keys.length - 1) to = Math.min(to, leaves(last));
     }
     if (node.text) {
       const motion = layer.type === "text" ? layer : null;

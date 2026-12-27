@@ -22,6 +22,8 @@ import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
 import { SEEN_EDITOR_ADDENDUM, SEEN_SCRIPT_ADDENDUM, SEEN_VERIFIER_ADDENDUM } from "@/lib/video/autopilot/seen";
 import { ProductionService } from "@/lib/video/autopilot/service";
+import type { LibraryGraphic } from "@/lib/video/motion/library-types";
+import { STARTERS } from "@/lib/video/motion/starters";
 import { TRANSCRIPT_VERIFIER_SYSTEM_PROMPT } from "@/lib/video/autopilot/verification";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
@@ -125,18 +127,19 @@ afterEach(async () => {
 });
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
-async function pass(library: SourceLibrary | null, { seen = moments(SEEN), reads = true }: { seen?: PassDeps["moments"]; reads?: boolean } = {}) {
+async function pass(library: SourceLibrary | null, { seen = moments(SEEN), reads = true, graphics }: { seen?: PassDeps["moments"]; reads?: boolean; graphics?: LibraryGraphic[] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
     run = l.newRun(8, AT, 100_000);
     run.pipeline = "narrated";
     run.source = { collectionId: COLLECTION, ...(reads ? { readsSeen: true as const } : {}) };
+    if (graphics) run.choosesGraphics = true;
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
-    service, ledger: l, ...(library ? { library } : {}), moments: seen,
+    service, ledger: l, ...(library ? { library } : {}), moments: seen, ...(graphics ? { graphics: async () => graphics } : {}),
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
@@ -190,6 +193,18 @@ describe("a video researched from what is seen", { timeout: 120_000 }, () => {
     const more = await pass(short, { seen: moments({ ...SEEN, moments: SEEN.moments.slice(0, 2) }) });
     expect(calls.slice(before).map((c) => [c.role, c.systemPrompt.slice(0, 60)])).toEqual([]);
     expect(more.report.findings.some((f) => f.code === "source_collection_changed")).toBe(true);
+  });
+
+  it("never lets a motion graphic quote what was only seen, though it may say it (#531)", async () => {
+    const { design, category, ...starter } = STARTERS.find((s) => s.id === "starter-quote")!;
+    const graphics: LibraryGraphic[] = [{ ...starter, category: category as LibraryGraphic["category"], format: 1, collection: null, favourite: false, brandId: null, parentId: null, origin: "starter", revision: 1, content: { design, values: {}, style: {}, speed: 1 }, versions: [], createdAt: AT, updatedAt: AT }];
+    await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands: "", values: { quote: LETTER, speaker: "" }, why: "Read it." }] });
+    await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
+    const { report } = await pass(short, { graphics });
+    expect(report.steps.find((s) => s.kind === "choose-graphics")!.why).toBe("0 graphics chosen for 2 scenes from 1 read; 1 refused by rule: R10 1");
+    const editor = await stdin("graphics-editor");
+    expect(editor).toContain(`Seen in the footage: ${LETTER}`);
+    expect(editor).not.toContain(`quote: "${LETTER}"`);
   });
 
   it("shows the silent ending a claim was seen in, which film near what is said keeps clear of", async () => {

@@ -17,7 +17,9 @@
  * words in one step (#357). The Inspector offers a caption's words only when
  * the production's journal says a person wrote them, never for automatic
  * production's, and a locked scene's held line offers nothing the engine
- * refuses (#372). The model is a Node script standing in for the Claude CLI, so
+ * refuses (#372). A figure the script says gets a graphic of the motion library,
+ * which the finished MP4 shows and which keeps the words a person gives it in
+ * the Inspector (#531). The model is a Node script standing in for the Claude CLI, so
  * nothing is spent; the render is real.
  * What the store and the run hold is checked through the API, so a page that
  * merely looks right cannot pass.
@@ -25,13 +27,17 @@
  * Skipped without FFmpeg, Chromium or an up-to-date production build (run
  * `npm run build` first).
  */
+import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { promisify } from "node:util";
+import sharp from "sharp";
 import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { toolPath } from "@/lib/video/media/tools";
 import { newEditProduction } from "@/lib/video/production/new-production";
 import { ProductionStore } from "@/lib/video/production/store";
 import { planTrim } from "@/lib/video/studio/edits";
@@ -47,6 +53,14 @@ import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-
 const CHROMIUM = chromiumPath();
 const MISSING = FFMPEG_MISSING ?? (CHROMIUM ? null : "Chromium is not installed") ?? builtAppMissing();
 
+// One video with a figure in it, for the graphic automatic production puts on it (#531).
+const FORTY = "forty percent of the people who saw morning light fell asleep earlier that night";
+const COUNTED = {
+  instruction: "How many people sleep better after morning light",
+  page: { url: "https://sleep.example/count", title: "Counting sleepers", text: `Counting sleepers. In one study, ${FORTY}.` },
+  script: { ...SCRIPT, chapters: SCRIPT.chapters.map((c, i) => (i === 0 ? c : { ...c, sections: c.sections.map((s, j) => (j === 0 ? { ...s, lines: [{ text: `In one study, ${FORTY}.`, claims: ["C1"] }, s.lines[1]] } : s)) })) },
+};
+
 // The verifier, the editorial critic and the story director (who writes, revises a line and repairs a chapter) answer as the fixtures do; anything else (research's web
 // search among them) gets an answer it cannot use, as a machine with no network would.
 // The Assistant (#556) is answered as its call reads an answer: a signed-in subscription, then one result with JSON as its text.
@@ -55,6 +69,12 @@ if (process.argv[2] === "auth") {
   process.stdout.write(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
   process.exit(0);
 }
+// The library's counting percentage on the line that says forty percent (#531); every other script gets no graphic.
+const counted = (text) => {
+  const line = /(L\\d+) \\[choose[^\\]]*\\] narrator[^\\n]*forty percent/.exec(text);
+  const graphic = /(\\d+)\\. Counting percentage \\(/.exec(text);
+  return line && graphic ? [{ graphic: Number(graphic[1]), from: line[1], to: line[1], lands: "forty percent", values: { value: 40, label: "fell asleep earlier that night" }, why: "It is the one figure of the video." }] : [];
+};
 let input = "";
 process.stdin.on("data", (c) => (input += c));
 process.stdin.on("end", () => {
@@ -82,8 +102,12 @@ process.stdin.on("end", () => {
         : argv.includes("revising one line")
           ? { text: "A line that states no fact and can be said in one breath.", claims: [] }
           : argv.includes("You are the story director")
-            ? ${JSON.stringify(SCRIPT)}
-            : {};
+            ? input.includes(${JSON.stringify(COUNTED.instruction)}) ? ${JSON.stringify(COUNTED.script)} : ${JSON.stringify(SCRIPT)}
+            : argv.includes("where a narrated video gets a motion graphic")
+              ? { graphics: counted(input) }
+              : argv.includes("the last reader before motion graphics")
+                ? { checks: [{ graphic: 1, ok: input.includes("40%"), problem: "" }] }
+                : {};
   process.stdout.write(JSON.stringify({ type: "result", subtype: "success", is_error: false, total_cost_usd: 0.05, structured_output: output }));
 });
 `;
@@ -707,6 +731,100 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       return { gap: Math.round(timecode.left - buttons.at(-1)!.right), height: Math.round(toolbar.getBoundingClientRect().height), rows: new Set([...buttons, timecode].map((r) => Math.round(r.top + r.height / 2))).size };
     });
     expect(wide).toEqual({ gap: 16, height: 44, rows: 1 });
+  });
+
+  it("shows a figure the script says with a graphic from the library, in the finished video, and keeps what a person changes of it (#531)", { timeout: 300_000 }, async () => {
+    type Entry = { id: string; fromLineId: string; landsOn: string; changed?: { graphic?: { values: object } } };
+    type Doc = { revision: number; production: Production & { storyboard: { structure: { graphics?: Entry[] } } } };
+    const { productionId: video } = await api<{ productionId: string }>("/api/video/autopilot", { instruction: COUNTED.instruction, format: "youtube", durationSeconds: 30 });
+    const production = () => api<Doc>(`/api/video/productions/${video}`);
+    const change = async (summary: string, ops: unknown[]) => api(`/api/video/productions/${video}/changes`, { baseRevision: (await production()).revision, summary, ops });
+    const passed = (after: number) =>
+      until(`a pass after pass ${after}`, async () => {
+        const { run: r } = await api<{ run: Run }>(`/api/video/productions/${video}/autopilot`);
+        return r.passes > after && !r.active && r.state !== "running" ? r : null;
+      }, 180_000);
+    const graphicOf = (doc: Doc) => doc.production.timeline.tracks.find((t) => t.id === "t-motion")!.clips as Extract<Clip, { kind: "graphics" }>[];
+
+    // Research is offline, so the page and its claim come from the person, as in the first test.
+    const offline = await passed(0);
+    const blob = createHash("sha256").update(COUNTED.page.text, "utf8").digest("hex");
+    await mkdir(path.join(app.dataDir, "video", video, "sources"), { recursive: true });
+    await writeFile(path.join(app.dataDir, "video", video, "sources", `${blob}.txt`), COUNTED.page.text);
+    const source = { id: "src-page", kind: "url", url: COUNTED.page.url, title: COUNTED.page.title, retrievedAt: new Date().toISOString(), blob, reliability: "primary", retrievedBy: "source-retrieval" };
+    const claim = { id: "claim-1", text: `In one study, ${FORTY}.`, sourceIds: ["src-page"], status: "supported", sensitive: false, evidence: [{ sourceId: "src-page", quote: FORTY }] };
+    await change("Sources", [{ op: "addSource", source }, { op: "upsertClaim", claim }]);
+    await api(`/api/video/productions/${video}/autopilot/resume`, {});
+    const made = await passed(offline.passes);
+    expect(made.state, JSON.stringify(made)).toBe("idle");
+    expect(made.report!.findings.filter((f) => f.severity === "material" || f.code.startsWith("graphic"))).toEqual([]);
+
+    // The starter graphic, filled with what the line says, over that line.
+    const doc = await production();
+    const { fps, width, height } = doc.production.format;
+    const line = doc.production.script!.sections.flatMap((s) => s.lines).find((l) => l.text.includes("forty percent"))!;
+    const [entry, ...others] = doc.production.storyboard.structure.graphics!;
+    expect(others).toEqual([]);
+    expect(entry).toMatchObject({ fromLineId: line.id, landsOn: "forty percent" });
+    const [clip] = graphicOf(doc);
+    expect(clip).toMatchObject({ id: entry.id, provenance: { by: "system" }, capability: { id: "graphics.motion", params: { from: { id: "starter-statistic", name: "Counting percentage" }, values: { value: 40, label: "fell asleep earlier that night" } } } });
+    const scene = doc.production.storyboard.scenes.find((s) => s.scriptLineIds.includes(line.id))!;
+    const captions = doc.production.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c): c is typeof clip => c.kind === "graphics" && c.sceneId === scene.id && c.capability.id === "captions.timed")!;
+    const { cues } = captions.capability.params as { cues: { start: number; end: number; text: string }[] };
+    const said = cues.find((c) => c.text.includes("forty percent"))!;
+    const starts = captions.start + cues[0].start;
+    // Shown from its line's first frame at the earliest, and complete while the figure is on.
+    expect(clip.start).toBeGreaterThanOrEqual(starts);
+    expect(clip.start).toBeLessThanOrEqual(captions.start + said.end);
+    expect(clip.duration / fps).toBeGreaterThan(2.4);
+    expect(clip.start + clip.duration).toBeLessThanOrEqual(captions.start + captions.duration);
+
+    // The finished MP4 shows it: the ring at its middle, and none of it before.
+    const { renders } = await api<{ renders: { renderId: string; state: string; revision: number; verification?: { ok: boolean } }[] }>(`/api/video/productions/${video}/renders`);
+    expect(renders[0]).toMatchObject({ state: "succeeded", verification: { ok: true } });
+    const mp4 = await fetch(`${app.url}/api/video/productions/${video}/renders/${renders[0].renderId}/files/video.mp4`, { headers: { "x-creatorbrio-human-key": key } });
+    expect(mp4.status).toBe(200);
+    const file = path.join(app.scratch, "graphic.mp4");
+    await writeFile(file, Buffer.from(await mp4.arrayBuffer()));
+    const keep = process.env.STUDIO_E2E_ARTIFACTS;
+    const accents = async (frame: number, name: string) => {
+      const png = path.join(keep ?? app.scratch, name);
+      await promisify(execFile)(toolPath("ffmpeg")!, ["-nostdin", "-v", "error", "-y", "-ss", String((frame + 0.5) / fps), "-i", file, "-frames:v", "1", "-update", "1", png]);
+      const { data, info } = await sharp(png).removeAlpha().raw().toBuffer({ resolveWithObject: true });
+      expect([info.width, info.height]).toEqual([width, height]);
+      // The brand has no colours of its own here, so the graphic keeps its design's.
+      const { accent } = (clip.capability.params as { design: { style: { palette: { accent: string } } } }).design.style.palette;
+      const rgb = [1, 3, 5].map((i) => parseInt(accent.slice(i, i + 2), 16));
+      let near = 0;
+      for (let i = 0; i < data.length; i += 3) if (rgb.every((c, k) => Math.abs(data[i + k] - c) < 24)) near += 1;
+      return near / (width * height);
+    };
+    const middle = await accents(clip.start + Math.floor(clip.duration / 2), "e2e-graphic.png");
+    const before = await accents(captions.start - 5, "e2e-before.png");
+    expect(middle).toBeGreaterThan(0.002);
+    expect(before).toBeLessThan(middle / 4);
+
+    // Its words changed in the Inspector are the person's: a later pass over its scene leaves them and buys nothing.
+    const tab = await browser.newPage();
+    await tab.setViewport({ width: 1440, height: 900 });
+    try {
+      await tab.goto(`${app.url}/studio?production=${video}&view=edit`, { waitUntil: "networkidle0" });
+      await (await tab.waitForSelector('[role="button"][aria-label^="Motion graphic: Counting percentage"]', { timeout: 30_000 }))!.click();
+      await tab.locator('::-p-aria([name="What it counts"][role="textbox"])').setTimeout(30_000).fill("were asleep sooner");
+      await (await tab.waitForSelector('::-p-aria([name="Save"][role="button"])', { timeout: 30_000 }))!.click();
+      await until("the saved words", async () => (graphicOf(await production())[0].capability.params as { values: { label: string } }).values.label === "were asleep sooner");
+    } finally {
+      await tab.close();
+    }
+    const kept = await passed(made.passes);
+    await change("Title", [{ op: "editScene", sceneId: scene.id, patch: { title: "What was counted" } }]);
+    const later = await passed(kept.passes);
+    expect(later.report!.steps.filter((s) => s.kind === "realize" && s.outcome === "ran").map((s) => s.unit)).toEqual([scene.id]);
+    const after = await production();
+    const [shown] = graphicOf(after);
+    expect(shown).toMatchObject({ id: clip.id, start: clip.start, duration: clip.duration, capability: { params: { values: { value: 40, label: "were asleep sooner" } } } });
+    expect(after.production.storyboard.structure.graphics).toEqual([{ ...entry, changed: { graphic: shown.capability.params } }]);
+    expect(later.budget.spentUsd).toBeCloseTo(made.budget.spentUsd);
   });
 
   it("shows no automatic panel on a production made by hand", { timeout: 120_000 }, async () => {

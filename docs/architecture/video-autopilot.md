@@ -34,6 +34,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
 | `choose-footage` (runs made from a source collection only) | model (`footage.search`, then `footage.editor`) | the whole script, the instruction and the moments of the collection's watched videos; a scene's choice is kept for what its narrator lines say and the prompt version only | for each narrator line, the moments shown while it is said, in order, each with its picture and whether that is held, and why, kept for its scene; see [Footage under narration](#footage-under-narration) |
+| `choose-graphics` (narrated runs started since #531) | model (`footage.editor`, then `verifier`) | the whole script, the claims it cites with their quotes, what each scene shows, the library's graphics this video can use and the brand's Video Playbook; what a scene was asked and given is kept once for the scene and compared with its lines | the motion graphics in the plan, filled from what their lines and sources say; see [Motion graphics](#motion-graphics) |
 | `outline` (walking-skeleton runs only) | model (`director.outline`) | the instruction, format and brand name | script lines (the captions) and storyboard scenes with titles, in one change set |
 | `background` | deterministic | brand colours, canvas | a gradient PNG registered as generated media and added to the production; colours set back to earlier ones name the earlier background the background again |
 | `realize` (per scene) | deterministic | the scene's title, its script lines, its length, the background, canvas, capability versions, its take when it is narrated, and in a run made from a source collection its footage and [pictures](#pictures) | the scene's background still, title card and caption clips, and its take on the narration track when it is narrated, its realization and its automatic advance to `realized`; a narrated scene is as long as its take and 400 ms and its captions are timed from the take's words, and a silent scene's caption longer than one cue's 120 characters is split into phrases of at most 84 that never cross a sentence, each shown for its share of the words; when the scene's length changes, every later clip moves by the same amount in the same change set (the one uniform ripple a scene's scope allows) |
@@ -672,6 +673,39 @@ A file that is gone from the library leaves the video without music and is repor
 
 ### Motion graphics
 
+**What is chosen.**
+In a run started since #531 (`choosesGraphics` on the run), one editor's call reads the whole script and may put a graphic of the person's [library](video-motion-graphics.md) on any lines of a narrator scene (`graphics-choice.ts`); an empty list is a good answer.
+It is never asked for a scene where the film speaks, one that is a moment of film, or one the person keeps.
+It is offered at most 40 graphics, favourites first: those for every brand or this one that say what they are for, need no picture and fit this format with their own example, and ones that leave the film in view only in a video made from footage.
+One whose example could never be read or has no room above the captions is not offered, and a damaged file is left out alone.
+The editor is told what a design draws round each input (quotation marks, a unit, a shape) and what it writes by itself.
+
+**What is allowed.**
+The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value, decimals and unit; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly; and the words fit, can be seen and can be read in the time there is.
+What a claim rests on that was only seen in the footage (#537) can be shown, never quoted.
+A second call, by the verifier in a fresh context, then reads what is drawn, with its place and what its shapes show, beside those sources, and passes a graphic only when a viewer would believe nothing they do not say.
+An answer without a usable verdict on it refuses it.
+A check that fails or takes too long shows nothing either, but settles nothing: the choice could not be made, and only the check is made again.
+The step's report counts what was refused by rule: R1 to R3 for naming something that is not there or taken, R4 to R15 for the server's rules in the order they are numbered in `graphics-rules.ts`, R16 for the second reader.
+A refused graphic is left out, and nothing is asked again to repair it.
+
+**What is kept.**
+Each scene has one `choose-graphics` record of the lines it was asked about and everything chosen for them, written before the plan (`graphics-plan.ts`), so nothing is bought twice.
+The editor's answer is kept before it is checked, for exactly what it read, so stopping between the two calls pays for nothing again.
+A chosen graphic the plan lost, by an undo followed by Continue or a crash, is put back without a call; one the person deleted is not, nor one it had replaced.
+When the lines of a graphic, or the claims behind them, change, only those lines are asked about again, and a new graphic of the same design keeps the look, pace, place and timing the person had given the old one.
+One with the person's own words stays, and is reported (`graphic_words_kept`, information).
+So are the lines of one that changed while it was missing from the plan.
+A changed line that had no graphic buys nothing, and a scene whose script was rewritten is asked about anew.
+
+**When it cannot be made.**
+The choice never stops a run or holds a review: without it the video is made with no graphics, and `graphics_not_chosen` (information) says why.
+The budget has to cover both calls, up to US$1.50 at the shipped caps, before the first is made.
+An error nobody foresaw counts as a choice that could not be made.
+The next pass tries again, up to three times for each call and the same lines; while a try is left the finding is `resumable` and the Studio offers **Resume**.
+A library with nothing this video can use is no failure and gives no finding.
+
+**Where it is shown.**
 A graphic chosen for the video is an entry in its plan, `storyboard.structure.graphics` (#531, schema 15): the graphic itself, filled and in its look, the first and last line it is about, the words it should be complete on, and what the person changed of it since.
 Its clip lies over its narrator scene on a track of its own (`t-motion`), above the captions and below the closing fade, and every pass lays it out again from the entry (`graphics-layout.ts`), so it follows its words when they are said again:
 

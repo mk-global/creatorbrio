@@ -32,7 +32,8 @@ import path from "node:path";
 import { getBrandById } from "@/lib/brand";
 import { isClaudeAvailable } from "@/lib/claude-path";
 import { engineFor, narrationInstallation } from "@/lib/video/narration/config";
-import type { BrandNarration } from "@/types/brand";
+import type { Brand, BrandNarration } from "@/types/brand";
+import { libraryGraphics } from "@/lib/video/motion/store";
 import { whisperTranscriber } from "./narration-check";
 import { configuredSearchProviders } from "@/lib/research/providers";
 import type { ProductionStore } from "@/lib/video/production/store/store";
@@ -95,6 +96,8 @@ export interface BrandFacts {
   colors: { primary?: string; secondary?: string } | null;
   /** The brand's narration default, fixed into a production with no complete voice of its own before its first take (#348). */
   narration?: BrandNarration;
+  /** The look motion graphics take when they are chosen (#531). */
+  look?: Pick<Brand, "colors" | "fonts">;
 }
 
 export interface ControllerOptions {
@@ -137,6 +140,8 @@ export interface ControllerOptions {
   library?: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   /** What the library has seen of its videos, to choose footage by (#536); absent, footage is taken near each scene's evidence. */
   moments?: PassDeps["moments"];
+  /** The motion graphics a run may choose from (#531); defaults to the person's library. */
+  graphics?: PassDeps["graphics"];
 }
 
 export interface RunStatus {
@@ -211,14 +216,14 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments" | "graphics">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
   readonly #media: Pick<MediaRegistry, "get">;
   readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments, graphics: options.graphics };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
@@ -229,7 +234,7 @@ export class AutopilotController {
       options.brand ??
       (async (brandId) => {
         const brand = await getBrandById(brandId);
-        return brand ? { name: brand.name, colors: brand.colors, ...(brand.narration ? { narration: brand.narration } : {}) } : null;
+        return brand ? { name: brand.name, colors: brand.colors, ...(brand.narration ? { narration: brand.narration } : {}), look: { colors: brand.colors, fonts: brand.fonts } } : null;
       });
     this.routes = options.routes ?? (() => loadRoutes(options.dataDir));
   }
@@ -262,7 +267,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -274,6 +279,7 @@ export class AutopilotController {
     run.continuedAtGeneration = loaded.state.generation;
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
+    if (options.choosesGraphics) run.choosesGraphics = true;
     // Kept for the run's life, like the pipeline (#471).
     if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}) };
     await ledger.writeRun(run);
@@ -747,6 +753,7 @@ export class AutopilotController {
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
             ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
+            graphics: this.#tuning.graphics ?? libraryGraphics,
             // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too;
             // what the person asks for otherwise, as narration by its budget, is a step of its own.
             followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (last === "person" && (trigger === "history" || (run.editOpen === true && trigger !== "start" && trigger !== "narration_budget"))),
