@@ -687,8 +687,8 @@ The server fills the design from nothing, so its examples never stand for conten
 What a claim rests on that was only seen in the footage (#537) can be shown, never quoted.
 A second call, by the verifier in a fresh context, then reads what is drawn, with its place and what its shapes show, beside those sources, and passes a graphic only when a viewer would believe nothing they do not say.
 Other units, months and eras are judged only there.
-For a graphic that leaves the film in view it also reads who and what is on screen, because a person's name over a picture says that this is who is seen; when that is not known, no person is named.
-That is read from the cut the scene is about to get (`linesShown`), so film pinned to a line, held or put in to fill the time counts; film changed under a graphic later is not read again.
+For a graphic that leaves the film in view it also reads who and what is on screen for as long as it can be there, which may be longer than its lines, because a person's name over a picture says that this is who is seen; when that is not known, no person is named.
+That is read from the cut the scene is about to get (`filmShown`), so film pinned to a line, held or put in to fill the time counts; film changed under a graphic later is not read again.
 An answer without a usable verdict on it refuses it.
 A check that fails or takes too long shows nothing either, but settles nothing: the choice could not be made, and only the check is made again.
 The step's report counts what was refused by rule: R1 to R3 for naming something that is not there or taken, R4 to R15 for the server's rules in the order they are numbered in `graphics-rules.ts`, R16 for the second reader.

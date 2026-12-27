@@ -300,11 +300,10 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
       await pass();
       const [first, second] = (await read("graphics-check")).split("Title: Graphic 2");
       expect(first).toContain("It fills the picture.");
-      expect(first).not.toContain("on screen:");
+      expect(first).not.toContain("On screen");
       expect(second).toContain("The door itself");
       expect(second).not.toContain("go on all the same");
-      expect(second).toContain("It sits over the film.");
-      expect(second).toContain("  on screen: ");
+      expect(second).toContain("It sits over the film. On screen while it is there: ");
     });
   });
   it("refuses a figure that only the next line of its scene says", async () => {

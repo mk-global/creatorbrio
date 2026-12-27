@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest";
 
 // Where the plan's motion graphics are in a narrated scene (#531): on the words they are about, for long enough to be
 // read, never two at once, and clear of the captions as they are really drawn. Synthetic lines at 30 frames a second.
-import { placeGraphics, shortestSeconds, type SaidLine, type SceneShown, type ShownGraphic } from "@/lib/video/autopilot/graphics-layout";
+import { placeGraphics, reachOf, shortestSeconds, type SaidLine, type SceneShown, type ShownGraphic } from "@/lib/video/autopilot/graphics-layout";
 import type { DesiredClip } from "@/lib/video/autopilot/materialize";
 import { wordTimes } from "@/lib/video/autopilot/picture-layout";
 import { captionBox } from "@/lib/video/capabilities/captions";
@@ -78,6 +78,23 @@ describe("when a graphic is shown", () => {
     expect(placed([planned("g", { ...STATISTIC, speed: 0.5 }, 2)], scene(said)).at[0][2]).toBe(195);
     // The first line lasts 72 frames, and the opening and closing alone take 90.
     expect(placed([planned("g", STATISTIC, 1)], scene(said)).at).toEqual([["g", 0, 105]]);
+  });
+
+  it("is never on screen outside its reach, which goes past its last line when it lands late", () => {
+    const words = LONG.split(" ");
+    let past = 0;
+    for (let n = 2; n <= words.length; n++) for (let at = 0; at < n; at++) for (const others of [[], [planned("next", STATISTIC, 2)]]) {
+      const where = scene(lines(words.slice(0, n).join(" "), LONG));
+      const own = planned("g", LABEL, 1, 1, { landsOn: words[at] });
+      const [clip] = placeGraphics([own, ...others], where).placed.filter((p) => p.id === "g");
+      if (!clip) continue;
+      const reach = reachOf(own.entry, where)!;
+      expect(clip.start).toBeGreaterThanOrEqual(reach.from);
+      expect(clip.start + clip.duration).toBeLessThanOrEqual(reach.to);
+      if (clip.start + clip.duration > where.said[0].to) past += 1;
+    }
+    expect(past).toBeGreaterThan(50);
+    expect(reachOf(planned("g", LABEL, 9).entry, scene(said))).toBeNull();
   });
 
   it("can be read: each text from when it appears until it goes, and all of them together", () => {

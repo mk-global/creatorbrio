@@ -146,7 +146,7 @@ interface Wanted {
 }
 
 /** When a graphic is wanted, and how long, as it was chosen: how a person changed its look or words moves nothing. Null when its lines are not narrated in the scene. */
-function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas } }: SceneShown): Wanted | null {
+function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas } }: Pick<SceneShown, "said" | "format">): Wanted | null {
   const { entry } = shown;
   const { graphic } = entry;
   const [first, last] = [entry.fromLineId, entry.toLineId].map((id) => said.findIndex((l) => l.lineId === id));
@@ -168,6 +168,12 @@ function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas } }: Sce
     earliest: offset === undefined ? from : 0,
     theirs: entry.changed !== undefined,
   };
+}
+
+/** The frames of its scene a graphic nobody changed can be on screen in: it may begin earlier or end sooner for the others, never outside these. It may outlast its lines. */
+export function reachOf(entry: PlannedGraphic, scene: Pick<SceneShown, "said" | "format">): { from: number; to: number } | null {
+  const wanted = wantedAt({ entry, graphic: entry.graphic }, scene);
+  return wanted && { from: wanted.earliest, to: wanted.start + wanted.length };
 }
 
 /**

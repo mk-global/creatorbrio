@@ -413,9 +413,9 @@ export interface GraphicToCheck {
   words: ReadonlyArray<Pick<DrawnWords, "lines" | "box">>;
   /** What its shapes say without a word (`shapesShown`). */
   shapes: readonly string[];
-  /** Whether it hides the picture; one that does not is read together with what is on screen. */
-  covers: boolean;
-  lines: ReadonlyArray<Pick<GraphicsLine, "text" | "claims" | "shows">>;
+  /** For one that leaves the film in view: everything on screen as long as it can be, also after its lines (`onScreen`); empty when it is not known, null when it hides the picture. */
+  over: string | null;
+  lines: ReadonlyArray<Pick<GraphicsLine, "text" | "claims">>;
 }
 
 export const GRAPHICS_CHECK_SYSTEM_PROMPT = `You are the last reader before motion graphics go into a narrated video. For each numbered graphic you get what it does, every text it draws with its place in the picture, what its shapes show of its numbers, the narrator's lines it is shown with, and the claims those lines cite with the quotes they rest on. The lines, the claims and the quotes are its sources. You decide whether a viewer who reads only the graphic would believe anything the sources do not say.
@@ -455,7 +455,7 @@ export const GRAPHICS_CHECK_SCHEMA = {
 
 export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: Canvas): string {
   const share = (at: number, of: number) => `${Math.round((at / of) * 100)}%`;
-  const shown = graphics.map(({ name, purpose, words, shapes, covers, lines }, i) => {
+  const shown = graphics.map(({ name, purpose, words, shapes, over, lines }, i) => {
     const claims = numberedClaims(lines);
     const drawn = [...words].sort((a, b) => a.box.top - b.box.top || a.box.left - b.box.left);
     return untrustedPageContent({
@@ -465,12 +465,9 @@ export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: 
         "It draws, from top to bottom, with how far from the left and from the top of the picture each text is:",
         ...drawn.map(({ lines: set, box }) => `- ${share(box.left, canvas.width)} to ${share(box.right, canvas.width)} across, ${share(box.top, canvas.height)} to ${share(box.bottom, canvas.height)} down: ${oneLine(set.join(" "))}`),
         ...shapes.map((shape) => `- ${oneLine(shape)}`),
-        covers ? "It fills the picture." : "It sits over the film.",
+        over === null ? "It fills the picture." : `It sits over the film. On screen while it is there: ${over ? oneLine(over) : "not known"}`,
         "The narrator says:",
-        ...lines.flatMap((l) => [
-          `- ${oneLine(l.text)}${l.claims.length > 0 ? ` [cites ${l.claims.map((c) => claims.get(c.id)!.label).join(", ")}]` : ""}`,
-          ...(covers ? [] : [`  on screen: ${l.shows ? oneLine(l.shows) : "not known"}`]),
-        ]),
+        ...lines.map((l) => `- ${oneLine(l.text)}${l.claims.length > 0 ? ` [cites ${l.claims.map((c) => claims.get(c.id)!.label).join(", ")}]` : ""}`),
         ...(claims.size > 0 ? ["The claims:", ...claimsPart(claims)] : ["The lines cite no claim."]),
       ].join("\n"),
       truncated: false,

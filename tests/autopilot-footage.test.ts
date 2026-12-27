@@ -659,8 +659,8 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     const CHECKING = "the last reader before motion graphics";
     const CHOOSING = "where a narrated video gets a motion graphic";
     /** The label's clip after a pass that chooses it, with who the pictures under it show and what its reader was told. */
-    async function labelled({ change, more }: { change?: (d: Production) => unknown; more?: string }) {
-      await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands: "", values: { name: "a warning", role: "" }, why: "It is the point." }] });
+    async function labelled({ change, more, lands = "" }: { change?: (d: Production) => unknown; more?: string; lands?: string }) {
+      await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands, values: { name: "a warning", role: "" }, why: "It is the point." }] });
       await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
       await pass({ ...named(more), graphics });
       expect(calls.filter((c) => c.systemPrompt.includes(CHECKING))).toHaveLength(0);
@@ -674,16 +674,22 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
         const at = c.kind === "video" ? (c.source.inUs + c.source.outUs) / 2 : c.frameUs!;
         return PEOPLE[SEEN.moments.find((m) => m.startUs <= at && at < m.endUs)?.id ?? ""] ?? [];
       });
-      const told = /on screen: (.*)/.exec(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input)![1];
+      const told = /On screen while it is there: (.*)/.exec(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input)![1];
       return { who: [...new Set(who)], told };
     }
 
     it("is everyone in the shots chosen for its line, however long each note is", async () => {
       await answer("footage-editor", { lines: [{ ...CHOICE.lines[0], shots: [shot(BOAT), shot(LETTER)] }, CHOICE.lines[1], { ...CHOICE.lines[2], shots: [shot(4)] }] });
-      const { who, told } = await labelled({ more: `, ${"slowly ".repeat(120)}` });
-      expect(who).toContain("Ben");
+      const { who, told } = await labelled({ more: `, ${"slowly ".repeat(120)}`, lands: "make them stop" });
       for (const name of who) expect(told).toContain(`${name}: `);
       expect(told).toMatch(/Ben: .*; then Ada: /);
+    });
+
+    it("is also who comes on after its line, while it is still there", async () => {
+      await answer("footage-editor", { lines: [CHOICE.lines[0], { ...CHOICE.lines[1], shots: [shot(LETTER)] }, { ...CHOICE.lines[2], shots: [shot(4)] }] });
+      const { who, told } = await labelled({ lands: "make them stop" });
+      expect(who).toContain("Ada");
+      expect(told).toMatch(/^Ben: A boat leaves; .*then Ada: Someone lifts a letter$/);
     });
 
     it("is the footage pinned to its line, not what was chosen before", async () => {

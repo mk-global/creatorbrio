@@ -33,7 +33,7 @@ import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
 import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
-import { notShownFinding, placeGraphics, plannedIn, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
+import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
 import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
 import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
@@ -3588,7 +3588,8 @@ export class Pass {
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
       throw new Stop("failed", null);
     }
-    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan, await this.linesShown()), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
+    const film = await this.filmShown();
+    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan, film), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
     const inReach = { ...request, graphics: graphicsInReach(request) };
     if (inReach.graphics.length === 0) throw new Stop("failed", [...NO_GRAPHICS_TO_READ][offered.length === 0 ? 0 : 1]);
     const input = graphicsEditorInput(inReach);
@@ -3608,20 +3609,24 @@ export class Pass {
     wanted.role = "verifier";
 
     const refused = [...answer.refused];
-    const passed = this.judged(answer.proposed, plan, refused);
+    const passed = this.judged(answer.proposed, plan, refused).map(({ proposed, graphic }) => {
+      const { sceneId, lines, landsOn, why, offered: { graphic: { category }, covers } } = proposed;
+      const entry = plannedEntry(this.doc, { fromLineId: lines[0].id, toLineId: lines.at(-1)!.id, kind: category, graphic, ...(landsOn ? { landsOn } : {}), why });
+      const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+      const reach = entry && !covers ? reachOf(entry, { said: this.saidLines(scene).lines, format }) : null;
+      return { proposed, graphic, entry, over: covers ? null : reach ? (film.get(sceneId)?.(reach.from, reach.to) ?? "") : "" };
+    });
     let checkUsd = 0;
     let checked: ReturnType<typeof parseGraphicsCheck> = null;
     if (passed.length > 0) {
-      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g, covers }, lines }, graphic }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), covers, lines })), format);
+      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g }, lines }, graphic, over }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), over, lines })), format);
       const check = await this.callModel({ ...call, what: "the check of the motion graphics", role: "verifier", systemPrompt: GRAPHICS_CHECK_SYSTEM_PROMPT, schema: GRAPHICS_CHECK_SCHEMA, input: drawn });
       checkUsd = check.costUsd;
       checked = parseGraphicsCheck(check.output, passed.length);
     }
     const chosen = new Map<string, PlannedGraphic[]>();
-    for (const [i, { proposed, graphic }] of passed.entries()) {
-      const { lines, landsOn, why, offered: { graphic: { category } } } = proposed;
-      const entry = checked?.[i].ok ? plannedEntry(this.doc, { fromLineId: lines[0].id, toLineId: lines.at(-1)!.id, kind: category, graphic, ...(landsOn ? { landsOn } : {}), why }) : null;
-      if (entry) chosen.set(proposed.sceneId, [...(chosen.get(proposed.sceneId) ?? []), entry]);
+    for (const [i, { proposed, entry }] of passed.entries()) {
+      if (entry && checked?.[i].ok) chosen.set(proposed.sceneId, [...(chosen.get(proposed.sceneId) ?? []), entry]);
       else refused.push(16);
     }
     const { graphics, records } = withChosen(plan, chosen);
@@ -3666,10 +3671,11 @@ export class Pass {
   }
 
   /**
-   * What is on screen while each line is said, by line id: read from the very cut the scenes are about to get, with the
-   * film pinned to a line, held or put in to fill the time, never from what was chosen for it. Empty where nothing is known.
+   * What is on screen between two frames of each narrator scene (`onScreen`): read from the very cut the scenes are about
+   * to get, with the film pinned to a line, held or put in to fill the time, never from what was chosen for one. A
+   * scene nothing is known of is not among them.
    */
-  private async linesShown(): Promise<Map<string, string>> {
+  private async filmShown(): Promise<Map<string, (from: number, to: number) => string>> {
     if (!this.seen) return new Map();
     const { watched } = this.seen;
     const footageOf = await this.sceneFootage(await this.heldVideos());
@@ -3677,16 +3683,15 @@ export class Pass {
       (this.doc.storyboard?.scenes ?? []).flatMap((scene) => {
         const footage = footageOf.get(scene.id);
         if (footage?.kind !== "footage" && footage?.kind !== "shots") return [];
-        const { frames, lines } = this.saidLines(scene);
-        const lengths = footagePieces(this.doc, frames);
+        const lengths = footagePieces(this.doc, this.saidLines(scene).frames);
         const shots = footage.kind === "shots" ? footage.shots : footage.pieces.map((source, i): SceneShot => ({ kind: "film", frames: lengths[i], source }));
-        return lines.map(({ lineId, from, to }) => [lineId, onScreen(shots, from, to, watched)] as const);
+        return [[scene.id, (from: number, to: number) => onScreen(shots, from, to, watched)] as const];
       })
     );
   }
 
   /** The whole script as the graphics' editor reads it, with what each scene shows already. */
-  private graphicsScenes(plan: GraphicsPlan, shown: ReadonlyMap<string, string>): GraphicsScene[] {
+  private graphicsScenes(plan: GraphicsPlan, film: Awaited<ReturnType<Pass["filmShown"]>>): GraphicsScene[] {
     const text = new Map(this.scriptLines().map((l) => [l.id, l]));
     const asked = new Set(plan.asks.flatMap((a) => a.lines.map((l) => l.lineId)));
     const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
@@ -3697,7 +3702,7 @@ export class Pass {
       return {
         kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
         lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
-          const shows = shown.get(lineId);
+          const shows = film.get(sceneId)?.(from, to);
           return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
         }),
         has: [
