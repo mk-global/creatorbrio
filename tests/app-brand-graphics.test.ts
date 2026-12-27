@@ -220,14 +220,16 @@ describe.skipIf(MISSING !== null && !inCi)(`what a brand's videos taught in the 
 
   it("is one quiet line while the videos are read and when they cannot be, and the rest of the brand is there to edit", { timeout: 60_000 }, async () => {
     await page.setRequestInterception(true);
-    let answer = () => {};
+    // The line may be there before the page has asked, so what is answered is waited for.
+    let asked: (answer: () => void) => void = () => {};
+    const answer = new Promise<() => void>((resolve) => (asked = resolve));
     page.on("request", (r) => {
-      if (/^\/api\/brands\/[^/]+\/graphics$/.test(new URL(r.url()).pathname)) answer = () => void r.respond({ status: 503, contentType: "application/json", body: '{"error":{"code":"videos_unreadable","message":"not now"}}' });
+      if (/^\/api\/brands\/[^/]+\/graphics$/.test(new URL(r.url()).pathname)) asked(() => void r.respond({ status: 503, contentType: "application/json", body: '{"error":{"code":"videos_unreadable","message":"not now"}}' }));
       else void r.continue();
     });
     await page.goto(`${app.url}/brands/${brand.id}`);
     await page.waitForFunction((at) => document.querySelector(at)?.textContent!.includes("Reading what your videos teach…"), { timeout: 20_000 }, FIELDS);
-    answer();
+    (await answer)();
     await page.waitForFunction((at) => document.querySelector(at)!.textContent!.includes("What your videos teach about this could not be read now."), { timeout: 20_000 }, FIELDS);
     expect(await value("pace")).toBe("faster");
     await page.locator("#bname").fill("Second Look Again");
