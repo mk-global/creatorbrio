@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
@@ -104,7 +104,8 @@ afterEach(async () => {
   // Never leave a stand-in CLI running, whatever the test did.
   await finishRun(0).catch(() => {});
   try {
-    process.kill(Number(await readFile(path.join(fakeDir, "pid"), "utf8")), "SIGKILL");
+    const pid = Number(await readFile(path.join(fakeDir, "pid"), "utf8"));
+    if (pid > 0) process.kill(pid, "SIGKILL");
   } catch {
     // Already exited, or never started.
   }
@@ -175,8 +176,10 @@ async function agentSavesSlide(id: string, html = "<div>Saved by the agent</div>
 }
 
 async function fakeCliPid(): Promise<number> {
-  await waitFor(() => existsSync(path.join(fakeDir, "pid")));
-  return Number(await readFile(path.join(fakeDir, "pid"), "utf8"));
+  // Written, not only made: an empty file would read as process 0, which stands for this run's own group.
+  const file = path.join(fakeDir, "pid");
+  await waitFor(() => existsSync(file) && readFileSync(file, "utf8") !== "");
+  return Number(await readFile(file, "utf8"));
 }
 
 function isAlive(pid: number): boolean {
