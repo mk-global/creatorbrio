@@ -922,7 +922,8 @@ describe("how long a script may run", () => {
     expect(over.run.state).toBe("failed");
     expect(over.run.reason).toContain("the script was not usable");
     expect(over.run.reason).toContain("longer than the 90 seconds this format allows");
-    expect(steps(over.report, "script").map((s) => s.outcome)).toEqual(["failed"]);
+    // Refused, asked for once more with the reason, and refused again (#574).
+    expect(steps(over.report, "script").map((s) => s.outcome)).toEqual(["skipped", "failed"]);
     expect((await doc()).script).toBeNull();
     expect((await doc()).storyboard).toBeNull();
 
@@ -2460,10 +2461,12 @@ describe("a stored proposal that is not valid", () => {
   it("says what can be done when the script's three attempts are used up, in the words a Studio user can act on", { timeout: 120_000 }, async () => {
     await ws.create();
     await writeDirector({ hooks: [], chapters: [] });
-    for (let i = 0; i < 3; i++) {
-      const { run } = await pass();
+    // Two attempts in the first pass, the second sent back with the reason (#574), and the last in the next.
+    for (const outcomes of [["skipped", "failed"], ["failed"]]) {
+      const { run, report } = await pass();
       expect(run.state).toBe("failed");
       expect(run.reason).toContain("the script was not usable");
+      expect(steps(report, "script").map((s) => s.outcome)).toEqual(outcomes);
     }
     const { run } = await pass();
     expect(run.state).toBe("failed");
@@ -2553,7 +2556,7 @@ describe("a script that cites what it may not", () => {
     expect(run.state).toBe("failed");
     expect(run.reason).toContain("the script was not usable");
     expect(run.reason).toContain("which is not a claim it may cite");
-    expect(steps(report, "script").map((s) => s.outcome)).toEqual(["failed"]);
+    expect(steps(report, "script").map((s) => s.outcome)).toEqual(["skipped", "failed"]);
     const d = await doc();
     expect(d.script).toBeNull();
     expect(d.storyboard).toBeNull();

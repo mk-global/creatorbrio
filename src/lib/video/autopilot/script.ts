@@ -263,6 +263,22 @@ export const untrustedBlock = (text: string): string =>
   untrustedPageContent({ title: "", text, truncated: false });
 
 /**
+ * What the story director reads when its answer was refused (#574): all it read before, why the server's checks refused
+ * the answer, and the answer itself. Both are, or hold, a model's words, so each is inside an untrusted block.
+ */
+export function correctionInput(input: string, refusal: string, answer: unknown): string {
+  return [
+    input,
+    "",
+    "You have answered this once, and the server's checks refused the whole script. Why:",
+    untrustedBlock(refusal),
+    "The refused script:",
+    untrustedBlock(JSON.stringify(answer) ?? "nothing"),
+    "Write the whole script again with that put right. Keep what already works, and check everything else in it against the rules too: the checks stop at the first thing they refuse.",
+  ].join("\n");
+}
+
+/**
  * What the story director reads: the brief and the target as one JSON value,
  * then each claim that may be narrated under its label, its text inside an
  * untrusted block. The label and the person's note are ours, outside the
