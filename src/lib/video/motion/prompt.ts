@@ -9,7 +9,7 @@ import { CATEGORIES } from "./library-types";
 import { MOTION_FONTS } from "./fonts";
 import { MOTION_LIMITS } from "./types";
 
-export const PROMPT_VERSION = "motion-3";
+export const PROMPT_VERSION = "motion-4";
 
 const fonts = Object.entries(MOTION_FONTS).map(([id, f]) => `  ${id}: ${f.label}, ${f.feel} (weights ${f.weights.join(", ")})`).join("\n");
 
@@ -69,7 +69,7 @@ Think as a motion designer for film and good documentary work, then write. Decid
 - Then hold still enough to read: at least 0.35 s for each word on screen after it has arrived. Something may keep living quietly in the hold (a slow push on a picture, a drift, a glow), never the words being read.
 - Calm subjects move slowly, with "sine", long overlaps and soft shapes. Tense or comic ones are quick, with contrast between stillness and a hit. Do not use bounce for serious things.
 - Type: one large size that dominates, one or two much smaller. On wide, headlines are 90 to 200 px, body 34 to 52; on tall, 90 to 180 and 40 to 60. Nothing under 28. Use weight, tracking and case for hierarchy. Leave generous space; align to a few shared edges.
-- Keep words inside: wide x 120 to 1800, y 90 to 990; tall x 80 to 1000, y 200 to 1560 (apps cover the bottom and right of a vertical video).
+- Keep words inside: wide x 120 to 1800, y 90 to 990; tall x 80 to 950, y 280 to 1240 (apps cover the top, the bottom and the right of a vertical video).
 - Depth and finish: a ground that is not flat, a picture that sits in its light, a thin rule, a crop that surprises. No effect without a purpose, no clip art, no shapes scattered as decoration.
 - If it is meant to sit over footage (a label, a caption, a callout), draw no ground; give the words a plate or shadow so they read over any picture. If it is a full-screen graphic, draw a ground with "bleed": true, fading or wiping in at the start and out at the end.
 - It must still look right when a name is twice as long, when an optional line is empty, and when a list has its fewest or most items: use groups with layout rather than fixed positions for things that follow each other.

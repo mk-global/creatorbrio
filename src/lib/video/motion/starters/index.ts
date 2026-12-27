@@ -24,4 +24,7 @@ export interface Starter {
   design: MotionDesign;
 }
 
+/** Raised when the starters' own designs are put right, so a library that took them as they were gets them once more. */
+export const STARTERS_VERSION = 2;
+
 export const STARTERS: readonly Starter[] = [characterIntro, timeline, beforeAfter, breathing, lowerThird, quote, statistic];

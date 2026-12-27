@@ -4,19 +4,18 @@
  * change set that puts one in a video. Pure; the store and the capability stay
  * the judges.
  */
-import { brandStyle } from "@/lib/video/motion/brand";
 import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
-import type { GraphicSummary, GraphicView, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import { clock, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
-import { DEFAULT_BRAND, type Brand } from "@/types/brand";
 import type { Clip, GraphicsClip, JsonValue, Production, Track } from "@/types/production";
 import type { MotionAsk } from "./api";
 import { mediaLabel, mediaName } from "./media-placement";
+import { plannedRange } from "./edits";
 import type { MediaView, ProductionOp } from "./types";
 
 export const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
@@ -131,16 +130,6 @@ export function pictureOps(production: Production, graphic: Pick<MotionGraphic, 
 export type GraphicPlan = { ok: true; summary: string; clipId: string; ops: ProductionOp[] } | { ok: false; reason: string };
 
 /**
- * A graphic's content as a video starts with it (#529): one for every brand
- * takes the look of the video's brand, and one made for a brand keeps its own.
- * What the person then sets in the video wins over both. A brand whose colours
- * were never set has no look to give.
- */
-export function inBrandOf(graphic: Pick<GraphicView, "brandId" | "content">, brand: Pick<Brand, "colors" | "fonts"> | undefined): MotionContent {
-  return graphic.brandId === null && brand && JSON.stringify(brand.colors) !== JSON.stringify(DEFAULT_BRAND.colors) ? { ...graphic.content, style: brandStyle(brand) } : graphic.content;
-}
-
-/**
  * Puts a graphic on the timeline at a frame, exactly there: on the titles track
  * when it has room, else on a graphics track of its own above it, so it never
  * lands somewhere else than the person chose.
@@ -197,12 +186,13 @@ export function refreshed(graphic: MotionGraphic, latest: MotionContent): Motion
   return { ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, says, latest.values) } };
 }
 
-/** How long a clip on its track may be, in frames: up to the clip after it. */
+/** How long a clip on its track may be, in frames: up to the clip after it, and for one from the plan up to the end of its scene. */
 export function lengthRange(production: Production, clip: GraphicsClip): { min: number; max: number } {
   const { fps } = production.format;
   const track = production.timeline.tracks.find((t) => (t.clips as { id: string }[]).some((c) => c.id === clip.id));
   const next = Math.min(...(track?.clips ?? []).filter((c) => c.start >= clip.start + clip.duration).map((c) => c.start), Infinity);
-  return { min: Math.round(MOTION_LIMITS.duration.min * fps), max: next === Infinity ? 600 * fps : next - clip.start };
+  const end = Math.min(next, plannedRange(production, clip)?.end ?? Infinity);
+  return { min: Math.round(MOTION_LIMITS.duration.min * fps), max: end === Infinity ? 600 * fps : Math.max(1, end - clip.start) };
 }
 
 /** Values with one input changed; back to the design's own when `value` is undefined. */

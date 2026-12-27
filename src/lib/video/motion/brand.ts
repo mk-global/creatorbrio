@@ -5,8 +5,9 @@
  * so a brand has nothing more to fill in and its file is unchanged. The style
  * chosen for a use is copied into it: changing a brand never changes a video.
  */
-import type { BrandConfig } from "@/types/brand";
+import { DEFAULT_BRAND, type Brand, type BrandConfig } from "@/types/brand";
 import { closestFont } from "./fonts";
+import type { GraphicView, MotionContent } from "./library-types";
 import type { MotionStyle, Palette } from "./types";
 
 const HEX = /^#[0-9a-f]{6}$/;
@@ -49,4 +50,14 @@ export function brandStyle(brand: Pick<BrandConfig, "colors" | "fonts">): Motion
   const text = readable ?? (contrast(dark, background) >= contrast("#ffffff", background) ? dark : "#ffffff");
   const palette: Palette = { background, surface, primary, secondary, accent, text, muted: mix(text, background, 0.36) };
   return { palette, fonts: { heading: closestFont(fonts.heading), body: closestFont(fonts.body) } };
+}
+
+/**
+ * A graphic's content as a video starts with it (#529): one for every brand
+ * takes the look of the video's brand, and one made for a brand keeps its own.
+ * What the person then sets in the video wins over both. A brand whose colours
+ * were never set has no look to give.
+ */
+export function inBrandOf(graphic: Pick<GraphicView, "brandId" | "content">, brand: Pick<Brand, "colors" | "fonts"> | undefined): MotionContent {
+  return graphic.brandId === null && brand && JSON.stringify(brand.colors) !== JSON.stringify(DEFAULT_BRAND.colors) ? { ...graphic.content, style: brandStyle(brand) } : graphic.content;
 }

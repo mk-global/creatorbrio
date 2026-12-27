@@ -8,11 +8,12 @@
  * nothing here ever changes a video.
  */
 import { randomUUID } from "node:crypto";
-import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { DataFileCorruptError, listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { undrawable } from "./capability";
 import { readMotionGraphic } from "./design";
 import type { GraphicDetails, GraphicSummary, LibraryGraphic, MotionCategory, MotionContent, MotionEditorial, MotionVersion } from "./library-types";
-import { STARTERS } from "./starters";
+import { STARTERS, STARTERS_VERSION } from "./starters";
+import type { MotionDesign } from "./types";
 
 const FOLDER = "motion-graphics";
 const SEEDED = "motion-library.json";
@@ -37,10 +38,20 @@ const fileOf = (id: string): string => {
 };
 const now = () => new Date().toISOString();
 
+/** Which starters were put in the library, and up to which version of their designs. */
+interface Seeded {
+  starters: string[];
+  refreshed?: number;
+}
+
 let seeding: Promise<void> | null = null;
 /** Puts each starter in the library once; one the person deleted does not come back. */
 function seed(): Promise<void> {
-  seeding ??= mutateData<{ starters: string[] }, void>(SEEDED, () => ({ starters: [] }), async (data) => {
+  seeding ??= mutateData<Seeded, void>(SEEDED, () => ({ starters: [], refreshed: STARTERS_VERSION }), async (data) => {
+    if ((data.refreshed ?? 1) < STARTERS_VERSION) {
+      for (const { id, design } of STARTERS) if (data.starters.includes(id)) await refresh(id, design);
+      data.refreshed = STARTERS_VERSION;
+    }
     for (const { id, design, ...details } of STARTERS) {
       if (data.starters.includes(id)) continue;
       const at = now();
@@ -58,6 +69,23 @@ function seed(): Promise<void> {
     throw error;
   });
   return seeding;
+}
+
+/** Gives a starter nobody has changed its design as it is now. One that was changed, deleted or damaged stays as it is. */
+async function refresh(id: string, design: MotionDesign): Promise<void> {
+  try {
+    await mutateData<LibraryGraphic, void>(
+      fileOf(id),
+      () => {
+        throw new GraphicNotFound();
+      },
+      (graphic) => {
+        if (graphic.origin === "starter" && graphic.revision === 1 && !graphic.polished) graphic.content.design = design;
+      }
+    );
+  } catch (error) {
+    if (!(error instanceof GraphicNotFound || error instanceof DataFileCorruptError)) throw error;
+  }
 }
 
 export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unreadable: number }> {

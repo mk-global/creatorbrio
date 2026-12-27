@@ -208,6 +208,9 @@ class Layout {
       return { layer: cell as Layer, scope: inside };
     });
     this.stack(node, { layout: "row", ...stackOf(layer) }, cells, room);
+    // Items in a column each have a share of its height: words past it would lie over the next one's.
+    const over = (cell: LaidNode, i: number) => cell.y + lowestLine(cell) > (node.children[i + 1]?.y ?? node.h) + 2;
+    if (pick(layer.layout ?? "row", this.layout) === "column" && node.children.some(over)) this.warn(layer, "crowded");
   }
 
   /** Lays children out one after another, or freely, and gives the node its height when it has none. */
@@ -333,6 +336,9 @@ class Layout {
     }
   }
 }
+
+/** Where the lowest words in a node end, from its own top. */
+const lowestLine = (node: LaidNode): number => Math.max(node.text ? node.text.top + node.text.lines.length * node.text.size * node.text.lineHeight : 0, ...node.children.map((c) => c.y + lowestLine(c)));
 
 /** Whether a layer is as tall as what it holds when nothing says otherwise. */
 function sized(layer: Layer): boolean {

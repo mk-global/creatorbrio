@@ -10,11 +10,12 @@ import { Loader2, Plus } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import { editedPhrase } from "@/lib/relative-time";
+import { inBrandOf } from "@/lib/video/motion/brand";
 import type { GraphicView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
 import { newEditProduction } from "@/lib/video/production/new-production";
 import { freshClipId } from "@/lib/video/studio/clip-placement";
-import { inBrandOf, placeGraphic } from "@/lib/video/studio/motion-library";
+import { placeGraphic } from "@/lib/video/studio/motion-library";
 import { cryptoRandom, newProductionId, sortProductions } from "@/lib/video/studio/production-ids";
 import type { ProductionSummary } from "@/lib/video/studio/types";
 import { Modal } from "../library/Modal";

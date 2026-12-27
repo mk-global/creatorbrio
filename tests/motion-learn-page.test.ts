@@ -5,12 +5,12 @@ import { describe, expect, it } from "vitest";
 
 import { JobList } from "@/components/studio/motion/JobList";
 import { COMPARED_IF_THERE, lookedThrough } from "@/components/studio/motion/learn/sent";
-import { brandStyle } from "@/lib/video/motion/brand";
+import { brandStyle, inBrandOf } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery } from "@/lib/video/motion/reference";
 import { callsLeft, mostCalls } from "@/lib/video/motion/reference-types";
 import { copiedFrom, readTechnique, shownOf, stretchAround, techniqueBrief } from "@/lib/video/motion/technique";
-import { againOf, clock, inBrandOf, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
+import { againOf, clock, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { DEFAULT_BRAND, type Brand } from "@/types/brand";
 

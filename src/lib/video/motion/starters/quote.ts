@@ -29,11 +29,11 @@ export const quote: Starter = {
     ],
     layers: [
       { type: "rect", name: "Ground", bleed: true, fill: { type: "linear", angle: 155, stops: [{ color: "$surface", at: 0 }, { color: "$background", at: 65 }] }, tracks: [{ prop: "opacity", keys: [[0, 0], [0.6, 1], [6.4, 1], [7, 0]] }] },
-      { type: "path", name: "Mark", d: "M0 60C0 24 20 4 50 0L54 12C36 18 28 28 28 42H50V100H0ZM74 60C74 24 94 4 124 0L128 12C110 18 102 28 102 42H124V100H74Z", view: [128, 100], fill: "$accent", box: { wide: { x: 200, y: 230, w: 116, h: 90 }, tall: { x: 100, y: 480, w: 128, h: 100 } }, tracks: [{ prop: "opacity", keys: [[0.4, 0], [1, 1], [6.1, 1], [6.5, 0]] }, { prop: "y", keys: [[0.4, 24], [1.1, 0, "out-strong"]] }] },
       {
-        type: "group", layout: "column", gap: 44, box: { wide: { x: 200, y: 360, w: 1500, h: 520 }, tall: { x: 100, y: 630, w: 880, h: 900 } },
+        type: "group", layout: "column", gap: 44, justify: "center", box: { wide: { x: 200, y: 120, w: 1500, h: 840 }, tall: { x: 100, y: 280, w: 850, h: 960 } },
         children: [
-          { type: "text", name: "Words", text: "{{quote}}", font: "heading", weight: 600, size: { wide: 104, tall: 100 }, lineHeight: 1.14, color: "$text", maxLines: { wide: 4, tall: 7 }, reveal: { by: "word", effect: "blur", at: 0.8, over: 1.5, duration: 0.7 }, exit: { by: "block", effect: "fade", at: 6.1, over: 0, duration: 0.5 } },
+          { type: "path", name: "Mark", d: "M0 60C0 24 20 4 50 0L54 12C36 18 28 28 28 42H50V100H0ZM74 60C74 24 94 4 124 0L128 12C110 18 102 28 102 42H124V100H74Z", view: [128, 100], fill: "$accent", box: { w: 116, h: 90 }, tracks: [{ prop: "opacity", keys: [[0.4, 0], [1, 1], [6.1, 1], [6.5, 0]] }, { prop: "y", keys: [[0.4, 24], [1.1, 0, "out-strong"]] }] },
+          { type: "text", name: "Words", text: "{{quote}}", font: "heading", weight: 600, size: { wide: 104, tall: 100 }, lineHeight: 1.14, color: "$text", maxLines: { wide: 4, tall: 6 }, reveal: { by: "word", effect: "blur", at: 0.8, over: 1.5, duration: 0.7 }, exit: { by: "block", effect: "fade", at: 6.1, over: 0, duration: 0.5 } },
           {
             type: "group", layout: "row", gap: 24, align: "center", if: "speaker", box: { h: 60 },
             children: [

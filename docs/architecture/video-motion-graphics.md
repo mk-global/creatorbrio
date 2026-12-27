@@ -15,6 +15,7 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 
 Seven starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
+When the app puts a starter's own design right, a library gets it once, only in a starter nobody has changed (`STARTERS_VERSION`, `refresh()` in `store.ts`).
 
 ## One library for every brand
 
@@ -51,6 +52,7 @@ Text is measured on the server with the bundled fonts' own metrics, wrapped, mad
 **A brand needs nothing new.**
 `brandStyle()` works a style out from the colours and fonts a brand already stores, so brand files ([brand-file.md](brand-file.md)) are unchanged and stay compatible.
 The style is copied into the graphic or the clip: changing a brand changes nothing already made.
+Two of a brand's colours can meet in a design and not read on each other; `readable()` moves the one that is not the brand's ground or text until its words have a contrast of 3, in the style only, never in the design.
 
 ## Where it is
 
@@ -60,6 +62,7 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 | Fonts, measuring and layout | `fonts.ts`, `font-metrics.json` (made by `scripts/motion-font-metrics.mjs`), `text.ts`, `layout.ts` |
 | Time, and the document's CSS and markup | `timing.ts`, `emit.ts` |
 | The capability, and when a graphic hides what is under it | `capability.ts`, `coverage.ts` |
+| Where its words are drawn and on what, and a look they can be read in | `measure.ts`, `readable.ts` |
 | One graphic by itself, for previews and contact sheets | `document.ts` |
 | The designer: its brief, its answers, its looks at the result | `prompt.ts`, `assistant.ts` |
 | Requests in the background | `jobs.ts` |
@@ -227,7 +230,7 @@ How good a channel's graphics are cannot be told from a web search, so they are 
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
 | `data/motion-references/<id>.json` | One video that was studied: where it is, or its public address, title and channel, what was read from it and what was made. No picture of it |
 | `data/motion-research/<id>.json` | One subject that was researched: the videos and why, what was seen in them, what was chosen, what was made and what the person decided |
-| `data/motion-library.json` | Which starters were put in the library |
+| `data/motion-library.json` | Which starters were put in the library, and up to which version of their designs |
 | `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
 
 ## API
