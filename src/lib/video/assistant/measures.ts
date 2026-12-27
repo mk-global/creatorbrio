@@ -74,7 +74,7 @@ export function measuresOf(doc: Production): string[] {
     const bare = film.filter((x) => !track(STUDIO_TRACKS.captions).some((c) => c.sceneId === x.id)).length;
     out.push(`${cues.length} captions, ${Math.round(cues.reduce((n, q) => n + q.text.length, 0) / cues.length)} characters each on average${long > 0 ? `, ${long} of more than two short lines` : ""}.${bare > 0 ? ` ${bare} of ${film.length} scenes of the film's own words have no captions.` : ""}`);
   } else out.push("There are no captions.");
+  if (track(STUDIO_TRACKS.music).length === 0) out.push("There is no music.");
 
-  if (track(STUDIO_TRACKS.music).length === 0) out.push("There is no music, and none can be added yet.");
   return out;
 }

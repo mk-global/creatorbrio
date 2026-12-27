@@ -4,7 +4,7 @@
  * never calls a video current when it is not, or quiet when a person has to
  * decide, is unit-tested.
  */
-import type { Finding, ReportStep, RunState } from "@/lib/video/autopilot/types";
+import { FOLLOWS_EDITS, type Finding, type ReportStep, type RunState } from "@/lib/video/autopilot/types";
 import type { Production } from "@/types/production";
 import type { AutopilotRunView } from "./types";
 
@@ -18,6 +18,10 @@ const STATE_LABEL: Record<RunState, string> = {
   interrupted: "Interrupted",
   failed: "Needs attention",
 };
+
+/** Why a file cannot become the video's music now (#559): the plan would only be written down, and what was placed by hand taken away, with nothing to lay the new music. */
+export const musicRefused = (state: RunState): string | null =>
+  FOLLOWS_EDITS.has(state) ? null : "Automatic production is stopped for this video, so the music would not reach it. Press Resume above, then use the file as music again.";
 
 export interface AutopilotStatus {
   label: string;

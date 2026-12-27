@@ -642,6 +642,34 @@ A scene that would lie on a clip a person placed by hand, or push one onto anoth
 The film's own words are captioned from the first one said and are gone soon after the last, so none stands through its silence.
 Where a person put a caption of their own over a dialogue scene, theirs stays, and the film's words are captioned beside it.
 
+### Music
+
+Music is the creator's own file, in the plan as `storyboard.structure.music` (#559, schema 14): the media, how present it is (`quiet` or `present`) and the scenes it plays under, or null for every narrated one.
+CreatorBrio never finds, buys or makes music.
+A file can be used when it was imported by a person, its use is on record and it lasts at least 15 seconds.
+Importing a file records that the person may use it, which the import form and **Use as music** say; CreatorBrio cannot check it.
+
+After the scenes are laid out, every pass fits it to them (`music.ts`):
+
+- It plays under narrated scenes and leaves wherever the film speaks or plays by itself, which has its own sound and score.
+  A passage of less than six seconds has none, unless the creator named its scenes; then two seconds are enough.
+- After film it goes on from where it was, begins again when it runs out, with a soft join, and fades out with the video.
+  When it runs out within six seconds of a passage's end it ends there, instead of beginning again for a moment.
+- Its level is set from what FFmpeg measures on this computer, 9 LU under the narrator's own loudness for `quiet` and 5 LU for `present`, and the mix lowers it by a further 12 dB while a voice is heard.
+  A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
+- It comes up in the breaths between lines, and stays down in a silence that was left to the film (about a second or more with the film's own sound opened, `filmsOwn`), whose words, score or quiet are what is meant to be heard.
+
+It is separate from `direction`, so music on an older video never cuts it again.
+A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
+Music a person placed or changed by hand on the timeline is theirs: no pass lays the plan's music again, with an information finding (`music_by_hand`), until they use a file as music again, which replaces it, or agree to the assistant replacing it.
+A sound that is not music, because it is shorter than 15 seconds or was made by CreatorBrio, goes on a track of its own (`t-sounds`) when it is added to the timeline, so an effect never counts as the music.
+The pieces beside it that they did not change then keep their place in the film like clips placed by hand, and are cut short for what they would lie on and at the end of the video.
+Deleting a piece of the plan's music, as it was laid or changed by hand since, takes the scenes it was under for as long as any other piece out of the plan's music, and at least the one it was under longest, so it does not come back; with the last scene the plan has no music.
+The plan names scenes and not moments, so in a scene longer than the piece the rest of that scene's music goes too.
+Holding a frame of film that is heard moves what follows, but not the pieces automatic production laid, which it fits again in its next pass; while production is stopped they wait for **Resume**, and may until then be heard under film that speaks.
+**Use as music** is refused with a message while the run does not follow edits, because nothing would lay the new music.
+A file that is gone from the library leaves the video without music and is reported (`music_missing`), as is music that has no passage to play under (`music_nowhere`); neither stops a run.
+
 ### The story as a whole
 
 A source script can have good chapters and still not be a story (#515).
@@ -986,7 +1014,9 @@ A scene is a script section, so its take is its section's narration; the engines
   Realization places the whole take at the scene's start, makes the scene's clips as long as the take and the silence after it, and times its captions from the take's words as the compiler does (`wordCues`); a scene whose words cannot all be captioned is reported (`captions_unfit`) and not realized.
   The planned length (`durationTargetMs`) stays the estimate made when the scene's lines were written, at the voice's rate then ([Length](#length)), and later scenes ripple as for any change of length.
 - **Never half spoken.**
-  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered), it waits without narration while the takes already placed stay, and with none placed the video is silent, with the finding that says why (#566); a scene whose text cannot be shown, and the chapters an editorial finding holds, wait in the same way.
+  When a scene that needs a new take cannot get one (no engine, a take charged and not delivered), it waits without narration while the takes already placed stay, and with none placed the video is silent, with the finding that says why (#566).
+  A take paid for and not placed yet, because the voice ran out after it, is placed with those that stay.
+  A scene whose text cannot be shown, and the chapters an editorial finding holds, wait in the same way.
   A video longer than the format is silent as a whole, and the takes bought are kept.
   Before each purchase the pass looks whether the video was edited since it read it, and starts again if so, so words that were just changed are not paid for (#566); a take already asked for is kept and used again when its words come back.
 - **Unchanged, nothing is spent.**

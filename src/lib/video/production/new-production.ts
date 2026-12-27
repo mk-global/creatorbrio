@@ -22,6 +22,8 @@ export const STUDIO_TRACKS = {
   narration: "t-narration",
   /** Added by automatic production above every other track, for the fade a video ends with (#554). */
   fade: "t-fade",
+  /** Added when a person first places a sound that is not music, so that it never counts as the video's music (#559). */
+  sounds: "t-sounds",
 } as const;
 
 /**

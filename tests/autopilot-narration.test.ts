@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -299,6 +300,118 @@ describe("a narrated run", () => {
     const level = (s: Scene) => Math.max(...plan.audio.find((a) => a.clipId === voiceClip(after, s)!.id)!.envelope.map((p) => p.gain));
     expect(level(scene)).toBeCloseTo(10 ** (-5 / 20), 3);
     for (const s of others) expect(level(s)).toBeCloseTo(1, 3);
+  });
+
+  it("lays the creator's music under the narrator at a level set from both, and keeps it fitting as the video changes (#559)", { timeout: 90_000 }, async () => {
+    await ws.create();
+    await targetTheNarrationMeets();
+    await pass();
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Slow morning.wav");
+    // A loud piece of 16 seconds, shorter than the video, so that it has to begin again.
+    await writeFile(file, writeWav(Int16Array.from({ length: 16 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: media } = await ws.media.importPath(file);
+    const bought = engine.requests.length;
+    const structure = (await doc()).storyboard!.structure!;
+    await personChange([{ op: "setStoryStructure", structure: { ...structure, music: { mediaId: media.mediaId, level: "quiet", scenes: null } } }]);
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(engine.requests.length).toBe(bought);
+    expect(ran(report, "realize")).toEqual([]);
+
+    const musicOf = (d: Production) => d.timeline.tracks.find((t) => t.id === "t-music")!.clips as AudioClip[];
+    const endOf = (d: Production) => Math.max(...d.timeline.tracks.filter((t) => t.id !== "t-music").flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
+    const laid = await doc();
+    const clips = musicOf(laid);
+    expect(clips.length).toBeGreaterThan(1);
+    expect(clips[0].start).toBe(0);
+    for (const [i, c] of clips.entries()) if (i > 0) expect(c.start).toBe(clips[i - 1].start + clips[i - 1].duration);
+    expect(clips.at(-1)!.start + clips.at(-1)!.duration).toBe(endOf(laid));
+    expect(clips.at(-1)!.fadeOutFrames).toBeGreaterThan(0);
+    // Far louder than a voice as it was recorded, so it is brought well under it, and lower still while the voice is heard.
+    expect(clips[0].gainDb[0].value).toBeLessThan(-6);
+    const { plan } = await compiledCaptions(laid, speakingScenes(laid)[0]);
+    expect(plan.audio.filter((a) => a.role === "music").map((a) => a.clipId)).toEqual(clips.map((c) => c.id));
+
+    // Again without a change: nothing moves.
+    await pass();
+    expect(musicOf(await doc())).toEqual(clips);
+
+    // A sound of the person's that is not music is nothing to it, and a song of theirs moves with the scene it starts in.
+    const second = speakingScenes(laid)[1];
+    const from = voiceClip(laid, second)!.start;
+    await personChange([{ op: "addTrack", track: { id: "t-sounds", kind: "audio", role: "sfx", muted: false, clips: [] }, index: laid.timeline.tracks.length }, { op: "insertClip", trackId: "t-sounds", clip: { kind: "audio", id: "slam", start: from, duration: 30, source: { mediaId: media.mediaId, inUs: 0, outUs: 1_000_000 }, gainDb: [] } }]);
+
+    // A longer silence makes the video longer, and the music still ends with it.
+    const [scene] = speakingScenes(laid);
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, pauses: [{ lineId: scene.scriptLineIds.at(-1)!, ms: 4_000 }] } } }]);
+    await pass();
+    const longer = await doc();
+    expect(endOf(longer)).toBeGreaterThan(endOf(laid));
+    const refitted = musicOf(longer);
+    expect(longer.timeline.tracks.find((t) => t.id === "t-sounds")!.clips[0].start).toBe(voiceClip(longer, second)!.start);
+    expect(refitted.at(-1)!.start + refitted.at(-1)!.duration).toBe(endOf(longer));
+
+    // One the person changed themselves is theirs from then on.
+    await personChange([{ op: "setClipFades", clipId: refitted[0].id, fadeInFrames: 45, fadeOutFrames: 0 }]);
+    const touched = musicOf(await doc());
+    await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, pauses: [] } } }]);
+    const { report: after, run: last } = await pass();
+    expect(last.state).toBe("idle");
+    const kept = await doc();
+    expect(musicOf(kept)[0]).toEqual(touched[0]);
+    // What automatic production laid beside it is not heard after the shorter video.
+    expect(musicOf(kept).at(-1)!.start + musicOf(kept).at(-1)!.duration).toBe(endOf(kept));
+    expect(after.findings.map((f) => f.code)).toContain("music_by_hand");
+  });
+
+  it("gives a new video its brand's music, and says so when the file is gone (#559)", { timeout: 90_000 }, async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Theme.wav");
+    await writeFile(file, writeWav(Int16Array.from({ length: 20 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: media } = await ws.media.importPath(file);
+    const playbook = { music: { mediaId: media.mediaId, name: "Theme.wav", level: "present" as const } };
+    expect((await ws.store.create(newAutopilotProduction({ id: ID, name: "Sleep", at: AT, format: "youtube", instruction: "Explain three habits for better sleep", playbook }))).status).toBe("applied");
+    await targetTheNarrationMeets();
+    await pass();
+    const made = await doc();
+    expect(made.storyboard!.structure!.music).toEqual({ mediaId: media.mediaId, level: "present", scenes: null });
+    expect((made.timeline.tracks.find((t) => t.id === "t-music")!.clips as AudioClip[]).every((c) => c.source.mediaId === media.mediaId && c.provenance.by === "system")).toBe(true);
+
+    // Music asked for only where nobody narrates plays nowhere, and the report says so.
+    await personChange([{ op: "setStoryStructure", structure: { ...made.storyboard!.structure!, music: { mediaId: media.mediaId, level: "present", scenes: [] } } }]);
+    expect((await pass()).report.findings.map((f) => f.code)).toContain("music_nowhere");
+
+    // A sound CreatorBrio made has no right on record, so it is never laid, whatever a plan says.
+    const take = voiceClip(made, speakingScenes(made)[0])!.source.mediaId;
+    await personChange([{ op: "setStoryStructure", structure: { ...made.storyboard!.structure!, music: { mediaId: take, level: "quiet", scenes: null } } }]);
+    expect((await pass()).report.findings.map((f) => f.code)).toContain("music_missing");
+    expect((await doc()).timeline.tracks.find((t) => t.id === "t-music")!.clips).toEqual([]);
+
+    const gone = { ...made.storyboard!.structure!, music: { mediaId: "f".repeat(64), level: "quiet" as const, scenes: null } };
+    await personChange([{ op: "setStoryStructure", structure: gone }]);
+    const { report, run } = await pass();
+    expect(run.state).toBe("idle");
+    expect(report.findings.map((f) => f.code)).toContain("music_missing");
+    expect((await doc()).timeline.tracks.find((t) => t.id === "t-music")!.clips).toEqual([]);
+  });
+
+  it("keeps the music at its level when a pass stops before it narrates (#559)", { timeout: 90_000 }, async () => {
+    const file = path.join(await mkdtemp(path.join(tmpdir(), "music-")), "Theme.wav");
+    await writeFile(file, writeWav(Int16Array.from({ length: 40 * 16_000 }, (_, i) => Math.round(Math.sin(i / 9) * 16_000)), 16_000));
+    const { record: media } = await ws.media.importPath(file);
+    await ws.create();
+    await targetTheNarrationMeets();
+    await pass();
+    const structure = (await doc()).storyboard!.structure!;
+    await personChange([{ op: "setStoryStructure", structure: { ...structure, music: { mediaId: media.mediaId, level: "quiet", scenes: null } } }]);
+    await pass();
+    const d = await doc();
+    const gains = (p: Production) => (p.timeline.tracks.find((t) => t.id === "t-music")!.clips as AudioClip[]).map((c) => c.gainDb[0].value);
+    const before = gains(d);
+    expect(before.length).toBeGreaterThan(0);
+    await writeFile(path.join(ws.fakeDir, "output-reviser.json"), JSON.stringify({ nothing: "usable" }));
+    await personChange([{ op: "upsertClaim", claim: sent(claimByText(d, "People who saw"), { text: "In one study of 40 adults, people who saw morning light soon after waking fell asleep earlier that night." }) }]);
+    expect((await pass()).run.state).toBe("failed");
+    expect(gains(await doc())).toEqual(before);
   });
 
   it("re-narrates and re-times only the scene whose line a claim correction rewrote", { timeout: 60_000 }, async () => {

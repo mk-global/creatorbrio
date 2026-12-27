@@ -34,7 +34,8 @@ import { stepLabel } from "../studio/history-labels";
 import { jsonObject, clean } from "../library/understanding/answer";
 import { claudeUnderstandingCaller, type UnderstandingCaller } from "../library/understanding/caller";
 import { sceneAt, sceneRanges } from "../studio/story";
-import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type Picks, type Refs } from "./changes";
+import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type MusicFile, type Picks, type Refs } from "./changes";
+import { musicByHand } from "@/lib/video/studio/media-placement";
 import { aboutOf, clipInWords, clock, digest, filmShown, neverWrittenOver, refsOf } from "./digest";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
@@ -44,6 +45,8 @@ import { replacedBy, unchanged } from "./unchanged";
 
 export const ASSISTANT_MODEL = "claude-opus-5-6";
 export const ASSISTANT_EFFORT = "low";
+/** How many of the creator's pieces of music the model is told of. */
+const MUSIC_READ = 20;
 const CAP_USD = 1;
 const TIMEOUT_MS = 240_000;
 /** A review reads the whole video and thinks longer than a request about one place (#557). */
@@ -64,7 +67,7 @@ const LENGTH_TOLERANCE = 0.05;
 interface Proposal {
   changes: Change[];
   picks: Array<[number, FoundFilm]>;
-  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]> };
+  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]> };
   /** The scenes edited by hand when the question was put: a yes is to these being made again, and to no others. */
   byHand: string[];
   /** What each change would replace as it was when it was thought of, so a yes never puts it over newer work. */
@@ -109,8 +112,8 @@ function viewOf(stored: StoredTurn, all: readonly StoredTurn[] = []): AssistantT
   return turn as AssistantTurn;
 }
 const titleIn = (review: StoredTurn, ideaId: string) => review.review?.ideas.find((i) => i.id === ideaId)?.title ?? "One improvement";
-const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips) });
-const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips] });
+const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []) });
+const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music] });
 const UNDO = /^(please\s+)?((undo|revert)(\s+(that|it|this))?|take(\s+(that|it|this))?\s+back)(\s+(that|it|this|the|my|your|last|change|edit|previous))*(,?\s*please)?[.!]?$/i;
 /** The assistant's own change is meant, not whatever was done last. */
 const YOURS = /\byour\b/i;
@@ -176,11 +179,17 @@ function placeOf(change: Change): string | null {
   return `${change.do} ${"clip" in change ? change.clip : "scene" in change ? change.scene : ""}`;
 }
 
+/** Whether two changes set the same thing, so the second leaves nothing of the first, there or in one scene of it. */
+function sameThing(a: Change, b: Change): boolean {
+  if (placeOf(b) !== null && placeOf(a) === placeOf(b)) return true;
+  // The level of the voice and the captions are each scene's own, also when they are set for all of them.
+  if ((a.do === "voice" || a.do === "captions") && a.do === b.do) return a.scene === null || b.scene === null;
+  // New words may bring a tone of their own.
+  return a.do === "tone" && b.do === "rewrite" && b.tone !== null && a.line === b.line;
+}
+
 /** Whether a change replaces what an earlier idea does. */
-const taken = ({ changes, owners }: OfReview) => (i: number): boolean => {
-  const place = placeOf(changes[i]);
-  return place !== null && changes.some((c, k) => k < i && owners[k] !== owners[i] && placeOf(c) === place);
-};
+const taken = ({ changes, owners }: OfReview) => (i: number): boolean => changes.some((c, k) => k < i && owners[k] !== owners[i] && sameThing(c, changes[i]));
 
 /** Whether the video's voice says a line in a tone; a video whose voice is not chosen yet may get one that does. */
 function saysTones({ voice }: Production): boolean {
@@ -200,6 +209,8 @@ export interface AssistantDeps {
   understood(mediaIds: readonly string[]): Promise<MediaUnderstanding[]>;
   /** What looks through the video's own source, made when a change first needs it; null for a video without one. */
   finder(run: { collectionId: string; mediaIds: string[] | null }): Finder;
+  /** The creator's own music that can be used, the newest first (#559). */
+  music(): Promise<MusicFile[]>;
   now(): string;
   newId(prefix: string): string;
   caller?: UnderstandingCaller;
@@ -233,6 +244,14 @@ interface Made {
   /** The clips placed by hand outside the scenes that have nowhere to go when the scenes move. */
   blocked: Clip[];
   failed: number[];
+  undone: Array<{ by: number; of: number }>;
+}
+
+/** Which changes of a review's ideas go because they do not fit with the others: those that cannot be made, and else the first that takes away what another idea is made on. */
+function misfits({ owners }: OfReview, { failed, undone }: Made): number[] {
+  if (failed.length > 0) return failed;
+  const over = undone.filter(({ by, of }) => owners[by] !== owners[of]).map(({ by }) => by);
+  return over.length > 0 ? [Math.min(...over)] : [];
 }
 
 export class VideoAssistant {
@@ -505,7 +524,10 @@ export class VideoAssistant {
     const turns = await this.stored(productionId);
     const own = ownChanges(turns);
     const last = step && (step.changeSetIds.some((id) => own.has(id)) ? ("yours" as const) : step.runId !== null ? ("automatic" as const) : ("by hand" as const));
-    const refs = refsOf(doc, context);
+    // The piece the video has comes first, however many newer ones there are.
+    const playing = doc.storyboard?.structure?.music?.mediaId;
+    const music = [...(await this.deps.music().catch(() => []))].sort((a, b) => Number(b.mediaId === playing) - Number(a.mediaId === playing));
+    const refs = refsOf(doc, context, music.slice(0, MUSIC_READ));
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
     const input = digest({ doc, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
@@ -542,7 +564,7 @@ export class VideoAssistant {
       const raw = (Array.isArray(answer.ideas) ? answer.ideas : []).slice(0, REVIEW_LIMITS.ideas - ideas.length).filter((i): i is Record<string, unknown> => typeof i === "object" && i !== null);
       const read = raw.map((idea) => {
         const list = (Array.isArray(idea.changes) ? idea.changes : []).slice(0, REVIEW_LIMITS.changes).map(readChange);
-        return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: list.flatMap((r) => (r.ok ? [] : [r.message])) };
+        return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: [...(Array.isArray(idea.changes) && idea.changes.length > REVIEW_LIMITS.changes ? [`an idea has at most ${REVIEW_LIMITS.changes} changes, and this one has ${idea.changes.length}`] : []), ...list.flatMap((r) => (r.ok ? [] : [r.message]))] };
       });
       const chosen = await this.chooseForReview(productionId, turn, doc, read, signal);
       const refused: Array<{ idea: unknown; why: string[] }> = [];
@@ -554,6 +576,7 @@ export class VideoAssistant {
         if (idea.title === "" || idea.problem === "") why.push("an idea has a title and a problem");
         // What a person placed is theirs to take away; a review clears only what nobody wrote.
         for (const c of idea.changes) if (c.do === "remove_clip" && !doc.timeline.tracks.some((t) => (t.clips as Clip[]).some((clip) => clip.id === refs.clips.get(c.clip) && neverWrittenOver(clip)))) why.push(`${c.clip} was placed by the creator, so it stays`);
+        if (idea.changes.some((c) => c.do === "music") && musicByHand(doc)) why.push("the creator placed or changed the music by hand, so it stays");
         if (why.length === 0 && made.ops.length === 0) why.push("its changes leave the video exactly as it is");
         if (why.length === 0) {
           const tried = applyChangeSet(doc, { id: this.deps.newId("cs"), baseRevision: doc.revision, at: this.deps.now(), by: "user", summary: "An idea", ops: made.ops });
@@ -757,10 +780,13 @@ export class VideoAssistant {
         unfitting.push(...left);
       }
       let made = await make(live);
-      // An idea one change of which cannot be made beside the others is left out whole, and the rest worked in anew.
-      while (live.owners && made.failed.length > 0) {
-        const { failed } = made;
-        const { live: apart, left } = without({ ...live, owners: live.owners }, (i) => failed.includes(i));
+      // An idea one change of which cannot be made beside the others, or would undo one of theirs, is left out whole, and the rest worked in anew.
+      for (;;) {
+        if (!live.owners) break;
+        const ideas: OfReview = { ...live, owners: live.owners };
+        const out = misfits(ideas, made);
+        if (out.length === 0) break;
+        const { live: apart, left } = without(ideas, (i) => out.includes(i));
         live = apart;
         unfitting.push(...left);
         made = await make(live);
@@ -797,7 +823,7 @@ export class VideoAssistant {
       const own = ownChanges(await this.stored(productionId));
       const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: pointedAt(doc, asked, turn.asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
-      const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
+      const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, asked.changes.some((c) => c.do === "music") && musicByHand(doc), typed, narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks) {
         await this.update(productionId, turn.id, { ...result, state: "asking", asks, proposal: { changes: asked.changes, picks: [...asked.picks], refs: refsOut(asked.refs), byHand, was: asked.was, missed, ...(asked.words ? { words: asked.words } : {}), ...(asked.owners ? { owners: asked.owners } : {}) } });
         return [];
@@ -864,11 +890,12 @@ const sentence = (problem: string): string => {
 };
 
 /** Why a change waits for the person's yes, or null when it does not. */
-function askFirst(draft: Draft, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
+function askFirst(draft: Draft, music: boolean, typed: readonly string[], narration: AssistantTurn["narration"], left: number): string | null {
   const byHand = handmade(draft);
   const why: string[] = [];
   if (byHand.length > 0) why.push(`${byHand.length === 1 ? (byHand[0].why.startsWith("marked ") ? `You marked “${flat(byHand[0].scene.title)}” ${byHand[0].why.replace(/^marked (.*) by the person$/, "$1")}` : `You edited “${flat(byHand[0].scene.title)}” by hand`) : `You edited ${byHand.length} of these scenes by hand`}. To do this, ${byHand.length === 1 ? "it is" : "they are"} made again${byHand.length === 1 && byHand[0].why.startsWith("marked ") ? ", and no longer marked" : " and those edits are lost"}.`);
   if (typed.length > 0) why.push(typed.length === 1 ? `You wrote “${clean(flat(typed[0]), 160)}” yourself, and this changes it or takes it away.` : `You wrote ${typed.length} of these lines and titles yourself, and this changes them or takes them away.`);
+  if (music) why.push("You placed or changed the music on the timeline by hand, and this replaces it or takes it away.");
   const before = draft.doc.storyboard?.structure?.direction;
   if (!before && draft.structure?.direction) why.push("This video was made before film sound, dialogue captions and endings could be set. Doing this cuts the whole video again the newer way. The words and the voice stay, except where the changes listed say otherwise.");
   if (narration) {
@@ -891,6 +918,9 @@ function sceneOf(doc: Production, context: AssistantContext): string | null {
   return clip?.sceneId ?? (context.frame === undefined ? null : sceneAt(sceneRanges(doc), context.frame));
 }
 
+/** A request that names the whole video is not about where the player happens to be. */
+const ALL_OF_IT = /\b(whole|entire|overall|throughout|everything|everywhere)\b|\b(the|my|this) (video|film)\b|\ball (of )?(the |my |these )?(scenes|lines|titles)\b/i;
+
 /**
  * The one line or title the whole change is about, when the creator pointed at it: they were at its scene, quoted it, or
  * gave the words to put there. A request about the whole video that comes down to one line is not about that line.
@@ -899,7 +929,7 @@ function pointedAt(doc: Production, asked: Asked, said: string): string | null {
   const only = onlyAbout(asked);
   if (!only) return null;
   const scene = (doc.storyboard?.scenes ?? []).find((s) => titleOf(s.id) === only || s.scriptLineIds.includes(only));
-  if (scene && scene.id === asked.at) return only;
+  if (scene && scene.id === asked.at && !ALL_OF_IT.test(said)) return only;
   const words = flat(linesOf(doc.script?.sections ?? []).get(only)?.text ?? scene?.title ?? "").toLowerCase();
   const request = flat(said).toLowerCase();
   const quoted = [...request.matchAll(/["“]([^"“”]{3,})["”]/g)].some((m) => words.includes(m[1].replace(/[.,;:!?]+$/, "")));

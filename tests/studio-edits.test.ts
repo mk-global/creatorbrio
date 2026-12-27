@@ -75,7 +75,7 @@ const captions = (id: string, start: number, duration: number, cues: { start: nu
 });
 
 /** A production with the given clips on the Studio tracks. */
-function production(clips: { footage?: Clip[]; images?: Clip[]; music?: Clip[]; titles?: Clip[]; captions?: Clip[]; narration?: Clip[]; fade?: Clip[] }): Production {
+function production(clips: { footage?: Clip[]; images?: Clip[]; music?: Clip[]; titles?: Clip[]; captions?: Clip[]; narration?: Clip[]; fade?: Clip[]; sounds?: Clip[] }): Production {
   const p = newEditProduction({ id: "p1", name: "Edits", at: "2026-01-01T00:00:00.000Z" });
   for (const track of p.timeline.tracks) {
     const key = (Object.keys(STUDIO_TRACKS) as (keyof typeof STUDIO_TRACKS)[]).find((k) => STUDIO_TRACKS[k] === track.id)!;
@@ -322,6 +322,21 @@ describe("delete and reorder", () => {
     const p = production({ footage: [video("a", 0, 30)] });
     expect(planRemove(p, "a")).toEqual({ summary: "Delete clip", ops: [{ op: "removeClip", clipId: "a", ripple: false }] });
     expect(planRemove(p, "missing")).toBeNull();
+  });
+
+  it("takes the scenes a deleted piece of the plan's music was under out of its music, so it does not come back (#559)", () => {
+    const music = { mediaId: MEDIA_A, level: "quiet" as const, scenes: null as string[] | null };
+    const p = production({ footage: [{ ...video("a", 0, 30), sceneId: "s1" }, { ...video("b", 30, 30), sceneId: "s2" }], music: [{ ...audio("music-1", 0, 30), provenance: { by: "system", changeSetId: "cs-0" } }, { ...audio("music-2", 30, 30), provenance: { by: "system", changeSetId: "cs-0" } }] });
+    const planned = (scenes: string[] | null): Production => ({ ...p, storyboard: { structure: { hook: "h", music: { ...music, scenes } }, scenes: [{ id: "s1" }, { id: "s2" }] } as unknown as Production["storyboard"] });
+    const left = (q: Production) => planRemove(q, "music-1")!.ops.at(-1);
+    expect(left(planned(null))).toEqual({ op: "setStoryStructure", structure: { hook: "h", music: { ...music, scenes: ["s2"] } } });
+    expect(left(planned(["s1"]))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
+    // One they trimmed or moved first goes the same way, with every scene it had been laid under when it was the only one.
+    const only = (clip: Clip) => ({ ...planned(null), timeline: { ...p.timeline, tracks: p.timeline.tracks.map((t) => (t.id === STUDIO_TRACKS.music ? { ...t, clips: [clip] } : t)) } }) as Production;
+    expect(left(only(audio("music-1", 5, 10)))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
+    // A sound of their own beside it is no part of the plan's music.
+    const own = audio("mine", 0, 10);
+    expect(planRemove(only({ ...own, source: { ...own.source, mediaId: "f".repeat(64) } } as Clip), "mine")!.ops).toHaveLength(1);
   });
 
   it("swaps a clip with its later neighbour, keeping the pair's span and the gap", () => {

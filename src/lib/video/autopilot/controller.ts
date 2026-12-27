@@ -52,7 +52,7 @@ import { Pass, type PassDeps } from "./pass";
 import { loadRoutes, ModelRuntime, type ModelRole, type RoleRoute } from "./runtime";
 import { isSeenSource, SeenNotes } from "./seen";
 import { ProductionService } from "./service";
-import type { ReconcileReport, ReportStep, RunRecord, StepKind } from "./types";
+import { FOLLOWS_EDITS, type ReconcileReport, type ReportStep, type RunRecord, type StepKind } from "./types";
 import { chunksByBlob, isTranscriptSource } from "./verification";
 import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
@@ -79,8 +79,6 @@ const SOUND_UNHEARD = (name: string) => `the speech in "${name}" could not be tr
 /** How often a run that waits for its footage's sound looks again. */
 const SOUND_POLL_MS = 30_000;
 
-/** States in which a forward edit schedules a pass. */
-const LISTENING = new Set<RunRecord["state"]>(["idle", "waiting", "paused_for_history", "running"]);
 /** Only the person's Start and Resume run a pass on a run that is not listening, so a take whose outcome is unknown is never sent again unasked (#348). */
 const REVIVES = new Set(["start", "resume"]);
 /**
@@ -294,7 +292,7 @@ export class AutopilotController {
     this.reading.set(productionId, (this.reading.get(productionId) ?? 0) + 1);
     void (async () => {
       const run = await this.ledger(productionId).readRun();
-      if (!run || !LISTENING.has(run.state)) return;
+      if (!run || !FOLLOWS_EDITS.has(run.state)) return;
       if (run.state === "running" && this.entries.get(productionId)?.running == null) return; // interrupted: waits for Resume
       this.schedule(productionId, cause, cause === "history" || options.soon ? 0 : this.#tuning.debounceMs ?? NOTIFY_DEBOUNCE_MS);
     })()
@@ -450,7 +448,7 @@ export class AutopilotController {
 
   /** Whether a forward edit is followed by itself in this state; anything else waits for the person's Resume. */
   static follows(state: RunRecord["state"]): boolean {
-    return LISTENING.has(state);
+    return FOLLOWS_EDITS.has(state);
   }
 
   async setBudget(productionId: string, capUsd: number): Promise<ControlResult> {
@@ -701,7 +699,7 @@ export class AutopilotController {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
         // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
-        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !LISTENING.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(trigger === "edit" ? { editOpen: true as const } : {}) }));
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !FOLLOWS_EDITS.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(trigger === "edit" ? { editOpen: true as const } : {}) }));
         if (run.state !== "running") return;
         const routes = await this.routes();
         if (!routes.ok) {

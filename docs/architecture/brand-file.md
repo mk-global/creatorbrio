@@ -54,6 +54,7 @@ For a starter that already tells stories, choose **Fill the gaps with the commen
 | `playbook.examples` | Text, at most 2,000 characters. |
 | `playbook.mix` | `dialogueSeconds` and `breathingSeconds`, whole seconds of a five-minute video. The rest is narration. |
 | `playbook.mix.pictures` | `dialogue`, `moving`, `stills`, `graphics` and `other`, whole percents that add up to 100: all five, or none for no preference. |
+| `playbook.music` | `mediaId`, `name` and `level` (`quiet` or `present`) of a file in the media library, found again by its content. On a computer without that file, new videos have no music until it is imported there. Leave `mediaId` empty for none. |
 | `playbook.lessons` | At most 30 of `{ "text", "example" }`, at most 400 and 600 characters. |
 
 What each part of the playbook is for is in [video-playbook.md](video-playbook.md).
@@ -132,6 +133,11 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
         "graphics": 15,
         "other": 15
       }
+    },
+    "music": {
+      "mediaId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+      "name": "Slow morning.wav",
+      "level": "quiet"
     },
     "lessons": [
       {

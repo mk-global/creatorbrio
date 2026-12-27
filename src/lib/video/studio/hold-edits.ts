@@ -21,7 +21,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { framingFor, type PictureSize, type StillMotion } from "@/lib/video/still-motion";
 import type { AudioClip, Clip, Keyframe, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { captionCues, clipEnd, documentIds, findClip, gainOf, keepGain, neighbours, newClipId, sourceLimits, trimRange, type Edit } from "./edits";
-import { mediaLabel, mediaName } from "./media-placement";
+import { isLaidMusic, mediaLabel, mediaName, musicByHand } from "./media-placement";
 import { sceneRanges } from "./story";
 import type { MediaView, ProductionOp } from "./types";
 
@@ -97,20 +97,26 @@ function voiceOver(production: Production, from: number, to: number, media: read
   return null;
 }
 
+/** Which clips automatic production fits to the video again by itself, so that an edit leaves them where they are. */
+const fittedLater = (production: Production): ((clip: Clip) => boolean) => (musicByHand(production) ? () => false : isLaidMusic);
+
 /**
  * Moves everything that starts at `at` or later, on every track, by `by`
  * frames (negative: earlier, closing the time before `at`), but for `own`. A
  * captions clip over that time keeps its start: it is lengthened or shortened
- * and its later cues move with what they caption.
+ * and its later cues move with what they caption. The plan's own music is left
+ * for automatic production, which fits it to the video again (#559), unless a
+ * piece of it was changed by hand, for then nothing does.
  */
 function shiftFrom(production: Production, at: number, by: number, own: ReadonlySet<string>): ProductionOp[] {
   const ops: ProductionOp[] = [];
+  const fitted = fittedLater(production);
   const from = Math.min(at, at + by);
   const start = (t: number) => (t >= at ? t + by : Math.min(t, from));
   const end = (t: number) => (by > 0 ? (t > at ? t + by : t) : start(t));
   for (const track of production.timeline.tracks) {
     for (const clip of track.clips as Clip[]) {
-      if (own.has(clip.id)) continue;
+      if (own.has(clip.id) || fitted(clip)) continue;
       if (clip.start >= at) ops.push({ op: "moveClip", clipId: clip.id, start: clip.start + by });
       else if (clip.start <= from && (by > 0 ? clipEnd(clip) > at : clipEnd(clip) >= at)) {
         const found = captionCues(clip);
@@ -127,8 +133,9 @@ function shiftFrom(production: Production, at: number, by: number, own: Readonly
 function closingBlock(production: Production, from: number, to: number, media: readonly MediaView[], own: ReadonlySet<string>): string | null {
   const voice = voiceOver(production, from, to, media, own);
   if (voice) return `${voice} plays during this held frame, and would be out of step. Move or delete it first.`;
+  const fitted = fittedLater(production);
   for (const track of production.timeline.tracks) {
-    const others = (track.clips as Clip[]).filter((c) => !own.has(c.id));
+    const others = (track.clips as Clip[]).filter((c) => !own.has(c.id) && !fitted(c));
     const next = Math.min(...others.filter((c) => c.start >= to).map((c) => c.start - (to - from)));
     if (others.some((c) => c.start < to && clipEnd(c) > next && !(captionCues(c) && c.start <= from && clipEnd(c) >= to))) return "Something else is placed over this held frame, and what follows would land on it. Move or delete it first.";
   }

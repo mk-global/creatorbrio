@@ -51,7 +51,7 @@ export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: Pa
         <StoryPanel run={autopilot.state} />
       </div>
     ),
-    media: <MediaBin />, properties: <Inspector />,
+    media: <MediaBin run={autopilot.state} />, properties: <Inspector />,
     assistant: <AssistantPanel run={autopilot.state} refreshRun={autopilot.refresh} words={highlight.words} onWordsUsed={highlight.clear} />,
   };
 

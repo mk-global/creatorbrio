@@ -70,7 +70,7 @@ export function MediaBinImport() {
         </Button>
       </div>
       <p id={`${id}-help`} className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
-        The full path of a video, sound or image on this computer. CreatorBrio copies it into its library and never changes the original. Uploading from the browser is not available yet.
+        The full path of a video, sound or image on this computer. CreatorBrio copies it into its library and never changes the original. Import only what you may use in your videos, music included: importing it records that you may. Uploading from the browser is not available yet.
       </p>
       {outcome && (
         <p

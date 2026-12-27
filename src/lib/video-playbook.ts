@@ -11,7 +11,7 @@
 import { isBoundedText } from "./creative-brief";
 import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PictureKey, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type PlaybookPictures, type VideoPlaybook } from "@/types/playbook";
 
-export const PLAYBOOK_LIMITS = { text: 600, examples: 2_000, channelName: 120, channelUrl: 300, lessons: 30, lesson: 400, example: 600 } as const;
+export const PLAYBOOK_LIMITS = { text: 600, examples: 2_000, channelName: 120, channelUrl: 300, musicName: 255, lessons: 30, lesson: 400, example: 600 } as const;
 /** The length the mix is stated for. */
 export const MIX_SECONDS = 300;
 /** Narration keeps at least this much of the mix, so a mix always leaves something to narrate. */
@@ -143,6 +143,13 @@ function picturesProblem(pictures: unknown): string | null {
   return total === 100 ? null : `the picture shares add up to 100%, and these add up to ${total}%`;
 }
 
+/** Why `music` is not music a brand can keep (#559), or null. */
+export function musicProblem(music: unknown): string | null {
+  if (!isRecord(music) || Object.keys(music).some((k) => k !== "mediaId" && k !== "name" && k !== "level") || typeof music.mediaId !== "string" || !/^[0-9a-f]{64}$/.test(music.mediaId)) return "the music is a file of the media library";
+  if (!isBoundedText(music.name, PLAYBOOK_LIMITS.musicName) || /[\t\n]/.test(music.name)) return `the music's name is one line of 1 to ${PLAYBOOK_LIMITS.musicName} characters`;
+  return music.level === "quiet" || music.level === "present" ? null : "the music is quiet or present";
+}
+
 export function lessonProblem(lesson: unknown): string | null {
   if (!isRecord(lesson)) return "a lesson is a note, with an example if you like";
   if (!isBoundedText(lesson.text, PLAYBOOK_LIMITS.lesson)) return `a lesson's note is 1 to ${PLAYBOOK_LIMITS.lesson} characters`;
@@ -154,11 +161,15 @@ export function lessonProblem(lesson: unknown): string | null {
 export function playbookProblem(value: unknown): string | null {
   if (!isRecord(value)) return "a playbook is an object";
   const keys = PLAYBOOK_KEYS as readonly string[];
-  const unknown = Object.keys(value).find((k) => !keys.includes(k) && k !== "mix" && k !== "lessons");
+  const unknown = Object.keys(value).find((k) => !keys.includes(k) && k !== "mix" && k !== "music" && k !== "lessons");
   if (unknown !== undefined) return "a playbook has a part that is not one of its own";
   for (const key of PLAYBOOK_KEYS) if (value[key] !== undefined && !isBoundedText(value[key], maxOf(key))) return `${labelOf(key)} is 1 to ${maxOf(key).toLocaleString("en-US")} characters`;
   if (value.mix !== undefined) {
     const problem = mixProblem(value.mix);
+    if (problem) return problem;
+  }
+  if (value.music !== undefined) {
+    const problem = musicProblem(value.music);
     if (problem) return problem;
   }
   if (value.lessons !== undefined) {
@@ -253,7 +264,9 @@ export function playbookSnapshot(playbook: BrandPlaybook | undefined): VideoPlay
  */
 export function playbookFacts(playbook: VideoPlaybook | undefined, targetMs: { min: number; max: number }, fromFootage: boolean): Record<string, unknown> | undefined {
   if (!playbook) return undefined;
-  const { mix, lessons, ...parts } = playbook;
+  // The music is laid out by the server from the plan, so no model is told of a file.
+  const { mix, lessons, music, ...parts } = playbook;
+  void music;
   const seconds = (targetMs.min + targetMs.max) / 2_000;
   return {
     ...parts,

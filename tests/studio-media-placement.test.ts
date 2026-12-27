@@ -14,7 +14,7 @@ import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-pro
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import type { LedgerMedia } from "@/lib/video/production/invariants";
 import { libraryOrder } from "@/lib/video/studio/media-library";
-import { mediaInProduction, mediaLabel, mediaName, placeMedia, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
+import { mediaInProduction, mediaLabel, mediaName, musicByHand, placeMedia, planMusic, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
 import type { MediaView, ProductionOp } from "@/lib/video/studio/types";
 import type { FrameRate, Production } from "@/types/production";
 
@@ -64,6 +64,37 @@ function place(production: Production, m: MediaView, clipId: string): { summary:
 
 const clipsOn = (p: Production, trackId: string) => p.timeline.tracks.find((t) => t.id === trackId)!.clips;
 
+describe("using a file as music (#559)", () => {
+  const SONG = media("audio", hex("d"), 90_000_000, "slow.m4a");
+  const planned = (): Production => ({ ...fresh(), storyboard: { structure: { formula: "x", hook: "", payoff: "", cta: null }, scenes: [], approvedAt: null } as unknown as Production["storyboard"] });
+
+  it("puts it in the plan for the whole video, and takes away what was placed by hand", () => {
+    const { ops } = planMusic(planned(), SONG)!;
+    expect(ops).toEqual([
+      { op: "addMedia", media: { mediaId: SONG.mediaId, role: "music", label: "slow.m4a" } },
+      { op: "setStoryStructure", structure: expect.objectContaining({ music: { mediaId: SONG.mediaId, level: "quiet", scenes: null } }) },
+    ]);
+    const OLDER = media("audio", hex("e"), 60_000_000, "older.m4a");
+    const byHand = commit(fresh(), place(fresh(), OLDER, "mine").ops, OLDER);
+    expect(clipsOn(byHand, STUDIO_TRACKS.music).map((c) => c.id)).toEqual(["mine"]);
+    const plan = planMusic({ ...byHand, storyboard: planned().storyboard }, SONG)!;
+    expect(plan.summary).toBe("Use as music, in place of the music there");
+    expect(plan.ops).toContainEqual({ op: "removeClip", clipId: "mine", ripple: false });
+    // A sound that is not music is no part of it: it stays, and the music goes on being fitted around nothing.
+    const effect = commit(fresh(), place(fresh(), AUDIO, "slam").ops, AUDIO);
+    expect(musicByHand(effect)).toBe(false);
+    expect(planMusic({ ...effect, storyboard: planned().storyboard }, SONG)!.ops.map((op) => op.op)).toEqual(["addMedia", "setStoryStructure"]);
+  });
+
+  it("offers it only in a video with a plan, for a person's own file whose use is on record and that is long enough", () => {
+    expect(planMusic(fresh(), SONG)).toBeNull();
+    expect(planMusic(planned(), AUDIO)).toBeNull();
+    expect(planMusic(planned(), VIDEO)).toBeNull();
+    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, rights: { ...SONG.provenance.rights, status: "unknown" } } } as MediaView)).toBeNull();
+    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, origin: { kind: "generated" } } } as unknown as MediaView)).toBeNull();
+  });
+});
+
 describe("adding media to the timeline", () => {
   it("lists a video as a-roll and places it on the footage track over the whole media", () => {
     const { summary, ops } = place(fresh(), VIDEO, "c1");
@@ -77,16 +108,30 @@ describe("adding media to the timeline", () => {
     expect(clipsOn(after, STUDIO_TRACKS.footage)).toEqual([expect.objectContaining({ id: "c1", start: 0, duration: 60 })]);
   });
 
+  it("puts a sound that is not music on a track of its own, made when it is first needed", () => {
+    const { ops } = place(fresh(), AUDIO, "slam");
+    expect(ops.map((op) => op.op)).toEqual(["addMedia", "addTrack", "insertClip"]);
+    const once = commit(fresh(), ops, AUDIO);
+    expect(clipsOn(once, STUDIO_TRACKS.music)).toEqual([]);
+    expect(once.timeline.tracks.at(-1)).toMatchObject({ id: STUDIO_TRACKS.sounds, kind: "audio", role: "sfx", muted: false });
+    const twice = place(once, AUDIO, "again");
+    expect(twice.ops).toEqual([expect.objectContaining({ op: "insertClip", trackId: STUDIO_TRACKS.sounds, clip: expect.objectContaining({ start: 150 }) })]);
+    // Nor is a take a narration engine made, however long it is.
+    const take = { ...media("audio", hex("f"), 40_000_000, "take.wav"), provenance: { origin: { kind: "generated" }, rights: { status: "unknown" } } } as unknown as MediaView;
+    expect(place(fresh(), take, "take").ops.at(-1)).toMatchObject({ trackId: STUDIO_TRACKS.sounds });
+  });
+
   it("lists audio as music with an empty gain envelope, and an image as a three-second still", () => {
-    const audio = place(fresh(), AUDIO, "m1").ops;
-    expect(audio[0]).toEqual({ op: "addMedia", media: { mediaId: AUDIO.mediaId, role: "music", label: "music.m4a" } });
-    expect(audio[1]).toEqual({ op: "insertClip", trackId: STUDIO_TRACKS.music, clip: { kind: "audio", id: "m1", start: 0, duration: 150, source: { mediaId: AUDIO.mediaId, inUs: 0, outUs: 5_000_000 }, gainDb: [] } });
+    const SONG = media("audio", hex("d"), 20_000_000, "music.m4a");
+    const audio = place(fresh(), SONG, "m1").ops;
+    expect(audio[0]).toEqual({ op: "addMedia", media: { mediaId: SONG.mediaId, role: "music", label: "music.m4a" } });
+    expect(audio[1]).toEqual({ op: "insertClip", trackId: STUDIO_TRACKS.music, clip: { kind: "audio", id: "m1", start: 0, duration: 600, source: { mediaId: SONG.mediaId, inUs: 0, outUs: 20_000_000 }, gainDb: [] } });
     const image = place(fresh(), IMAGE, "s1").ops;
     expect(image).toEqual([
       { op: "addMedia", media: { mediaId: IMAGE.mediaId, role: "image", label: "still.png" } },
       { op: "insertClip", trackId: STUDIO_TRACKS.images, clip: { kind: "still", id: "s1", start: 0, duration: STILL_SECONDS * 30, mediaId: IMAGE.mediaId } },
     ]);
-    const after = commit(commit(fresh(), audio, AUDIO), image, AUDIO, IMAGE);
+    const after = commit(commit(fresh(), audio, SONG), image, SONG, IMAGE);
     expect(after.media.map((m) => m.role)).toEqual(["music", "image"]);
   });
 
@@ -128,7 +173,7 @@ describe("adding media to the timeline", () => {
   it("refuses media without a length and productions without the Studio's tracks", () => {
     expect(placeMedia(fresh(), media("audio", hex("e")), "c1")).toEqual({ ok: false, reason: expect.stringContaining("shorter than one frame") });
     const bare = { ...fresh(), timeline: { ...fresh().timeline, tracks: fresh().timeline.tracks.filter((t) => t.id !== STUDIO_TRACKS.music) } };
-    expect(placeMedia(bare, AUDIO, "c1")).toEqual({ ok: false, reason: expect.stringContaining("no music track") });
+    expect(placeMedia(bare, media("audio", hex("d"), 20_000_000), "c1")).toEqual({ ok: false, reason: expect.stringContaining("no music track") });
   });
 
   it("labels media by file name within the document's limit", () => {

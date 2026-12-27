@@ -57,6 +57,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 11, to: 12, migrate: (doc) => ({ ...doc, schemaVersion: 12 }) },
   // Version 13 (#556) only adds the narrator's optional level to a scene's cut.
   { from: 12, to: 13, migrate: (doc) => ({ ...doc, schemaVersion: 13 }) },
+  // Version 14 (#559) only adds the storyboard's optional music and the playbook's.
+  { from: 13, to: 14, migrate: (doc) => ({ ...doc, schemaVersion: 14 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

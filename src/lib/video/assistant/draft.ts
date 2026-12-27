@@ -18,6 +18,8 @@ export interface Draft {
   structure: StoryStructure | null;
   /** Clips the person made that they asked to take away. */
   clips: Set<string>;
+  /** Media the plan now needs in the production, with its label (#559). */
+  media: Map<string, string>;
 }
 
 export function draftOf(doc: Production): Draft {
@@ -28,6 +30,7 @@ export function draftOf(doc: Production): Draft {
     scenes: structuredClone(doc.storyboard?.scenes ?? []),
     structure: structuredClone(doc.storyboard?.structure ?? null),
     clips: new Set(),
+    media: new Map(),
   };
 }
 
@@ -76,17 +79,21 @@ export const titleOf = (sceneId: string): string => `title of ${sceneId}`;
 
 /**
  * The scenes whose title a creator wrote themselves (`titleOf`), as the video's history has it: a title says nothing of
- * who wrote it. One that came back with an earlier version is not told apart, so it is not counted.
+ * who wrote it. One that came back with an earlier version is theirs when those are words they gave that scene.
  */
 export function typedTitles(history: readonly HistoryStep[], assistants: ReadonlySet<string>): Set<string> {
   const typed = new Set<string>();
+  const given = new Set<string>();
   const titles = (doc: Production) => new Map((doc.storyboard?.scenes ?? []).map((s) => [s.id, s.title]));
   for (const step of history) {
     const was = titles(step.before);
-    const byHand = step.runId === null && !step.label.startsWith("Restore ") && !step.changeSetIds.some((id) => assistants.has(id));
+    const back = step.label.startsWith("Restore ");
+    const byHand = step.runId === null && !back && !step.changeSetIds.some((id) => assistants.has(id));
     for (const [id, title] of titles(step.after)) {
       if (!was.has(id) || was.get(id) === title) continue;
-      if (byHand) typed.add(titleOf(id));
+      const words = JSON.stringify([id, title]);
+      if (byHand) given.add(words);
+      if (byHand || (back && given.has(words))) typed.add(titleOf(id));
       else typed.delete(titleOf(id));
     }
   }
@@ -210,6 +217,7 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
   const wanted = draft.scenes.map((s) => s.id);
   if (!same(order, wanted)) ops.push({ op: "reorderScenes", sceneIds: wanted });
   if (!same(doc.script?.chapters ?? [], draft.chapters)) ops.push({ op: "setScriptChapters", chapters: draft.chapters });
+  for (const [mediaId, label] of draft.media) if (!doc.media.some((m) => m.mediaId === mediaId)) ops.push({ op: "addMedia", media: { mediaId, role: "music", label } });
   if (!same(doc.storyboard?.structure ?? null, draft.structure)) ops.push({ op: "setStoryStructure", structure: draft.structure });
   return ops;
 }

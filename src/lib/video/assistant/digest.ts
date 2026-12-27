@@ -13,7 +13,8 @@ import { runningTime } from "@/lib/video/studio/media-labels";
 import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
-import type { Refs } from "./changes";
+import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
+import type { MusicFile, Refs } from "./changes";
 import { flat, titleOf } from "./draft";
 import type { AssistantContext, AssistantTurn } from "./types";
 
@@ -47,13 +48,14 @@ function seenIn(watched: ReadonlyMap<string, MediaUnderstanding>, range: SourceR
   return cutAt(flat(near && Math.abs(near.atUs - middle) < 4_000_000 ? near.shows : m.seen), SEEN_CHARS);
 }
 
-export function refsOf(doc: Production, context: AssistantContext): Refs {
+export function refsOf(doc: Production, context: AssistantContext, music: readonly MusicFile[] = []): Refs {
   const scenes = doc.storyboard?.scenes ?? [];
   let l = 0;
   return {
     scenes: new Map(scenes.map((s, i) => [`S${i + 1}`, s.id])),
     lines: new Map(scenes.flatMap((s) => s.scriptLineIds.map((id): [string, string] => [`L${++l}`, id]))),
     clips: new Map([...placedByHand(doc).map((c, i): [string, string] => [`C${i + 1}`, c.id]), ...(clipsOf(doc).some((c) => c.id === context.clipId && !c.sceneId) ? [["selected", context.clipId!] as [string, string]] : [])]),
+    music: new Map(music.map((m, i) => [`M${i + 1}`, m])),
   };
 }
 
@@ -158,6 +160,11 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   const direction = structure?.direction;
   out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}${tones ? "" : " The narrator's voice says nothing in a tone, so leave tones out."}`);
 
+  const pieces = [...refs.music].map(([label, m]) => `${label} "${cutAt(flat(m.name), 120)}" (${runningTime(Math.round(m.seconds) * 1_000_000)})`);
+  const playing = structure?.music;
+  const placed = musicByHand(doc) ? "music placed by hand on the timeline" : playing ? `${nameOf(new Map([...refs.music].map(([l, m]) => [l, m.mediaId])), playing.mediaId) ?? "a piece that is not among those below"}, ${playing.level}, under ${playing.scenes ? playing.scenes.map((id) => nameOf(refs.scenes, id)).filter(Boolean).join(", ") || "scenes that are gone" : "every narrated scene"}` : "none";
+  out.push(`MUSIC: now ${placed}. The creator's own pieces that can be used: ${pieces.length > 0 ? pieces.join("; ") : "none yet"}.`);
+
   const script: string[] = [];
   let chapter: string | null = null;
   const chapterOf = new Map((doc.script?.chapters ?? []).flatMap((c) => c.sectionIds.flatMap((id) => (doc.script?.sections.find((s) => s.id === id)?.lines ?? []).map((l) => [l.id, c.title] as const))));
@@ -206,8 +213,8 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   }
   out.push(`THE VIDEO AS IT PLAYS (S = scene, L = line; ~ times inside a scene are estimates):\n${script.join("\n")}`);
 
-  const placed = placedByHand(doc);
-  if (placed.length > 0) out.push(`PLACED BY HAND, OUTSIDE THE SCENES (C = clip):\n${placed.map((c) => `${nameOf(refs.clips, c.id)} ${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${clipInWords(c)}`).join("\n")}`);
+  const byHand = placedByHand(doc);
+  if (byHand.length > 0) out.push(`PLACED BY HAND, OUTSIDE THE SCENES (C = clip):\n${byHand.map((c) => `${nameOf(refs.clips, c.id)} ${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${clipInWords(c)}`).join("\n")}`);
 
   if (measured && measured.length > 0) out.push(`COUNTED IN THE CUT:\n${measured.map((m) => `- ${m}`).join("\n")}`);
 
@@ -232,7 +239,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
     where.push(`The video is at ${clock(context.frame, doc)}${scene ? `, in ${nameOf(refs.scenes, scene.id)}${times.length > 0 ? `, about line ${nameOf(refs.lines, times[times.length - 1][0])}` : ""}` : ""}.`);
   }
   const clip = context.clipId ? clipsOf(doc).find((c) => c.id === context.clipId) : undefined;
-  if (clip) where.push(`Selected (label "selected"): ${clip.kind === "audio" ? "a sound clip" : clip.kind === "graphics" ? `an on-screen ${clip.capability.id.startsWith("captions") ? "caption" : "graphic"}` : clip.kind === "still" ? "a still" : "a piece of footage"} at ${clock(clip.start, doc)}-${clock(clip.start + clip.duration, doc)}${clip.sceneId ? ` in ${nameOf(refs.scenes, clip.sceneId) ?? "no scene"}` : ", placed by hand outside the scenes"}${clip.kind === "video" ? `, showing: ${seenIn(notes, clip.source) || "not described"}` : ""}.`);
+  if (clip) where.push(`Selected (label "selected"): ${clip.kind === "audio" ? "a sound clip" : clip.kind === "graphics" ? `an on-screen ${clip.capability.id.startsWith("captions") ? "caption" : "graphic"}` : clip.kind === "still" ? "a still" : "a piece of footage"} at ${clock(clip.start, doc)}-${clock(clip.start + clip.duration, doc)}${clip.sceneId ? ` in ${nameOf(refs.scenes, clip.sceneId) ?? "no scene"}` : isLaidMusic(clip) ? ", a piece of the video's music" : ", placed by hand outside the scenes"}${clip.kind === "video" ? `, showing: ${seenIn(notes, clip.source) || "not described"}` : ""}.`);
   if (context.words) where.push(`Highlighted words: "${flat(context.words)}"`);
   out.push(`WHERE THE CREATOR IS:\n${where.join("\n") || "Nowhere in particular."}`);
   out.push(`THE CREATOR ASKS:\n${asked}`);

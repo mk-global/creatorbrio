@@ -36,7 +36,7 @@ import type { ResearchDossier } from "./research";
  * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`).
  * Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 13 as const;
+export const PRODUCTION_SCHEMA_VERSION = 14 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -407,6 +407,20 @@ export interface StoryStructure {
   plan?: StoryPlan;
   /** How the whole video is cut and sounds (#554); absent for a video made before it, which keeps the cut it has. */
   direction?: VideoDirection;
+  /** The creator's own music under the video (#559); absent, there is none but what they place by hand. */
+  music?: VideoMusic;
+}
+
+/** How present music is under the narrator. */
+export const MUSIC_LEVELS = ["quiet", "present"] as const;
+export type MusicLevel = (typeof MUSIC_LEVELS)[number];
+
+/** Music in the plan, laid out by automatic production and kept fitting the video. It leaves wherever the film plays by itself. */
+export interface VideoMusic {
+  mediaId: string;
+  level: MusicLevel;
+  /** The scenes it plays under; null for every narrated one. A scene that is gone is passed over. */
+  scenes: string[] | null;
 }
 
 /** How much of the film's own sound is heard under narration: none, a room tone, or a presence. */

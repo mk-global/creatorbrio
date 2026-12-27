@@ -31,6 +31,7 @@ import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Keyframe, Production, Track } from "@/types/production";
 import { secondsToFrame } from "./frames";
+import { musicWithout } from "./media-placement";
 import type { ProductionOp } from "./types";
 
 export interface Edit {
@@ -359,8 +360,17 @@ export function planSplit(production: Production, clipId: string, atFrame: numbe
 
 /** Deletes a clip and leaves its space empty (no ripple). */
 export function planRemove(production: Production, clipId: string): Edit | null {
-  if (!findClip(production, clipId)) return null;
-  return { summary: "Delete clip", ops: [{ op: "removeClip", clipId, ripple: false }] };
+  const found = findClip(production, clipId);
+  if (!found) return null;
+  const ops: ProductionOp[] = [{ op: "removeClip", clipId, ripple: false }];
+  // A piece of the plan's music (#559) stays away only when the plan no longer asks for it there.
+  const music = musicWithout(production, new Set([clipId]));
+  if (music !== undefined) {
+    const { music: _gone, ...rest } = production.storyboard!.structure!;
+    void _gone;
+    ops.push({ op: "setStoryStructure", structure: music ? { ...rest, music } : rest });
+  }
+  return { summary: "Delete clip", ops };
 }
 
 /**

@@ -5,6 +5,7 @@
  */
 import type { Clip, Production, Scene } from "@/types/production";
 import type { Change, Refs } from "./changes";
+import { handMusic } from "@/lib/video/studio/media-placement";
 import { linesOf } from "./draft";
 
 const of = <T extends { lineId?: string }>(list: readonly T[] | undefined, lineId: string): T[] => (list ?? []).filter((x) => x.lineId === lineId);
@@ -37,6 +38,7 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     return clip ? JSON.stringify({ ...clip, start: undefined, provenance: undefined }) : null;
   }
   if (change.do === "ending") return JSON.stringify(direction?.ending ?? null);
+  if (change.do === "music") return JSON.stringify([doc.storyboard?.structure?.music ?? null, handMusic(doc).map((c) => ({ ...c, start: undefined, provenance: undefined }))]);
   if ("line" in change) {
     const line = linesOf(doc.script?.sections ?? []).get(refs.lines.get(change.line) ?? "");
     const scene = line && scenes.find((s) => s.scriptLineIds.includes(line.id));

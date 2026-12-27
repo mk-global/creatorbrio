@@ -18,7 +18,8 @@ It is a client of the [Production API](video-production-api.md) and nothing else
    The editor has the story on the left, the player on the right and the timeline across the bottom ([The editor's panels](#the-editors-panels), #499).
 2. **Import media by path** in the **Media** tab.
    CreatorBrio copies the file into its library and prepares a preview copy; the original is never changed.
-   **Add to timeline** places a library item on the track for its kind, after what is already there.
+   **Add to timeline** places a library item on the track for its kind, after what is already there; a sound too short to be music goes on a Sounds track of its own (#559).
+   **Use as music** lays a song of the creator's under the whole narrated video, where automatic production keeps it fitting ([Music](video-autopilot.md#music)).
 3. **Edit.**
    On the timeline, drag to move or trim, or use the keyboard (the **Keyboard** button lists the keys); split at the playhead, swap neighbours and delete from the toolbar.
    In the **Properties** tab (the Inspector), add a title card, a lower third or captions at the playhead, and edit their text, position, colour and caption cues.

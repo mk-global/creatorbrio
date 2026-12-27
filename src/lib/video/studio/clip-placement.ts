@@ -59,6 +59,7 @@ const TRACK_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.footage]: "Footage",
   [STUDIO_TRACKS.images]: "Images",
   [STUDIO_TRACKS.music]: "Music",
+  [STUDIO_TRACKS.sounds]: "Sounds",
   [STUDIO_TRACKS.titles]: "Titles",
   [STUDIO_TRACKS.captions]: "Captions",
   [STUDIO_TRACKS.fade]: "Fade",

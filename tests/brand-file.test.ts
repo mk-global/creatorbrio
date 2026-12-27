@@ -37,6 +37,7 @@ const FULL: BrandSettings = {
     channelUrl: "https://example.com/second-look",
     ...Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, `How ${key} goes.\nAnd a second line.`])),
     mix: { dialogueSeconds: 0, breathingSeconds: 20, pictures: { dialogue: 0, moving: 35, stills: 30, graphics: 20, other: 15 } },
+    music: { mediaId: "0123456789abcdef".repeat(4), name: "Slow morning.wav", level: "present" },
     lessons: [{ text: "Name the person before the clip.", example: "This is Mara." }, { text: "End on an image." }],
   },
 };
@@ -65,7 +66,7 @@ describe("a brand file", () => {
 
   it("starts a new brand with every setting to fill in, and no more than the form starts with", () => {
     const starter = brandFile({ ...DEFAULT_BRAND, name: "" });
-    expect(Object.keys(starter.playbook)).toEqual(["channelName", "channelUrl", ...PLAYBOOK_KEYS, "mix", "lessons"]);
+    expect(Object.keys(starter.playbook)).toEqual(["channelName", "channelUrl", ...PLAYBOOK_KEYS, "mix", "music", "lessons"]);
     expect(starter.narration).toMatchObject({ engine: "elevenlabs", voiceId: "", model: "eleven_v4" });
     const { brand, leftOut } = imported(starter);
     expect(leftOut).toEqual([]);
@@ -123,6 +124,7 @@ describe("a brand file", () => {
     ["a mix longer than the video", { playbook: { mix: { dialogueSeconds: 299, breathingSeconds: 200 } } }, "leave at least"],
     ["picture shares that are not a whole", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 5 } } } }, "add up to 90%"],
     ["a picture share left empty", { playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 50, moving: 50, stills: null, graphics: null, other: null } } } }, "one each for"],
+    ["music without its file", { playbook: { music: { name: "Slow morning.wav" } } }, "playbook.music has a name but no mediaId"],
     ["an unknown kind of picture", { playbook: { mix: { pictures: { music: 100 } } } }, '"playbook.mix.pictures.music" is not a brand setting'],
     ["a lesson without words", { playbook: { lessons: [{ example: "x" }] } }, "lesson 1"],
     ["too many lessons", { playbook: { lessons: Array.from({ length: 31 }, (_, i) => ({ text: `L${i}` })) } }, "at most 30"],

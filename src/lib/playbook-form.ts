@@ -7,7 +7,7 @@
  * imported brand file (#522).
  */
 import { mixProblem, narrationSeconds, pickBrandPlaybook, STARTER_PLAYBOOK, withStarter, MIX_SECONDS } from "@/lib/video-playbook";
-import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type PictureKey, type PlaybookKey, type PlaybookMix } from "@/types/playbook";
+import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type PictureKey, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
 
 /** A mix as typed; everything empty for no preference. */
 export interface MixForm {
@@ -22,6 +22,8 @@ export interface PlaybookForm extends MixForm {
   text: Record<PlaybookKey, string>;
   channelName: string;
   channelUrl: string;
+  /** The music its videos have (#559), or null for none. */
+  music: PlaybookMusic | null;
 }
 
 export function mixFormOf(mix: PlaybookMix | undefined): MixForm {
@@ -37,6 +39,7 @@ export function playbookFormOf(stored: Omit<BrandPlaybook, "lessons"> | undefine
     text: Object.fromEntries(PLAYBOOK_KEYS.map((key) => [key, stored?.[key] ?? ""])) as Record<PlaybookKey, string>,
     channelName: stored?.channelName ?? "",
     channelUrl: stored?.channelUrl ?? "",
+    music: stored?.music ?? null,
     ...mixFormOf(stored?.mix),
   };
 }
@@ -96,7 +99,7 @@ export function mixFromForm(form: MixForm): { ok: true; mix: PlaybookMix | undef
 export function playbookFromForm(form: PlaybookForm, stored: BrandPlaybook | undefined): { ok: true; playbook: BrandPlaybook | undefined } | { ok: false; error: string } {
   const mix = mixFromForm(form);
   if (!mix.ok) return mix;
-  const picked = pickBrandPlaybook({ playbook: { ...form.text, channelName: form.channelName, channelUrl: form.channelUrl, ...(mix.mix ? { mix: mix.mix } : {}) } });
+  const picked = pickBrandPlaybook({ playbook: { ...form.text, channelName: form.channelName, channelUrl: form.channelUrl, ...(mix.mix ? { mix: mix.mix } : {}), ...(form.music ? { music: form.music } : {}) } });
   if (!picked.ok) return { ok: false, error: picked.error.replace(/^playbook: /, "") };
   const playbook = picked.playbook ?? {};
   return { ok: true, playbook: Object.keys(playbook).length === 0 && stored === undefined ? undefined : playbook };

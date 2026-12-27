@@ -7,7 +7,10 @@
  * model can put it right or the person is told.
  */
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
-import { NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
+import { momentOf } from "@/lib/video/autopilot/scene-cut";
+import { handMusic, mediaLabel, musicWithout } from "@/lib/video/studio/media-placement";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { MUSIC_LEVELS, NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type MusicLevel, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
 import { changedScenes, flat, linesOf, type Draft } from "./draft";
 
@@ -36,6 +39,7 @@ export type Change =
   | { do: "voice"; scene: string | null; level: VoiceLevel }
   | { do: "captions"; scene: string | null; show: boolean }
   | { do: "ending"; hold: number; fade: number }
+  | { do: "music"; file: string | null; level: MusicLevel; scenes: string[] | null }
   | { do: "remove_clip"; clip: string };
 
 const FIELDS: Record<Change["do"], readonly string[]> = {
@@ -57,6 +61,7 @@ const FIELDS: Record<Change["do"], readonly string[]> = {
   voice: ["scene", "level"],
   captions: ["scene", "show"],
   ending: ["hold", "fade"],
+  music: ["file", "level", "scenes"],
   remove_clip: ["clip"],
 };
 /** Changes that name no scene when they are about the whole video, and those that then come first. */
@@ -136,9 +141,21 @@ export function readChange(value: unknown): { ok: true; change: Change } | { ok:
         if (typeof v !== "boolean") return wrong("is true or false");
         out.show = v;
         break;
-      case "level":
-        if (!(kind === "voice" ? Object.keys(VOICE_LEVELS) : (FILM_SOUNDS as readonly string[])).includes(v as string)) return wrong(`is one of: ${(kind === "voice" ? Object.keys(VOICE_LEVELS) : FILM_SOUNDS).join(", ")}`);
-        out.level = v;
+      case "level": {
+        const levels: readonly string[] = kind === "voice" ? Object.keys(VOICE_LEVELS) : kind === "music" ? MUSIC_LEVELS : FILM_SOUNDS;
+        // Music taken away has no level.
+        if (kind === "music" && out.file === null) out.level = "quiet";
+        else if (!levels.includes(v as string)) return wrong(`is one of: ${levels.join(", ")}`);
+        else out.level = v;
+        break;
+      }
+      case "file":
+        if (v !== null && typeof v !== "string") return wrong("names one of the creator's pieces by its label, or is null for no music");
+        out.file = typeof v === "string" ? v.trim() : null;
+        break;
+      case "scenes":
+        if (v !== null && v !== undefined && !(Array.isArray(v) && v.length > 0 && v.every((x) => typeof x === "string"))) return wrong("is a list of scene labels, or null for every narrated scene");
+        out.scenes = Array.isArray(v) ? v.map((x: string) => x.trim()) : null;
         break;
     }
   }
@@ -151,6 +168,14 @@ export interface Refs {
   scenes: ReadonlyMap<string, string>;
   lines: ReadonlyMap<string, string>;
   clips: ReadonlyMap<string, string>;
+  /** The creator's own pieces of music that can be used (#559). */
+  music: ReadonlyMap<string, MusicFile>;
+}
+
+export interface MusicFile {
+  mediaId: string;
+  name: string;
+  seconds: number;
 }
 
 /** A moment of film found for some words. */
@@ -181,6 +206,8 @@ export interface Worked {
   problems: string[];
   /** The changes that could not be made, by their place in the list. */
   failed: number[];
+  /** Which later change took away what an earlier one was made on, both by their place in the list. */
+  undone: Array<{ by: number; of: number }>;
 }
 
 const short = (text: string, max = 60): string => {
@@ -209,6 +236,9 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
   const done: string[] = [];
   const problems: string[] = [];
   const failed: number[] = [];
+  const undone: Worked["undone"] = [];
+  /** The lines and scenes each change was made on, while they are in the draft. */
+  let madeOn: Array<{ at: number; id: string }> = [];
   const used = [...usedFilm];
   // A label names a part as it was read, so scenes and lines added on the way have none.
   const sceneOf = (ref: string | null): Scene | null => draft.scenes.find((s) => s.id === refs.scenes.get(ref ?? "")) ?? null;
@@ -261,12 +291,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     ...extra,
   });
   /** Adds a scene after one, or first; a scene with lines gets a section of its own, in the chapter of the scene before it. */
-  const place = (scene: Scene, after: Scene | null, lines: ScriptLine[]) => {
+  const place = (at: number, scene: Scene, after: Scene | null, lines: ScriptLine[]) => {
+    madeOn.push({ at, id: scene.id });
     draft.scenes.splice(after ? draft.scenes.indexOf(after) + 1 : 0, 0, scene);
     if (lines.length === 0) return;
     // The section of the nearest scene before it that has one: a moment says nothing, so it has none.
-    const at = draft.scenes.indexOf(scene);
-    const before = draft.scenes.slice(0, at).reverse().flatMap((s) => s.scriptLineIds).map((id) => draft.sections.findIndex((x) => x.lines.some((l) => l.id === id))).find((i) => i >= 0) ?? -1;
+    const before = draft.scenes.slice(0, draft.scenes.indexOf(scene)).reverse().flatMap((s) => s.scriptLineIds).map((id) => draft.sections.findIndex((x) => x.lines.some((l) => l.id === id))).find((i) => i >= 0) ?? -1;
     const section = { id: newId("sec"), role: "point" as const, lines };
     draft.sections.splice(before + 1, 0, section);
     if (draft.chapters.length === 0) return;
@@ -278,7 +308,15 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     if (tone && tones) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
   };
 
+  /** Notes what the change before took away of what those before it were made on. */
+  const tookAway = (by: number) => {
+    const there = new Set([...linesOf(draft.sections).keys(), ...draft.scenes.map((s) => s.id)]);
+    undone.push(...madeOn.filter((m) => !there.has(m.id) && m.at !== by).map((m) => ({ by, of: m.at })));
+    madeOn = madeOn.filter((m) => there.has(m.id));
+  };
+
   for (const [at, change] of changes.entries()) {
+    if (at > 0) tookAway(at - 1);
     const lines = linesOf(draft.sections);
     const bad = (message: string) => {
       problems.push(`${change.do}: ${message}`);
@@ -304,6 +342,11 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         bad(`there is no scene ${change.scene} in the video`);
         continue;
       }
+    }
+    // What is taken away stays taken away, whatever goes after it, and a line that is added is what counts, not the one beside it.
+    if (change.do !== "remove_line" && change.do !== "remove_scene" && change.do !== "add_line" && change.do !== "moment" && change.do !== "quote") {
+      const on = line?.id ?? scene?.id;
+      if (on) madeOn.push({ at, id: on });
     }
     switch (change.do) {
       case "pause": {
@@ -375,6 +418,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         const ids = [...scene!.scriptLineIds];
         ids.splice(ids.indexOf(line!.id) + step, 0, added.id);
         scene!.scriptLineIds = ids;
+        madeOn.push({ at, id: added.id });
         done.push(`Added ${quoted(change.text)}`);
         break;
       }
@@ -417,7 +461,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         used.push(source);
         const lengthMs = Math.round((source.outUs - source.inUs) / 1000);
-        place(newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
+        place(at, newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
         done.push(`${secs(lengthMs / 1000)} of film by itself ${scene ? "after" : "before everything else, ahead of"} ${quoted((scene ? [...scene.scriptLineIds].reverse() : (draft.scenes[1]?.scriptLineIds ?? [])).map((id) => lines.get(id)?.text).find(Boolean) ?? (scene ?? draft.scenes[1])?.title ?? "the opening")}: ${short(found.shows, 110)}`);
         break;
       }
@@ -435,7 +479,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         const lengthMs = Math.round((found.range.outUs - found.range.inUs) / 1000);
         const said: ScriptLine = { id: newId("line"), speaker: "on-camera", text: found.text, claimIds: [], estimatedMs: Math.max(1, lengthMs), spoken: found.spoken };
         used.push(found.range);
-        place(newScene("The film's own words", [said.id], lengthMs, {}), scene, [said]);
+        place(at, newScene("The film's own words", [said.id], lengthMs, {}), scene, [said]);
         done.push(`The film says ${quoted(found.text)}${scene ? "" : " first of all"}`);
         break;
       }
@@ -498,6 +542,60 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         done.push(change.hold === 0 ? "The video ends on its last word" : `The last picture stays ${secs(change.hold)}${change.fade > 0 ? ` and fades over ${secs(change.fade)}` : ""}`);
         break;
+      case "music": {
+        if (!draft.structure) {
+          bad("this video has no plan to change");
+          break;
+        }
+        const piece = change.file === null ? null : refs.music.get(change.file);
+        if (piece === undefined) {
+          bad(refs.music.size === 0 ? "the creator has no music in the media library; they import a file they may use in the Media tab first" : `there is no music ${change.file}; the creator has ${[...refs.music.keys()].join(", ")}`);
+          break;
+        }
+        const scenes = change.scenes?.map((ref) => ({ ref, scene: sceneOf(ref) })) ?? null;
+        const unknown = scenes?.filter((s) => !s.scene).map((s) => s.ref) ?? [];
+        if (unknown.length > 0) {
+          bad(`there is no scene ${unknown.join(", ")} in the video`);
+          break;
+        }
+        const narrated = (scenes ? scenes.map((s) => s.scene!) : draft.scenes).filter((s) => !momentOf(s) && !s.scriptLineIds.some((id) => lines.get(id)?.spoken));
+        if (piece && narrated.length === 0) {
+          bad(`music plays only under the narrator, and ${scenes ? "nobody narrates in the scenes named" : "no scene is narrated"}`);
+          break;
+        }
+        const had = draft.structure.music !== undefined || draft.doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.music && t.clips.length > 0);
+        if (!piece && !had) {
+          bad("the video has no music to take away");
+          break;
+        }
+        // Music laid by hand gives way, so that what is asked for here is the music the video has.
+        const byHand = handMusic(draft.doc).length > 0;
+        const all = draft.scenes.filter((s) => !momentOf(s) && !s.scriptLineIds.some((id) => lines.get(id)?.spoken)).map((s) => s.id);
+        if (!piece && scenes) {
+          const music = draft.structure.music;
+          if (!music || byHand) {
+            bad(`${byHand ? "the music there was placed by hand" : "the video has no music to take away"}, so it cannot be taken out of some scenes; name its clip instead`);
+            break;
+          }
+          const playing = music.scenes ?? all;
+          const left = playing.filter((id) => !scenes.some((s) => s.scene!.id === id));
+          if (left.length === playing.length) {
+            bad("no music plays in the scenes named");
+            break;
+          }
+          if (left.length > 0) draft.structure.music = { ...music, scenes: left };
+          else delete draft.structure.music;
+          done.push(left.length > 0 ? `No music in ${scenes.length === 1 ? "that scene" : `those ${scenes.length} scenes`}` : "The music is gone");
+          break;
+        }
+        if (byHand) for (const t of draft.doc.timeline.tracks) if (t.id === STUDIO_TRACKS.music) for (const c of t.clips) draft.clips.add(c.id);
+        if (piece) {
+          draft.structure.music = { mediaId: piece.mediaId, level: change.level, scenes: scenes && scenes.map((s) => s.scene!.id) };
+          draft.media.set(piece.mediaId, mediaLabel(piece.name));
+        } else delete draft.structure.music;
+        done.push(piece ? `${quoted(mediaLabel(piece.name))} plays ${change.level === "quiet" ? "quietly " : ""}under the narrator ${scenes ? `in ${narrated.length === 1 ? "one scene" : `${narrated.length} scenes`}` : "throughout"}${byHand ? ", in place of the music placed by hand" : ""}` : "The music is gone");
+        break;
+      }
       case "remove_clip": {
         const clipId = refs.clips.get(change.clip);
         if (!clipId) {
@@ -510,12 +608,17 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         draft.clips.add(clipId);
-        done.push(`Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}`);
+        // A piece of the plan's music leaves the plan too, or the next pass would lay it again (#559).
+        const music = draft.structure?.music?.mediaId === draft.doc.storyboard?.structure?.music?.mediaId ? musicWithout(draft.doc, draft.clips) : undefined;
+        if (music) draft.structure!.music = { ...draft.structure!.music!, scenes: music.scenes };
+        else if (music === null) delete draft.structure!.music;
+        done.push(music === undefined ? `Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}` : music ? "The music is gone there" : "The music is gone");
         break;
       }
     }
   }
-  return { changes: done, problems, failed };
+  tookAway(changes.length - 1);
+  return { changes: done, problems, failed, undone };
 }
 
 /** What the draft asks of the narrator's voice: every scene whose spoken words or tone are new is said again whole, because a take is a scene's; taking a line away uses the take there is. */
