@@ -7,16 +7,19 @@ import type { StudioApi } from "./api";
 import { RENDER_DUE } from "./autopilot-status";
 import type { AutopilotRunView } from "./types";
 
-/** What the creator can say to a turn. */
-export type AssistantAction = "agree" | "decline" | "undo" | "stop" | "lesson_kept" | "lesson_left";
-
 const at = (productionId: string) => `/api/video/productions/${encodeURIComponent(productionId)}/assistant`;
 
 export const readAssistant = async (api: StudioApi, productionId: string): Promise<AssistantView> => (await api.call<{ assistant: AssistantView }>("GET", at(productionId))).assistant;
 export const askAssistant = async (api: StudioApi, productionId: string, text: string, context: AssistantContext): Promise<AssistantTurn> =>
   (await api.call<{ turn: AssistantTurn }>("POST", at(productionId), { text, context })).turn;
-export const answerAssistant = async (api: StudioApi, productionId: string, turnId: string, action: AssistantAction): Promise<AssistantView> =>
-  (await api.call<{ assistant: AssistantView }>("POST", `${at(productionId)}/${encodeURIComponent(turnId)}`, { action })).assistant;
+/** Asks for a review of the whole video (#557), whose improvements are made at once with `improve`. */
+export const reviewVideo = async (api: StudioApi, productionId: string, improve: boolean): Promise<AssistantTurn> =>
+  (await api.call<{ turn: AssistantTurn }>("POST", at(productionId), { review: improve ? "improve" : "suggest" })).turn;
+
+/** What a person answers to a turn; `apply` makes the ideas of a review named with it. */
+export type TurnAction = "agree" | "decline" | "undo" | "stop" | "go_back" | "apply" | "lesson_kept" | "lesson_left";
+export const answerAssistant = async (api: StudioApi, productionId: string, turnId: string, action: TurnAction, ideas?: string[]): Promise<AssistantView> =>
+  (await api.call<{ assistant: AssistantView }>("POST", `${at(productionId)}/${encodeURIComponent(turnId)}`, { action, ...(ideas ? { ideas } : {}) })).assistant;
 
 /** What to try, for someone who has not asked anything yet. */
 export const SUGGESTIONS = [
@@ -27,7 +30,7 @@ export const SUGGESTIONS = [
 ] as const;
 
 export const workingLabel = (turn: Pick<AssistantTurn, "stage">): string =>
-  turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
+  turn.stage === "reviewing" ? "Going through the whole video. This takes a minute or two…" : turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
 
 /** What a change costs in narration, said before or after it. */
 export function narrationLabel(narration: NonNullable<AssistantTurn["narration"]>, made: boolean): string {
@@ -43,6 +46,7 @@ export function followLabel(run: Pick<AutopilotRunView, "active" | "state" | "re
     const step = run.progress?.current;
     return step === "narrate" && narrates ? "Speaking the new words…" : step === "render" || step === "check-render" ? "Making the finished video…" : "Fitting the video to the change…";
   }
+  if (run.state === "paused_for_history") return "The preview is up to date. The finished video is made again after your next change, or when you press Continue.";
   if (run.renderDue) return `The preview is up to date. ${RENDER_DUE}`;
   return null;
 }

@@ -16,6 +16,30 @@ export interface AssistantContext {
 
 export const ASSISTANT_LIMITS = { text: 2_000, words: 400, turns: 60 } as const;
 
+/** What a review may hold (#557). */
+export const REVIEW_LIMITS = { ideas: 7, changes: 10 } as const;
+
+/** One improvement a review proposes, ready to be made. */
+export interface ReviewIdea {
+  id: string;
+  title: string;
+  /** Where it is; null for the whole video. */
+  sceneId: string | null;
+  problem: string;
+  fix: string;
+  /** What would change, written by the server from the change itself. */
+  changes: string[];
+  narration: AssistantTurn["narration"];
+  /** It was made, and not taken back. */
+  made: boolean;
+}
+
+export interface Review {
+  /** What the video does well and keeps. */
+  works: string;
+  ideas: ReviewIdea[];
+}
+
 /** What an answer came to. */
 export type TurnState =
   | "working"
@@ -29,7 +53,7 @@ export type TurnState =
   | "declined"
   | "failed";
 
-export type WorkStage = "reading" | "finding" | "changing";
+export type WorkStage = "reading" | "reviewing" | "finding" | "changing";
 
 export interface AssistantTurn {
   id: string;
@@ -57,6 +81,10 @@ export interface AssistantTurn {
   changeSetId: string | null;
   /** The creator took it back. */
   undone?: true;
+  /** A creative director's look at the whole video (#557). */
+  review?: Review;
+  /** The video as it was before this change is kept by name and can be gone back to, also after later changes (#557). */
+  kept?: true;
   error: string | null;
 }
 

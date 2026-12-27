@@ -23,6 +23,9 @@ import type { MediaUnderstanding, Moment, Told } from "@/types/understanding";
 import type { LineTime, SceneShot } from "./picture-layout";
 import { fit } from "./research";
 
+/** Words that stand as one line of what the model reads: a line break in them would start a line of their own. */
+const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
+
 /** Raised when a prompt, a schema or how an answer is read changes. */
 export const FOOTAGE_CHOICE_VERSION = 1;
 /** The most candidates the editor reads, and how many the lines share before each is down to its least. */
@@ -164,11 +167,11 @@ function scriptPart(scenes: readonly FootageScene[], instruction: string, cites:
   for (const scene of scenes) {
     lines.push("", scene.kind === "narrator" ? `Scene "${scene.title}"` : `Scene "${scene.title}": the film plays with its own words`);
     for (const line of scene.lines) {
-      if (scene.kind === "dialogue") lines.push(`  film: "${line.text}"`);
+      if (scene.kind === "dialogue") lines.push(`  film: "${oneLine(line.text)}"`);
       else {
         const { id, seconds } = line as FootageLine;
         const cited = cites(id);
-        lines.push(`  L${++n}${scene.wanted ? ` [find, shots: ${shotsFor(seconds)}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(0)} s: ${line.text}`);
+        lines.push(`  L${++n}${scene.wanted ? ` [find, shots: ${shotsFor(seconds)}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(0)} s: ${oneLine(line.text)}`);
       }
     }
   }

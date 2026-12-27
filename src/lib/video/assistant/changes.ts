@@ -9,7 +9,7 @@
 import { SCRIPT_LIMITS } from "@/lib/video/autopilot/script-limits";
 import { NARRATION_TONES, FILM_SOUNDS, type Clip, type FilmSound, type NarrationTone, type PinnedFootage, type Scene, type SceneCut, type ScriptLine, type SourceRange, type SpokenAnchor, type VideoDirection } from "@/types/production";
 import { clipInWords } from "./digest";
-import { changedScenes, linesOf, type Draft } from "./draft";
+import { changedScenes, flat, linesOf, type Draft } from "./draft";
 
 /** Lengths a change may ask for, in seconds. */
 export const SECONDS = { pause: { min: 0, max: 8 }, room: { min: 0, max: 3 }, moment: { min: 1.5, max: 20 }, hold: { min: 0, max: 8 }, fade: { min: 0, max: 4 } } as const;
@@ -179,11 +179,13 @@ export interface Worked {
   changes: string[];
   /** What the model must put right: labels that do not exist, words nobody says, no footage found. */
   problems: string[];
+  /** The changes that could not be made, by their place in the list. */
+  failed: number[];
 }
 
 const short = (text: string, max = 60): string => {
-  const chars = Array.from(text);
-  return chars.length <= max ? text : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
+  const chars = Array.from(flat(text));
+  return chars.length <= max ? chars.join("") : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
 };
 const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
 const quoted = (text: string) => `“${short(text)}”`;
@@ -206,6 +208,7 @@ export type Picks = ReadonlyMap<number, FoundFilm>;
 export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs, tones }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number; /** Whether the video's voice says a line in a tone. */ tones: boolean }): Promise<Worked> {
   const done: string[] = [];
   const problems: string[] = [];
+  const failed: number[] = [];
   const used = [...usedFilm];
   // A label names a part as it was read, so scenes and lines added on the way have none.
   const sceneOf = (ref: string | null): Scene | null => draft.scenes.find((s) => s.id === refs.scenes.get(ref ?? "")) ?? null;
@@ -277,7 +280,10 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
 
   for (const [at, change] of changes.entries()) {
     const lines = linesOf(draft.sections);
-    const bad = (message: string) => void problems.push(`${change.do}: ${message}`);
+    const bad = (message: string) => {
+      problems.push(`${change.do}: ${message}`);
+      failed.push(at);
+    };
     let line: ScriptLine | null = null;
     let scene: Scene | null = null;
     if ("line" in change) {
@@ -498,14 +504,18 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           bad(`there is no clip ${change.clip}; clips placed by hand outside the scenes have a label, and so has the selected one`);
           break;
         }
-        draft.clips.add(clipId);
         const clip = draft.doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === clipId);
-        done.push(clip ? `Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}` : "Removed the selected clip");
+        if (!clip) {
+          bad("that clip is not in the video any more");
+          break;
+        }
+        draft.clips.add(clipId);
+        done.push(`Removed ${clipInWords(clip).replace(/ \(.*\)$/, "")}`);
         break;
       }
     }
   }
-  return { changes: done, problems };
+  return { changes: done, problems, failed };
 }
 
 /** What the draft asks of the narrator's voice: every scene whose spoken words or tone are new is said again whole, because a take is a scene's; taking a line away uses the take there is. */

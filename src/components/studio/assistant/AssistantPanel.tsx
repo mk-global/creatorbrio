@@ -12,11 +12,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { ArrowUp, X } from "lucide-react";
 
 import { ASSISTANT_LIMITS, type AssistantContext } from "@/lib/video/assistant/types";
-import { followLabel, SUGGESTIONS } from "@/lib/video/studio/assistant";
+import { followLabel, SUGGESTIONS, type TurnAction } from "@/lib/video/studio/assistant";
 import { frameTime, sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { AutopilotRunState } from "../useAutopilotRun";
 import { useWorkspace } from "../workspace";
-import { Turns, type TurnAction } from "./Turns";
+import { Turns } from "./Turns";
 import { useAssistant } from "./useAssistant";
 
 const CHIP = "inline-flex max-w-full items-center gap-1 rounded-full bg-muted px-2 py-0.5 text-xs text-foreground";
@@ -24,7 +24,7 @@ const CHIP = "inline-flex max-w-full items-center gap-1 rounded-full bg-muted px
 export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: AutopilotRunState; refreshRun: () => Promise<void>; words: string | null; onWordsUsed: () => void }) {
   const { api, session, state, playhead, playheadState, selectedClipId, select } = useWorkspace();
   const production = state.view.production;
-  const { view, problem, busy, sending, ask, answer } = useAssistant(api, session, production.id, state.view.revision, refreshRun);
+  const { view, problem, busy, sending, ask, review, answer } = useAssistant(api, session, production.id, state.view.revision, refreshRun);
   const [text, setText] = useState("");
   const field = useRef<HTMLTextAreaElement>(null);
   const foot = useRef<HTMLDivElement>(null);
@@ -33,7 +33,7 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
   const here = scenes.find((s) => s.id === sceneAt(ranges, playheadState.frame));
   const turns = view?.turns;
   const lastTurn = turns?.at(-1);
-  const onAnswer = useCallback((turnId: string, action: TurnAction) => void answer(turnId, action), [answer]);
+  const onAnswer = useCallback((turnId: string, action: TurnAction, ideas?: string[]) => void answer(turnId, action, ideas), [answer]);
 
   // The newest answer is brought into view when it comes, not while an older one is being read again.
   useEffect(() => {
@@ -59,6 +59,17 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
     e.preventDefault();
     void send();
   };
+
+  const reviewButtons = (
+    <div className="mt-2 flex flex-wrap gap-2">
+      <button type="button" className="btn btn-quiet btn-sm" disabled={busy || sending} onClick={() => void review(false)}>
+        Review my video
+      </button>
+      <button type="button" className="btn btn-quiet btn-sm" disabled={busy || sending} onClick={() => void review(true)}>
+        Improve it for me
+      </button>
+    </div>
+  );
 
   if (run.status === "loading") return <p className="px-4 py-3 text-xs text-muted-foreground">Reading the conversation…</p>;
   if (run.status === "none" || scenes.length === 0) {
@@ -87,11 +98,15 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
                 </li>
               ))}
             </ul>
+            <p className="mt-4 font-semibold">Or have all of it looked at</p>
+            <p className="mt-1 text-muted-foreground">A review goes through the whole video as a creative director would and says what would make it better. You choose what is made, or have all of it made at once. The video as it is now is kept.</p>
+            {reviewButtons}
           </div>
         )}
         {view && view.turns.length > 0 && (
-          <Turns turns={view.turns} undoable={view.undoable} brandId={production.brandId} following={followLabel(run.status === "ready" ? run.run : null, lastTurn?.narration != null)} disabled={sending} onAnswer={onAnswer} />
+          <Turns turns={view.turns} undoable={view.undoable} brandId={production.brandId} following={followLabel(run.status === "ready" ? run.run : null, lastTurn?.narration != null)} disabled={sending} busy={busy} onAnswer={onAnswer} />
         )}
+        {turns && turns.length > 0 && !busy && <div className="mt-5 border-t border-border pt-3">{reviewButtons}</div>}
         <div ref={foot} />
       </div>
       <form onSubmit={onSubmit} className="shrink-0 border-t border-border px-3 py-2.5">
@@ -135,7 +150,7 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
           </button>
         </div>
         <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
-          Your words, the script, what the video was asked to be, your brand&apos;s Video Playbook and notes on the footage go to Claude on your subscription. No picture or sound does.
+          Your words, the script and the words on screen, what the video was asked to be, your brand&apos;s Video Playbook and notes on the footage go to Claude on your subscription. No picture or sound does.
         </p>
       </form>
     </div>

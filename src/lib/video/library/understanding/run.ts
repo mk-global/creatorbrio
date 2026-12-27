@@ -330,7 +330,8 @@ export class Understandings {
     // not go on then, being paused say, would be looked at for ever.
     const own = [...this.failures.values()].filter((f) => f.until > this.lookedAt).map((f) => f.until - now);
     const wait = this.wait && this.wait.until > this.lookedAt ? this.wait.until - now : Math.min(this.recheckMs, ...own);
-    this.timer = setTimeout(() => this.wake(), Math.max(this.leastMs, wait));
+    // A millisecond past it: a timer may fire within the last one of a wait, which would then count as still running.
+    this.timer = setTimeout(() => this.wake(), Math.max(this.leastMs, wait + 1));
     this.timer.unref?.();
   }
 

@@ -8,6 +8,7 @@
  * agent's, by the run id's kind (#284).
  */
 import { isServiceRunId } from "@/lib/video/autopilot/run-ids";
+import { isGoingBack } from "@/lib/video/production/changes/kept-labels";
 import type { HistoryStepView, ProductionView } from "./types";
 
 export interface HistoryAction {
@@ -20,6 +21,7 @@ export interface HistoryAction {
 
 /** What a person reads for a step. */
 export function stepLabel(step: Pick<HistoryStepView, "label" | "runId">): string {
+  if (isGoingBack(step)) return "Going back to the video before the improvements";
   if (step.runId === null) return step.label;
   return isServiceRunId(step.runId) ? "Automatic production" : "Agent run";
 }

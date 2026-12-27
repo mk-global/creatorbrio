@@ -194,6 +194,114 @@ describe("what a person placed outside the scenes, when scenes go or change plac
   });
 });
 
+describe("what a person placed where a scene has to go (#556)", { timeout: 180_000 }, () => {
+  /** The scene waits and names the clip; the run is not stopped by it. */
+  const waits = async (status: Awaited<ReturnType<typeof settled>>, sceneId: string) => {
+    expect(status.run.state, status.run.reason ?? "").toBe("idle");
+    expect(status.report!.findings.filter((f) => f.code === "clip_in_the_way")).toEqual([
+      { code: "clip_in_the_way", severity: "material", sceneId, message: expect.stringMatching(/^a caption you placed by hand at 0:\d\d is where this scene has to go now; move it or take it away/) },
+    ]);
+    expect(status.report!.steps.find((s) => s.kind === "render")).toMatchObject({ outcome: "skipped", why: "clip_in_the_way" });
+  };
+
+  it("is named when captions are shown again under it, and the scene is made once it is gone", async () => {
+    await video(false);
+    await ask("No captions here", { do: "captions", scene: "S2", show: false });
+    await settled();
+    const before = await doc();
+    const second = before.storyboard!.scenes[1];
+    await personEdit(caption("mine", range(before, second.id).start + 5, 30));
+    expect((await ask("Show them again", { do: "captions", scene: "S2", show: true })).state).toBe("changed");
+    await waits(await settled(), second.id);
+    expect(clips(await doc()).find((c) => c.id === "mine")!.start).toBe(range(before, second.id).start + 5);
+    const after = await personEdit({ op: "removeClip", clipId: "mine", ripple: false });
+    expect(after.report!.findings.map((f) => f.code)).not.toContain("clip_in_the_way");
+    expect(clips(await doc()).some((c) => c.id === `${second.id}-cap`)).toBe(true);
+  });
+
+  it("is named when a sentence goes and what follows would close up onto it, and taking the change back clears it", async () => {
+    await video(true);
+    await ask("No captions", { do: "captions", scene: null, show: false });
+    await settled();
+    const before = await doc();
+    const scenes = before.storyboard!.scenes;
+    const scene = scenes.find((s, i) => s.scriptLineIds.length > 1 && i < scenes.length - 1)!;
+    const { end } = range(before, scene.id);
+    await personEdit(caption("one", end - 150, 150, "One"), caption("two", end, 30, "Two"));
+    const label = `L${scenes.flatMap((s) => s.scriptLineIds).indexOf(scene.scriptLineIds[1]) + 1}`;
+    const turn = await ask("Cut that sentence", { do: "remove_line", line: label });
+    expect(turn.state).toBe("changed");
+    await waits(await settled(), scene.id);
+    await assistant.undo(ID, turn.id);
+    const back = await settled();
+    expect(back.run.state).not.toBe("failed");
+    expect(clips(await doc()).filter((c) => c.id === "one" || c.id === "two").map((c) => c.start)).toEqual([end - 150, end]);
+  });
+});
+
+describe("a line the creator typed (#556)", { timeout: 180_000 }, () => {
+  it("is changed without a question where the player is, and asked about from anywhere else", async () => {
+    await video(false);
+    const d = await doc();
+    const scene = d.storyboard!.scenes[1];
+    const id = scene.scriptLineIds[0];
+    const label = `L${d.storyboard!.scenes.flatMap((s) => s.scriptLineIds).indexOf(id) + 1}`;
+    await personEdit({ op: "editScriptLine", lineId: id, text: "Most people blame the night." });
+    const from = async (frame: number) => {
+      answers = [reply({ do: "rewrite", line: label, text: "Many people blame the night.", tone: null })];
+      await assistant.ask(ID, "Make it softer", { frame });
+      await assistant.idle(ID);
+      return (await assistant.view(ID)).turns.at(-1)!.state;
+    };
+    expect(await from(0)).toBe("asking");
+    expect(await from(range(await doc(), scene.id).start + 1)).toBe("changed");
+  });
+});
+
+describe("narration taken back or split after a change (#556)", { timeout: 180_000 }, () => {
+  it("buys nothing more once the change it is for is taken back", async () => {
+    await video(true);
+    const bought = engine.requests.length;
+    const d = await doc();
+    const all = d.storyboard!.scenes.flatMap((s) => s.scriptLineIds);
+    const changes = d.storyboard!.scenes.map((s, i) => ({ do: "rewrite", line: `L${all.indexOf(s.scriptLineIds[0]) + 1}`, text: `This is another sentence for scene number ${i + 1}, said in other words.`, tone: null }));
+    expect(changes.length).toBeGreaterThan(2);
+    const waiting = holdNarration();
+    const turn = await ask("Say all of it otherwise", ...changes);
+    if (turn.state === "asking") {
+      await assistant.decide(ID, turn.id, true);
+      await assistant.idle(ID);
+    }
+    await until(async () => waiting.asked());
+    await assistant.undo(ID, turn.id);
+    waiting.go();
+    await settled();
+    // The one already asked for is all that is ever bought.
+    expect(engine.requests.length - bought).toBe(1);
+  });
+
+  it("is heard on both sides of a cut a person makes inside a line, in a scene that lost a sentence", async () => {
+    await video(true);
+    const scenes = (await doc()).storyboard!.scenes;
+    const scene = scenes.find((s) => s.scriptLineIds.length > 1)!;
+    const label = `L${scenes.flatMap((s) => s.scriptLineIds).indexOf(scene.scriptLineIds[1]) + 1}`;
+    expect((await ask("Cut that sentence", { do: "remove_line", line: label })).state).toBe("changed");
+    await settled();
+    const heard = async () => {
+      const seen = await new ProductionService(ws.store, ws.media, ws.renders).preview(await doc());
+      if (!seen.ok) throw new Error(JSON.stringify(seen.issues));
+      return seen.plan.audio.length;
+    };
+    const before = await heard();
+    const voice = clips(await doc()).find((c) => c.kind === "audio" && c.sceneId === scene.id)!;
+    await personEdit({ op: "splitClip", clipId: voice.id, atFrame: voice.start + Math.floor(voice.duration / 2), newClipId: "second-half" });
+    expect(await heard()).toBe(before + 1);
+    // Half of a line alone is still not heard: it would say something the script does not.
+    await personEdit({ op: "removeClip", clipId: "second-half", ripple: false });
+    expect(await heard()).toBe(before - 1);
+  });
+});
+
 describe("a yes to making a scene edited by hand again (#556)", { timeout: 300_000 }, () => {
   const byHand = async (sceneId: string) => {
     const title = clips(await doc()).find((c) => c.id === `${sceneId}-title`) as Extract<Clip, { kind: "graphics" }>;
@@ -232,6 +340,19 @@ describe("a yes to making a scene edited by hand again (#556)", { timeout: 300_0
       await settled();
       expect(JSON.stringify(clips(await doc()))).toContain("By hand");
     }
+  });
+
+  it("is kept for a scene the person marked final", async () => {
+    await video(false);
+    const second = (await doc()).storyboard!.scenes[1].id;
+    await personEdit({ op: "setSceneStatus", sceneId: second, status: "final" });
+    const { turn, status } = await agree("Say it plainly", { do: "rewrite", line: "L2", text: "Most people blame a bad night on the night.", tone: null });
+    expect(status.run.state).toBe("idle");
+    const shown = clips(await doc()).find((c) => c.id === `${second}-cap`) as Extract<Clip, { kind: "graphics" }>;
+    expect(JSON.stringify(shown.capability.params)).toContain("Most people");
+    await assistant.undo(ID, turn.id);
+    await settled();
+    expect((await doc()).storyboard!.scenes[1].status).toBe("final");
   });
 
   it("leaves what lies over and after the last scene where it is, and makes its ending", async () => {
@@ -303,6 +424,61 @@ describe("what is undone with an edit (#556)", { timeout: 180_000 }, () => {
     // Taking back the only edit left pauses, as it always has.
     await assistant.undo(ID, first.id);
     expect((await settled()).run.state).toBe("paused_for_history");
+  });
+});
+
+describe("a review's improvements and the run (#557)", { timeout: 180_000 }, () => {
+  const idea = (title: string, ...changes: unknown[]) => ({ title, scene: "S1", problem: "It is over before it is felt.", fix: "Give it time.", changes });
+  const reviewed = async (...ideas: unknown[]) => {
+    answers = [{ works: "The first line.", ideas }];
+    await assistant.review(ID, false);
+    await assistant.idle(ID);
+    return (await assistant.view(ID)).turns.at(-1)!;
+  };
+
+  it("finishes the edit before them when the video goes back to what was kept while it was still worked on", async () => {
+    await video(true);
+    const review = await reviewed(
+      idea("Say it plainly", { do: "rewrite", line: "L4", text: "In one small study, people who saw early light fell asleep sooner that same night.", tone: null }),
+      idea("A better title", { do: "title", scene: "S1", text: "A better title" })
+    );
+    const takes = (d: Production) => d.timeline.tracks.find((t) => t.id === "t-narration")!.clips.length;
+    const all = takes(await doc());
+    const waiting = holdNarration();
+    await assistant.apply(ID, review.id, ["idea-1"]);
+    await until(async () => waiting.asked());
+    const second = await assistant.apply(ID, review.id, ["idea-2"]);
+    await assistant.idle(ID);
+    waiting.go();
+    await settled();
+    const bought = engine.requests.length;
+    await assistant.goBack(ID, second.id);
+    expect((await settled()).run.state).toBe("idle");
+    expect(takes(await doc())).toBe(all);
+    expect(engine.requests.length).toBe(bought);
+    expect((await assistant.view(ID)).turns[0].review!.ideas.map((i) => i.made)).toEqual([true, false]);
+  });
+
+  it("offers the version kept before them after a server that ended just as they were stored", async () => {
+    await video(false);
+    const review = await reviewed(idea("A better title", { do: "title", scene: "S1", text: "A better title" }));
+    const title = (await doc()).storyboard!.scenes[0].title;
+    let applied = false;
+    const apply = ws.store.apply.bind(ws.store);
+    const store = vi.spyOn(ws.store, "apply").mockImplementation(async (...args) => {
+      await apply(...args);
+      applied = true;
+      return new Promise(() => undefined);
+    });
+    const turn = await assistantWith().apply(ID, review.id, ["idea-1"]);
+    await until(async () => applied);
+    store.mockRestore();
+    const again = assistantWith();
+    const { turns } = await again.view(ID);
+    expect(turns.at(-1)).toMatchObject({ id: turn.id, state: "changed", kept: true });
+    expect(turns[0].review!.ideas[0].made).toBe(true);
+    await again.goBack(ID, turn.id);
+    expect((await doc()).storyboard!.scenes[0].title).toBe(title);
   });
 });
 

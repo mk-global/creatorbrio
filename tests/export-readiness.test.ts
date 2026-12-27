@@ -41,8 +41,9 @@ const FAKE_CLAUDE = `#!/usr/bin/env node
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 const dir = process.env.FAKE_CLAUDE_DIR;
-writeFileSync(path.join(dir, "pid"), String(process.pid));
+// Ready to ignore a stop before it says it runs, or a stop sent at once would end it.
 if (existsSync(path.join(dir, "ignore-sigterm"))) process.on("SIGTERM", () => {});
+writeFileSync(path.join(dir, "pid"), String(process.pid));
 console.log(JSON.stringify({ type: "system", subtype: "init", session_id: "fake-session" }));
 const finish = path.join(dir, "finish");
 const timer = setInterval(() => {

@@ -432,12 +432,18 @@ class Compilation {
     return take.flatMap((from) => playedWords(clip, [from], this.fps, until).map((w) => ({ ...w, from })));
   }
 
-  /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
-  /** Whether what is heard of a take is only lines that may be narrated now, each whole: all it says, or all of it this clip plays. */
+  /**
+   * Whether what is heard of a take is only lines that may be narrated now, each whole: all it says, all of it this clip
+   * plays, or all of it its scene plays, however a person split the clip.
+   */
   private saysOnly(clip: AudioClip, words: readonly TakeWord[], lines: readonly string[]): boolean {
-    return takeSaysOnly(words, lines) || takeSaysOnly(words.filter((w) => w.startUs >= clip.source.inUs && w.startUs < clip.source.outUs), lines);
+    const played = (clips: readonly AudioClip[]) => words.filter((w) => clips.some((c) => w.startUs >= c.source.inUs && w.startUs < c.source.outUs));
+    if (takeSaysOnly(words, lines) || takeSaysOnly(played([clip]), lines)) return true;
+    const beside = this.production.timeline.tracks.flatMap((t) => (t.kind === "audio" ? t.clips.filter((c) => c.sceneId === clip.sceneId && c.source.mediaId === clip.source.mediaId) : []));
+    return beside.length > 1 && takeSaysOnly(played(beside), lines);
   }
 
+  /** Which takes are heard, by the narration rule, and the words each scene's heard takes play (#348). */
   private narrationTakes(): { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } {
     if (this.takes) return this.takes;
     const heard = new Map<string, SceneSpeech>();

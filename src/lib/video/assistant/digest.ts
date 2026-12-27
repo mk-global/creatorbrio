@@ -14,6 +14,7 @@ import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import type { Refs } from "./changes";
+import { flat, titleOf } from "./draft";
 import type { AssistantContext, AssistantTurn } from "./types";
 
 const TURNS_READ = 8;
@@ -26,8 +27,6 @@ export const clock = (frame: number, doc: Production): string => {
   const s = secondsAt(frame, doc);
   return `${runningTime(Math.floor(s) * 1_000_000)}.${Math.round((s % 1) * 10) % 10}`;
 };
-/** Words from the production on one line, so nothing in them can stand as a section of what the model reads. */
-const flat = (text: string) => text.replace(/\s+/g, " ").trim();
 /** Words that may run over several lines, set in from the edge for the same reason. */
 const inset = (text: string) => text.replace(/\s*[\n\r\u2028\u2029]\s*/g, "\n  ");
 const cutAt = (text: string, max: number) => (text.length <= max ? text : `${text.slice(0, max).replace(/\s+\S*$/, "")}…`);
@@ -77,6 +76,12 @@ function writtenOn(params: unknown): string[] {
   return [p?.title, p?.subtitle, ...(Array.isArray(p?.cues) ? p.cues.map((c: { text?: unknown }) => c?.text) : [])].filter((t): t is string => typeof t === "string" && t !== "");
 }
 
+/** Whether a graphic shows only the words a new one starts with, so taking it away loses nothing anyone made. */
+export const neverWrittenOver = (clip: Clip): boolean => {
+  const words = clip.kind === "graphics" ? writtenOn(clip.capability.params) : [];
+  return words.length > 0 && words.every((w) => FILLER.has(w));
+};
+
 /** What a clip is, in words: what it shows or says. */
 export function clipInWords(clip: Clip): string {
   if (clip.kind === "audio") return "a sound";
@@ -84,7 +89,7 @@ export function clipInWords(clip: Clip): string {
   if (clip.kind === "video") return "a piece of footage";
   const words = writtenOn(clip.capability.params);
   const what = clip.capability.id.startsWith("captions") ? "a caption" : "a graphic";
-  return words.length > 0 ? `${what} that reads “${cutAt(flat(words.join(" ")), 120)}”${words.some((w) => FILLER.has(w)) ? " (the words a new one starts with, never written over)" : ""}` : what;
+  return words.length > 0 ? `${what} that reads “${cutAt(flat(words.join(" ")), 120)}”${neverWrittenOver(clip) ? " (the words a new one starts with, never written over)" : ""}` : what;
 }
 
 const nameOf = (map: ReadonlyMap<string, string>, id: string | null | undefined) => [...map].find(([, v]) => v === id)?.[0] ?? null;
@@ -114,6 +119,8 @@ export interface DigestInput {
   turns: readonly AssistantTurn[];
   findings: readonly Finding[];
   asked: string;
+  /** What was counted in the cut, for a review of it (#557). */
+  measured?: readonly string[];
   /** Whether the video is made from source footage that can be searched. */
   footage: boolean;
   /** Whether the video's voice says a line in a tone. */
@@ -131,7 +138,7 @@ export function aboutOf(doc: Production, context: AssistantContext): string | nu
   return `${runningTime(Math.floor(context.frame / doc.format.fps) * 1_000_000)}${scene ? `, ${scene.title}` : ""}`;
 }
 
-export function digest({ doc, context, refs, watched, turns, findings, asked, footage, tones, typed, last }: DigestInput): string {
+export function digest({ doc, context, refs, watched, turns, findings, asked, footage, tones, typed, last, measured }: DigestInput): string {
   const scenes = doc.storyboard?.scenes ?? [];
   const ranges = sceneRanges(doc);
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((x) => [x.id, x])));
@@ -167,6 +174,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
       scene.cut?.filmSound ? `film sound ${scene.cut.filmSound}` : null,
       scene.cut?.voiceDb ? `narrator ${scene.cut.voiceDb < 0 ? "quieter" : "louder"} than usual` : null,
       scene.captions.hidden ? "captions hidden" : null,
+      typed.has(titleOf(scene.id)) ? `titled "${flat(scene.title)}" by the creator` : null,
       held ? `HAND-EDITED (${held})` : null,
     ].filter(Boolean);
     script.push(`${nameOf(refs.scenes, scene.id)} ${range ? `${clock(range.start, doc)}-${clock(range.end, doc)}` : "not placed yet"} [${kind}]${more.length > 0 ? ` (${more.join("; ")})` : ""}`);
@@ -188,12 +196,20 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
       .sort((a, b) => a.start - b.start)
       .map((c) => ({ at: clock(c.start, doc), seen: seenIn(notes, c.source) }))
       .filter((s) => s.seen !== "");
+    const written = clipsOf(doc).filter((c) => c.sceneId === scene.id && c.kind === "graphics").sort((a, b) => a.start - b.start).flatMap((c) => {
+      const params = c.kind === "graphics" && (c.capability.id === "graphics.title-card" || c.capability.id === "graphics.lower-third") ? (c.capability.params as { title?: unknown; subtitle?: unknown } | null) : null;
+      const text = [params?.title, params?.subtitle].filter((t) => typeof t === "string" && t !== "").join(", ");
+      return text ? [`${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} "${cutAt(text, 160)}"`] : [];
+    });
+    if (written.length > 0) script.push(`  written on screen: ${written.join(" | ")}`);
     if (shown.length > 0) script.push(`  on screen: ${shown.map((s) => `${s.at} ${s.seen}`).join(" | ")}`);
   }
   out.push(`THE VIDEO AS IT PLAYS (S = scene, L = line; ~ times inside a scene are estimates):\n${script.join("\n")}`);
 
   const placed = placedByHand(doc);
   if (placed.length > 0) out.push(`PLACED BY HAND, OUTSIDE THE SCENES (C = clip):\n${placed.map((c) => `${nameOf(refs.clips, c.id)} ${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${clipInWords(c)}`).join("\n")}`);
+
+  if (measured && measured.length > 0) out.push(`COUNTED IN THE CUT:\n${measured.map((m) => `- ${m}`).join("\n")}`);
 
   const open = findings.filter((f) => f.severity === "material").slice(0, 8);
   if (open.length > 0) out.push(`WHAT AUTOMATIC PRODUCTION REPORTS:\n${open.map((f) => `- ${cutAt(flat(f.message), 300)}`).join("\n")}`);
@@ -202,7 +218,7 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
     out.push(
       `THE CONVERSATION SO FAR (labels are those of now, not of then):\n${turns
         .slice(-TURNS_READ)
-        .map((t) => `CREATOR${t.about ? ` (at ${flat(t.about)})` : ""}: ${inset(t.asked)}\nYOU: ${[t.reply, t.asks, ...t.changes.map((c) => `- ${c}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
+        .map((t) => `CREATOR${t.about ? ` (at ${flat(t.about)})` : ""}: ${inset(t.asked)}\nYOU: ${[t.reply && inset(t.reply), ...(t.review?.ideas ?? []).map((i, n) => flat(`Idea ${n + 1}, "${i.title}"${i.made ? " (made)" : ""}: ${i.problem} ${i.fix}`)), t.asks && flat(t.asks), ...t.changes.map((c) => `- ${flat(c)}`)].filter(Boolean).join("\n") || (t.error ?? "")}${t.undone ? "\n(The creator took this back.)" : t.state === "declined" ? "\n(The creator said no to this, so it was not done.)" : t.state === "asking" ? "\n(Waiting for the creator's yes; not done.)" : ""}`)
         .join("\n\n")}`
     );
   }

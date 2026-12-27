@@ -10,7 +10,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 import type { AssistantContext, AssistantView } from "@/lib/video/assistant/types";
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
-import { answerAssistant, askAssistant, readAssistant, type AssistantAction } from "@/lib/video/studio/assistant";
+import { answerAssistant, askAssistant, readAssistant, reviewVideo, type TurnAction } from "@/lib/video/studio/assistant";
 import type { ProductionSession } from "@/lib/video/studio/production-session";
 
 const POLL_MS = 700;
@@ -72,11 +72,11 @@ export function useAssistant(api: StudioApi, session: ProductionSession, product
     };
   }, [busy, read, follow]);
 
-  const ask = useCallback(
-    async (text: string, context: AssistantContext): Promise<boolean> => {
+  const start = useCallback(
+    async (from: () => Promise<unknown>): Promise<boolean> => {
       setSending(true);
       try {
-        await askAssistant(api, productionId, text, context);
+        await from();
       } catch (e) {
         setProblem(told(e));
         setSending(false);
@@ -87,16 +87,18 @@ export function useAssistant(api: StudioApi, session: ProductionSession, product
       setSending(false);
       return true;
     },
-    [api, productionId, read]
+    [read]
   );
+  const ask = useCallback((text: string, context: AssistantContext) => start(() => askAssistant(api, productionId, text, context)), [api, productionId, start]);
+  const review = useCallback((improve: boolean) => start(() => reviewVideo(api, productionId, improve)), [api, productionId, start]);
   const answer = useCallback(
-    async (turnId: string, action: AssistantAction) => {
+    async (turnId: string, action: TurnAction, ideas?: string[]) => {
       setSending(true);
-      const done = await show(() => answerAssistant(api, productionId, turnId, action));
-      if (done && action === "undo") await follow();
+      const done = await show(() => answerAssistant(api, productionId, turnId, action, ideas));
+      if (done && (action === "undo" || action === "go_back")) await follow();
       setSending(false);
     },
     [api, productionId, show, follow]
   );
-  return { view, problem, busy, sending, ask, answer };
+  return { view, problem, busy, sending, ask, review, answer };
 }

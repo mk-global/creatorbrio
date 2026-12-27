@@ -442,10 +442,10 @@ export class AutopilotController {
     }
   }
 
-  /** The person asked for a change after being told that these scenes are spoken again (#556): a length warning for buying them, and no others, is accepted as it is found. */
-  async acceptLength(productionId: string, scenes: readonly string[]): Promise<void> {
+  /** The person asked for a change after being told the length it comes to and that these scenes are spoken again (#556): a length warning for buying them with these `words`, and nothing else, is accepted as it is found. */
+  async acceptLength(productionId: string, words: Readonly<Record<string, string>>): Promise<void> {
     const ledger = this.ledger(productionId);
-    if (await ledger.readRun()) await ledger.updateRun((r) => ({ ...r!, lengthGranted: { id: randomUUID(), scenes: [...new Set([...(r!.lengthGranted?.scenes ?? []), ...scenes])] }, updatedAt: this.now() }));
+    if (await ledger.readRun()) await ledger.updateRun((r) => ({ ...r!, lengthGranted: { id: randomUUID(), words: { ...r!.lengthGranted?.words, ...words } }, updatedAt: this.now() }));
   }
 
   /** Whether a forward edit is followed by itself in this state; anything else waits for the person's Resume. */

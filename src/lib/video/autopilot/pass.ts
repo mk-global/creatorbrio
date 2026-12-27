@@ -23,8 +23,8 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
-import { AUTO_LABEL_PREFIX, heldBy, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -38,7 +38,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding, scenesMs, stillAccepted, takenFurther } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -75,7 +75,7 @@ import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VoiceSettings } from "@/types/production";
 import type { BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
@@ -454,6 +454,12 @@ export class Pass {
     await this.checkHistory();
   }
 
+  /** Whether something was stored since the pass last read the production. */
+  private async editedSince(): Promise<boolean> {
+    const now = await this.deps.service.load(this.productionId);
+    return now.status === "ok" && now.state.generation !== this.state.generation;
+  }
+
   private checkAbort(): void {
     if (this.deps.signal.aborted) throw new Stop("stopped", null);
   }
@@ -534,6 +540,8 @@ export class Pass {
    *
    * Taking back an edit that also holds what was made of the edit before it, as when two came quickly, is no pause
    * (#556): nothing automatic production did is undone by it for good, and the earlier edit is still to be followed.
+   * Nor is going back to the video before a review's improvements (#557), which may have been kept while an edit before
+   * them was still being followed.
    */
   private async checkHistory(): Promise<void> {
     const s = this.state;
@@ -543,7 +551,7 @@ export class Pass {
     if (s.generation > from) {
       const history = await this.deps.service.historySince(this.productionId, from);
       if (history.status !== "ok") throw pause("the production's history could not be read, so automatic production paused; press Continue to go on");
-      if (history.latest?.kind === "undo" && this.earlierEditWaits() && this.run.releasedHold !== content) {
+      if (((history.latest?.kind === "undo" && this.earlierEditWaits()) || (history.latest?.kind === "restore_label" && this.wentBack())) && this.run.releasedHold !== content) {
         this.run.historyHold = null;
       } else if (history.latest) {
         this.run.historyHold = { generation: history.latest.generation, content: digest(productionSlice(history.latest.left)) };
@@ -561,6 +569,12 @@ export class Pass {
       this.run.releasedHold = hold.content;
       this.run.historyHold = null;
     }
+  }
+
+  /** Whether the last step went back to the video before a review's improvements. */
+  private wentBack(): boolean {
+    const last = this.state.history.undo.at(-1);
+    return last !== undefined && isGoingBack(last);
   }
 
   /** Whether the edit just taken back had taken in automatic production's work, and the step before it is an edit that has none of its own. */
@@ -2339,6 +2353,24 @@ export class Pass {
 
   // -- narration -----------------------------------------------------------------
 
+  /**
+   * A take that cannot be had (#566): the scenes whose takes are in the video keep them, and only the others wait. With
+   * none in place the video is silent (`silent` says so), as when it is first narrated.
+   */
+  private async waitForTake(code: string, message: string, silent: string, started: number, keep: () => Promise<void>, speaking: ReadonlyArray<{ scene: Scene }>, waits: (scene: Scene) => boolean, about: Pick<Finding, "sceneId" | "retryCharacters"> = {}): Promise<void> {
+    await keep();
+    if (this.narration.size === 0) return this.silent(code, silent, started, "material", about);
+    this.findings.push({ code, severity: "material", message: `${message}. Meanwhile ${this.quietScenes(speaking, waits)}`, ...about });
+    this.report("narrate", this.productionId, "skipped", "the scenes narrated already keep their narration", started);
+  }
+
+  /** Which scenes have no narration while the others keep theirs. */
+  private quietScenes(speaking: ReadonlyArray<{ scene: Scene }>, waits: (scene: Scene) => boolean): string {
+    const order = this.sceneIds();
+    const quiet = speaking.filter((o) => !waits(o.scene) && !this.narration.has(o.scene.id)).map((o) => order.indexOf(o.scene.id) + 1);
+    return `${quiet.length === 1 ? `scene ${quiet[0]} is` : `scenes ${quiet.join(", ")} are`} without narration and the others keep theirs`;
+  }
+
   /** Every scene is realized silent this pass: information when the person chose it (no cap), else material, holding review. */
   private silent(code: string, message: string, started: number, severity: "material" | "info" = "material", about: Pick<Finding, "sceneId" | "retryCharacters"> = {}): void {
     this.narration.clear();
@@ -2410,6 +2442,7 @@ export class Pass {
     const unfit = speaking.filter((o) => !waits(o.scene) && realizeBlockers(this.doc, o.scene).length > 0);
     if (unfit.length > 0) return this.waitForText(unfit.map((o) => o.scene), speaking, waits, engineName, voice, ok, fix, started);
     const takes = new Map<string, SceneNarration>();
+    const waitForTake = (code: string, message: string, silent: string, about: Pick<Finding, "sceneId" | "retryCharacters"> = {}) => this.waitForTake(code, message, silent, started, () => this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix), speaking, waits, about);
     // Scenes an editorial finding holds are laid out silent, so they count as they are.
     const pending = new Set(speaking.filter((o) => !waits(o.scene)).map((o) => o.scene.id));
     let engine: NarrationEngine | null = null;
@@ -2448,7 +2481,8 @@ export class Pass {
       if (record?.status === "failed" && record.outputs.retried === "true") {
         goPast(index);
         this.report("narrate", scene.id, "skipped", "tried once more before, so it is not sent again", at);
-        return this.silent("narration_take_failed", `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName, voice.model)}, then press Resume. The video is silent until then`, started, "material", { sceneId: scene.id });
+        const why = `${retriedOutcome(record.outputs)}. The same request is not sent again: change ${requestChanges(engineName, voice.model)}, then press Resume`;
+        return waitForTake("narration_take_failed", why, `${why}. The video is silent until then`, { sceneId: scene.id });
       }
       // A take charged and not delivered is not bought again until what it depends on changes, or the person
       // presses "Try once more" for this very request, which sends it once more and never again (#366).
@@ -2458,7 +2492,8 @@ export class Pass {
         goPast(index);
         this.report("narrate", scene.id, "skipped", `failed before (${record!.outputs.code ?? "unknown"}) after it was charged`, at);
         const expected = expectedCharacters(text, direction, engineName, voice.model);
-        return this.silent("narration_take_failed", `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName, voice.model)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again). The video is silent until then`, started, "material", { sceneId: scene.id, retryCharacters: expected });
+        const why = `this scene's narration failed (${record!.outputs.code ?? "unknown"}) after the narration engine charged ${record!.outputs.charged} characters for it, so the same request is not sent again unless you ask: it would be charged again, even when only the download broke. Change ${requestChanges(engineName, voice.model)}, then press Resume, or ${TRY_ONCE_MORE} (about ${expected} characters, charged again)`;
+        return waitForTake("narration_take_failed", why, `${why}. The video is silent until then`, { sceneId: scene.id, retryCharacters: expected });
       }
       // Buying stops once the takes made certainly pass the format.
       if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
@@ -2474,21 +2509,23 @@ export class Pass {
           this.report("narrate", scene.id, "skipped", "the video is expected to miss its length, so nothing is bought until you decide", at);
           // What is narrated already stays in the video (#451): only the scenes this pass would have narrated wait.
           await this.keepPlacedTakes([], speaking, waits, engineName, voice, ok, fix);
-          const quiet = speaking.filter((o) => !waits(o.scene) && !this.narration.has(o.scene.id)).map((o) => scenes.indexOf(o.scene) + 1);
-          this.findings.push(this.narration.size > 0 ? { ...warning, message: `${warning.message}. Until then ${quiet.length === 1 ? `scene ${quiet[0]} is` : `scenes ${quiet.join(", ")} are`} without narration and the others keep theirs` } : warning);
+          this.findings.push(this.narration.size > 0 ? { ...warning, message: `${warning.message}. Until then ${this.quietScenes(speaking, waits)}` } : warning);
           return;
         }
       }
       if (!installation[engineName].configured || !this.deps.narration) {
         const why = engineName === "elevenlabs" ? "add ELEVENLABS_API_KEY to .env.local, restart CreatorBrio and press Resume" : `${installation.local.reason ?? `set ${LOCAL_ENGINE_ENV}`}; then press Resume`;
-        return this.silent("narration_engine_not_set_up", `This voice uses ${engineName === "elevenlabs" ? "ElevenLabs" : "a local engine"}, which is not set up, so the video is silent: ${why}`, started);
+        const what = `This voice uses ${engineName === "elevenlabs" ? "ElevenLabs" : "a local engine"}, which is not set up`;
+        return waitForTake("narration_engine_not_set_up", `${what}: ${why}`, `${what}, so the video is silent: ${why}`);
       }
       if (!engine) {
         const ready = await this.narrationEngine(engineName);
-        if ("silent" in ready) return this.silent(ready.silent.code, ready.silent.message, started);
+        if ("silent" in ready) return waitForTake(ready.silent.code, ready.silent.message, `${ready.silent.message}, so the video is silent`);
         engine = ready.engine;
       }
       const expected = expectedCharacters(text, direction, engineName, voice.model);
+      // An edit made since this pass read the video may have changed these words, so they are read again before they are paid for (#566).
+      if (await this.editedSince()) throw new Retry();
       // Saving adopts the caps on disk, which the person may have changed.
       await this.save();
       const left = remainingNarrationCharacters(this.run.budget);
@@ -2578,8 +2615,8 @@ export class Pass {
       this.spentLengthGrant = onDisk.lengthGranted.id;
       delete this.run.lengthGranted;
     }
-    // The person asked for this change and was told which scenes are spoken again (#556): that is the acceptance, for those. Anything more is warned of as ever.
-    if (onDisk?.lengthGranted && [...estimates.keys()].every((id) => onDisk.lengthGranted!.scenes.includes(id))) {
+    // The person asked for this change and was told its length and what is spoken again (#556): that is the acceptance, for those words. Anything more is warned of as ever.
+    if (onDisk?.lengthGranted && [...estimates.keys()].every((id) => onDisk.lengthGranted!.words?.[id] === narratedWords(this.doc, id))) {
       this.run.lengthWarning = { key: "", pass: this.run.passes + 1, accepted: true, expectedMs: Math.round(ms), target: bounds };
       this.lengthWarningWritten = true;
       await this.save();
@@ -2683,7 +2720,7 @@ export class Pass {
       if (!(error instanceof NarrationError)) throw error;
       if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", null);
       if (error.failure === "transient") throw new Stop("failed", `${error.message}; Resume tries again`);
-      return { silent: { code: `narration_${error.code}`, message: `${error.message}, so the video is silent` } };
+      return { silent: { code: `narration_${error.code}`, message: error.message } };
     }
   }
 
@@ -3753,11 +3790,18 @@ export class Pass {
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
       const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
+      const after = provisional(working, ops);
+      const clip = inTheWay(after);
+      if (clip) {
+        this.findings.push(inTheWayFinding(this.doc, this.clipNow(clip), scene.id));
+        this.report("realize", scene.id, "skipped", "clip_in_the_way", started);
+        continue;
+      }
       const changeSetId = `cs-realize-${scene.id}-${fp.fingerprint.slice(0, 12)}`;
       batches.push({ id: changeSetId, ops, scope: { sceneIds: [scene.id] } });
       pending.push({ sceneId: scene.id, changeSetId, fp, started, why, film });
       // Later scenes start after this one's clips: account for them without committing yet.
-      working = provisional(working, ops);
+      working = after;
     }
     const fresh = new Set(pending.filter((p) => ownedClips(this.doc, p.sceneId).length === 0).map((p) => p.sceneId));
     // Realizing is deterministic and spends nothing, so it needs no committing record: after a crash the
@@ -3786,12 +3830,23 @@ export class Pass {
     }
   }
 
+  /** A clip as the timeline has it now, where the person finds it. */
+  private clipNow(clip: Clip): Clip {
+    return this.doc.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.id === clip.id) ?? clip;
+  }
+
   /** `fresh`: the scenes this pass realized for the first time, which it put after everything else. */
   private async layout(fresh: ReadonlySet<string>): Promise<void> {
     const started = Date.now();
     const { ops, moved, apart } = layoutOps(this.doc, { fresh });
     if (ops.length === 0) {
       this.report("layout", this.productionId, "reused", "scenes already follow one another", started);
+      return;
+    }
+    const clip = inTheWay(provisional(this.doc, ops));
+    if (clip) {
+      this.findings.push(inTheWayFinding(this.doc, this.clipNow(clip)));
+      this.report("layout", this.productionId, "skipped", "clip_in_the_way", started);
       return;
     }
     await this.commit("Lay scenes out in order", [{ id: `cs-layout-${digest(ops).slice(0, 16)}`, ops, ...(apart.length > 0 ? {} : { scope: { sceneIds: moved } }) }]);
@@ -3838,7 +3893,7 @@ export class Pass {
     // A dialogue scene is rendered only as the film saying its words (#483): one realized before it quoted the source, or
     // left as it was because the library could not be read, is not what the scene says now (#476). A dialogue clip an
     // earlier pass left is not enough when this pass found the scene cannot be realized (#489).
-    const unrealized = this.findings.find((f) => f.code === "dialogue_not_realized" || f.code === "moment_not_realized");
+    const unrealized = this.findings.find((f) => f.code === "dialogue_not_realized" || f.code === "moment_not_realized" || f.code === "clip_in_the_way");
     if (unrealized || scenes.some((s) => hasQuotedLine(this.doc, s) && !ownedClips(this.doc, s.id).some((o) => o.clip.id === `${s.id}-dialogue`))) {
       this.report("render", this.productionId, "skipped", unrealized?.code ?? "dialogue_not_realized", Date.now());
       return;
