@@ -221,6 +221,8 @@ export interface AutopilotRunView {
   } | null;
   /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
   source?: { collectionId: string; mediaIds: string[] | null } | null;
+  /** How often the draft was watched, and whether another voice speaks it until it is right (#584); null in a run that does not watch it. */
+  draft?: { looks: number; done: boolean; standIn: boolean } | null;
   /** The video changed since its finished file was made, which is made again once the person stops editing (#556). */
   renderDue?: boolean;
   /** While a pass runs: when it started, the steps it has run so far, in order, and the phase under way, named by its kind of step (#498). */

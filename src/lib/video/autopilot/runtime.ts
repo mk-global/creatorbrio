@@ -30,7 +30,7 @@ import path from "node:path";
 import { withoutSearchKey } from "@/lib/research/search";
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
 
-export const MODEL_ROLES = ["director.outline", "researcher", "verifier", "director.script", "critic.editorial", "footage.search", "footage.editor"] as const;
+export const MODEL_ROLES = ["director.outline", "researcher", "verifier", "director.script", "critic.editorial", "footage.search", "footage.editor", "director.treatment"] as const;
 export type ModelRole = (typeof MODEL_ROLES)[number];
 
 export interface RoleRoute {
@@ -38,6 +38,8 @@ export interface RoleRoute {
   effort: "low" | "medium" | "high" | "xhigh" | "max";
   /** The most one call of this role may spend; a call starts only when the remaining budget covers all of it. */
   capUsd: number;
+  /** The most a call may spend whose answer grows with a longer video (#586), asked for by its length (`grownCapUsd`). An installation's own route has none: its cap holds for every call of the role. */
+  longUsd?: number;
   timeoutMs: number;
 }
 
@@ -49,14 +51,20 @@ export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
   // One claim and its passages per call, in a fresh context (#344).
   verifier: { model: "opus", effort: "low", capUsd: 0.25, timeoutMs: 180_000 },
   // The chaptered script and one-line revisions (#345).
-  "director.script": { model: "opus", effort: "medium", capUsd: 1, timeoutMs: 420_000 },
+  // Some 40 cents a revision and 90 for a script of ten minutes when measured; half an hour of narration is some 4,500 words in one answer (#586).
+  "director.script": { model: "opus", effort: "medium", capUsd: 1, longUsd: 4, timeoutMs: 1_200_000 },
   // One chapter against the editorial rubric per call, in a fresh context (#346).
   "critic.editorial": { model: "opus", effort: "medium", capUsd: 0.5, timeoutMs: 300_000 },
-  // What to look for each narrated line with, for all of them in one call (#536).
+  // What to look for each narrated line with, for all of them in one call (#536), or a hundred of them in a longer video (#586).
   "footage.search": { model: "sonnet", effort: "low", capUsd: 0.25, timeoutMs: 180_000 },
-  // The moments shown under the narration, chosen with the whole script in view (#536).
-  "footage.editor": { model: "opus", effort: "medium", capUsd: 1.25, timeoutMs: 420_000 },
+  // The moments shown under the narration, chosen with the whole script in view (#536): some 80 cents to read it all, and half a cent a line, when measured (#586).
+  "footage.editor": { model: "opus", effort: "medium", capUsd: 1.25, longUsd: 2, timeoutMs: 420_000 },
+  // The idea a video argues, and the events that tell it (#585): two calls that read the whole library's notes and think longest, a little over a dollar each when measured.
+  "director.treatment": { model: "opus", effort: "high", capUsd: 2.5, timeoutMs: 600_000 },
 };
+
+/** The most a call may spend that needs `moreUsd` than its role usually does, as far as its route goes (#586). */
+export const grownCapUsd = ({ capUsd, longUsd = capUsd }: RoleRoute, moreUsd: number): number => Math.max(capUsd, Math.min(longUsd, capUsd + moreUsd));
 
 const MODEL_NAME = /^[a-z0-9][a-z0-9.\-[\]]{0,63}$/;
 const EFFORTS = new Set(["low", "medium", "high", "xhigh", "max"]);
@@ -78,7 +86,8 @@ export const OVERRIDE_VARIABLES = [
  * Reads optional routing from `<dataDir>/video-models.json`:
  * `{ "roles": { "director.outline": { "model": "...", "effort": "...", "capUsd": 0.5 } } }`.
  * A missing file means the defaults; a file that does not validate is refused
- * with a message, never half-applied.
+ * with a message, never half-applied. A cap it names is the installation's own
+ * and is never grown or lowered for a video's length.
  */
 export async function loadRoutes(dataDir: string): Promise<{ ok: true; routes: Record<ModelRole, RoleRoute> } | { ok: false; message: string }> {
   let raw: string;
@@ -116,7 +125,8 @@ export async function loadRoutes(dataDir: string): Promise<{ ok: true; routes: R
     ) {
       return { ok: false, message: `video-models.json: ${role} needs model, effort (low to max) and capUsd (at least 0.01, at most 20)` };
     }
-    routes[role as ModelRole] = { ...DEFAULT_ROUTES[role as ModelRole], model: v.model, effort: v.effort as RoleRoute["effort"], capUsd: v.capUsd };
+    const { timeoutMs } = DEFAULT_ROUTES[role as ModelRole];
+    routes[role as ModelRole] = { model: v.model, effort: v.effort as RoleRoute["effort"], capUsd: v.capUsd, timeoutMs };
   }
   return { ok: true, routes };
 }
@@ -126,8 +136,10 @@ export interface ModelCall {
   systemPrompt: string;
   schema: unknown;
   input: string;
-  /** The cap for this call, the role's cap; the controller starts a call only when the remaining budget covers it. */
+  /** The cap for this call, the role's cap or as far above it as its route goes for a long video; the controller starts a call only when the remaining budget covers it. */
   capUsd: number;
+  /** How long this call may take where that is more than its role's deadline: a longer answer takes longer (#586). */
+  timeoutMs?: number;
   signal?: AbortSignal;
 }
 
@@ -144,7 +156,7 @@ export class ModelRuntime {
 
   async call(call: ModelCall): Promise<ModelOutcome> {
     const route = this.routes[call.role];
-    if (!(Number.isFinite(call.capUsd) && call.capUsd >= MIN_CAP_USD && call.capUsd <= route.capUsd)) {
+    if (!(Number.isFinite(call.capUsd) && call.capUsd >= MIN_CAP_USD && call.capUsd <= grownCapUsd(route, Infinity))) {
       return { status: "failed", costUsd: 0, model: route.model, message: "the call's spending cap is not valid" };
     }
     const workDir = await mkdtemp(path.join(tmpdir(), "creatorbrio-autopilot-"));
@@ -159,7 +171,7 @@ export class ModelRuntime {
       // Nor does the child get the Brave Search key: no model call needs it, and a researcher reads untrusted pages.
       const env = withoutSearchKey();
       for (const name of OVERRIDE_VARIABLES) delete env[name];
-      const outcome = await runStructuredClaude(args, workDir, call.input, route.timeoutMs, call.signal, env);
+      const outcome = await runStructuredClaude(args, workDir, call.input, call.timeoutMs ?? route.timeoutMs, call.signal, env);
       const result = outcome.stdout ? parseStructuredResult(outcome.stdout) : null;
       const model = answeredBy(result?.modelUsage) ?? route.model;
       const reported = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;

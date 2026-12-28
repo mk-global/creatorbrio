@@ -13,7 +13,7 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 6. **Research** a subject: have successful channels found, and original graphics made from the techniques they share, to keep or discard ([below](#researching-a-subject)).
 7. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
 
-Seven starters come with the app.
+Eleven starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
 When the app puts a starter's own design right, a library gets it once, only in a starter nobody has changed (`STARTERS_VERSION`, `refresh()` in `store.ts`).
 
@@ -256,7 +256,22 @@ What the brand prefers (`playbook.graphics`, [video-playbook.md](video-playbook.
 
 So one library file gives two brands different graphics, and there is no second file for a brand.
 Where the brand says nothing, correcting the pace or size of graphics the same way in two of its videos, or deleting every one of a kind in both, decides for the next ones ([What two videos teach](video-playbook.md#what-two-videos-teach)).
-A graphic that needs a picture, a transition, one without a purpose and a use, and one whose own example does not fit the video's format are not offered.
+A transition, a graphic without a purpose and a use, one whose own example does not fit the video's format, and one that needs more pictures than the film has to give are not offered.
+
+A graphic may lie over the whole film, as a title that dims it does (#589).
+What decides is what can still be read, measured on the design as it is drawn (`measure.ts`) and not on real footage:
+
+- Its words are told from what is behind them over black film, over white and over any between, at a contrast of 3.
+  A soft shadow counts for a third of its opacity, which is what it really lays round letters.
+  A copy of the words under them, which gives letters an edge, is not judged as words of its own.
+- Captions, white in a dark outline, are read through it at a contrast of 4.5, and its own content leaves them room.
+- What it lays over the film is a plain or graded shape. One made another way, such as stripes, a border, something turned or blurred, or a glow right under its words, cannot be worked out, and is refused.
+- This holds all the while it is shown: what dims the film stays as long as its words do, and never hides the captions for a time.
+- It is shown at the size and place it was made for, whatever size the brand likes: smaller, or moved up from the captions, it would leave an edge of the picture undimmed. One whose content reaches down to where captions can be is refused.
+- In a brand whose pale ground would wash the film out, it keeps its own ground and text and takes the brand's accent and fonts.
+
+So a design that dims the film should use a fixed dark colour and not `$background`, and be lighter where the captions are.
+Four of the starters are for telling a story: a part title, a question, a few decisive words, and a jump in time or place. All four dim the film and leave it in sight.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 
 ## In the usage report
@@ -271,6 +286,7 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 - An outline that draws itself has no fill when that fill is a gradient or a pattern.
 - Typefaces are the eight bundled families in latin and latin-ext; a brand's font is matched to the closest.
 - A graphic has no sound.
+- A picture given to a graphic by itself is cut in the middle, because where a face is in a frame is not known, so a face at its edge can be cut.
 - After a change to a list, the number of items it held then is what its pace was made for, so items added later share that time and arrive faster.
 - When a field of a list was taken out and another put in, a video that takes that version has the new field empty, because what the old one said may have told who an item is.
 - When a design's single name field is split or renamed, a video that takes that version shows the library's words in the new fields until they are filled in, which its preview shows before it is saved.

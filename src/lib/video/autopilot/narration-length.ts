@@ -4,14 +4,39 @@
  * past its format, and the pass checks before placing takes. Before it buys
  * the first take of a pass, it also says when the video is expected to miss
  * the brief's length (#402), counting the scenes still to narrate by #396's
- * estimate.
+ * estimate. Where the footage bears only a clearly shorter video than was
+ * asked for (#585), the length is that one (`madeTo`).
  */
 import type { Production, Scene } from "@/types/production";
+import { durationRange, targetForDuration } from "@/lib/video/production/new-production";
 import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesFor, sceneMs } from "./materialize";
 import { NARRATION_TAIL_MS, type SceneNarration } from "./narration";
-import type { Finding } from "./types";
+import type { Finding, RunRecord } from "./types";
 import { MIN_TAKES, type VoiceRate } from "./voice-rate";
+
+type Length = Production["brief"]["targetDurationMs"];
+
+/** The usual range around the `seconds` a treatment found its footage to bear (#585), or null unless all of it is shorter than what was asked for. */
+export function shorterLength(doc: Production, seconds: number): Length | null {
+  if (seconds <= 0) return null;
+  const format = doc.format.platform === "youtube" ? "youtube" : "instagram-reel";
+  const target = targetForDuration(format, Math.max(durationRange(format).min, seconds));
+  return target.max < doc.brief.targetDurationMs.min ? target : null;
+}
+
+/** The production as its words are asked for and judged: with the shorter length its footage bears (#585) in place of the one it was found for, which another the person asked for since is not. */
+export function madeTo(doc: Production, { shorter }: Pick<RunRecord, "shorter">): Production {
+  const asked = doc.brief.targetDurationMs;
+  if (!shorter || shorter.asked.min !== asked.min || shorter.asked.max !== asked.max) return doc;
+  return { ...doc, brief: { ...doc.brief, targetDurationMs: shorter.target } };
+}
+
+/** The lengths a check has nothing to say about: from the least the video is made to, up to the longest asked for. */
+export const lengthsAllowed = (doc: Production, run: Pick<RunRecord, "shorter">): Length => ({ min: madeTo(doc, run).brief.targetDurationMs.min, max: doc.brief.targetDurationMs.max });
+
+/** Whose length that is, in a finding. */
+const whose = (doc: Production, run: Pick<RunRecord, "shorter">): string => (madeTo(doc, run) === doc ? "the brief asks for" : "this video is to run");
 
 /** A scene as long as it is now: its clips' span, else its planned length. */
 function currentFrames(doc: Production, scene: Scene): number {
@@ -92,13 +117,14 @@ export const LENGTH_WARNING = "narration_expected_off_target";
  * decides, with the expected length, the target, the rate the estimate used
  * and where that rate came from, and how to go on.
  */
-export function expectedLengthFinding(ms: number, target: { min: number; max: number }, rate: VoiceRate): Finding {
+export function expectedLengthFinding(ms: number, doc: Production, run: Pick<RunRecord, "shorter">, rate: VoiceRate): Finding {
+  const target = lengthsAllowed(doc, run);
   const off = ms < target.min ? `${seconds(target.min - ms)} seconds shorter than` : `${seconds(ms - target.max)} seconds longer than`;
   const from = rate.takes > 0 ? `measured from ${rate.takes} takes of this voice` : `the default, since this voice has fewer than ${MIN_TAKES} takes long enough to measure`;
   return {
     code: LENGTH_WARNING,
     severity: "material",
-    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds the brief asks for, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
+    message: `The narration is expected to make the video ${seconds(ms)} seconds long, ${off} the ${seconds(target.min)} to ${seconds(target.max)} seconds ${whose(doc, run)}, counting the takes already bought as they are and the other lines at ${rate.wpm} words a minute (${from}). Nothing more is narrated until you decide: change the lines in the Outline, or press Resume to narrate it as it is`,
   };
 }
 
@@ -107,11 +133,11 @@ export function expectedLengthFinding(ms: number, target: { min: number; max: nu
  * `format.maxDurationMs`, information outside the brief's target. `exact` is
  * false while some scenes have no take yet.
  */
-export function lengthFinding(doc: Production, takes: ReadonlyMap<string, SceneNarration>, pending: ReadonlySet<string>): Finding | null {
+export function lengthFinding(doc: Production, takes: ReadonlyMap<string, SceneNarration>, pending: ReadonlySet<string>, run: Pick<RunRecord, "shorter">): Finding | null {
   const ms = (narratedFrames(doc, takes, pending) * 1000) / doc.format.fps;
   const exact = pending.size === 0;
-  const target = doc.brief.targetDurationMs;
-  const asks = target ? `; the brief asks for ${seconds(target.min)} to ${seconds(target.max)} seconds` : "";
+  const target = lengthsAllowed(doc, run);
+  const asks = target ? `; ${whose(doc, run)} ${seconds(target.min)} to ${seconds(target.max)} seconds` : "";
   if (ms > doc.format.maxDurationMs) {
     const scenes = doc.storyboard?.scenes ?? [];
     const longest = scenes

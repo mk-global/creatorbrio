@@ -143,6 +143,7 @@ const STEP_LABEL: Record<string, string> = {
   "check-narration": "Check narration",
   render: "Render",
   "check-render": "Check video",
+  "watch-draft": "Watch the draft",
 };
 
 /** Steps whose unit is one scene; the others are the whole production's. */

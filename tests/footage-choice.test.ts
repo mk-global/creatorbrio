@@ -9,7 +9,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { ChosenFootage } from "@/components/studio/ChosenFootage";
-import { aroundEvidence, aroundPicture, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, MAX_EDITOR_CHARS, offeredPictures, parseFootageChoice, parseFootageSearch, roomForNotes, titleRanges, type Candidate, type ChosenMoment, type FilmRules, type FootageScene } from "@/lib/video/autopilot/footage-choice";
+import { aroundEvidence, aroundPicture, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, footageCalls, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, MAX_EDITOR_CHARS, offeredPictures, parseFootageChoice, parseFootageSearch, roomForNotes, titleRanges, type Candidate, type ChosenMoment, type FilmRules, type FootageScene } from "@/lib/video/autopilot/footage-choice";
 import { findablesOf, type Findable } from "@/lib/video/library/understanding/moment-index";
 import type { Shot, SourceLibrary } from "@/types/source-library";
 import type { MediaUnderstanding, Moment, MomentPicture } from "@/types/understanding";
@@ -33,7 +33,7 @@ describe("what is asked", () => {
   it("shows the whole script, and marks only the lines to choose for, with how many pictures each needs", () => {
     const input = footageSearchInput(SCENES, "Why he hides it");
     expect(input).toContain('film: "Leave it."');
-    expect(input).toContain("L1 [find, shots: 2] narrator, 8 s: He never says he is worried.");
+    expect(input).toContain("L1 [find, shots: 3] narrator, 8 s: He never says he is worried.");
     expect(input).toContain("L3 narrator, 5 s: This scene keeps its pictures.");
     expect(input).toContain("L4 [find, shots: 1]");
   });
@@ -46,6 +46,25 @@ describe("what is asked", () => {
 
   it("gives few lines many candidates, and many lines at least a handful", () => {
     expect([1, 20, 40, 500].map(candidatesPerLine)).toEqual([14, 14, 8, 5]);
+  });
+
+  it("asks for a video of about ten minutes in one call, and for a longer one in runs of the script with about as many lines each (#586)", () => {
+    const script = (...lines: number[]) => lines.map((n, i) => ({ sceneId: `s${i + 1}`, lines: n }));
+    const sizes = (scenes: ReturnType<typeof script>) => footageCalls(scenes).map((call) => call.reduce((sum, id) => sum + scenes.find((s) => s.sceneId === id)!.lines, 0));
+    expect(footageCalls([])).toEqual([]);
+    expect(sizes(script(40, 60))).toEqual([100]);
+    // A video of thirty minutes, in scenes of one to eight lines.
+    const long = script(...Array.from({ length: 62 }, (_, i) => (i % 8) + 1));
+    expect(sizes(long)).toEqual([93, 88, 92]);
+    expect(footageCalls(long).flat()).toEqual(long.map((s) => s.sceneId));
+    // A scene is never divided, and one that fills a call leaves no empty one beside it.
+    expect(sizes(script(150))).toEqual([150]);
+    expect(footageCalls(script(2, 240, 1))).toEqual([["s1"], ["s2"], ["s3"]]);
+  });
+
+  it("says beside a line what another call chose for it, and marks it no more than any other to be read (#586)", () => {
+    const told = SCENES.map((s) => (s.kind === "narrator" && !s.wanted ? { ...s, lines: s.lines.map((l) => ({ ...l, shown: "A gate,\nshut." })) } : s));
+    expect(footageSearchInput(told, "Why he hides it")).toContain("L3 narrator, 5 s: This scene keeps its pictures. [already shows: A gate, shut.]");
   });
 });
 
@@ -112,7 +131,7 @@ describe("what the editor chooses from", () => {
     const input = footageEditorInput(SCENES, "x", reading([[dream]], { shown: [range(5, 6)] }), new Map([["l1", [dream]], ["l4", [one]]]), shotsOf4);
     for (const said of ["[8 s] Dawn.", "Someone's dream, not happening.", "The bearded man lets the letter fall.", "Feeling: dread.", "With: Ada Holm, Bram.", "Speaking: Bram.", "Perhaps speaking, not certain: Ada Holm.", 'Bram\'s open hand (symbol, could mean "no way back")', "Can be shown: picture 1 (shot of 4.0 s)."]) expect(input).toContain(said);
     // A line is told which of the moments it cites; one that is not in the list is not named.
-    expect(input).toContain("L1 [find, shots: 2, cites moments 1] narrator");
+    expect(input).toContain("L1 [find, shots: 3, cites moments 1] narrator");
     expect(input).toContain("L4 [find, shots: 1] narrator");
   });
 
@@ -234,6 +253,20 @@ describe("a scene's film", () => {
     expect(footageCuts([{ lineId: "a", from: 0, to: 30 }, { lineId: "c", from: 30, to: 300 }], chosen, 300, 180, 30).reduce((x, y) => x + y, 0)).toBe(300);
   });
 
+  it("plays each chosen shot for as long as it lasts, the others longer, and cuts only what they cannot fill into pieces of its own (#584)", () => {
+    const line = (...n: number[]) => [{ lineId: "a", moments: n.map((s, i) => moment(i * 100, i * 100 + s, i * 100 + 1)), why: "" }];
+    const cuts = (frames: number, ...n: number[]) => footageCuts([{ lineId: "a", from: 0, to: frames }], line(...n), frames, 180, 30, (m) => (m.outUs - m.inUs) / S * 30);
+    // Seven seconds of a 2.5 s, a 10 s and a 2 s shot: the long one takes what the others cannot fill.
+    expect(cuts(210, 2.5, 10, 2)).toEqual([75, 75, 60]);
+    expect(cuts(240, 2.5, 10, 2)).toEqual([75, 105, 60]);
+    // Nothing is left for one the time has no room for.
+    expect(cuts(120, 10, 10, 10)).toEqual([60, 60]);
+    // What is left is a piece of its own, or goes on from the longest where it is too short to be one.
+    expect(cuts(210, 2, 2.5)).toEqual([60, 75, 75]);
+    expect(cuts(150, 2, 2.5)).toEqual([60, 90]);
+    for (const [frames, ...n] of [[150, 1], [901, 3, 7, 2.2], [61, 0.5, 4]]) expect(cuts(frames, ...n).reduce((x, y) => x + y, 0)).toBe(frames);
+  });
+
   it("shows each line's moments in turn, and what is beside them once their pictures have been shown", () => {
     const film = chosenFilm(library, chosen, times, 30, rules());
     const first = source(film(120, [], 0));
@@ -251,6 +284,20 @@ describe("a scene's film", () => {
     const first = source(film(120, [], 0));
     const second = source(film(120, [first], 100));
     expect([first, second, source(film(120, [first, second], 120))].map(seconds)).toEqual([[40, 44], [48, 52], [8, 12]]);
+  });
+
+  it("shows one placed on its line on purpose also when another scene shows it, once in its own, and never a title (#584)", () => {
+    const elsewhere = [range(40, 44)];
+    const film = (more: Partial<ChosenMoment>, { pinned = true, here = [] as Array<ReturnType<typeof range>>, never = [] as Array<ReturnType<typeof range>> } = {}) =>
+      shown(chosenFilm(library, [{ lineId: "a", moments: [{ ...moment(40, 44, 41), ...more }], why: "", ...(pinned ? { pinned } : {}) }], times, 30, rules({ never: () => never }))(120, [...elsewhere, ...here], 0, here));
+    expect(film({})).toEqual([40, 44]);
+    expect(film({ hold: true })).toBe(41);
+    // Chosen by itself, it gives way to what is not on screen yet, as before.
+    expect(film({}, { pinned: false })).not.toEqual([40, 44]);
+    expect(film({ hold: true }, { pinned: false })).not.toBe(41);
+    // Its own scene does not show it twice.
+    expect(film({}, { here: [range(40, 44)] })).not.toEqual([40, 44]);
+    expect(film({}, { never: [range(40, 44)] })).not.toEqual([40, 44]);
   });
 
   it("passes over a moment of a video the library cannot read now, held or not", () => {

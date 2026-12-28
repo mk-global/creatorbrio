@@ -604,6 +604,32 @@ describe("a video made from footage, with pictures", () => {
     const done = await ws.store.apply(ID, { id, baseRevision: (await doc()).revision, at: AT, by: "user", summary: id, ops } as never);
     expect(done.status, JSON.stringify(done)).toBe("applied");
   };
+
+  it("names the episode of a scene that soon shows a card once the card is gone, and never over it (#587)", { timeout: 120_000 }, async () => {
+    source = { choosesFootage: true };
+    await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 24_000_000, originalName: "Harbour - S01E02 - Low Water.mkv" }]);
+    const written = script(null, null);
+    written.chapters[0].sections[1] = says("context", ["But look at what comes next in there."], ["And now listen to what each of them hears in that one sentence, because they do not hear the same thing at all, and neither of them says so, not even once in the whole of that night.", [], CARD], ["So stay in that room for one more moment, and watch what they do with their hands before anybody answers."]);
+    await write(written);
+    await pass();
+    const { structure } = (await doc()).storyboard!;
+    const [card] = onTrack(await doc(), "t-titles", "scene-2");
+    const at = onTrack(await doc(), "t-images", "scene-2")[0].start;
+    // It begins after the scene does, and before a label there would be gone.
+    expect(card.start).toBeGreaterThan(at);
+    expect(card.start - at).toBeLessThan(105);
+    await change("cs-labels", [{ op: "setStoryStructure", structure: { ...structure!, direction: { ...structure!.direction!, episodes: true } } }]);
+    const { run, report } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const now = await doc();
+    const labelled = now.timeline.tracks.flatMap((t) => t.clips as Clip[]).filter((c) => c.kind === "graphics" && c.capability.id === "graphics.episode-label");
+    expect(labelled.map((c) => c.sceneId)).toEqual(["scene-2"]);
+    expect(labelled[0].start).toBeGreaterThanOrEqual(card.start + card.duration);
+    expect(onTrack(now, "t-titles", "scene-2").map((c) => c.id)).toEqual([card.id]);
+    expect(report.findings.filter((f) => f.code === "clip_in_the_way")).toEqual([]);
+    expect((await pass()).report.committedChangeSets).toBe(0);
+  });
+
   const captionsOf = async (sceneId: string) => {
     const now = await doc();
     const ids = new Set(onTrack(now, "t-captions", sceneId).map((c) => c.id));

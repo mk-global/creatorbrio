@@ -305,6 +305,8 @@ describe("finding", () => {
     expect(nameOf(FILM)).not.toBe("");
     const service = new ProductionService({} as never, registry, {} as never);
     expect([await service.footageName(FILM), await service.footageName("0".repeat(64))]).toEqual([nameOf(FILM), null]);
+    // An episode label is read from the file's own name (#587), which that has already read a series and numbers out of.
+    expect([await service.originalName(FILM), await service.originalName("0".repeat(64))]).toEqual([(await registry.get(FILM))!.originalName, null]);
   });
 
   it("keeps no answer that failed, and says which way it did", async () => {
@@ -331,8 +333,8 @@ describe("finding", () => {
     const events: string[] = [];
     const search = (caller: (r: UnderstandingRequest) => Promise<CallOutcome>) => finder(caller, events).find("letters", [FILM, OTHER]);
     const failed = { code: "unusable_answer" };
-    await expect(search(async () => ok({}))).rejects.toMatchObject(failed);
-    await expect(search(model(() => ok({})).caller)).rejects.toMatchObject(failed);
+    await expect(search(async () => ok({}))).rejects.toMatchObject({ ...failed, costUsd: 0.03 });
+    await expect(search(model(() => ok({})).caller)).rejects.toMatchObject({ ...failed, costUsd: 0.09 });
     const { caller } = model(() => ok({ found: [{ n: 1, why: "yes" }] }));
     expect((await search(caller)).costUsd).toBe(0.12);
     expect((await search(caller)).costUsd).toBe(0.12);
@@ -340,6 +342,15 @@ describe("finding", () => {
     // The next answer to the same words counts only its own call.
     await understoodFilm(dataDir, OTHER, SHOTS_A, MOMENTS);
     expect((await search(caller)).costUsd).toBe(0.03);
+  });
+
+  it("tells what a failed search cost, and that it is not known when its last call did not say (#584)", async () => {
+    const ends = (last: CallOutcome) => {
+      let calls = 0;
+      return finder(async () => (++calls === 1 ? ok({ notes: ["A letter."] }) : last)).find("letters", [FILM, OTHER]);
+    };
+    await expect(ends({ status: "uncertain", costUsd: null, message: "the model call timed out" })).rejects.toMatchObject({ code: "no_answer", costUsd: null });
+    await expect(finder(async () => ({ status: "failed", costUsd: 0, message: "signed out" })).find("a door", [FILM, OTHER])).rejects.toMatchObject({ code: "no_answer", costUsd: 0 });
   });
 
   it("asks through the Claude CLI on the person's subscription or not at all, with its own model", async () => {

@@ -432,7 +432,7 @@ describe("what the search is asked", () => {
     await ws.create(`(${SHARE})`);
     // $1.20 covers the researcher's $1 cap but not a $0.50 search too: no search is made, so none is needed.
     const { run } = await pass({ capUsd: 1.2, search: [provider("claude")] });
-    expect(run.state).toBe("idle");
+    expect([run.state, run.reason]).toEqual(["idle", null]);
     expect(searches).toEqual([]);
     expect((await attempts()).map((a) => a.role)).not.toContain("research.search");
     expect(reads).toEqual([[SHARE]]);

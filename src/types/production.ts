@@ -39,10 +39,11 @@ import type { ResearchDossier } from "./research";
  * version 14 (#559) adds the video's music (`StoryStructure.music`); version 15
  * (#531) adds the motion graphics chosen for it (`StoryStructure.graphics`,
  * `GraphicsClip.plannedAt`) and how its brand likes them
- * (`brief.playbook.graphics`).
+ * (`brief.playbook.graphics`); version 16 (#587) adds the episode labels to a
+ * video's direction (`VideoDirection.episodes`).
  * Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 15 as const;
+export const PRODUCTION_SCHEMA_VERSION = 16 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -472,6 +473,8 @@ export interface VideoDirection {
   dialogueCaptions: boolean;
   /** How long the last picture stays after the last word, and how much of that fades to black; null ends as before. */
   ending: { holdMs: number; fadeMs: number } | null;
+  /** The season and episode are named on screen when the story moves to another one (#587). */
+  episodes?: true;
 }
 
 /**

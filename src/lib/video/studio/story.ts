@@ -94,7 +94,8 @@ export function storyOf(production: Pick<Production, "script" | "storyboard">): 
   return { plan, opening: chosen?.rationale ?? null };
 }
 
-/** What the review of the whole story advises in the latest pass (#515). Advice only: none of it is a decision. */
+/** What the review of the whole story advises in the latest pass (#515), what would lose a viewer and is still open first (#585). Advice only: none of it is a decision. */
 export function storyNotes(report: { findings: ReadonlyArray<{ code: string; message: string }> } | null | undefined): string[] {
-  return (report?.findings ?? []).filter((f) => f.code === "story_note" || f.code === "story_not_reviewed").map((f) => f.message);
+  const open = (f: { code: string }) => (f.code === "watched_open" ? 0 : f.code === "story_open" ? 1 : 2);
+  return [...(report?.findings ?? [])].filter((f) => f.code === "watched_open" || f.code === "draft_not_watched" || f.code === "story_open" || f.code === "story_note" || f.code === "story_not_reviewed").sort((a, b) => open(a) - open(b)).map((f) => f.message);
 }

@@ -13,10 +13,14 @@ import type { PlaybookMix } from "@/types/playbook";
 
 /**
  * The model spending limit a Studio video starts with. A narrated run reserves each call's whole cap before it makes
- * it, so a five-minute video from footage needs more room than the API's default ($8) leaves; the source-driven runs
- * made so far spent under $2 each within a $15 limit. A limit, never a charge: the run spends only what it uses.
+ * it. A ten-minute video from footage, its idea tested, its story edited and its draft watched (#584, #585), spends about
+ * $15 at API prices, so it needs more room than the API's default ($8). A limit, never a charge: the calls run on the
+ * person's Claude subscription, and the run uses only what it needs.
  */
-export const STUDIO_BUDGET_USD = 15;
+export const STUDIO_BUDGET_USD = 30;
+
+/** The limit a video of this length starts with: $5 more for every five minutes beyond ten, which a longer script, its reviews and its pictures take. */
+export const studioBudgetUsd = (seconds: number | null): number => STUDIO_BUDGET_USD + 5 * Math.max(0, Math.ceil(((seconds ?? 0) - 600) / 300));
 
 export const PLATFORMS: ReadonlyArray<{ id: VideoFormat; label: string; detail: string }> = [
   { id: "youtube", label: "YouTube", detail: "16:9 · 1920 × 1080" },
@@ -81,7 +85,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
   }
   const length = chosenLength(c.format, c);
   if (length.problem) return { ok: false, message: length.problem.message };
-  const budget = c.budgetUsd.trim() === "" ? STUDIO_BUDGET_USD : Number(c.budgetUsd);
+  const budget = c.budgetUsd.trim() === "" ? studioBudgetUsd(length.seconds) : Number(c.budgetUsd);
   if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD) return { ok: false, message: `The model spending limit is more than $0 and at most $${MAX_BUDGET_USD}.` };
   const narrated = c.narration && c.voiceAvailable;
   let characters: number | undefined;

@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { isShare, ITEM_NUMBER, strayFigure } from "@/lib/video/autopilot/figures";
 import { judgeGraphic, offeredGraphics, shapesShown, type GraphicSources, type GraphicUse } from "@/lib/video/autopilot/graphics-rules";
+import { brandStyle } from "@/lib/video/motion/brand";
 import { readMotionGraphic } from "@/lib/video/motion/design";
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
 import { drawnBox, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
@@ -285,6 +286,21 @@ describe("filling a graphic (R4, R5, R7)", () => {
     expect(rule(starter("character-intro"), { name: "Ada Voss", photo: null }, from("Ada Voss"))).toBe(4);
   });
 
+  it("R4: shows a picture only when it was offered, and none twice", () => {
+    const [one, two] = [1, 2].map((n) => ({ mediaId: String(n).repeat(64), frameUs: n * 1_000_000 }));
+    const pictures = new Map([["P1", one], ["P2", two]]);
+    const intro = design("character-intro");
+    const values = { ...Object.fromEntries(intro.inputs.flatMap((i) => (i.type === "text" && i.optional ? [] : i.type === "text" ? [[i.id, "Ada Voss"]] : []))) };
+    const photo = intro.inputs.find((i) => i.type === "image")!.id;
+    const said = from("Ada Voss");
+    const judged = judgeGraphic({ graphic: starter("character-intro"), values: { ...values, [photo]: "P2" }, sources: said, pictures, format: WIDE, seconds: 60 });
+    expect(judged).toMatchObject({ ok: true, graphic: { values: { [photo]: two } } });
+    for (const given of ["P3", "", null, one]) expect(rule(starter("character-intro"), { ...values, [photo]: given }, said, { pictures })).toBe(4);
+    const both = graphic({ ...intro, inputs: [...intro.inputs, { id: "second", type: "image", label: "Second" }] }, "character-introduction" as MotionCategory);
+    expect(rule(both, { ...values, [photo]: "P1", second: "P1" }, said, { pictures })).toBe(4);
+    expect(rule(both, { ...values, [photo]: "P1", second: "P2" }, said, { pictures })).toBeNull();
+  });
+
   it("R4: leaves out what may be left out, but has no empty number", () => {
     const judged = judgeGraphic({ graphic: starter("lower-third"), values: { name: "Ada Voss" }, sources: from("Ada Voss was there."), format: WIDE, seconds: 60 });
     expect(judged.ok && judged.graphic.values).toEqual({ name: "Ada Voss", role: "" });
@@ -511,15 +527,44 @@ describe("reading it in the video (R12 to R15)", () => {
     expect(stored.ok && readMotionGraphic(stored.graphic)).toEqual({ ok: true, value: stored.ok && stored.graphic });
   });
 
+  it("dims film in the graphic's own colours where the brand's ground would wash it out, and keeps the brand's accent and fonts", () => {
+    const pale = { fonts: { heading: "Montserrat", body: "Open Sans" }, colors: { primary: "#1f2937", secondary: "#334155", accent: "#b3261e", background: "#ffffff", surface: "#f6f3ea" } };
+    const veiled = graphic({ ...made([text("words")], []), layers: [{ type: "rect", bleed: true, fill: "$background/50" }, { ...WORDS, text: "{{words}}" } as Layer, { type: "rect", box: { x: 200, y: 520, w: 200, h: 8 }, fill: "$accent" } as Layer] }, "title");
+    const judged = judgeGraphic({ graphic: veiled, values: { words: "Ada Voss" }, sources: said, format: WIDE, brand: pale, seconds: 60 });
+    expect(judged).toMatchObject({ ok: true, graphic: { style: { fonts: brandStyle(pale).fonts } } });
+    const palette = judged.ok ? judged.graphic.style.palette! : {};
+    expect([palette.background, palette.surface, palette.accent !== undefined]).toEqual([undefined, undefined, true]);
+  });
+
   it("R13: refuses words over the film with nothing under them", () => {
     expect(rule(starter("lower-third"), values, said)).toBeNull();
     expect(rule(label((d) => void group(d).shift()), values, said)).toBe(13);
     expect(rule(label((d) => group(d).splice(0, 1) && group(d).forEach((l) => "text" in l && Object.assign(l, { shadow: { x: 0, y: 2, blur: 14, color: "#000000/85" } }))), values, said)).toBeNull();
   });
 
-  it("R14: refuses one over the film that dims all of it or has no room above the captions", () => {
-    expect(rule(label((d) => void d.layers.unshift({ type: "rect", bleed: true, fill: "$background/30" })), values, said)).toBe(14);
-    expect(rule(label((d) => void d.layers.unshift({ type: "rect", bleed: true, only: "tall", fill: "$background/30" })), values, said)).toBeNull();
+  it("R14: refuses one that dims the film until the captions are lost, or too little for its own words, or has no room above the captions", () => {
+    const veiled = (...over: Array<Partial<Layer>>) => graphic({ ...made([text("words")], []), layers: [...over.map((l) => ({ type: "rect", bleed: true, ...l }) as Layer), { ...WORDS, text: "{{words}}", color: "#ffffff", shadow: { x: 0, y: 0, blur: 20, color: "#000000/60" } } as Layer] }, "title");
+    const onFilm = (...over: Array<Partial<Layer>>) => rule(veiled(...over), { words: "Ada Voss" }, said);
+    expect([onFilm({ fill: "#000000/50" }), onFilm({ fill: "#000000/10" })]).toEqual([null, 14]);
+    for (const fill of ["#000000/95", "#ffffff/70"]) expect([onFilm({ fill }), onFilm({ fill, only: "tall" })]).toEqual([14, null]);
+    // What cannot be worked out is refused, over the captions and right under the words.
+    const dim = { fill: "#000000/50" };
+    const more: Array<Partial<Layer>> = [
+      { fill: { type: "stripes", color: "#ffffff", size: 20, angle: 45 } } as Partial<Layer>,
+      { stroke: { color: "#ffffff", width: 400 } } as Partial<Layer>,
+      { fill: "#000000", revealFrom: "bottom", tracks: [{ prop: "reveal", keys: [[0, 0], [1, 0.45]] }] } as Partial<Layer>,
+      { fill: { type: "linear", angle: 180, stops: [{ color: "#000000/95", at: 0 }, { color: "#000000/0", at: 60 }] }, rotate: 180 } as Partial<Layer>,
+      { bleed: undefined, type: "ellipse", box: { x: 100, y: 200, w: 1200, h: 500 }, fill: "#ffd9a0", blend: "screen" } as Partial<Layer>,
+      { bleed: undefined, type: "path", d: "M0 0H100V100H0Z", view: [100, 100], box: { x: 100, y: 200, w: 1200, h: 500 }, fill: "#ffffff" } as Partial<Layer>,
+    ];
+    for (const layer of more) expect(onFilm(dim, layer), JSON.stringify(layer)).toBe(14);
+    // It dims the film all the while its words are there, and never hides the captions for a time.
+    const whileShown = (keys: unknown[]) => onFilm({ fill: "#000000", tracks: [{ prop: "opacity", keys }] } as Partial<Layer>);
+    expect([[[0, 0.5]], [[0, 1], [1.5, 0.5, "hold"]], [[0, 0.5], [2.4, 0.5], [2.6, 0.98]], [[0, 0.5], [2.4, 0.5], [2.6, 0]]].map(whileShown)).toEqual([null, 14, 14, 14]);
+    // It keeps its size and place: smaller or moved, it would leave an edge of the picture bright.
+    const small = judgeGraphic({ graphic: veiled(dim), values: { words: "Ada Voss" }, sources: said, format: WIDE, size: "smaller", seconds: 60 });
+    expect(small).toMatchObject({ ok: true, graphic: { place: { x: 0, y: 0, scale: 1 } } });
+    expect(rule(label((d) => void d.layers.unshift({ type: "rect", bleed: true, fill: "#000000/40" })), values, said)).toBe(14);
     const tall = (h: number) => label((d) => void d.layers.unshift({ type: "rect", box: { x: 120, y: 950 - h, w: 760, h }, fill: "$surface" }));
     expect(rule(tall(600), values, said)).toBeNull();
     expect(rule(tall(700), values, said)).toBe(14);
@@ -608,6 +653,8 @@ describe("what is offered (F1 to F8)", () => {
     const library = [one("all"), one("ours", { brandId: "north" }), one("theirs", { brandId: "south" }), one("blank", { editorial: blank }), one("old", { editorial: undefined }), one("intro", {}, starter("character-intro")), one("faces", {}, portraits(true)), one("needs-faces", {}, portraits(false)), one("cut", { category: "transition" }), one("quote", {}, starter("quote"))];
     expect(ids(library)).toEqual(["ours", "all", "faces", "quote"]);
     expect(ids(library, { never: ["quote", "timeline"] })).toEqual(["ours", "all"]);
+    // One that needs pictures is offered where there are as many: one of the introduction, one for each event.
+    expect(ids(library, { pictures: 1 })).toEqual(["ours", "all", "faces", "intro", "quote"]);
   });
 
   it("F6: leaves out one whose own words do not fit this canvas", () => {
@@ -624,7 +671,7 @@ describe("what is offered (F1 to F8)", () => {
     const brief = words("brief", { tracks: [{ prop: "opacity", keys: [[0, 1], [0.1, 0]] }] });
     const held = words("held", { tracks: [{ prop: "opacity", keys: [[0, 1], [4, 0, "hold"]] }] });
     const veil = one("veil", {}, starter("lower-third"));
-    veil.content.design.layers.unshift({ type: "rect", bleed: true, fill: "$background/30" });
+    veil.content.design.layers.unshift({ type: "rect", bleed: true, fill: "#ffffff/70" });
     expect(ids([dim, brief, held, veil])).toEqual(["held"]);
   });
 

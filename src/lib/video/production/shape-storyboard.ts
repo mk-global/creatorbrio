@@ -241,8 +241,9 @@ const LAYER_FIELDS: Record<string, { required: readonly string[]; optional: read
 export const CUT_LIMITS = { pauseMs: 8_000, roomMs: 3_000, holdMs: 8_000, fadeMs: 4_000, momentMs: 60_000, voiceDb: { min: -18, max: 6 } } as const;
 
 function checkDirection(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, ["filmSound", "dialogueCaptions", "ending"]);
+  const o = shape(issues, value, path, ["filmSound", "dialogueCaptions", "ending"], ["episodes"]);
   if (!o) return;
+  if (has(o, "episodes") && o.episodes !== true) issues.add(at(path, "episodes"), "invalid_value", "must be true or absent");
   oneOf(issues, o.filmSound, at(path, "filmSound"), FILM_SOUNDS);
   bool(issues, o.dialogueCaptions, at(path, "dialogueCaptions"));
   if (o.ending === null) return;

@@ -363,6 +363,19 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
     expect(asked(CHOOSING)).toBe(MAX_ATTEMPTS);
   });
 
+  it("says of one that stayed in a scene edited by hand that its lines are said in another now (#572)", async () => {
+    await pass();
+    const [clip] = planned(await doc());
+    const [, from, to] = (await doc()).storyboard!.scenes;
+    expect(clip.sceneId).toBe(from.id);
+    const captions = (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c): c is GraphicsClip => c.kind === "graphics" && c.sceneId === from.id && c.capability.id === "captions.timed")!;
+    await edit({ op: "setGraphicParams", clipId: captions.id, params: { ...(captions.capability.params as object), position: "center" } });
+    await edit({ op: "editScene", sceneId: from.id, patch: { scriptLineIds: [] } }, { op: "editScene", sceneId: to.id, patch: { scriptLineIds: [...from.scriptLineIds, ...to.scriptLineIds] } });
+    const report = await pass();
+    expect(report.findings.filter((f) => f.code === "graphic_not_shown" && f.sceneId === from.id)).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("moved to another scene") })]);
+    expect(planned(await doc()).some((c) => c.id === clip.id && c.sceneId === from.id)).toBe(true);
+  });
+
   it("buys neither call when the budget does not cover both, finishes the video, and chooses once it does", async () => {
     await pass({ choosing: false });
     const { budget } = (await ledger().readRun())!;

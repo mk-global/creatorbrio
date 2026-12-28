@@ -21,7 +21,8 @@ function hex(value: string, otherwise: string): string {
 
 const channels = (color: string) => [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
 
-function luminance(color: string): number {
+/** How light a colour is to the eye, 0 to 1. */
+export function luminance(color: string): number {
   const [r, g, b] = channels(color).map((c) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }

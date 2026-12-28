@@ -34,8 +34,13 @@ const GONE = "The video is not where it was, or it has changed. Connect its driv
 
 export async function inspectReference(registry: Pick<MediaRegistry, "inspectVideo">, path: unknown): Promise<ReferenceFile> {
   const { path: real, name, facts } = await registry.inspectVideo(path);
-  const { size, mtimeMs } = await stat(/*turbopackIgnore: true*/ real);
-  return { path: real, name, sizeBytes: size, modifiedMs: Math.floor(mtimeMs), durationUs: facts.durationUs!, video: facts.video! };
+  return asReference(real, name, facts);
+}
+
+/** A video whose facts are already read, as `videoSheets` and the others take it. */
+export async function asReference(file: string, name: string, facts: MediaFacts): Promise<ReferenceFile> {
+  const { size, mtimeMs } = await stat(/*turbopackIgnore: true*/ file);
+  return { path: file, name, sizeBytes: size, modifiedMs: Math.floor(mtimeMs), durationUs: facts.durationUs!, video: facts.video! };
 }
 
 /** Refuses a file that is not the one that was chosen any more. */
@@ -146,22 +151,28 @@ export const lookEvery = (durationUs: number): number => {
 };
 export async function lookSheets(file: ReferenceFile, signal: AbortSignal): Promise<{ sheets: Sheet[]; every: number }> {
   const every = lookEvery(file.durationUs);
-  const size = fitted(file, { w: 316, h: 316 });
-  const sheets: Promise<Sheet>[] = [];
+  return { sheets: await videoSheets(file, { every, most: LOOK.pictures, onSheet: LOOK.onSheet, box: { w: 316, h: 316 }, label: (s) => `${s.toFixed(1)} s` }, signal), every };
+}
+
+/** A whole video on sheets, a picture `every` so many seconds and `most` at the most; `from` is the time of a sheet's first. */
+export async function videoSheets(file: ReferenceFile, { every, most, onSheet, box, label }: { every: number; most: number; onSheet: number; box: { w: number; h: number }; label: (seconds: number) => string }, signal: AbortSignal): Promise<Array<Sheet & { from: number }>> {
+  const size = fitted(file, box);
+  const sheets: Promise<Sheet & { from: number }>[] = [];
   let cells: SheetCell[] = [];
   let count = 0;
   const flush = () => {
-    if (cells.length > 0) sheets.push(drawn(cells, size));
+    const from = (count - cells.length) * every;
+    if (cells.length > 0) sheets.push(drawn(cells, size).then((sheet) => ({ ...sheet, from })));
     // A sheet that cannot be drawn is told below, once the reading has ended.
     sheets.at(-1)?.catch(() => undefined);
     cells = [];
   };
-  await eachPicture(file, { fromUs: 0, rate: 1 / every, count: Math.min(LOOK.pictures, Math.max(1, Math.ceil(file.durationUs / 1e6 / every))), ...size, coarse: true, timeoutMs: 30 * 60_000, signal }, (picture) => {
-    cells.push({ label: `${(count++ * every).toFixed(1)} s`, picture, raw: true });
-    if (cells.length === LOOK.onSheet) flush();
+  await eachPicture(file, { fromUs: 0, rate: 1 / every, count: Math.min(most, Math.max(1, Math.ceil(file.durationUs / 1e6 / every))), ...size, coarse: true, timeoutMs: 30 * 60_000, signal }, (picture) => {
+    cells.push({ label: label(count++ * every), picture, raw: true });
+    if (cells.length === onSheet) flush();
   });
   flush();
-  return { sheets: await Promise.all(sheets), every };
+  return Promise.all(sheets);
 }
 
 /** Pictures of a stretch for the person, each with its time in the video, when their browser cannot play it. */

@@ -9,12 +9,14 @@
  *   - `captions.timed`        (captions) timed caption cues, kinetic or sentence
  *   - `graphics.lower-third`  (graphic)  a name and a second line, bottom left
  *   - `graphics.title-card`   (graphic)  a large title, centred or at the top
+ *   - `graphics.episode-label` (graphic) the season and episode a picture is from, top left (#587)
  *   - `graphics.fade`         (graphic)  the picture fading to black, for the end (#554)
  *   - `graphics.motion`       (graphic)  a motion graphic with its whole design (#528)
  */
 import { CAPABILITY_ID_PATTERN, VERSION_PATTERN } from "@/lib/video/production/primitives";
 import { TIMED_CAPTIONS } from "./captions";
 import { MOTION } from "@/lib/video/motion/capability";
+import { EPISODE_LABEL } from "./episode-label";
 import { FADE } from "./fade";
 import { LOWER_THIRD } from "./lower-third";
 import { TITLE_CARD } from "./title-card";
@@ -48,6 +50,7 @@ export const DEFAULT_CATALOG: CapabilityCatalog = createCatalog([
   LOWER_THIRD,
   TITLE_CARD,
   FADE,
+  EPISODE_LABEL,
   MOTION,
 ]);
 

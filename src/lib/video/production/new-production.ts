@@ -26,16 +26,17 @@ export const STUDIO_TRACKS = {
   sounds: "t-sounds",
   /** Added by automatic production above the captions, for the motion graphics it chose (#531). */
   motion: "t-motion",
+  /** Added by automatic production above the titles, for the season and episode it names (#587). */
+  labels: "t-labels",
   /** Added by automatic production beside the narration, for the steady sound of the film's place under it (#582). */
   room: "t-room",
 } as const;
 
 /**
- * The longest YouTube video a person may ask for, in seconds (#558): 10
- * minutes, the longest offered so far. Raise it only once a longer script has
- * been written for real. Every bound and message follows from this figure.
+ * The longest YouTube video a person may ask for, in seconds (#558): half
+ * an hour (#586). Raise it only once a longer script has been written for real. Every bound and message follows from this figure.
  */
-export const YOUTUBE_LONGEST_SECONDS = 600;
+export const YOUTUBE_LONGEST_SECONDS = 1_800;
 
 /**
  * The formats a new production can be made in (#282). A YouTube video is a

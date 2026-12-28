@@ -1,3 +1,5 @@
+import { digest, refsOf } from "@/lib/video/assistant/digest";
+import { leftBehind } from "@/lib/video/autopilot/graphics-plan";
 import { describe, expect, it } from "vitest";
 
 // The motion graphics of the plan (#531): the engine writes down what a person does to one, nobody but automatic
@@ -22,7 +24,7 @@ import { lengthRange, refreshed } from "@/lib/video/studio/motion-library";
 import { planMove, planNudge, planRemove, planReorder, planSplit, planTrim } from "@/lib/video/studio/edits";
 import { sceneRanges } from "@/lib/video/studio/story";
 import type { ProductionOp } from "@/lib/video/studio/types";
-import type { GraphicsClip, JsonValue, PlannedGraphic, Production } from "@/types/production";
+import { PRODUCTION_SCHEMA_VERSION, type GraphicsClip, type JsonValue, type PlannedGraphic, type Production } from "@/types/production";
 
 const AT = "2026-12-27T09:00:00.000Z";
 const BACKGROUND = "b".repeat(64);
@@ -89,7 +91,7 @@ describe("a document with graphics in its plan", () => {
     const read = admitProduction(old, CONTEXT);
     if (!read.ok) throw new Error(JSON.stringify(read.issues));
     expect(read.migratedFrom).toBe(14);
-    expect(JSON.stringify(read.production)).toBe(JSON.stringify({ ...old, schemaVersion: 15 }));
+    expect(JSON.stringify(read.production)).toBe(JSON.stringify({ ...old, schemaVersion: PRODUCTION_SCHEMA_VERSION }));
   });
 
   const withEntry = (change: (entry: Record<string, unknown>) => void, doc = structuredClone(DOC)) => {
@@ -385,7 +387,23 @@ describe("whether a planned graphic is drawn", () => {
     }
   });
 
+  it("is not in the scene its lines were moved out of, which a person holds and nothing clears", () => {
+    // The second scene is theirs, so its clips stay; its line is now said in the first.
+    const moved = person(DOC, [{ op: "trimClip", clipId: "scene-2-title", edge: "out", toFrame: 580 }, { op: "editScene", sceneId: "scene-2", patch: { scriptLineIds: [] } }, { op: "editScene", sceneId: "scene-1", patch: { scriptLineIds: ["line-1", "line-2", "line-3"] } }]);
+    expect(drawn(moved)).toEqual({ ids: ["graphic-1"], notices: [["graphic_withheld", "graphic-2"]] });
+    expect(leftBehind(moved)).toEqual([expect.objectContaining({ code: "graphic_not_shown", sceneId: "scene-2", lineIds: ["line-3"], message: expect.stringContaining("moved to another scene") })]);
+    expect(leftBehind(DOC)).toEqual([]);
+  });
+
   it("is not when the plan no longer holds it", () => {
     expect(drawn({ ...DOC, storyboard: { ...DOC.storyboard!, structure: null } })).toEqual({ ids: [], notices: [["graphic_withheld", "graphic-1"], ["graphic_withheld", "graphic-2"]] });
+  });
+});
+
+describe("what the assistant reads of the graphics in a video (#572)", () => {
+  it("is what each says and when, so one can be found by its words", () => {
+    const read = digest({ doc: DOC, askedMs: DOC.brief.targetDurationMs, context: {}, refs: refsOf(DOC, {}), watched: [], turns: [], findings: [], asked: "Where is the forty percent?", footage: false, tones: false, typed: new Set(), last: null });
+    expect(read).toContain('0:02.0-0:07.0 a motion graphic: "40% / of the climb"');
+    expect(read.match(/a motion graphic: /g)).toHaveLength(2);
   });
 });

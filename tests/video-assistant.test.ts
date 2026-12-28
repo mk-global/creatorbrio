@@ -12,12 +12,16 @@ import type { Change, Finder } from "@/lib/video/assistant/changes";
 import { refsOf } from "@/lib/video/assistant/digest";
 import { measuresOf } from "@/lib/video/assistant/measures";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
-import type { AssistantTurn } from "@/lib/video/assistant/types";
+import { WATCH_CAP_USD, type AssistantTurn } from "@/lib/video/assistant/types";
+import { filmFinder } from "@/lib/video/assistant/film";
+import { FIND_MOST_USD, FindFailed } from "@/lib/video/library/understanding/find";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
 import { applyToHistory, beginRun, createHistory, endRun, heldBy, labelRevision, redo, restoreLabel, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { narratedWords } from "@/lib/video/autopilot/narration";
+import type { RunRecord } from "@/lib/video/autopilot/types";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { narrationLabel } from "@/lib/video/studio/assistant";
 import { stepLabel } from "@/lib/video/studio/history-labels";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { Production, Scene } from "@/types/production";
@@ -50,6 +54,7 @@ let notified: string[];
 let accepted: Record<string, string>[];
 let beforeUndo: (() => unknown) | null;
 let warning: { accepted: boolean } | undefined;
+let shorter: RunRecord["shorter"];
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -91,6 +96,7 @@ beforeEach(async () => {
   accepted = [];
   beforeUndo = null;
   warning = undefined;
+  shorter = undefined;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
     { op: "initScript", origin: "generated" },
@@ -143,13 +149,14 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
     music: async () => MUSIC, follows: (s) => s === "idle",
     understood: async () => [],
     finder: () => film,
+    watch: async (file) => [{ type: "text", text: `SHEETS OF ${file}` }],
     now: () => AT,
     newId: (() => { let n = 0; return (prefix: string) => `${prefix}-new-${++n}`; })(),
     caller: async ({ content }) => {
@@ -523,6 +530,19 @@ describe("what waits for the creator's yes (#556)", () => {
     expect(sound).toMatchObject({ state: "changed", missed: ["The film's sound in “The oven” stays as it was, because you edited it by hand"] });
   });
 
+  it("takes the episode labels off, and says which scene edited by hand still shows one (#587)", async () => {
+    edit([
+      { op: "setStoryStructure", structure: { ...doc().storyboard!.structure!, direction: { ...doc().storyboard!.structure!.direction!, episodes: true } } },
+      { op: "insertClip", trackId: "t-titles", clip: { kind: "graphics", id: "scene-2-episode", start: 0, duration: 105, capability: { id: "graphics.episode-label", version: "1.0.0", params: { text: "Season 1, Episode 2" } }, layer: "front", sceneId: "scene-2" } as never },
+    ]);
+    const off = reply({ do: "episode_labels", show: false });
+    const turn = await ask("Leave the episode labels out", off);
+    expect(doc().storyboard!.structure!.direction!.episodes).toBeUndefined();
+    expect(turn).toMatchObject({ state: "changed", changes: ["The season and episode are no longer named on screen"], missed: ["“Season 1, Episode 2” stays on screen in “The oven”, because you edited it by hand; delete it on the timeline to take it off"] });
+    // Any other change to the whole video says nothing of it.
+    expect((await ask("No film sound", reply({ do: "film_sound", scene: null, level: "off" }))).missed.join()).not.toContain("Season");
+  });
+
   it("asks before a broad request replaces words the creator wrote, marks them for the model, and takes a request about that line as the yes", async () => {
     edit([{ op: "editScriptLine", lineId: "line-2", text: "My own words." }]);
     const tighter = reply({ do: "rewrite", line: "L1", text: "Four in the morning.", tone: null }, { do: "rewrite", line: "L2", text: "Its owner is awake.", tone: null });
@@ -628,6 +648,25 @@ describe("when nothing can be changed (#556)", () => {
     expect(accepted).toEqual([{ "scene-1": said }]);
     edit([{ op: "editScriptLine", lineId: "line-2", text: "Something else altogether." }]);
     expect(narratedWords(doc(), "scene-1")).not.toBe(said);
+  });
+
+  it("holds a video its footage bears only shorter to that length, until the creator asks for another (#585)", async () => {
+    const asked = { min: 510_000, max: 690_000 };
+    edit([
+      { op: "updateBrief", patch: { targetDurationMs: asked } },
+      { op: "insertClip", trackId: doc().timeline.tracks.find((t) => t.kind === "graphics")!.id, clip: { kind: "graphics", id: "so-far", start: 0, duration: 1_200, capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "Mine" }] } }, layer: "front" } as never },
+    ]);
+    const rewrite = (text: string) => ask("Say it better", reply({ do: "rewrite", line: "L1", text, tone: null }));
+    shorter = { target: { min: 34_000, max: 46_000 }, asked };
+    expect((await rewrite("Four in the morning.")).changes.join()).not.toContain("it was asked to be");
+    // Nobody asked for the shorter length, and neither the model nor the creator is told so.
+    expect(heard.at(-1)).toContain("it was asked to be 510 s to 690 s. Its footage was judged to bear about 34 s to 46 s, so it is made to that; longer is fine, up to the 690 s asked for");
+    shorter = { target: { min: 300_000, max: 400_000 }, asked };
+    const below = (await rewrite("It is four.")).changes.at(-1);
+    expect(below).toContain("shorter than the 5:00 this video is to run");
+    edit([{ op: "updateBrief", patch: { targetDurationMs: { min: 300_000, max: 400_000 } } }]);
+    expect((await rewrite("It is four in the morning.")).changes.at(-1)).toContain("shorter than the 5:00 to 6:40 it was asked to be");
+    expect(heard.at(-1)).toContain("it was asked to be 300 s to 400 s.");
   });
 
   it("brings in footage the video did not use before it quotes it", async () => {
@@ -1134,5 +1173,230 @@ describe("a review of the whole video (#557)", () => {
     const turn = await review(true, { works: "It works as it is.", ideas: [] });
     expect(turn).toMatchObject({ state: "answered", reply: "It works as it is.", review: { ideas: [] }, changeSetId: null });
     expect(history.undo).toHaveLength(steps);
+  });
+});
+
+describe("watching a finished draft for automatic production (#584)", () => {
+  const LAND = { title: "Let it land", scene: "S1", serious: true, problem: "It is over before it is felt, at 0:06.", fix: "Give it time.", changes: [{ do: "pause", line: "L2", seconds: 2 }] };
+  const NAME = { title: "A better title", scene: "S1", serious: false, problem: "It says little.", fix: "Name it.", changes: [{ do: "title", scene: "S1", text: "Before dawn" }] };
+  const SAY = { title: "Say it plainly", scene: "S2", serious: true, problem: "Nobody knows whose oven it is.", fix: "Name the owner.", changes: [{ do: "rewrite", line: "L3", text: "Then Anna's oven fails.", tone: null }] };
+  let commits: number;
+  let touched: string[];
+  /** As automatic production stores it: its own change, in a run of its own. */
+  const commit = async ({ scenes: changed, ...change }: { id: string; baseRevision: number; summary: string; ops: ProductionOp[]; scenes: string[] }) => {
+    commits++;
+    touched = changed;
+    const begun = beginRun(history, { runId: `svc-${commits}` });
+    const out = applyToHistory(begun.history, { ...change, at: AT, by: "system", runId: `svc-${commits}` });
+    if (out.result.status !== "applied") return "refused" as const;
+    history = endRun(out.history, { runId: `svc-${commits}`, decision: "keep", changeSetId: `keep-${commits}`, at: AT }).history;
+    generation++;
+    return "applied" as const;
+  };
+  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean }, ...said: unknown[]) => {
+    answers = said;
+    const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit, ...look }, new AbortController().signal);
+    return { review, turn: (await assistant.view(ID)).turns.at(-1)! };
+  };
+  beforeEach(() => {
+    commits = 0;
+    state = "running";
+  });
+  const deps = () => (assistant as unknown as { deps: AssistantDeps }).deps;
+  const followsRunning = () => {
+    deps().follows = (s) => s === "running" || s === "idle";
+  };
+
+  it("sees the finished video, makes what it finds as automatic production's own, and says so in the conversation", async () => {
+    followsRunning();
+    const { review, turn } = await watch({}, { works: "The first line.", ideas: [LAND, NAME, SAY], open: ["The film is too dark to read at 0:12."] });
+    expect(heard[0]).toContain("SHEETS OF /films/draft.mp4");
+    expect(review).toMatchObject({ failed: null, stopped: false, open: ["The film is too dark to read at 0:12."] });
+    expect(review.changed.length).toBeGreaterThanOrEqual(3);
+    expect(commits).toBe(1);
+    expect(touched).toEqual(["scene-1", "scene-2"]);
+    expect(turn).toMatchObject({ state: "changed", automatic: true, kept: true, review: { watched: true, open: review.open } });
+    expect(turn.review!.ideas.map((i) => [i.title, i.serious === true, i.made])).toEqual([["Let it land", true, true], ["A better title", false, true], ["Say it plainly", true, true]]);
+    // The words are automatic production's, which may put them right later, and nothing was accepted in the creator's name.
+    expect(line("line-3")).toMatchObject({ text: "Then Anna's oven fails." });
+    expect(line("line-3")!.author).not.toBe("user");
+    expect(accepted).toEqual([]);
+    expect(notified).toEqual([]);
+  });
+
+  it("leaves whether episodes are named on screen to the creator, whose own request still changes it", async () => {
+    followsRunning();
+    const HIDE = { title: "Take the labels off", scene: null, serious: false, problem: "They come late.", fix: "Hide them.", changes: [{ do: "episode_labels", show: false }] };
+    const before = doc().storyboard!.structure!.direction;
+    const { review, turn } = await watch({}, { works: "", ideas: [HIDE, LAND], open: [] }, { ideas: [] });
+    expect(turn.review!.ideas.map((i) => i.title)).toEqual(["Let it land"]);
+    expect(review.changed.join()).not.toContain("episode");
+    expect(doc().storyboard!.structure!.direction?.episodes).toBe(before?.episodes);
+  });
+
+  it("makes only what costs nothing where the voice is paid for, and at the last look only what would lose a viewer", async () => {
+    followsRunning();
+    const paid = await watch({ free: false }, { works: "", ideas: [LAND, SAY], open: [] });
+    expect(paid.turn.review!.ideas.map((i) => i.made)).toEqual([true, false]);
+    expect(line("line-3")!.text).toBe("Then the oven fails.");
+    // What was left is told, never dropped.
+    expect(paid.review.open).toEqual([SAY.problem]);
+    const last = await watch({ seriousOnly: true }, { works: "", ideas: [NAME], open: [] });
+    expect(last.review).toMatchObject({ changed: [], open: [] });
+    expect(last.turn).toMatchObject({ state: "answered" });
+    expect(last.turn.review!.ideas[0].made).toBe(false);
+  });
+
+  it("says a voice that stands in speaks the draft for now, and nothing of the narration plan, which it does not use", async () => {
+    followsRunning();
+    edit([{ op: "editScriptLine", lineId: "line-1", text: "Four, and dark." }]);
+    const MINE = { ...SAY, title: "Shorter", changes: [{ do: "rewrite", line: "L1", text: "Four o'clock.", tone: null }] };
+    const { turn } = await watch({ standIn: true }, { works: "", ideas: [SAY, MINE], open: [] });
+    expect(turn.review!.ideas.map((i) => i.made)).toEqual([true, false]);
+    expect(turn.narration).toMatchObject({ scenes: 1, paid: false, standIn: true });
+    expect(narrationLabel(turn.narration!, true)).toBe("A stand-in voice speaks 1 scene again for now. The video's own voice is made once, when the draft is finished.");
+    expect(narrationLabel(turn.review!.ideas[1].narration!, false)).toBe("Would narrate 1 scene again.");
+    // The creator's own change is told as it is billed.
+    state = "idle";
+    const own = await ask("Say it plainly", reply({ do: "rewrite", line: "L4", text: "The bread waits.", tone: null }));
+    expect(own.narration).toMatchObject({ paid: true });
+    expect(narrationLabel(own.narration!, true)).toMatch(/^Narrates 1 scene again: about \d+ characters of your narration plan\./);
+  });
+
+  it("never touches what the creator wrote, and leaves that as a proposal", async () => {
+    followsRunning();
+    edit([{ op: "editScriptLine", lineId: "line-3", text: "Then the old oven gives out." }]);
+    const { review, turn } = await watch({}, { works: "", ideas: [LAND, SAY], open: [] });
+    expect(line("line-3")!.text).toBe("Then the old oven gives out.");
+    expect(turn.state).toBe("changed");
+    expect(review.open).toEqual([SAY.problem]);
+  });
+
+  it("leaves a line the creator had written through the conversation as it is, and proposes its own", async () => {
+    followsRunning();
+    await ask("Let the third line say: The oven gives out at five.", reply({ do: "rewrite", line: "L3", text: "The oven gives out at five.", tone: null }));
+    expect(line("line-3")!.text).toBe("The oven gives out at five.");
+    const { review, turn } = await watch({}, { works: "", ideas: [LAND, SAY], open: [] });
+    expect(line("line-3")!.text).toBe("The oven gives out at five.");
+    expect(turn.review!.ideas.map((i) => i.made)).toEqual([true, false]);
+    expect(review.open).toEqual([SAY.problem]);
+    // What an earlier look wrote is nobody's own words, and may be put right.
+    const OWNER = { ...SAY, title: "Say when", changes: [{ do: "rewrite", line: "L4", text: "Nobody hears of it until the evening.", tone: null }] };
+    await watch({}, { works: "", ideas: [OWNER], open: [] });
+    await watch({}, { works: "", ideas: [{ ...OWNER, changes: [{ ...OWNER.changes[0], text: "Nobody hears of it at all." }] }], open: [] });
+    expect(line("line-4")!.text).toBe("Nobody hears of it at all.");
+  });
+
+  it("says that a cost is not known when a call did not tell it, and never that it was nothing", async () => {
+    followsRunning();
+    deps().caller = async () => ({ status: "uncertain", costUsd: null, message: "the model call timed out" });
+    expect((await watch({})).review).toMatchObject({ failed: expect.any(String), costUsd: null });
+    // Also when only a later call did not.
+    const said = [{ works: "", ideas: [LAND, { ...SAY, changes: [{ do: "remove_line", line: "L99" }] }], open: [] }];
+    deps().caller = async () => (said.length > 0 ? { status: "succeeded", costUsd: 0.4, output: JSON.stringify(said.shift()) } : { status: "cancelled", costUsd: null, message: "stopped" });
+    expect((await watch({})).review).toMatchObject({ failed: null, costUsd: null });
+  });
+
+  it("begins no call and no search that what is set aside for it may not cover", async () => {
+    followsRunning();
+    let spent = 0;
+    let begun = 0;
+    const SHOW = (n: number, line: string) => ({ ...LAND, title: `Show ${n}`, changes: [{ do: "footage", line, find: `an oven ${n}`, still: false }] });
+    const ideas = [SHOW(1, "L1"), SHOW(2, "L2"), SHOW(3, "L3"), { ...SAY, changes: [{ do: "remove_line", line: "L99" }] }];
+    const review = { works: "", ideas, open: [] };
+    deps().caller = async ({ capUsd }) => {
+      begun++;
+      expect(spent + capUsd).toBeLessThanOrEqual(WATCH_CAP_USD);
+      spent += capUsd;
+      return { status: "succeeded", costUsd: capUsd, output: JSON.stringify(begun === 1 ? review : { fixes: {}, picks: { "1": 1, "2": 1, "3": 1 } }) };
+    };
+    const inner = film.film;
+    const searches: string[] = [];
+    let under = 0;
+    film = {
+      ...film,
+      spent: () => ({ usd: searches.length * FIND_MOST_USD - under * FIND_MOST_USD, known: true }),
+      film: async (find) => {
+        searches.push(find);
+        under++;
+        expect(spent + searches.length * FIND_MOST_USD).toBeLessThanOrEqual(WATCH_CAP_USD);
+        await new Promise((r) => setTimeout(r, 5));
+        under--;
+        return inner(find);
+      },
+    };
+    const { review: made } = await watch({});
+    expect(begun).toBeGreaterThan(0);
+    expect(searches).toHaveLength(1);
+    expect(made.costUsd).toBeLessThanOrEqual(WATCH_CAP_USD);
+  });
+
+  it("counts what a failed search cost, and the most one may where that is not known", async () => {
+    const costs = [0.1, null];
+    const searches = filmFinder({ finder: { find: async () => Promise.reject(new FindFailed("no_answer", "no", costs.shift())), understood: async () => [] }, library: async () => Promise.reject(new Error("not read")), mediaIds: async () => [FILM], collectionId: "films", looks: { blankIn: async () => [] } });
+    await expect(searches.film("an oven")).rejects.toBeInstanceOf(FindFailed);
+    expect(searches.spent!()).toEqual({ usd: 0.1, known: true });
+    await expect(searches.film("a street")).rejects.toBeInstanceOf(FindFailed);
+    expect(searches.spent!()).toEqual({ usd: 0.1 + FIND_MOST_USD, known: false });
+  });
+
+  it("does not count when Claude could not be started or the plan did not carry it, and does when it was asked and did not answer", async () => {
+    followsRunning();
+    const failed = { status: "failed", costUsd: 0, message: "no" } as const;
+    deps().caller = async () => ({ ...failed, notStarted: true, account: "your Claude plan's usage limit is reached" });
+    expect((await watch({})).review).toMatchObject({ failed: expect.any(String), uncounted: "refused", costUsd: 0 });
+    deps().caller = async () => ({ ...failed, notStarted: true });
+    expect((await watch({})).review.uncounted).toBe("refused");
+    deps().caller = async () => failed;
+    expect((await watch({})).review.uncounted).toBeUndefined();
+  });
+
+  it("does not watch a file the video was changed after, also when what the creator asked for changes it while the look waits", async () => {
+    followsRunning();
+    const look = { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit };
+    let answer: (value: unknown) => void = () => undefined;
+    deps().caller = () => new Promise((resolve) => (answer = (value) => resolve({ status: "succeeded", costUsd: 0.05, output: JSON.stringify(value) })));
+    await assistant.ask(ID, "Longer after the first line", { frame: 30 });
+    const waiting = assistant.improveDraft(ID, look, new AbortController().signal);
+    await vi.waitFor(() => {
+      answer(reply({ do: "pause", line: "L1", seconds: 1 }));
+      expect(doc().revision).toBeGreaterThan(look.revision);
+    });
+    expect(await waiting).toMatchObject({ uncounted: "outdated", changed: [], costUsd: 0 });
+    expect((await assistant.view(ID)).turns).toHaveLength(1);
+
+    // And while its pictures are taken: no call is made for them.
+    let calls = 0;
+    deps().caller = async () => (calls++, { status: "failed", costUsd: 0, message: "no" });
+    deps().watch = async () => (edit([{ op: "editScene", sceneId: "scene-2", patch: { title: "The cold oven" } }]), []);
+    expect(await assistant.improveDraft(ID, { ...look, revision: doc().revision }, new AbortController().signal)).toMatchObject({ uncounted: "outdated", costUsd: 0 });
+    expect(calls).toBe(0);
+  });
+
+  it("does not wait for what the creator is having done once the run is stopped, and leaves that alone", async () => {
+    followsRunning();
+    let theirs: AbortSignal | undefined;
+    deps().caller = (_, signal) => new Promise((resolve) => {
+      theirs = signal;
+      signal.addEventListener("abort", () => resolve({ status: "cancelled", costUsd: null, message: "stopped" }), { once: true });
+    });
+    await assistant.ask(ID, "Longer after the first line", { frame: 30 });
+    await vi.waitFor(() => expect(theirs).toBeDefined());
+    const stopping = new AbortController();
+    const waiting = assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit }, stopping.signal);
+    stopping.abort();
+    expect(await waiting).toMatchObject({ failed: "stopped", costUsd: 0 });
+    expect(theirs!.aborted).toBe(false);
+    await assistant.stop(ID);
+    await assistant.idle(ID);
+  });
+
+  it("says why it could not watch, and changes nothing", async () => {
+    followsRunning();
+    const before = JSON.stringify(doc());
+    const { review, turn } = await watch({});
+    expect(review.failed).toMatch(/Claude did not answer/);
+    expect(turn.state).toBe("failed");
+    expect(JSON.stringify(doc())).toBe(before);
   });
 });

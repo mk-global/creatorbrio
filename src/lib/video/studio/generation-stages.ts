@@ -7,7 +7,7 @@
 import type { ReportStep, StepKind } from "@/lib/video/autopilot/types";
 import type { AutopilotRunView } from "./types";
 
-export type StageId = "research" | "verify" | "script" | "review" | "narrate" | "assemble" | "check" | "render";
+export type StageId = "research" | "verify" | "script" | "review" | "narrate" | "assemble" | "check" | "render" | "watch";
 export type StageState = "done" | "active" | "waiting" | "failed" | "skipped";
 
 export interface GenerationStage {
@@ -18,7 +18,7 @@ export interface GenerationStage {
   detail: string | null;
 }
 
-const ORDER: readonly StageId[] = ["research", "verify", "script", "review", "narrate", "assemble", "check", "render"];
+const ORDER: readonly StageId[] = ["research", "verify", "script", "review", "narrate", "assemble", "check", "render", "watch"];
 
 const STAGE_OF: Record<StepKind, StageId> = {
   research: "research",
@@ -43,6 +43,7 @@ const STAGE_OF: Record<StepKind, StageId> = {
   "check-narration": "check",
   render: "render",
   "check-render": "render",
+  "watch-draft": "watch",
 };
 
 function labelOf(id: StageId, fromSource: boolean): string {
@@ -63,6 +64,8 @@ function labelOf(id: StageId, fromSource: boolean): string {
       return "Checking the cut";
     case "render":
       return "Rendering the video";
+    case "watch":
+      return "Watching the draft and improving it";
   }
 }
 
@@ -78,8 +81,14 @@ function detailOf(id: StageId, steps: readonly Pick<ReportStep, "kind" | "unit" 
   return null;
 }
 
+/** How often the draft was watched so far; the stages before it run again with what each look changed. */
+function watched(draft: AutopilotRunView["draft"]): string | null {
+  if (!draft || draft.looks === 0) return null;
+  return draft.done ? "Watched and finished" : `Watched ${draft.looks === 1 ? "once" : "twice"}; the improvements are being made`;
+}
+
 export interface StageInput {
-  run: Pick<AutopilotRunView, "state" | "active" | "report" | "progress">;
+  run: Pick<AutopilotRunView, "state" | "active" | "report" | "progress" | "draft">;
   /** Whether the run reads a source collection rather than the web. */
   fromSource: boolean;
   /** Whether the run narrates: a cap is set. */
@@ -92,6 +101,7 @@ export interface StageInput {
  * the first stage is active. With no pass running, a stage whose steps all
  * ran or were reused is `done`, one with a failed step `failed`, and the rest
  * `waiting`, as is one whose steps were all passed over. Narration off makes its stage `skipped`.
+ * A draft watched to the end stays so, whatever runs after it.
  */
 export function generationStages({ run, fromSource, narrated }: StageInput): GenerationStage[] {
   const live = run.progress ?? null;
@@ -102,10 +112,13 @@ export function generationStages({ run, fromSource, narrated }: StageInput): Gen
   const latest = live ? (live.current ? STAGE_OF[live.current] : steps.length > 0 ? STAGE_OF[steps[steps.length - 1].kind] : ORDER[0]) : null;
   const latestIndex = latest ? ORDER.indexOf(latest) : -1;
 
-  return ORDER.map((id, index) => {
+  // Only a run that watches its draft (#584) has that stage.
+  return ORDER.filter((id) => id !== "watch" || run.draft).map((id, index) => {
     const own = steps.filter((s) => STAGE_OF[s.kind] === id);
-    const base = { id, label: labelOf(id, fromSource), detail: detailOf(id, own) };
+    const base = { id, label: labelOf(id, fromSource), detail: id === "watch" ? watched(run.draft) : id === "narrate" && run.draft?.standIn ? "In a stand-in voice until the draft is right" : detailOf(id, own) };
     if (id === "narrate" && !narrated) return { ...base, state: "skipped" as const, detail: "Narration is off" };
+    // The watching is over for good: a pass after it looks at nothing again, which does not make it still to come.
+    if (id === "watch" && run.draft?.done && !failed.has(id)) return { ...base, state: run.draft.looks > 0 ? ("done" as const) : ("skipped" as const) };
     if (live) {
       if (index < latestIndex) return { ...base, state: reached.has(id) && failed.has(id) ? ("failed" as const) : ("done" as const) };
       if (index === latestIndex) return { ...base, state: "active" as const };

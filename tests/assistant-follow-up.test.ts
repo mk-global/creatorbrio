@@ -91,7 +91,7 @@ async function personEdit(...ops: unknown[]) {
 }
 function assistantWith(extra: Partial<AssistantDeps> = {}) {
   return new VideoAssistant({
-    store: ws.store, autopilot: control, follows: (s) => AutopilotController.follows(s as never), understood: async () => [], music: async () => [],
+    store: ws.store, autopilot: control, follows: (s) => AutopilotController.follows(s as never), understood: async () => [], music: async () => [], watch: async () => [],
     finder: () => ({ film: async () => [], wordless: async () => null, words: async () => null }),
     now: () => new Date().toISOString(), newId: (prefix) => `${prefix}-${++n}`,
     caller: async () => ({ status: "succeeded", costUsd: 0, output: JSON.stringify(answers.shift()) }) as never,

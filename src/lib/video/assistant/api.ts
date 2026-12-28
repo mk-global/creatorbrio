@@ -22,6 +22,7 @@ import { CollectionStore } from "../media/collections";
 import { scopeLibrary } from "../library/scoped";
 import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
 import { filmFinder } from "./film";
+import { watchVideo } from "./watch";
 import { ASSISTANT_LIMITS, REVIEW_LIMITS, type AssistantContext } from "./types";
 
 /** One per data directory, kept on `globalThis` as the run controller is, so a development reload goes on with the same one. */
@@ -59,6 +60,7 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
           .filter((m) => m.kind === "audio" && m.provenance.origin.kind === "local-file" && m.provenance.rights.status === "usable" && (m.facts.durationUs ?? 0) >= SHORTEST_MUSIC_US)
           .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
           .map((m) => ({ mediaId: m.mediaId, name: m.originalName, seconds: m.facts.durationUs! / 1e6 })),
+      watch: watchVideo,
       now: ctx.now,
       newId: ctx.newId,
       ...(testCaller ? { caller: testCaller } : {}),
@@ -135,7 +137,7 @@ export function answerAssistant(request: Request, productionId: string, turnId: 
     const { action, ideas } = selectFields(await readJsonObject(request), ["action"], ["ideas"]);
     const assistant = assistantFor(ctx);
     if (action === "apply") {
-      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.ideas || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
+      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.watched || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
       await assistant.apply(productionId, turnId, ideas);
       return okResponse({ assistant: await assistant.view(productionId) }, 202);
     }

@@ -18,6 +18,9 @@
  * can add, move or touch no other. What an answer asks for beyond that is left
  * out and never stops the run. It is stored and committed as any repair is.
  *
+ * In a run that finishes its video by itself (#584) a line still open after the last round goes back to the wording a
+ * review passed, or is taken out when there is none, by the server (`withoutOpenLines`), stored and committed as a repair is.
+ *
  * A line keeps its id however it is reworded or moved, and a new line's id
  * comes from the repair's fingerprint, so a repair committed again after a
  * crash is the same change set.
@@ -355,6 +358,43 @@ export function parseCorrection(output: unknown, view: ChapterView, changeable: 
   });
   const message = refusal(view, changeable, sections);
   return message ? { ok: false, message } : { ok: true, sections, ignored };
+}
+
+/**
+ * The chapter without what its open findings name, as a repair (#584): what two corrections could not settle comes out, as
+ * an editor would have it, so that one line never keeps a whole video from being narrated. A line that said something a
+ * review `passed` before it was changed says that again, because the lines around it may lean on it; any other is taken
+ * out. Null when nothing can be done; one that has to stay, the last of its section included, stays.
+ */
+export function withoutOpenLines(view: ChapterView, findings: readonly EditorialFinding[], changeable: ReadonlySet<string>, passed: ReadonlyMap<string, RepairedLine> = new Map()): ChapterRepair | null {
+  const named = new Set(findings.flatMap((f) => (f.lineId !== null && changeable.has(f.lineId) ? [f.lineId] : [])));
+  const before = sectionsOf(view);
+  const cut = new Set<string>();
+  const sections = before.map((section, i) => {
+    let left = section.lines.length;
+    const lines = section.lines.flatMap((line) => {
+      const earlier = named.has(line.lineId) ? passed.get(line.lineId) : undefined;
+      if (earlier) {
+        cut.add(line.lineId);
+        return [earlier];
+      }
+      if (!named.has(line.lineId) || left === 1 || !mayTakeOut(view, view.sections[i], line.lineId)) return [line];
+      left -= 1;
+      cut.add(line.lineId);
+      return [];
+    });
+    return { ...section, lines };
+  });
+  return cut.size === 0 ? null : { findings: findings.filter((f) => f.lineId !== null && cut.has(f.lineId)), before, sections };
+}
+
+/** The lines a stored repair took out; none when it is not one. */
+export const removedBy = (proposal: unknown): RepairedLine[] => (isChapterRepair(proposal, null) ? repairChanges(proposal).flatMap((c) => (c.kind === "removed" ? [c.was] : [])) : []);
+
+/** Whether a line, as it is worded now, was already before a repair that was asked to correct it, or is what that repair left. */
+export function correctedBefore(view: ChapterView, lineId: string, earlier: readonly ChapterRepair[]): boolean {
+  const text = view.lines.find((l) => l.id === lineId)?.text;
+  return earlier.some((r) => r.findings.some((f) => f.lineId === lineId) && [...r.before, ...r.sections].some((s) => s.lines.some((l) => l.lineId === lineId && l.text === text)));
 }
 
 /** What a correction did, for the step's report (#580): how much longer or shorter each line became, whether that is more than was asked, and what of the answer was left out. */

@@ -41,7 +41,9 @@ The list is the boundary: no operation, id or path from the model reaches the st
 ## A review of the whole video
 
 **Review my video** has the whole cut looked at as a creative director would, and **Improve it for me** makes what that finds at once (#557).
-Both are asked for by a person and never run by themselves; a video nobody asks about is never reviewed or changed.
+Both are asked for by a person.
+The one review that runs by itself is of a new video's own draft, before it is finished: it is given the rendered file as well, makes what it finds as automatic production and is marked so in the conversation ([Watching the draft](video-autopilot.md#watching-the-draft), #584).
+A finished video nobody asks about is never reviewed or changed.
 
 A review is one more message of the conversation.
 It is given what a request is given and also what can be counted in the cut (`measures.ts`): how long the narrator goes on without a rest, every rest, the pace of each scene, how long pictures stay, and film whose words have no captions.
@@ -58,7 +60,7 @@ A review clears a graphic only when it still shows the words a new one starts wi
 Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
 
 It judges from the script, the timing and notes on the footage.
-It does not hear the voice or see the film move, and says so under every review.
+It does not hear the voice or see the film move, and says so under every review; a draft's review sees a picture every second and a half and how loud it is, never the voice itself.
 On a five minute video a review took a little over two minutes and about US$0.32 at API prices.
 
 ## When it asks first
@@ -85,6 +87,7 @@ A request that waits for an answer is given up when something else is asked.
 A change of cut, picture, caption or level is not narrated again.
 A changed line has its scene narrated again and no other, and the number of characters is shown with the change.
 Narration is bought by automatic production under the video's own limit, as everywhere ([video-autopilot.md](video-autopilot.md#narration)).
+While a stand-in voice speaks a draft that is being [watched](video-autopilot.md#watching-the-draft), a change made to it says so, and that the video's own voice is made once at the end.
 A change with words to speak says how many are spoken again, and, when the video is then outside the length it was asked to be, that length too, which is accepted with it for just those words; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds, and US$2 and 600 seconds for the reading of the whole video a review begins with.

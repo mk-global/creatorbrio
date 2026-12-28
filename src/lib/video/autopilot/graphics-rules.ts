@@ -10,21 +10,24 @@
  * offered in the first place F1 to F8.
  */
 import { PACE_SPEED } from "@/lib/video-playbook";
+import { captionBox } from "@/lib/video/capabilities/captions";
+import { unit } from "@/lib/video/capabilities/emit";
+import type { SafeZone } from "@/lib/video/capabilities/types";
 import { inBrandOf } from "@/lib/video/motion/brand";
 import { MOTION, undrawable } from "@/lib/video/motion/capability";
 import { covers } from "@/lib/video/motion/coverage";
 import { BINDING, contentOf, NO_PLACEMENT, readMotionGraphic } from "@/lib/video/motion/design";
 import { layOut, layoutFor, READABLE, type LaidNode } from "@/lib/video/motion/layout";
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
-import { dimWords, drawnBox, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
+import { captionsThrough, dimWords, drawnBox, drawnWords, fillsCanvas, keepsTo, wordArea } from "@/lib/video/motion/measure";
 import { readable } from "@/lib/video/motion/readable";
-import { MOTION_LIMITS, type FieldInput, type Layer, type MotionDesign, type MotionFieldValue, type MotionGraphic, type MotionInput, type MotionValue, type MotionValues, type StyleOverride } from "@/lib/video/motion/types";
+import { MOTION_LIMITS, type FieldInput, type ImageValue, type Layer, type MotionDesign, type MotionFieldValue, type MotionGraphic, type MotionInput, type MotionValue, type MotionValues, type StyleOverride } from "@/lib/video/motion/types";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
 import type { PlaybookGraphics } from "@/types/playbook";
 import type { JsonValue, OutputFormat, PlannedGraphic } from "@/types/production";
 import { isFigureWord, isPercentage, isShare, ITEM_NUMBER, kindsOf, strayFigure } from "./figures";
-import { placeGraphics, shortestSeconds, type SceneShown } from "./graphics-layout";
+import { CLEAR_OF_CAPTIONS, placeGraphics, shortestSeconds, type SceneShown } from "./graphics-layout";
 import { locateQuote } from "./verification";
 
 /** What the lines a graphic is about say, and what they rest on. */
@@ -42,6 +45,8 @@ export interface GraphicUse {
   /** What the model gives its inputs. */
   values: Readonly<Record<string, unknown>>;
   sources: GraphicSources;
+  /** The pictures it may show, by the label they are answered with. */
+  pictures?: ReadonlyMap<string, ImageValue>;
   format: Format;
   /** The look of the video's brand. */
   brand?: Look;
@@ -58,6 +63,7 @@ const no = (rule: number, why: string): Extract<Judged, { ok: false }> => ({ ok:
 
 /** The least text a graphic over the film must stand clear of: captions of three lines. */
 const LONG_CAPTION = "harbour ".repeat(15).trim();
+const CAPTIONS = { preset: "sentence", position: "lower", cues: [{ text: LONG_CAPTION }] } as const;
 
 // -- words -----------------------------------------------------------------------
 
@@ -131,15 +137,22 @@ const LONE_MARK = /^[\s\p{P}]*["\u201c-\u201e\u00ab\u00bb\u2039\u203a\u300c-\u30
 
 const absent = (value: unknown): boolean => value === undefined || value === null || (typeof value === "string" && value.trim() === "");
 
-/** One field's value: the one given, or nothing where it may be left out. A picture is a person's to choose, and a number has no way to be nothing. */
-function fieldOf(field: FieldInput, given: unknown): { value: MotionFieldValue } | { why: string } {
-  if (field.type === "image") return absent(given) && field.optional ? { value: null } : { why: `"${field.label}" is a picture` };
+type Pictures = ReadonlyMap<string, ImageValue>;
+const NO_PICTURES: Pictures = new Map();
+
+/** One field's value: the one given, or nothing where it may be left out. A picture is one of those offered, and a number has no way to be nothing. */
+function fieldOf(field: FieldInput, given: unknown, pictures: Pictures): { value: MotionFieldValue } | { why: string } {
+  if (field.type === "image") {
+    if (absent(given) && field.optional) return { value: null };
+    const picture = typeof given === "string" ? pictures.get(given.trim()) : undefined;
+    return picture ? { value: picture } : { why: `"${field.label}" is a picture, and none that was offered was given` };
+  }
   if (absent(given)) return field.type === "text" && field.optional ? { value: "" } : { why: `"${field.label}" was not filled` };
   return { value: field.type === "text" && typeof given === "number" ? String(given) : (given as MotionFieldValue) };
 }
 
-function valueOf(input: MotionInput, given: unknown): { value: MotionValue } | { why: string } {
-  if (input.type !== "list") return fieldOf(input, given);
+function valueOf(input: MotionInput, given: unknown, pictures: Pictures): { value: MotionValue } | { why: string } {
+  if (input.type !== "list") return fieldOf(input, given, pictures);
   if (absent(given) && input.optional && input.min === 0) return { value: [] };
   if (!Array.isArray(given) || given.length < input.min || given.length > input.max || given.length === 0) return { why: `"${input.label}" needs ${input.min} to ${input.max} items` };
   const items: Record<string, MotionFieldValue>[] = [];
@@ -147,7 +160,7 @@ function valueOf(input: MotionInput, given: unknown): { value: MotionValue } | {
     const own = (typeof item === "object" && item !== null ? item : {}) as Record<string, unknown>;
     const stranger = Object.keys(own).find((id) => !input.item.some((f) => f.id === id));
     if (stranger) return { why: `"${input.label}" has no "${stranger}"` };
-    const read = input.item.map((f) => [f.id, fieldOf(f, own[f.id])] as const);
+    const read = input.item.map((f) => [f.id, fieldOf(f, own[f.id], pictures)] as const);
     const missing = read.find(([, r]) => "why" in r)?.[1];
     if (missing && "why" in missing) return missing;
     items.push(Object.fromEntries(read.map(([id, r]) => [id, (r as { value: MotionFieldValue }).value])));
@@ -156,15 +169,17 @@ function valueOf(input: MotionInput, given: unknown): { value: MotionValue } | {
 }
 
 /** Every input of a design with a value of its own, so none falls back to the design's. */
-function filled(design: MotionDesign, given: Readonly<Record<string, unknown>>): { values: MotionValues } | { why: string } {
+function filled(design: MotionDesign, given: Readonly<Record<string, unknown>>, pictures: Pictures): { values: MotionValues } | { why: string } {
   const stranger = Object.keys(given).find((id) => !design.inputs.some((i) => i.id === id));
   if (stranger) return { why: `it has no "${stranger}"` };
   const values: MotionValues = {};
   for (const input of design.inputs) {
-    const read = valueOf(input, Object.hasOwn(given, input.id) ? given[input.id] : undefined);
+    const read = valueOf(input, Object.hasOwn(given, input.id) ? given[input.id] : undefined, pictures);
     if ("why" in read) return read;
     values[input.id] = read.value;
   }
+  const shown = Object.values(values).flatMap((v) => (Array.isArray(v) ? v.flatMap((item) => Object.values(item)) : [v])).filter((v) => typeof v === "object" && v !== null);
+  if (new Set(shown).size < shown.length) return { why: "it would show one picture twice" };
   return { values };
 }
 
@@ -293,6 +308,23 @@ function unfounded(graphic: MotionGraphic, { category, content }: GraphicUse["gr
   return other ? no(11, `"${other}" beside the quotation is not in its lines and sources`) : null;
 }
 
+/** The highest a caption of the video can reach: a long one is set smaller, so it is not the tallest. */
+function tallestCaption(format: Format): SafeZone {
+  const boxes = Array.from({ length: 15 }, (_, i) => [{ text: "harbour ".repeat(i + 1).trim() }]).map((cues) => captionBox(format, { ...CAPTIONS, cues }, cues)!);
+  return boxes.reduce((a, b) => (b.top < a.top ? b : a));
+}
+
+/** What cannot be read of a graphic that dims the film without hiding it: its own words over some film, or the captions under it. Null when both can, and for any other graphic. */
+function lostOverFilm(graphic: MotionGraphic, format: Format): string | null {
+  if (!fillsCanvas(graphic, format) || covers(graphic, format)) return null;
+  const lost = drawnWords(graphic, format).find((w) => !w.overAnyFilm);
+  if (lost) return `it lies over the whole film, and the words of "${lost.layer}" cannot be read over every film`;
+  const captions = tallestCaption(format);
+  if (!captionsThrough(graphic, format, captions)) return "it lies over the whole film, and captions cannot be read through it";
+  // It cannot be moved up from them: what it lays over the film would leave an edge uncovered.
+  return (drawnBox(graphic, format)?.bottom ?? 0) > captions.top - unit(format, CLEAR_OF_CAPTIONS) ? "it lies over the whole film, and its own words reach down to the captions" : null;
+}
+
 /** R12 to R15: whether it can be read where it is shown, for as long as it can be. */
 function unreadable(graphic: MotionGraphic, format: Format, seconds: number): Extract<Judged, { ok: false }> | null {
   const words = drawnWords(graphic, format);
@@ -304,14 +336,14 @@ function unreadable(graphic: MotionGraphic, format: Format, seconds: number): Ex
   const least = shortestSeconds(graphic, format);
   if (least > seconds) return no(15, `it takes ${least.toFixed(1)} seconds to read, and there are ${seconds.toFixed(1)}`);
   if (!over) return null;
-  const layout = layoutFor(format);
-  if (graphic.design.layers.some((l) => l.bleed && (l.only ?? layout) === layout)) return no(14, "it lies over the whole film without hiding it");
+  const lost = lostOverFilm(graphic, format);
+  if (lost) return no(14, lost);
   return placeGraphics([{ entry: { fromLineId: "line", toLineId: "line", graphic } as PlannedGraphic, graphic }], overCaptions(format, Math.ceil(least * format.fps) + 1)).placed.length === 0 ? no(14, "there is no room for it above the captions") : null;
 }
 
 /** A scene of film with captions of three lines all through it. */
 function overCaptions(format: Format, frames: number): SceneShown {
-  const params = { preset: "sentence", position: "lower", cues: [{ start: 0, end: frames, text: LONG_CAPTION }] };
+  const params = { ...CAPTIONS, cues: [{ start: 0, end: frames, text: LONG_CAPTION }] };
   return {
     format, frames, backgroundId: "",
     said: [{ lineId: "line", text: "", words: [], from: 0, to: frames }],
@@ -319,9 +351,21 @@ function overCaptions(format: Format, frames: number): SceneShown {
   };
 }
 
-/** The look a graphic has in the video: its brand's, or its own when it was made for one, put right so its words are read. */
+/** What words stand on and are written in: together they decide whether a graphic can dim film. */
+const GROUNDS = ["background", "surface", "text", "muted"] as const;
+
+/**
+ * The look a graphic has in the video: its brand's, or its own when it was made for one, put right so its words are read.
+ * A brand's ground that would not dim the film, but wash it out with the captions, is left out, and the rest is kept.
+ */
 function inLook(graphic: MotionGraphic, format: Format, own: StyleOverride): MotionGraphic {
-  return { ...graphic, style: readable(graphic, format, own) };
+  const branded = { ...graphic, style: readable(graphic, format, own) };
+  if (lostOverFilm(branded, format) === null) return branded;
+  const palette = { ...graphic.style.palette };
+  for (const role of GROUNDS) delete palette[role];
+  const kept = { ...graphic, style: { ...graphic.style, palette: { ...palette, ...own.palette } } };
+  const shown = { ...kept, style: readable(kept, format, own) };
+  return lostOverFilm(shown, format) === null ? shown : branded;
 }
 
 /** How much larger a graphic is at the size a brand likes. */
@@ -334,9 +378,9 @@ function atPace(graphic: LibraryGraphic, pace: PlaybookGraphics["pace"] = "as-de
   return pace === "as-designed" ? graphic : { ...graphic, content: { ...content, speed: Math.min(max, Math.max(min, Math.round(content.speed * PACE_SPEED[pace] * 100) / 100)) } };
 }
 
-/** A graphic over the film at the size a brand likes, on the edges of the picture it stands nearest to; as designed when it covers the film or would no longer fit or be read. */
+/** A graphic over the film at the size a brand likes, on the edges of the picture it stands nearest to; as designed when it covers or dims the whole film, or would no longer fit or be read. */
 function inSize(graphic: MotionGraphic, format: Format, seconds: number, size: PlaybookGraphics["size"] = "as-designed"): MotionGraphic {
-  const box = size === "as-designed" || covers(graphic, format) ? null : drawnBox(graphic, format);
+  const box = size === "as-designed" || fillsCanvas(graphic, format) || covers(graphic, format) ? null : drawnBox(graphic, format);
   if (!box) return graphic;
   const scale = SIZE[size];
   /** How far it moves, in percent, for the edge it is nearest to, or its middle, to stay where it is. */
@@ -352,9 +396,9 @@ function inSize(graphic: MotionGraphic, format: Format, seconds: number, size: P
 }
 
 /** A library graphic filled for its lines and in the video's look and size, or the first of R4 to R15 it breaks. */
-export function judgeGraphic({ graphic: chosen, values: given, sources, format, brand, size, seconds }: GraphicUse): Judged {
+export function judgeGraphic({ graphic: chosen, values: given, sources, pictures = NO_PICTURES, format, brand, size, seconds }: GraphicUse): Judged {
   const { design, style, speed } = chosen.content;
-  const full = filled(design, given);
+  const full = filled(design, given, pictures);
   if ("why" in full) return no(4, full.why);
   const read = readMotionGraphic({ design, values: full.values, style: inBrandOf(chosen, brand).style, speed, place: NO_PLACEMENT, from: { id: chosen.id, name: chosen.name } });
   if (!read.ok) return no(7, `it cannot be read: ${read.issues[0].path} ${read.issues[0].message}`);
@@ -379,11 +423,17 @@ export interface OfferedFor {
   pace?: PlaybookGraphics["pace"];
   /** The video is made from footage, so a graphic may lie over it. */
   footage: boolean;
+  /** How many pictures of the film there are for one that shows a picture. */
+  pictures?: number;
   format: Format;
 }
 
+/** How many different pictures a design cannot do without. */
+const picturesNeeded = ({ inputs }: MotionDesign): number =>
+  inputs.reduce((sum, i) => sum + (i.type === "list" ? Math.max(1, i.min) * i.item.filter((f) => f.type === "image" && !f.optional).length : Number(i.type === "image" && !i.optional)), 0);
+
 /** The library's graphics a video may be offered, F1 to F8, at its pace, the most wanted first. */
-export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], pace, footage, format }: OfferedFor): LibraryGraphic[] {
+export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], pace, footage, pictures = 0, format }: OfferedFor): LibraryGraphic[] {
   const fits = (g: LibraryGraphic): boolean => {
     const { design, values, speed, style } = g.content;
     const read = readMotionGraphic({ design, values, style: inBrandOf(g, brand).style, speed });
@@ -396,7 +446,7 @@ export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, b
     g.id.length > 0 && g.updatedAt.length > 0 &&
     (g.brandId === null || g.brandId === brandId) &&
     Boolean(g.editorial?.purpose && g.editorial.useWhen) &&
-    !g.content.design.inputs.flatMap((i): MotionInput[] => (i.type === "list" ? i.item : [i])).some((i) => i.type === "image" && !i.optional) &&
+    picturesNeeded(g.content.design) <= pictures &&
     g.category !== "transition" &&
     !never.includes(g.category) &&
     fits(g);

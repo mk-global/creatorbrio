@@ -8,12 +8,13 @@ import { describe, expect, it } from "vitest";
 
 import { asOffered, asOfferedAll, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsCheckInput, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type GraphicsRequest, type GraphicsScene, type OfferedGraphic } from "@/lib/video/autopilot/graphics-choice";
 import { READ } from "@/lib/video/autopilot/graphics-layout";
-import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord, type OpenScene } from "@/lib/video/autopilot/graphics-plan";
+import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, withTheirChanges, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord, type OpenScene } from "@/lib/video/autopilot/graphics-plan";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
 import { drawnWords } from "@/lib/video/motion/measure";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { REFERENCE, type MotionGraphic, type MotionInput, type MotionValues } from "@/lib/video/motion/types";
 import { newAutopilotProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { DEFAULT_BRAND } from "@/types/brand";
 import type { PlannedGraphic, Production } from "@/types/production";
 
 const AT = "2026-12-27T09:00:00.000Z";
@@ -106,6 +107,22 @@ describe("what the editor reads", () => {
     const input = graphicsEditorInput({ ...REQUEST, graphics: [offered("statistic", inputs)] });
     expect(input).toContain("- share: number from 0 to 100 (Share). Example");
     expect(input).not.toContain("Face");
+  });
+
+  it("is told which of those that fill the picture are a light page in the video's brand", () => {
+    const { graphic } = offered("statistic");
+    const pale = { ...DEFAULT_BRAND, colors: { ...DEFAULT_BRAND.colors, primary: "#7a2d1c", background: "#fbf7ef", surface: "#f1e8d8" } };
+    const filled = (brand?: typeof pale) => graphicsEditorInput({ ...REQUEST, graphics: [asOffered(graphic, FORMAT, brand)] });
+    expect(filled()).toContain(" Fills the picture; needs");
+    expect(filled(pale)).toContain(" Fills the picture with a light page; needs");
+  });
+
+  it("offers the film's pictures by label, with who is in each, only to a design that shows one", () => {
+    const pictures = [{ label: "P1", value: { mediaId: "m", frameUs: 1 }, who: "Ada Voss", shows: "Ada, close,\nlooks down" }];
+    const input = graphicsEditorInput({ ...REQUEST, graphics: [offered("character-intro")], pictures });
+    expect(input).toContain("P1: Ada Voss, alone. Ada, close, looks down");
+    expect(input).toContain("- photo: the label of one of the pictures, such as P2 (Photograph, A clear picture of the person)");
+    expect(graphicsEditorInput({ ...REQUEST, graphics: [offered("character-intro")] })).not.toContain("Photograph");
   });
 
   it("holds what a brand prefers for pictures, and its share of graphics only for a video from footage", () => {
@@ -471,11 +488,13 @@ describe("a graphic the plan lost", () => {
 });
 
 describe("what an answer makes of the plan", () => {
+  /** As the pass does it: with the person's changes first, so what is read of the film is where it will be. */
+  const takesOver = (found: ReturnType<typeof plan>, chosen: Map<string, PlannedGraphic[]>) => withChosen(found, withTheirChanges(found, chosen));
   const base = world();
   const E = entry(base, "a1");
   const records = bought(base, { A: [E] });
   const doc = (changed?: PlannedGraphic["changed"], texts: World["texts"] = REWORDED) => world({ texts, graphics: [{ ...E, ...(changed ? { changed } : {}) }] });
-  const answer = (from: Production, graphic = statistic({ value: 60, label: "of the climb" }), chosen = [entry(from, "a1", "a1", graphic)]) => withChosen(plan(from, records), new Map([["A", chosen]]));
+  const answer = (from: Production, graphic = statistic({ value: 60, label: "of the climb" }), chosen = [entry(from, "a1", "a1", graphic)]) => takesOver(plan(from, records), new Map([["A", chosen]]));
 
   it("adds what was chosen, replaces what lapsed, and records both, so nothing is asked twice", () => {
     const first = withChosen(plan(base), new Map([["A", [E]]]));
@@ -530,7 +549,7 @@ describe("what an answer makes of the plan", () => {
     const texts = { a1: REWORDED.a1, a2: "Then the walkers rest beside the frozen lake again." };
     const both = world({ texts, graphics: [{ ...E, changed: { offset: 1 } }, { ...G, changed: { offset: 2 } }] });
     const chosen = [entry(both, "a2"), entry(both, "a1")];
-    const { graphics } = withChosen(plan(both, bought(base, { A: [E, G] })), new Map([["A", chosen]]));
+    const { graphics } = takesOver(plan(both, bought(base, { A: [E, G] })), new Map([["A", chosen]]));
     expect(graphics.map((g) => [g.fromLineId, g.changed?.offset])).toEqual([["a2", 2], ["a1", 1]]);
   });
 

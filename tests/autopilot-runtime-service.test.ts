@@ -174,6 +174,18 @@ describe("a model call", () => {
     }
   });
 
+  it("lets a call for a longer video spend and take what it says, as far as its role goes (#586)", async () => {
+    const { longUsd, ...own } = { ...DEFAULT_ROUTES["footage.editor"], timeoutMs: 1 };
+    const call = (route: typeof own & { longUsd?: number }, capUsd: number, timeoutMs?: number) => new ModelRuntime({ ...DEFAULT_ROUTES, "footage.editor": route }).call({ ...CALL, role: "footage.editor", capUsd, ...(timeoutMs ? { timeoutMs } : {}) });
+    expect(await call({ ...own, longUsd }, longUsd!)).toMatchObject({ status: "uncertain", message: "the model call timed out" });
+    expect(await call({ ...own, longUsd }, longUsd!, 30_000)).toMatchObject({ status: "succeeded" });
+    // Never more than that, nor than an installation's own cap, which is one however long the video is.
+    for (const [route, capUsd] of [[{ ...own, longUsd }, longUsd! + 0.01], [own, own.capUsd + 0.01]] as const) {
+      expect(await call(route, capUsd, 30_000)).toMatchObject({ status: "failed", message: "the call's spending cap is not valid" });
+    }
+    expect(await call({ ...own, longUsd, capUsd: 7 }, 7, 30_000)).toMatchObject({ status: "succeeded" });
+  });
+
   it("charges a reported error its reported cost, and says when the call reached its cap", async () => {
     await scenario("error");
     expect(await new ModelRuntime(DEFAULT_ROUTES).call(CALL)).toMatchObject({ status: "failed", costUsd: 0.03, message: "the model call did not return a usable answer" });
@@ -235,7 +247,7 @@ describe("production-service authority", () => {
 
   it("has exactly its own members, none of the store's history commands, and no reachable store", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "filmLevels", "finishedRender", "footageName", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "loudness", "mediaFile", "mediaKind", "musicPiece", "narrationAudio", "newRunId", "pictureSize", "preview", "previewFile", "readRender", "readSourceText", "readTranscript", "registerGenerated", "removeOwnLabels", "renderAskedAgain", "renderFile", "requestRender", "storeRoot", "writeSourceText", "writeTranscript"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "filmLevels", "finishedRender", "footageName", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "loudness", "mediaFile", "mediaKind", "musicPiece", "narrationAudio", "newRunId", "originalName", "pictureSize", "preview", "previewFile", "readRender", "readSourceText", "readTranscript", "registerGenerated", "removeOwnLabels", "renderAskedAgain", "renderFile", "requestRender", "storeRoot", "writeSourceText", "writeTranscript"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
     const service = new ProductionService(store, media, renders);
     expect(Object.keys(service)).toEqual([]);

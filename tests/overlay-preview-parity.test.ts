@@ -82,6 +82,7 @@ const PLAN: RenderPlan = {
       2
     ),
     graphic("clip-sentence", 135, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#00ccff", cues: [{ start: 0, end: 40, text: "A whole sentence fades in at once" }] }, 2),
+    graphic("clip-episode", 70, 60, "graphics.episode-label", { text: "Season 3, Episode 11" }, 4),
     graphic("clip-fade", 180, 20, "graphics.fade", { to: "black" }, 5),
   ],
   captions: [],
