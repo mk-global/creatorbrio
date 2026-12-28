@@ -1977,7 +1977,7 @@ export class Pass {
       const changeable = this.changeableLines(view, unattributed);
       // A repair is bought only for a finding it can act on, and may then change every line of the chapter that is its to change: what settles a finding about order or number is often in the lines around the one it names (#386).
       const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
-      // Not in a run that only corrects (#580): the order and number of its lines were settled when the script was read whole, so only the lines the findings name may change.
+      // Not in a run that only corrects (#580): the order and number of its lines were settled when the script was read whole, so only the lines the findings name may change, or any of them when none is named.
       const targets = view.story ? correctable(material, changeable) : changeable;
       if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, targets, round + 1, history))) {
         this.reportEditorial(view, findings, round, changeable, unattributed);

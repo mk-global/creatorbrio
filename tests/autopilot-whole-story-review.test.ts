@@ -303,6 +303,68 @@ describe("a run that only corrects", { timeout: 120_000 }, () => {
     expect(report.findings.filter((f) => f.code === "editorial_open").map((f) => f.lineIds)).toEqual([["line-4"]]);
   });
 
+  it("opens no other line for a finding about the whole chapter beside one that names a line, and reports it while it is open", async () => {
+    const whole = finding(null, "factual-accuracy", "The chapter says more than the claims do.");
+    const shorter = "The door stays shut, and neither of them moves.";
+    await answer("critic", { findings: [finding("L3", "factual-accuracy", "No claim says he decides."), whole] }, 2);
+    await answer("critic", { findings: [finding("L4", "interpretation", "Nothing shows that the quiet was hard."), whole] }, 3);
+    await answer("critic", { findings: [whole] }, 4);
+    // Each time it also rewords a line no finding names.
+    await answer("corrector", { corrections: [{ line: "L3", text: shorter, claims: ["C2"] }, { line: "L1", text: "A new idea.", claims: [] }] }, 1);
+    await answer("corrector", { corrections: [{ line: "L4", text: "I still think about that door.", claims: [] }, { line: "L1", text: "A new idea.", claims: [] }] }, 2);
+    const { run, report } = await pass(true);
+    expect(run.state, run.reason ?? "").not.toBe("failed");
+    expect(linesOf(await doc()).map((l) => l.text)).toEqual([OPENING, DAWN, REPEATS, TURN, shorter, "I still think about that door."]);
+    const inputs = (await inputsOf("corrector")).map(flat);
+    expect(inputs.map((input) => [...input.matchAll(/Yours to change: (yes|no)/g)].map((m) => m[1]))).toEqual([["no", "no", "yes", "no"], ["no", "no", "no", "yes"]]);
+    expect(report.steps.filter((s) => s.kind === "repair-chapter").every((s) => s.why.includes("1 part of the answer left out"))).toBe(true);
+    const open = report.findings.filter((f) => f.code === "editorial_open");
+    expect(open).toEqual([expect.objectContaining({ severity: "material", message: expect.stringMatching(/The chapter says more than the claims do\. \(the chapter as a whole.*still open after 2 repair rounds/) })]);
+    expect(open[0]).not.toHaveProperty("lineIds");
+  });
+
+  it("repairs a finding about the whole chapter in the next round, once no finding names a line", async () => {
+    const whole = finding(null, "factual-accuracy", "The chapter says more than the claims do.");
+    const shorter = "The door stays shut, and neither of them moves.";
+    await answer("critic", { findings: [finding("L3", "factual-accuracy", "No claim says he decides."), whole] }, 2);
+    await answer("critic", { findings: [whole] }, 3);
+    await answer("corrector", { corrections: [{ line: "L3", text: shorter, claims: ["C2"] }] }, 1);
+    await answer("corrector", { corrections: [{ line: "L1", text: "So they are told.", claims: [] }] }, 2);
+    const { run, report } = await pass(true);
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(linesOf(await doc()).map((l) => l.text)).toEqual([OPENING, DAWN, "So they are told.", TURN, shorter, LAST]);
+    expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
+  });
+
+  it("leaves out corrections that would make the video longer than its format allows, and the run goes on", async () => {
+    // The server stops before the first chapter review, so the planned length is known.
+    const { call } = ModelRuntime.prototype;
+    const stop = vi.spyOn(ModelRuntime.prototype, "call").mockImplementation(function (this: ModelRuntime, c: ModelCall) {
+      return c.systemPrompt.includes("editorial critic") ? Promise.reject(new Error("the server stopped")) : call.call(this, c);
+    });
+    await pass(true);
+    stop.mockRestore();
+    const planned = (await doc()).storyboard!.scenes.reduce((ms, s) => ms + s.durationTargetMs.max, 0);
+    // The format allows a fifth of a second more than that.
+    const load = ws.store.load.bind(ws.store);
+    vi.spyOn(ws.store, "load").mockImplementation(async (id) => {
+      const loaded = structuredClone(await load(id));
+      if (loaded.status === "ok") loaded.state.history.current.format.maxDurationMs = planned + 200;
+      return loaded;
+    });
+    await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null }));
+    const found = { findings: [finding("L3", "factual-accuracy", "No claim says he decides."), finding("L4", "interpretation", "Nothing shows that the quiet was hard.")] };
+    for (const n of [2, 3, 4, 5]) await answer("critic", found, n);
+    // L4 comes out, and L3 grows by more than L4 was.
+    await answer("corrector", { corrections: [{ line: "L3", text: "They wait and wait. ".repeat(14).trim(), claims: ["C2"] }, { line: "L4", text: null, claims: [] }] });
+    const { run, report } = await pass(true);
+    expect(run.state, run.reason ?? "").not.toBe("failed");
+    expect(linesOf(await doc()).map((l) => l.text)).toEqual([OPENING, DAWN, REPEATS, TURN, ANSWER, LAST]);
+    expect(report.steps.filter((s) => s.kind === "repair-chapter").map((s) => [s.outcome, s.why])).toEqual([1, 2].map((n) => ["skipped", `round ${n}: the repair changed no line; 2 parts of the answer left out, asking for more than a correction may do`]));
+    expect(repairCalls()).toBe(2);
+    expect(report.findings.filter((f) => f.code === "editorial_open").map((f) => f.lineIds)).toEqual([["line-5"], ["line-6"]]);
+  });
+
   it("takes a line out with its scene kept, and commits a correction stored before a crash without a new call", async () => {
     await answer("critic", { findings: [finding("L4", "interpretation", "Nothing shows that the quiet was hard.")] }, 2);
     await answer("corrector", { corrections: [{ line: "L4", text: null, claims: [] }, { line: "L1", text: "Changed.", claims: [] }] });
@@ -416,11 +478,14 @@ describe("a run that only corrects", { timeout: 120_000 }, () => {
     expect(correctionReport(longer, 0)).toBe("1 line reworded (words: 27 to 37, over the 32 asked for)");
   });
 
-  it("names the lines a finding about truth names, and all that may change for one about the chapter as a whole", () => {
+  it("names the lines a finding about truth names, and all that may change for one about the chapter as a whole only where none is named", () => {
     const about = (lineId: string | null, title: string | null = null): EditorialFinding => ({ lineId, title, rubric: "factual-accuracy", severity: "material", problem: "P.", fix: "F." });
     const may = new Set(["line-1", "line-2"]);
     expect([...correctable([about("line-2"), about("line-9")], may)]).toEqual(["line-2"]);
     expect([...correctable([about(null)], may)]).toEqual(["line-1", "line-2"]);
+    // Beside a finding that names a line that may change it opens no other; beside one that names a line that may not, all.
+    expect([...correctable([about(null), about("line-2")], may)]).toEqual(["line-2"]);
+    expect([...correctable([about("line-9"), about(null)], may)]).toEqual(["line-1", "line-2"]);
     expect([...correctable([about(null, "A title")], may)]).toEqual([]);
     // An approved script has no line to change.
     expect([...correctable([about("line-1"), about(null)], new Set())]).toEqual([]);

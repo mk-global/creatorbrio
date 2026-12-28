@@ -1038,7 +1038,9 @@ In a marked run:
 - **A repair corrects the lines named, and nothing else** (`parseCorrection`, `correctable`).
   The story director answers with a list of corrections, each one line reworded or taken out, and has no way to give a new line.
   It may change only the lines a finding about truth names, and of those only what a repair may change above, so a line the person wrote, a scene they decided or a script they approved stays theirs.
-  A finding about truth in the chapter as a whole names every line of it.
+  Such a finding about the chapter as a whole names no line, and nothing says which line it is about.
+  It opens every line of the chapter that may be changed only when no material finding of that review names a line that may be changed.
+  Otherwise it stays open and is reported as the other open findings are; when the review after the correction finds it again and names no such line, the second round may repair it.
   A line is taken out only where its section may lose lines, keeps another line, and no planned silence or room depends on the line.
 - **What an answer asks for beyond that is left out, and the run goes on.**
   That is a new line, a change of a line that was not named, the removal of a line that has to stay, and corrections that would make the video longer than its format allows.
@@ -1047,7 +1049,7 @@ In a marked run:
 - **Each line has a number of words to keep to**, its own and five more, room to say that something seems so and not for an explanation.
   A longer line is not refused, because a refused answer stops the run: the step's report gives the words of each corrected line before and after, says which passed the number, and counts what was left out.
 
-So no line is ever added or moved, none changes without a finding about truth that names it, and nothing else about the script buys a repair.
+So no line is ever added or moved, none changes without a finding about truth that names it or, where none names a line that may be changed, one about its whole chapter, and nothing else about the script buys a repair.
 It is not a promise that a corrected line reads better: the model still chooses its words, and the chapter is reviewed once more after it.
 A correction is stored, committed, counted as a round and recovered after a crash exactly as a repair is.
 

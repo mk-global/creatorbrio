@@ -84,6 +84,7 @@ Rules:
 - Settle every finding by saying less, never more: rewrite the line without what is not supported, or so that it states only what a claim you may cite says, citing that claim. Never keep the fact, say it again in other words, or put another fact from your own knowledge in its place, even when the line gets shorter; a line may state no fact at all. When the claims you may cite number 0, no line may state a fact.
 - Add no explanation and no new idea, say nothing the narrator or the film has already said, and never tell what a silence, or film that plays with nobody speaking, leaves to the viewer. Where a suggested fix asks for any of these, settle the problem without it.
 - Keep the line's voice and its place in the story: hear it from what comes right before it into what comes right after it, as one who has met everything before the chapter. Keep it within the number of words it is given.
+- Where the problem of a finding is in no line that is yours to change, leave that finding: it stays open, and is never settled in another line.
 - Take a line out only where it says "May be taken out: yes", and only when nothing true is left in it that is worth saying. A section always keeps at least one line. Where a line may not be taken out, write one that states no fact and reads nothing.
 - When earlier repair rounds are shown, their problems came back or new ones were found: never bring back what an earlier review found wrong.
 - Cite, by label, every claim a line states a fact from, written exactly as printed after "Label:", and only claims from the list you may cite.
@@ -154,12 +155,15 @@ export const REPAIR_SCHEMA = {
 const sectionLabel = (i: number) => `S${i + 1}`;
 
 /**
- * The lines a correction may change (#580): of those that are its to change, the ones the findings name. A finding about
- * the chapter as a whole names all of them, so a fact nobody could place in one line can still be taken out.
+ * The lines a correction may change (#580): of those that are its to change, the ones the findings name. Which line a
+ * finding about the chapter as a whole is about, nothing says, so it opens all of them only where no finding names one
+ * that may change. Beside one that does it opens none and stays open: it is reported, or repaired in the next round when it
+ * is found again alone.
  */
 export function correctable(findings: readonly EditorialFinding[], changeable: ReadonlySet<string>): Set<string> {
-  const named = new Set(findings.filter((f) => f.title === null).map((f) => f.lineId));
-  return new Set([...changeable].filter((id) => named.has(null) || named.has(id)));
+  const about = new Set(findings.filter((f) => f.title === null).map((f) => f.lineId));
+  const named = [...changeable].filter((id) => about.has(id));
+  return new Set(named.length === 0 && about.has(null) ? changeable : named);
 }
 
 /** Whether a correction may take a line out of its section (#580): nothing of the person's is involved, another line is left, and no planned silence or room depends on it. */
