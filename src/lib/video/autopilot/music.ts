@@ -26,7 +26,7 @@ import { momentOf } from "./scene-cut";
 /** How far under the narrator's own loudness the music is where nobody speaks, in LU; the ducking comes on top. */
 const UNDER_VOICE: Record<MusicLevel, number> = { quiet: 9, present: 5 };
 /** A narrator's usual loudness, for a video without a take to measure, and a mastered piece's, for one that cannot be measured. */
-const USUAL_VOICE_LUFS = -24;
+export const USUAL_VOICE_LUFS = -24;
 const USUAL_MUSIC_LUFS = -14;
 const GAIN = { min: -40, max: 6 } as const;
 /** The shortest passage worth music, and one the person asked for by its scenes, how long it takes to come and go, how long to leave with the video, and the join where a piece begins again, in seconds. */
@@ -60,7 +60,8 @@ const LEAST_OPENED = 0.8;
 
 /**
  * Where a silence inside a narrated scene was left to the film, whose own sound was opened for it (#554): its words, its
- * score or its quiet are what is meant to be heard there, so the music does not come up.
+ * score or its quiet are what is meant to be heard there, so the music does not come up. In a scene with a steady sound
+ * (#582) no picture's own sound is opened: there it is every silence between its takes, as it was before.
  */
 export function filmsOwn(doc: Production): Stretch[] {
   const { fps } = doc.format;
@@ -76,6 +77,17 @@ export function filmsOwn(doc: Production): Stretch[] {
         if (k.value >= OPENED_DB && (next === undefined || next.value >= OPENED_DB)) open.push({ from: clip.start + k.frame, to: clip.start + (next?.frame ?? clip.duration) });
       });
     }
+  }
+  const clips = (trackId: string) => doc.timeline.tracks.filter((t) => t.id === trackId).flatMap((t): readonly Clip[] => t.clips);
+  for (const sceneId of new Set(clips(STUDIO_TRACKS.room).map((c) => c.sceneId))) {
+    const span = sceneId === undefined ? null : sceneSpan(doc, sceneId);
+    if (!span) continue;
+    let at = span.start;
+    for (const voice of clips(STUDIO_TRACKS.narration).filter((c) => c.sceneId === sceneId).sort((a, b) => a.start - b.start)) {
+      if (voice.start > at) open.push({ from: at, to: voice.start });
+      at = Math.max(at, voice.start + voice.duration);
+    }
+    if (span.end > at) open.push({ from: at, to: span.end });
   }
   const joined: Stretch[] = [];
   for (const o of open.sort((a, b) => a.from - b.from)) {

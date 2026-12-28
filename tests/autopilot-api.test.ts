@@ -552,13 +552,46 @@ describe("starting from a source collection (#471)", () => {
       await controller().idle(id);
       const production = (await human("production", of(id))).body.production;
       expect(production).toMatchObject({ workflow: "hybrid", brandId: "default" });
-      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true });
+      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
+      // Set when the run starts, and never on one there is already.
+      expect(await controller().start(id, 5, { pipeline: "narrated" })).toMatchObject({ ok: false, code: "already_started" });
       // The researcher was given the collection's transcript, never a web page.
       const input = await readFile(path.join(fakeDir, "stdin-researcher"), "utf-8");
       expect(input).toContain("The signal came back at dawn.");
       expect(input).not.toContain("sleep.example");
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+    }
+  });
+
+  it("reviews its chapters with all the viewer has met, and rewrites nothing for a finding that is not about truth (#580)", { timeout: 60_000 }, async () => {
+    await collection([media(20)], [media(20)]);
+    const DAWN = "The signal came back at dawn.";
+    const says = (role: string, ...lines: string[]) => ({ kind: "narrator", role, lines: lines.map((text) => ({ text, claims: [], tone: null, pause: null, picture: null })) });
+    const OPENING = "Weeks go by in that room with nothing on the radio, and then, on a morning like any other, somebody says the one thing nobody expected to hear again.";
+    const written = {
+      hooks: [{ text: OPENING, technique: "story", rationale: "It starts there." }],
+      chapters: [
+        { title: "The signal", sections: [says("hook", OPENING), { kind: "dialogue", role: "point", room: 2, lines: [{ claim: "C1", quotation: DAWN }] }] },
+        { title: "The door", sections: [says("summary", "Which is a strange thing to be afraid of, once you have spent that long waiting for it, and yet nobody goes anywhere near the door.", "And that is the part I keep coming back to, long after the rest of it has faded, because the quiet was never really the hard part.")] },
+      ],
+    };
+    const answers = { researcher: { claims: [{ text: "Someone says the signal came back at dawn.", sensitive: false, evidence: [{ document: "D1", quote: DAWN }] }] }, director: written, editor: NO_FINDINGS, critic: { findings: [{ line: null, rubric: "structure", severity: "material", problem: "Nobody has said why they are afraid.", fix: "Add a line that says it." }] } };
+    for (const [role, value] of Object.entries(answers)) await writeFile(path.join(fakeDir, `output-${role}.json`), JSON.stringify(value));
+    await rm(path.join(fakeDir, "roles"), { force: true });
+    try {
+      const id = await start({ instruction: "Make a short film essay about waiting for a signal", format: "youtube", collectionId: COLLECTION });
+      await controller().idle(id);
+      const { run } = (await human("read", of(id))).body;
+      expect(run.reason ?? "").toBe("");
+      expect((await readFile(path.join(fakeDir, "roles"), "utf-8")).split("\n").filter((role) => /critic|repairer|corrector/.test(role))).toEqual(["critic", "critic"]);
+      expect(await readFile(path.join(fakeDir, "stdin-critic"), "utf-8")).toContain(`The film plays, in its own words:\n<untrusted-page-content>\n${DAWN}\n</untrusted-page-content>\n\nThe film then stays on the scene for up to 2.0 seconds.`);
+      expect(run.report.findings.filter((f: { code: string }) => f.code.startsWith("editorial_")).map((f: { code: string; severity: string }) => [f.code, f.severity])).toEqual(Array(2).fill(["editorial_note", "info"]));
+    } finally {
+      await rm(path.join(fakeDir, "output-editor.json"));
+      await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
+      await writeFile(path.join(fakeDir, "output-director.json"), JSON.stringify(SCRIPT));
+      await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
     }
   });
 
@@ -592,7 +625,7 @@ describe("starting from a source collection (#471)", () => {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [media(7)] });
       await controller().idle(one);
       expect(await documents()).toBe(both / 2);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
       expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
     } finally {
@@ -615,7 +648,7 @@ describe("starting from a source collection (#471)", () => {
     try {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [first] });
       await controller().idle(one);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }

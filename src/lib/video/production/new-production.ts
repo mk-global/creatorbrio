@@ -26,6 +26,8 @@ export const STUDIO_TRACKS = {
   sounds: "t-sounds",
   /** Added by automatic production above the captions, for the motion graphics it chose (#531). */
   motion: "t-motion",
+  /** Added by automatic production beside the narration, for the steady sound of the film's place under it (#582). */
+  room: "t-room",
 } as const;
 
 /**

@@ -201,8 +201,9 @@ export function stepOutcome(step: Pick<ReportStep, "outcome" | "why">): string {
   // The video's check checks a video; it makes none. Its reason is recorded for a video checked again too (after a
   // check that could not measure, or a newer validator), so it names no new video.
   if (step.why === "a new video") return "made: the video checked as it is now";
-  const round = /^round (\d+ of \d+): (\d+ material findings?)$/.exec(step.why);
-  if (round) return `made: repair round ${round[1]}, for ${round[2]}`;
+  // A run that only corrects also says what each correction did (#580).
+  const round = /^round (\d+ of \d+): (\d+ material findings?)(?:; (.+))?$/.exec(step.why);
+  if (round) return `made: repair round ${round[1]}, for ${round[2]}${round[3] ? `; ${round[3]}` : ""}`;
   return `made: ${step.why}`;
 }
 

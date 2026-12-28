@@ -327,7 +327,7 @@ async function open() {
 }
 const write = (value: unknown) => writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(value));
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
-async function pass(measureFrames: FrameMeasurer = async (_, moments) => moments.map(() => null)) {
+async function pass(measureFrames: FrameMeasurer = async (_, moments) => moments.map(() => null), measureFilm: PassDeps["measureFilm"] = async () => []) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
@@ -339,7 +339,7 @@ async function pass(measureFrames: FrameMeasurer = async (_, moments) => moments
   const engine = new StandInNarrationEngine({ plan: "creator" });
   asked = engine.requests;
   const deps: PassDeps = {
-    service, ledger: l, measureFrames, library,
+    service, ledger: l, measureFrames, measureFilm, library,
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
@@ -451,6 +451,26 @@ describe("a video made from footage, with pictures", () => {
       expect((onTrack(plain, "t-images", s.id) as VideoClip[]).map((c) => c.audio)).toEqual(pieces.map(() => ({ gainDb: [{ frame: 0, value: -96 }] })));
     }
     expect(plain.timeline.tracks.find((t) => t.id === "t-fade")!.clips).toEqual([]);
+  });
+
+  it("holds a frame with a picture in it where the first choice is black, and moving film where there is none (#581)", { timeout: 120_000 }, async () => {
+    const blackFrom = (inUs: number, outUs: number) => vi.fn<NonNullable<PassDeps["measureFilm"]>>(async () => [{ inUs, outUs }]);
+    const heldIn = async () => (await doc()).storyboard!.scenes.flatMap((s) => (s.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [p.frameUs] : [])));
+    await write(script(HELD, null));
+    const measured = blackFrom(DAWN_FRAME - 50_000, DAWN_FRAME + 50_000);
+    const { run, report } = await pass(undefined, measured);
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "film_blank_avoided", severity: "info" }));
+    expect(await heldIn()).toEqual([DAWN_ENDS]);
+    const times = measured.mock.calls.length;
+    const again = await pass(undefined, measured);
+    expect([again.report.committedChangeSets, measured.mock.calls.length]).toEqual([0, times]);
+
+    await ws.dispose();
+    await open();
+    await write(script(HELD, null));
+    expect((await pass(undefined, blackFrom(DAWN_ENDS - 500_000, DAWN_ENDS + 2_000_000))).run.state).toBe("idle");
+    expect(await heldIn()).toEqual([]);
   });
 
   it("holds the clearest frame, chosen once: a restart before the commit measures nothing again and commits the same one", { timeout: 120_000 }, async () => {

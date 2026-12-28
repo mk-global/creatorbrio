@@ -226,7 +226,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, correctsOnly: true as const, steadySound: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

@@ -172,6 +172,32 @@ describe("the film's sound under the narrator", () => {
     expect(joined.reduce((sum, s) => sum + s.frames, 0)).toBe(240);
   });
 
+  it("never lets a held frame go into film without a picture: held longer, or for good (#581)", () => {
+    const film = (...blank: Array<[number, number]>) => () => ({ durationUs: 60 * S, shots: [{ id: "s0", startUs: 0, endUs: 60 * S }] as never, blank: blank.map(([from, to]) => ({ mediaId: "m", inUs: from * S, outUs: to * S })) });
+    const hold = { kind: "hold" as const, frames: 180, mediaId: "m", frameUs: 10 * S };
+    const quiet = [{ from: 0, to: 4 }];
+    const go = (...blank: Array<[number, number]>) => releaseHolds([hold], quiet, 30, film(...blank));
+    // Black 1.5 s on, in a silence of 2 s: held half a second into it, and the film ends where its picture does.
+    expect(go([11.5, 14])).toEqual([
+      { kind: "hold", frames: 135, mediaId: "m", frameUs: 10 * S },
+      { kind: "film", frames: 45, source: { mediaId: "m", inUs: 10 * S, outUs: 11.5 * S }, released: true },
+    ]);
+    // Too little film before it: held for good. Black before the frame or after the silence changes nothing.
+    expect(go([10.2, 14])).toEqual([hold]);
+    expect(go([8, 9.5], [12, 14])).toEqual(go());
+    // The film that goes on from the frame counts too: one piece up to the black, or the frame stays held. Never the same moment twice.
+    const on = { kind: "film" as const, frames: 60, source: { mediaId: "m", inUs: 10 * S, outUs: 12 * S } };
+    const going = (length: number, ...blank: Array<[number, number]>) => releaseHolds([hold, on], [{ from: 0, to: 4 }, { from: 7, to: 8 }], 30, () => ({ ...film(...blank)(), durationUs: length * S }));
+    expect(going(60, [13.5, 15])).toEqual([
+      { kind: "hold", frames: 135, mediaId: "m", frameUs: 10 * S },
+      { kind: "film", frames: 105, source: { mediaId: "m", inUs: 10 * S, outUs: 13.5 * S }, released: true },
+    ]);
+    expect(going(60, [12.5, 15])).toEqual([hold, on]);
+    // The end of the video is no different.
+    expect(going(13.5)).toEqual(going(60, [13.5, 15]));
+    expect(going(12.5)).toEqual([hold, on]);
+  });
+
   it("knows a word's end can hold the silence after it", () => {
     expect(voiceSpans([{ text: "no.", startUs: 0, endUs: 3 * S }, { text: "Then", startUs: 3 * S, endUs: 3.3 * S }], 3.3 * S)).toEqual([{ from: 0, to: 0.9 }, { from: 3, to: 3.3 }]);
   });

@@ -99,6 +99,14 @@ export function hasQuotedLine(doc: Production, scene: Scene): boolean {
 /** Why a moment of film that plays by itself is not made (#554). */
 export const MOMENT_NOT_REALIZED = "this moment of film cannot be shown: its film cannot be read now, or it ends before the moment does, so the video is not rendered until it can; connect the film's drive, or choose another moment";
 
+/** Why a narrated scene waits for the steady sound under it (#582). */
+export const FILM_SOUND_NOT_READ = "the film's sound under this scene cannot be read now, so the scene stays as it was and the video is not rendered until it can; connect the film's drive, then press Resume";
+
+/** What the person is told of a narrated scene none of the film has a sound for, or almost none, or that shows no film (#582). */
+export const NO_FILM_SOUND = "neither the film this scene shows nor the film beside it has a steady stretch of sound without words, music or beeps to lie under the narrator, so this scene's silences are silent; show other footage in it, or put a sound of your own under it";
+export const FAINT_FILM_SOUND = "the film this scene shows and the film beside it have only a very faint stretch without words or music to lie under the narrator, so this scene's silences are nearly silent; show other footage in it, or put a sound of your own under it";
+export const NO_FILM_SHOWN = "this scene shows no film, so no sound of a place lies under the narrator and its silences are silent; show footage in it, or put a sound of your own under it";
+
 /** What the person is told while a dialogue scene cannot be realized as the film (#476, #483). */
 export const DIALOGUE_NOT_REALIZED = "a scene that quotes the source footage cannot be made into video without the source library, so this video is not rendered until it can be; the narrator's scenes are still narrated";
 

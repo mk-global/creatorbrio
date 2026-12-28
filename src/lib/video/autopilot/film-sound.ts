@@ -5,6 +5,11 @@
  * silence left on purpose is the film's: it plays there with all its sound. Written as the gain of
  * the footage's own clip, so the preview and the export play the same and the
  * sound stays with its picture when a person moves it.
+ *
+ * A run started since #582 (`source.steadySound`) has one steady sound under a
+ * passage instead (`room-tone.ts`). `filmGain` is what every run before it was
+ * made with, and stays as it is: changing it would change videos nobody asked
+ * to change.
  */
 import type { TakeWord } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
@@ -17,8 +22,8 @@ export const SILENT_DB = -96;
 /** The film's level under the voice and in its pauses, in dB of the film's own. */
 const LEVELS: Record<Exclude<FilmSound, "off">, { under: number; open: number }> = { quiet: { under: -20, open: -10 }, present: { under: -14, open: -5 } };
 /** Room around the film's words, whose times from subtitles are approximate, in seconds. */
-const BEFORE_WORD = 0.35;
-const AFTER_WORD = 0.45;
+export const BEFORE_WORD = 0.35;
+export const AFTER_WORD = 0.45;
 /** The shortest stretch between two of the film's words worth hearing, the shortest silence of the narrator the film comes up in, and how long a change of level takes, in seconds. */
 const LEAST_HEARD = 1;
 const LEAST_OPEN = 0.7;
@@ -29,13 +34,13 @@ const LEAST_RELEASED = 0.8;
 const FLASH = 0.5;
 const RAMP = 0.2;
 
-interface Span {
+export interface Span {
   from: number;
   to: number;
 }
 
 /** The parts of `0` to `length` outside `spans`, at least `least` long. */
-function outside(spans: readonly Span[], length: number, least: number): Span[] {
+export function outside(spans: readonly Span[], length: number, least: number): Span[] {
   const out: Span[] = [];
   let at = 0;
   for (const s of [...spans].sort((a, b) => a.from - b.from)) {
@@ -46,15 +51,15 @@ function outside(spans: readonly Span[], length: number, least: number): Span[] 
   return out;
 }
 
-/** When the narrator speaks in a scene, in seconds from its start: each run of words with no silence in it long enough for the film. */
-export function voiceSpans(words: readonly TakeWord[], speechEndUs: number): Span[] {
+/** When the narrator speaks in a scene, in seconds from its start: each run of words with no silence of `least` in it, which is by default one long enough for the film. */
+export function voiceSpans(words: readonly TakeWord[], speechEndUs: number, least = LEAST_OPEN): Span[] {
   const spans: Span[] = [];
   words.forEach((w, i) => {
     const from = w.startUs / 1e6;
     // A word's end can hold the silence after it, so a word lasts no longer than one is ever said for.
     const to = Math.min(w.endUs, w.startUs + 900_000, words[i + 1]?.startUs ?? speechEndUs) / 1e6;
     const last = spans.at(-1);
-    if (last && from - last.to < LEAST_OPEN) last.to = Math.max(last.to, to);
+    if (last && from - last.to < least) last.to = Math.max(last.to, to);
     else spans.push({ from, to });
   });
   return spans;
@@ -110,24 +115,28 @@ export function filmGain(sound: FilmSound, source: SourceRange, frames: number, 
  * begins over it: the film moves on from that very frame, with its own sound,
  * so the silence is the film's and not a stopped picture without any. The
  * frame is then held still, because a moving picture would jump as it is let
- * go. `film` gives a video's length and shots; null keeps its frames held.
+ * go. `film` gives a video's length, its shots and where it is known to have no
+ * picture, which no frame is let go into (#581): it is held longer, so that the
+ * film ends where its picture does, or for good. Film that goes on from the
+ * frame is part of what it is let go into, or the same moment would play twice.
+ * Null keeps its frames held.
  */
-export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[] } | null): SceneShot[] {
+export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[]; blank?: readonly SourceRange[] } | null): SceneShot[] {
   const total = shots.reduce((sum, s) => sum + s.frames, 0) / fps;
   const silences = outside(voice, total, FILMS_OWN);
   const out: SceneShot[] = [];
+  /** How far a video can be shown from a moment in it before it has no picture. */
+  const pictureUntil = (mediaId: string, fromUs: number) => Math.min(Infinity, ...(film(mediaId)?.blank ?? []).filter((b) => b.outUs > fromUs).map((b) => Math.max(fromUs, b.inUs)));
+  const goesOn = (shot: SceneShot | undefined, mediaId: string, fromUs: number) => shot?.kind === "film" && shot.source.mediaId === mediaId && Math.abs(shot.source.inUs - fromUs) < 1_000_000 / fps;
   let at = 0;
-  for (const shot of shots) {
+  for (const [i, shot] of shots.entries()) {
     at += shot.frames;
     const last = out.at(-1);
     // The film that went on from a frame let go before it goes on in one piece.
-    if (shot.kind === "film" && last?.kind === "film" && last.released && last.source.mediaId === shot.source.mediaId && Math.abs(shot.source.inUs - last.source.inUs) < 1_000_000 / fps) {
+    if (last?.kind === "film" && last.released && goesOn(shot, last.source.mediaId, last.source.inUs)) {
       const frames = last.frames + shot.frames;
-      const outUs = last.source.inUs + framesToSourceSpanUs(frames, fps);
-      if (outUs <= (film(shot.source.mediaId)?.durationUs ?? 0)) {
-        out[out.length - 1] = { ...last, frames, source: { ...last.source, outUs } };
-        continue;
-      }
+      out[out.length - 1] = { ...last, frames, source: { ...last.source, outUs: last.source.inUs + framesToSourceSpanUs(frames, fps) } };
+      continue;
     }
     const quiet = shot.kind === "hold" ? silences.find((s) => s.from < at / fps && s.to >= at / fps - 0.01) : undefined;
     const video = shot.kind === "hold" && quiet ? film(shot.mediaId) : null;
@@ -135,7 +144,13 @@ export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[]
       out.push(shot);
       continue;
     }
-    let frames = Math.min(shot.frames, Math.round((at / fps - quiet.from) * fps));
+    const after = goesOn(shots[i + 1], shot.mediaId, shot.frameUs) ? shots[i + 1].frames : 0;
+    const until = after > 0 ? Math.min(video.durationUs, pictureUntil(shot.mediaId, shot.frameUs)) : pictureUntil(shot.mediaId, shot.frameUs);
+    let frames = Math.min(shot.frames, Math.round((at / fps - quiet.from) * fps), Math.floor(((until - shot.frameUs) * fps) / 1e6) - after);
+    if (frames < LEAST_RELEASED * fps) {
+      out.push(shot);
+      continue;
+    }
     const ends = () => shot.frameUs + framesToSourceSpanUs(frames, fps);
     const cut = video.shots.map((s) => s.endUs).filter((c) => c > shot.frameUs && c < ends());
     // Held a little longer rather than let go into a flash of the next shot.

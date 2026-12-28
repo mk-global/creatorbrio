@@ -110,6 +110,18 @@ export interface RunRecord {
     choosesFootage?: true;
     /** Whether research reads what is seen as well as what is said, and finds its scenes in a collection longer than one call reads (#537). Set when the run starts. */
     readsSeen?: true;
+    /**
+     * Whether a chapter's review reads everything the viewer has met and its repair only corrects the lines that are wrong
+     * or unsupported (#580), the script having been read whole before it was committed. Set when the run starts and never
+     * added later, so an earlier video keeps its reviews and the repairs it has.
+     */
+    correctsOnly?: true;
+    /**
+     * Whether one steady sound of the film's place lies under each narrated scene, in place of each picture's own (#582).
+     * Set when the run starts, with `choosesFootage`, whose records keep it: a run started before sounds as it did, also
+     * where its creator changes it.
+     */
+    steadySound?: true;
   };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
@@ -164,6 +176,8 @@ export interface Finding {
   severity: "material" | "info";
   message: string;
   sceneId?: string;
+  /** The clip a finding of the finished video is about (#581), so what a person has decided of it since can be told. */
+  clipId?: string;
   /** The script lines a finding is about, so the Studio can mark them (#345). */
   lineIds?: string[];
   /**

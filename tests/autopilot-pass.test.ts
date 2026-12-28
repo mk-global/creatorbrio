@@ -883,6 +883,37 @@ describe("the render", { timeout: 30_000 }, () => {
     expect(await reviewed()).toBe(false);
   });
 
+  it("takes the check version 2 made of the same video, and checks that video no more (#581)", async () => {
+    await pass({ checkRender: async () => [{ code: "narration_silent", severity: "info", message: "As it was found then." }] });
+    const kept = (await ledger().listSteps()).find((r) => r.kind === "check-render")!;
+    const inputs = { ...kept.inputs, validator: digest({ id: "autopilot.check-render", version: 2 }) };
+    const before = { ...kept, inputs, fingerprint: digest({ kind: kept.kind, unit: kept.unit, inputs }) };
+    await rm(path.join(workdir, "video", ID, "autopilot", "steps", `${kept.fingerprint}.json`));
+    await ledger().writeStep(before);
+    const check = vi.fn(async (): Promise<Finding[]> => []);
+    const { report } = await pass({ checkRender: check });
+    expect(check).not.toHaveBeenCalled();
+    expect(report.steps.filter((s) => s.kind === "check-render").map((s) => s.outcome)).toEqual(["reused"]);
+    expect(report.findings).toContainEqual(kept.findings[0]);
+    expect((await ledger().listSteps()).filter((r) => r.kind === "check-render")).toEqual([before]);
+    expect(renderCalls).toBe(1);
+  });
+
+  it("holds review for film without a picture until the person takes the scene, and again once they hand it back, with the video unchanged (#581)", async () => {
+    const check = vi.fn(async (): Promise<Finding[]> => [{ code: "black_frame", severity: "material", message: "the picture is black", sceneId: "scene-2", clipId: "scene-2-background" }]);
+    const severity = (report: { findings: Finding[] }) => report.findings.find((f) => f.code === "black_frame")!.severity;
+    const first = await pass({ checkRender: check });
+    expect([severity(first.report), await reviewed()]).toEqual(["material", false]);
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-2", status: "final" }], "Keep it");
+    expect([severity((await pass({ checkRender: check })).report), await reviewed()]).toEqual(["info", true]);
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-2", status: "changes_requested" }], "Not yet");
+    await personChange([{ op: "setSceneStatus", sceneId: "scene-2", status: "proposed" }], "Hand it back");
+    expect(severity((await pass({ checkRender: check })).report)).toBe("material");
+    expect([check.mock.calls.length, renderCalls]).toEqual([1, 1]);
+    // What was found is kept as it was found.
+    expect((await ledger().listSteps()).find((r) => r.kind === "check-render")!.findings[0].severity).toBe("material");
+  });
+
   it("stops the pass as failed, with a finding, when the render fails", async () => {
     renderStep = async () => {
       throw new RenderFailure("permanent", "tool_failed", "FFmpeg could not encode the video");

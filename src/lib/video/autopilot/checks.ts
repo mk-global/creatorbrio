@@ -4,10 +4,13 @@
  *
  * - `check-scene` reads one scene and the clips it owns.
  * - `check-render` reads the rendered file itself: the render job's own
- *   profile verification, the canvas and duration ffprobe reports, and one
- *   frame from the middle of each scene, which must not be black (dark, with
- *   almost no bright pixels: a dark brand background with white text is not
- *   black, and a stray bright pixel or faint noise does not make black visible).
+ *   profile verification, the canvas and duration ffprobe reports, and its
+ *   picture. Wherever the plan shows film, every frame is read once, without
+ *   what lies under a caption, and no stretch of it may be without a picture
+ *   (#581, `blank-picture.ts`). Where the middle of a scene shows no film,
+ *   that one frame must not be black (dark, with almost no bright pixels: a
+ *   dark brand background with white text is not black, and a stray bright
+ *   pixel or faint noise does not make black visible).
  *   Where the plan places a narration take, the video's sound must be heard
  *   (#366), expected as much quieter as the person turned the take down: a
  *   take left out of the mix is silence where the person expects speech. Any
@@ -21,18 +24,26 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import sharp from "sharp";
 
-import { CAPTION_LIMITS } from "@/lib/video/capabilities/captions";
+import { captionBox, CAPTION_LIMITS, type TimedCaptions } from "@/lib/video/capabilities/captions";
+import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
+import { blankStretches, gridFor, leastBlank, looksOf, readGrey, type Cells, type Grid, type GreyFrame, type Look } from "@/lib/video/media/blank-picture";
 import { toolPath } from "@/lib/video/media/tools";
+import { heldBy } from "@/lib/video/production/changes";
+import type { RenderPlan } from "@/lib/video/render/plan";
 import type { Clip, GraphicsClip, Production, Scene } from "@/types/production";
-import { ownedClips } from "./materialize";
+import { FADE, ownedClips } from "./materialize";
+import { hasQuotedLine } from "./narration";
+import { momentOf } from "./scene-cut";
 import type { Finding } from "./types";
 
 const run = promisify(execFile);
 
 export const SCENE_VALIDATOR = { id: "autopilot.check-scene", version: 1 } as const;
-export const RENDER_VALIDATOR = { id: "autopilot.check-render", version: 2 } as const;
+export const RENDER_VALIDATOR = { id: "autopilot.check-render", version: 3 } as const;
+/** The version before the whole picture was read (#581): what it found of a video still stands, so no finished video is checked again. */
+export const RENDER_VERSION_ACCEPTED = 2;
 export const CHECK_POLICY = "autopilot.checks@1";
 /** A sampled frame counts as black when its mean luminance (0 to 255) is below this... */
 export const BLACK_FRAME_LUMA = 6;
@@ -47,6 +58,11 @@ const BRIGHT_LUMA = 48;
  * above it.
  */
 export const NARRATION_HEARD_DBFS = -50;
+
+/** How long reading the whole picture of a video may take: this, and twice as long as the video lasts. */
+const PICTURE_READ_MS = 60_000;
+/** The longest part of a clip judged at once, so its black bars are told from its picture without keeping all of a long one. */
+const PART_SECONDS = 60;
 
 export function checkScene(doc: Production, scene: Scene): Finding[] {
   const findings: Finding[] = [];
@@ -83,12 +99,96 @@ export interface RenderEvidence {
   sceneFrames: Array<{ sceneId: string; frame: number }>;
   /** Where the plan mixes a narration take in, in frames, and its loudest gain there in dB: its sound must be heard there (#366). */
   narration?: Array<{ sceneId?: string; startFrame: number; durationFrames: number; gainDb: number }>;
+  /** Where the picture is film, or nothing at all, in order and never two at once (#581): it must have a picture there. */
+  film?: FilmSpan[];
+  /** Where captions are drawn, and when: what lies under them is not the film's picture. */
+  captions?: CaptionSpan[];
+}
+
+/** Some frames of the video, `[startFrame, endFrame)`, whose picture is one clip's film, or none where there is no clip. */
+export interface FilmSpan {
+  startFrame: number;
+  endFrame: number;
+  clipId?: string;
+  sceneId?: string;
+  /** What the film is there for, which says what clears a finding about it. */
+  plays?: "footage" | "dialogue" | "moment";
+}
+
+export interface CaptionSpan {
+  startFrame: number;
+  endFrame: number;
+  /** In pixels of the canvas, without its right and bottom edges. */
+  box: Cells;
+}
+
+/**
+ * Where the video's picture is film (#581), read from its plan: moving, or a frame of it held. Left out are the frames
+ * where something else is the picture: an image, a graphic that hides what is under it, and a fade the video asks for.
+ * Where nothing is drawn at all the picture is black, so those frames are in it too.
+ */
+export function filmSpans(doc: Production, plan: RenderPlan): FilmSpan[] {
+  const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
+  const spans = plan.graphics.filter((g) => !isCaptionsClip(g)).map((g) => ({ from: g.startFrame, to: g.startFrame + g.durationFrames, g }));
+  const hidden = spans.flatMap(({ from, to, g }) => (g.capability.id === FADE.id ? [{ from, to }] : g.covers ? [{ from: g.covers.startFrame, to: g.covers.endFrame }] : []));
+  const layers = plan.video.map((v) => ({ from: v.startFrame, to: v.startFrame + v.durationFrames, v }));
+  const edges = [...new Set([0, plan.durationFrames, ...[...hidden, ...layers, ...spans].flatMap(({ from, to }) => [from, to])])].filter((e) => e >= 0 && e <= plan.durationFrames).sort((a, b) => a - b);
+  const out: FilmSpan[] = [];
+  edges.slice(1).forEach((endFrame, i) => {
+    const startFrame = edges[i];
+    const on = ({ from, to }: { from: number; to: number }) => from <= startFrame && endFrame <= to;
+    if (hidden.some(on)) return;
+    const front = layers.filter(on).sort((a, b) => b.v.trackIndex - a.v.trackIndex)[0]?.v;
+    // An image is its maker's, and words drawn on nothing are the picture.
+    if (front ? front.sourceInUs === undefined : spans.some(on)) return;
+    const last = out.at(-1);
+    if (last && last.endFrame === startFrame && last.clipId === front?.clipId) {
+      last.endFrame = endFrame;
+      return;
+    }
+    const sceneId = front ? clips.get(front.clipId)?.sceneId : sceneAt(doc, startFrame);
+    const scene = doc.storyboard?.scenes.find((s) => s.id === sceneId);
+    out.push({ startFrame, endFrame, ...(front ? { clipId: front.clipId } : {}), ...(sceneId ? { sceneId } : {}), ...(front && scene ? { plays: hasQuotedLine(doc, scene) ? "dialogue" : momentOf(scene) ? "moment" : "footage" } : {}) });
+  });
+  return out;
+}
+
+/** The scene whose clips are around a frame, where one is. */
+function sceneAt(doc: Production, frame: number): string | undefined {
+  return doc.storyboard?.scenes.find((s) => {
+    const owned = ownedClips(doc, s.id).map((o) => o.clip);
+    return Math.min(...owned.map((c) => c.start)) <= frame && frame < Math.max(...owned.map((c) => c.start + c.duration));
+  })?.id;
+}
+
+/** Where a plan's captions are drawn while each cue is shown (#581). */
+export function captionSpans(plan: RenderPlan): CaptionSpan[] {
+  const shapes = new Map(plan.graphics.filter((g) => isCaptionsClip(g)).map((g) => [g.clipId, g.capability.params as unknown as TimedCaptions]));
+  return plan.captions.flatMap(({ clipId, startFrame, endFrame, text }) => {
+    const shape = shapes.get(clipId);
+    const box = shape && captionBox(plan.canvas, shape, [{ text }]);
+    return box ? [{ startFrame, endFrame, box }] : [];
+  });
+}
+
+/**
+ * A finding of the render check as it stands now (#581): a picture that is missing where a person put the clip there, or
+ * holds its scene, is theirs to keep, so it is told and holds nothing. Decided whenever the finding is read, so approving a
+ * scene, or handing it back, counts for a video that has not changed.
+ */
+export function settledByPerson(doc: Production, finding: Finding): Finding {
+  if (finding.code !== "black_frame") return finding;
+  const scene = doc.storyboard?.scenes.find((s) => s.id === finding.sceneId);
+  const clip = finding.clipId === undefined ? undefined : doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === finding.clipId);
+  // Outside every scene there is only what a person placed, or left empty.
+  const theirs = !scene || clip?.provenance?.by === "user" || heldBy(doc, scene) !== null;
+  return theirs ? { ...finding, severity: "info" } : finding;
 }
 
 /** Checks the actual rendered file. Missing tools are a finding, never a pass. */
-export async function checkRender(evidence: RenderEvidence): Promise<Finding[]> {
+export async function checkRender(evidence: RenderEvidence, signal?: AbortSignal): Promise<Finding[]> {
   const findings: Finding[] = [];
-  const f = (code: string, message: string, sceneId?: string) => findings.push({ code, severity: "material", message, ...(sceneId ? { sceneId } : {}) });
+  const f: Found = (code, message, sceneId, clipId) => findings.push({ code, severity: "material", message, ...(sceneId ? { sceneId } : {}), ...(clipId ? { clipId } : {}) });
   if (evidence.state !== "succeeded" || !evidence.verificationOk) {
     f("render_not_verified", "the render did not pass its export profile's verification");
     return findings;
@@ -100,7 +200,7 @@ export async function checkRender(evidence: RenderEvidence): Promise<Finding[]> 
     return findings;
   }
   try {
-    await probe(evidence, ffprobe, ffmpeg, f);
+    await probe(evidence, ffprobe, ffmpeg, f, signal);
   } catch {
     // FFmpeg could not read the file at all: a finding, never a crash of the pass.
     f("unreadable_video", "the rendered video could not be read");
@@ -108,7 +208,9 @@ export async function checkRender(evidence: RenderEvidence): Promise<Finding[]> 
   return findings;
 }
 
-async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, f: (code: string, message: string, sceneId?: string) => void): Promise<void> {
+type Found = (code: string, message: string, sceneId?: string, clipId?: string) => void;
+
+async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, f: Found, signal?: AbortSignal): Promise<void> {
   const { stdout } = await run(ffprobe, ["-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height:format=duration", "-of", "json", `file:${evidence.videoPath}`], { timeout: 60_000 });
   const probed = JSON.parse(stdout) as { streams?: Array<{ width?: number; height?: number }>; format?: { duration?: string } };
   const stream = probed.streams?.[0];
@@ -116,7 +218,21 @@ async function probe(evidence: RenderEvidence, ffprobe: string, ffmpeg: string, 
   const seconds = Number(probed.format?.duration);
   const expected = evidence.durationFrames / evidence.canvas.fps;
   if (!Number.isFinite(seconds) || Math.abs(seconds - expected) > 2 / evidence.canvas.fps + 0.05) f("wrong_duration", "the video's duration does not match the plan");
+  const film = evidence.film ?? [];
+  if (film.length > 0) {
+    try {
+      for (const { span, from, to, level } of await blankFilm(evidence, film, signal)) {
+        const at = (frame: number) => clock(frame / evidence.canvas.fps);
+        const looks = level < 48 ? "black" : level > 208 ? "white" : "one empty colour";
+        f("black_frame", `the picture is ${looks} from ${at(from)} to ${at(to)}, whatever caption is over it; ${CLEARS[span.plays ?? "none"]}`, span.sceneId, span.clipId);
+      }
+    } catch {
+      f("picture_unmeasured", "the video's picture could not be read through, so nobody knows whether any of its film is black or empty");
+    }
+  }
   for (const { sceneId, frame } of evidence.sceneFrames) {
+    // Where the middle of a scene is film, it was read with the rest.
+    if (film.some((s) => s.startFrame <= frame && frame < s.endFrame)) continue;
     // Each scene's frame on its own: one that cannot be taken never hides the others.
     let luma: { mean: number; brightShare: number };
     try {
@@ -164,4 +280,77 @@ async function frameLuma(ffmpeg: string, videoPath: string, at: string): Promise
     if (value > BRIGHT_LUMA) bright++;
   }
   return { mean: sum / data.length, brightShare: bright / data.length };
+}
+
+/** What clears a finding of film without a picture, by what the film is there for. */
+const CLEARS = {
+  footage: "choose other footage for what is said then, or change the scene by hand to keep it your way",
+  dialogue: "keep less of the film around the quoted words, quote others, or change the scene by hand to keep it your way",
+  moment: "choose another moment of film, take this one out, or change the scene by hand to keep it your way",
+  none: "put a picture there, or close the gap",
+} as const;
+
+/** A time in the video as a player shows it, to a tenth of a second. */
+const clock = (seconds: number): string => {
+  const tenths = Math.round(seconds * 10);
+  return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")}.${tenths % 10}`;
+};
+
+/**
+ * The stretches of a video's film without a picture, by the clip they lie in. Each clip's black bars are its own, but a
+ * stretch goes on over a cut, as it does for whoever watches: it is found in every clip that has enough of it by itself,
+ * or, where none has, in each it lies in, with its whole length.
+ */
+async function blankFilm({ canvas, videoPath, durationFrames, captions = [] }: RenderEvidence, film: readonly FilmSpan[], signal?: AbortSignal): Promise<Array<{ span: FilmSpan; from: number; to: number; level: number }>> {
+  const grid = gridFor(canvas);
+  const covered = captions.map((c) => ({ ...c, cells: cellsUnder(c.box, grid, canvas) }));
+  const looks: Look[][] = film.map(() => []);
+  let part: GreyFrame[] = [];
+  let at = 0;
+  let n = 0;
+  const judge = () => {
+    looks[at].push(...looksOf(part, grid));
+    part = [];
+  };
+  await readGrey(
+    videoPath,
+    grid,
+    (cells) => {
+      const frame = n++;
+      while (at < film.length && frame >= film[at].endFrame) {
+        judge();
+        at++;
+      }
+      if (at === film.length || frame < film[at].startFrame) return;
+      const over = covered.filter((c) => c.startFrame <= frame && frame < c.endFrame).map((c) => c.cells);
+      part.push({ cells, skip: over.length > 0 ? around(over) : null });
+      if (part.length >= PART_SECONDS * canvas.fps) judge();
+    },
+    { most: durationFrames + 1, timeoutMs: PICTURE_READ_MS + (2000 * durationFrames) / canvas.fps, signal }
+  );
+  if (at < film.length) judge();
+  // A file that ends early was not read through; a frame or two less is how it was cut.
+  if (n < film[film.length - 1].endFrame - 2) throw new Error("the picture ends before the film does");
+  const out: Array<{ span: FilmSpan; from: number; to: number; level: number }> = [];
+  for (let first = 0, next = 1; first < film.length; first = next++) {
+    while (next < film.length && film[next].startFrame === film[next - 1].endFrame) next++;
+    const begins = film[first].startFrame;
+    const joined = looks.slice(first, next).flat();
+    for (const { blankFrom, blankTo, level } of blankStretches(joined, canvas.fps)) {
+      const [from, to] = [begins + blankFrom, begins + blankTo];
+      const parts = film.slice(first, next).flatMap((span) => (span.startFrame < to && from < span.endFrame ? [{ span, from: Math.max(from, span.startFrame), to: Math.min(to, span.endFrame) }] : []));
+      const enough = parts.filter((p) => p.to - p.from >= leastBlank(canvas.fps));
+      out.push(...(enough.length > 0 ? enough.map((p) => ({ ...p, level: joined[((p.from + p.to - 1) >> 1) - begins].level })) : parts.map(({ span }) => ({ span, from, to, level }))));
+    }
+  }
+  return out;
+}
+
+const around = (boxes: readonly Cells[]): Cells => ({ left: Math.min(...boxes.map((b) => b.left)), top: Math.min(...boxes.map((b) => b.top)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) });
+
+/** The cells a box of the canvas lies in, and one more on each side for its words' outline. */
+function cellsUnder(box: Cells, grid: Grid, canvas: { width: number; height: number }): Cells {
+  const x = grid.width / canvas.width;
+  const y = grid.height / canvas.height;
+  return { left: Math.floor(box.left * x) - 1, top: Math.floor(box.top * y) - 1, right: Math.ceil(box.right * x) + 1, bottom: Math.ceil(box.bottom * y) + 1 };
 }

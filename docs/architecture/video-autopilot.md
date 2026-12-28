@@ -30,8 +30,8 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
 | `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite; for a run made from a source collection, also each of those observations' quotes in the transcript windows the verifier reads them in, under a prompt version of its own (#482) | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
-| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only, and in a run that only corrects everything the viewer has met (#580) | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter; in [a run that only corrects](#a-run-that-only-corrects) (#580), only the lines a finding about truth names, reworded or taken out |
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
 | `choose-footage` (runs made from a source collection only) | model (`footage.search`, then `footage.editor`) | the whole script, the instruction and the moments of the collection's watched videos; a scene's choice is kept for what its narrator lines say and the prompt version only | for each narrator line, the moments shown while it is said, in order, each with its picture and whether that is held, and why, kept for its scene; see [Footage under narration](#footage-under-narration) |
 | `choose-graphics` (narrated runs started since #531) | model (`footage.editor`, then `verifier`) | the whole script, the claims it cites with their quotes, what each scene shows, the library's graphics this video can use and the brand's Video Playbook; what a scene was asked and given is kept once for the scene and compared with its lines | the motion graphics in the plan, filled from what their lines and sources say; see [Motion graphics](#motion-graphics) |
@@ -42,7 +42,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
-| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, one non-black frame in the middle of each scene's clips as the production holds them, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`), like missing tools, is checked again on the next pass |
+| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, a picture in every stretch of film ([Film without a picture](#film-without-a-picture)), one non-black frame in the middle of each scene's clips as the production holds them where that is not film, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`) and a picture it cannot read through (`picture_unmeasured`), like missing tools, is checked again on the next pass |
 
 When every scene is realized, the render passes its checks with no material finding, no editorial finding is open on what automatic production wrote (`editorial_open`) and no material narration finding stands (narration asked for and not made, or a take that does not say its words, [Narration](#narration)), the production advances to `review`.
 A scene the person keeps against changed inputs is reported on every pass but does not hold `review`: only the person can settle it, and they may choose to keep it.
@@ -460,6 +460,7 @@ Removing a captions clip and inserting a new one with the same words is authorin
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
 The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes; the editorial rubric and prompt versions (`EDITORIAL_RUBRIC_VERSION`, `EDITORIAL_PROMPT_VERSION`) are raised when the rubric, its severity rules, or the critic's or repairer's prompt or input changes.
 What only a run made from a source collection is told or reads has versions of its own (#482): `SOURCE_EDITORIAL_PROMPT_VERSION`, which such a run's reviews and repairs name beside the editorial prompt version (`editorialPromptVersion`, `7+source.2` today), and `SOURCE_REVISE_PROMPT_VERSION`, which its revisions name beside the revision prompt version; raising either changes nothing a generated run names, so no generated chapter is reviewed again, given its repair rounds back or revised (pinned in `tests/autopilot-editorial-repair.test.ts`).
+What only [a run that only corrects](#a-run-that-only-corrects) is told or reads has one version, `CORRECTS_ONLY_PROMPT_VERSION` (#580), which its reviews and corrections name in the prompt version alone (`7+source.2+corrects.1` today); raising it touches no other run, and such a run never takes a review made under a name without it for its own.
 
 Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
 A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
@@ -544,6 +545,7 @@ The frame is taken as the cited words end or just after, inside the shot they en
 Before the script is committed, up to five such moments are measured with FFmpeg's `blurdetect` on the footage's preview file, and the clearest is held.
 The choice is written to the script's step record first (`outputs.frames`), so a restart commits the same frame and measures nothing again.
 Without FFmpeg, a preview file or its drive, or after 4 seconds, the default moment stands.
+A moment in a stretch without a picture is not among them, and when all of them are in one the line has moving footage ([Film without a picture](#film-without-a-picture)).
 Sharpness is all that is measured: nothing looks at what the frame shows, so the person should check that a hold shows what its line needs.
 
 **How a scene is laid out** (`picture-layout.ts`, deterministic).
@@ -587,6 +589,7 @@ That footage first keeps clear of everything the video shows and of the whole of
 It comes from a dream, a memory or a recap only when the evidence itself does, or when all other film near is shown already.
 It repeats film only when every kind of film near has been shown.
 Held frames and cards ([Pictures](#pictures)) keep their places, with chosen footage around them.
+None of it is black or empty ([Film without a picture](#film-without-a-picture)).
 
 **What is kept.**
 The choice is one step record per scene, for the text of its narrator lines and `FOOTAGE_CHOICE_VERSION` only.
@@ -610,6 +613,43 @@ When every watched moment is a title or on screen already, or the search finds n
 The finding then says there is no footage left to choose from and does not offer Resume; the first pass after more footage is watched, or after a changed line frees some, makes the choice.
 A scene that is about videos not watched yet is made with the footage near its evidence, with a `footage_not_watched` finding, and is recorded as made so: watching those videos later never changes a video's pictures by itself.
 A run started before #536 has no `choosesFootage` in its source and keeps the pictures it has.
+
+### Film without a picture
+
+Films are black, white or one flat colour for a moment between scenes, and fade into it and out of it (#581).
+The notes of a film do not say so, and a caption hides it from anyone who only samples a frame, so it is measured (`src/lib/video/media/blank-picture.ts`), with FFmpeg and no paid call.
+
+**What counts.**
+A frame is made 96 by 54 grey cells, and its contrast is how far its brightest cells are above its darkest, the outermost 0.2% of each left out.
+A contrast of 6 or less, of 255, for at least 0.2 seconds is a stretch without a picture.
+Brightness would not do: a face in a dark room can be darker than the end of a fade, and white is as empty as black.
+The limit was set on every frame of four episodes: the stretches found are the same at every limit from 2 to 16 except one short dip through black, which 6 finds and 5 misses.
+Black bars that stay throughout are left out first, above and below or at the sides, so a white-out between them is found and a dark film between them is not.
+Only a pair of bars of the same size, with at least three tenths of the frame between them, is taken for bars: one dark side, or dark all round, is a bright thing on a dark ground, which is a picture.
+The fade on each side belongs to the stretch: it is followed for as long as the picture a third of a second further on is still clearly stronger, for at most 3 seconds.
+
+**Choosing film.**
+In a run that chooses footage, the film picked for a narrator scene is measured on the preview file, with 3.5 seconds on each side so a whole fade is seen, and what is found is never shown: the scenes are laid out again without it, at most six times in all, and as often once more in a pass that chooses motion graphics.
+Only the middle of the film that covers the video's canvas is measured, because that is all a tall or square video shows of a wide film.
+Each stretch is kept clear of by two frames more on each side, since its edges are found up to about a frame apart from one measuring to the next.
+Pinned footage is no exception, and a held picture in such a stretch gives way to moving film.
+Only film just picked is measured: a scene that keeps its film, or that the person holds, is neither measured nor changed.
+Film that cannot be measured is tried once more and then used, with a `film_unmeasured` information finding, and its scene is recorded so that the next pass measures it again.
+When film without a picture is all there is, or some may still be shown after the last try, a `film_blank` information finding says so, also in a pass that lays the scenes out twice because it chooses motion graphics.
+None of this stops a run.
+
+**A script's own film** (`script-film.ts`) is settled before the script is committed.
+A held frame gives way to another moment or to moving film, a moment of film keeps its longest part that has a picture or is left out when that is shorter than 1.5 seconds, and the film after a quotation ends where the fade begins.
+Quoted words are never cut.
+A `film_blank_avoided` information finding says how many were changed.
+
+**The finished video** is read once from beginning to end by `check-render`, without what lies under a caption (`captionBox`).
+Every stretch of film without a picture is a `black_frame` finding with its time, its scene and what clears it.
+A stretch goes on over a cut between two clips: each clip with 0.2 seconds of it is named, or, where none has that much, each clip it lies in.
+Frames that show an image, a card or a graphic that hides the film, and the closing fade, are not judged as film.
+The finding is material, and is an information finding while the person holds the scene or placed the clip: that is decided each time the finding is read, so it follows the person's decision without checking the video again.
+A picture that cannot be read through in a minute and twice the video's length is `picture_unmeasured`: it never passes, and is tried again on the next pass.
+A video checked before this existed (version 2 of the check) stays checked, and keeps its film.
 
 ### What an edit leaves of the work already done
 
@@ -650,13 +690,44 @@ The words keep their times inside the pieces, so captions follow, and no caption
 The quiet is read from the audio, so the scene's realization keeps where each piece was laid (`realization.take`).
 Captions therefore follow a take that is moved, also when its clips were trimmed or split, and a time a person gave a caption stays theirs.
 
-**The film's sound** is the gain of the footage's own clip (`film-sound.ts`), so the preview and the export play the same, and it moves with its picture.
+**The film's sound** under the narrator is one steady sound in a run started since #582 (`source.steadySound` on its run record, set only at the start).
+Each picture's own sound changed wherever a picture did, fell away to nothing where a word was near, and left complete silences.
+
+- One stretch of the film lies under a whole narrated scene at one level, and the pictures above it are silent (`room-tone.ts`).
+  It is a scene's clips on a track of its own (`t-room`, shown as Film sound), role `ambience`, which the mix lowers by a further 12 dB while a voice is heard, as it does music.
+- The stretch holds no word of the film's transcript, spoken or sung, with the room words are given, no titles, and no moment whose notes name a singer, a song or music.
+- Nor does it hold music nobody named, which film without words often is.
+  Held notes are lines in the spectrum that last, and a room has none: `tonality()` (`tonal.ts`) measures how far the strongest lines between about 120 and 2000 Hz stand above the noise beside them, for every second and a half.
+  A part of the film where any of these measures more than 9 dB is never used, also when there is nothing else, because a phrase of a score that comes round under a voice is worse than no sound.
+  Over whole stretches of real films plain noise measured 4.5 dB, rooms 6.7 to 12 and scores 13.4 to 28.8, but from about 9 dB up a score that comes in halfway, or lies under a noise, hides in such an average, so the limit holds for every moment and not for the average.
+  Between about 2000 and 7000 Hz the same measure finds a beep, such as a telephone's or a monitor's, and a part where it is more than 12 dB there is never used either: plain rooms of real films measured 6.3 to 9.6 dB, and a beep heard in one 19.4.
+  It cannot hear everything: music without held notes, such as a drum alone, dense music whose notes hardly stand out from the noise beside them, a beep much softer than the room, and any tone below 120 or above 7000 Hz all pass for a room.
+- Nor is it ever an event that would come round with every repeat: a part that must be turned down more than 20 dB, such as a crowd, or whose loudest tenth of a second is more than 20 dB over its quiet ones, such as a bang, is never used, also when there is nothing else.
+- The parts left are ranked: plain, near the level wanted (what is louder counts against it), even, long enough to repeat without being noticed, and near the picture shown in the scene's longest silence.
+  At most 12 seconds are used, one shorter than 3 seconds only for want of another, and film before the first word or after the last only when there is nothing else.
+  They are measured on this computer from what FFmpeg decodes, at most 24 stretches for a scene in its own films and 36 in all, each for at most 20 seconds; no model is asked.
+  After a stretch that held only music or beeps the next one is taken from elsewhere in the film, and a film that does not answer is not asked again.
+- Its level is 29 dB under the narrator's own loudness for `quiet` and 23 dB for `present`.
+  A loud stretch is turned down, and a quiet one is played as it is, never louder than its file, because the preview cannot play that.
+- A stretch shorter than the scene begins again under the narrator's words, in as few places as fill the scene, and in a silence only when no other way does.
+- A scene whose own films have no such stretch, or only one that would play below about -60 dBFS or is shorter than 3 seconds, takes one from the films of the scenes nearest to it.
+  When those have none either, an information finding names the scene (`no_film_sound`), its silences are silent, and the run goes on.
+  The same finding names a scene that has to do with a stretch so faint (`faint` on its record), and a narrated scene that shows no film.
+- When the film it would come from cannot be read, the scene stays as it was, with a finding that offers Resume (`film_sound_not_read`), and the video is not rendered until it can be read, as with a moment of film.
+- The stretch and its level are recorded with the scene's film, and kept with it: a film that cannot be read later changes nothing.
+  A scene a person changed by hand is given none, and keeps the one it has as they left it.
+- Film that speaks or plays for itself has its own sound and nothing under it.
+  A moment of film comes in and goes over half a second.
+
+A run started before keeps the sound it was made with, also where its creator changes it, and `off` gives no sound in either.
+There it is the gain of the footage's own clip (`film-sound.ts`), so the preview and the export play the same, and it moves with its picture.
 It is low under the voice, comes up where the narrator is quiet, and is silent around anything said in the film while the narrator speaks, so two people are never heard at once.
 A silence of 1.2 seconds or more is left to the film with all its sound: a song's words are in a transcript too, and muting them there would be a hole.
 A held frame such a silence begins over is let go there: the film moves on from that very frame, with its sound, so the silence is the film's and not a stopped picture without any.
-It stays held when its shot ends too soon to be worth it.
+It is held longer where the film ahead has no picture, so that what plays ends before that ([Film without a picture](#film-without-a-picture)), and it stays held when its shot or its picture ends too soon to be worth it.
 
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
+In a new script it also ends before a fade to black or white ([Film without a picture](#film-without-a-picture)).
 Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
 When a video ends on film, whatever of the ending's hold the film does not give after its last word is given by holding its last picture, and the fade lies at the end of it.
 The last picture stays at least as long as the fade lasts, so nothing said fades away.
@@ -684,6 +755,8 @@ After the scenes are laid out, every pass fits it to them (`music.ts`):
 - Its level is set from what FFmpeg measures on this computer, 9 LU under the narrator's own loudness for `quiet` and 5 LU for `present`, and the mix lowers it by a further 12 dB while a voice is heard.
   A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
 - It comes up in the breaths between lines, and stays down in a silence that was left to the film (about a second or more with the film's own sound opened, `filmsOwn`), whose words, score or quiet are what is meant to be heard.
+  In a scene with one steady sound of the film's place under it (#582) that is every silence of 0.8 seconds or more between the narrator's takes.
+  That sound is chosen without the held notes and the beeps CreatorBrio can measure, so it seldom adds a second tune to the creator's; what the measure cannot hear is under [the film's sound](#how-the-cut-is-directed).
 
 It is separate from `direction`, so music on an older video never cuts it again.
 A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).
@@ -775,6 +848,7 @@ A narrator line may carry one of the seven narration tones, stored as that line'
 It also reads each silence, how long the film stays after a quotation, and each moment nobody speaks over, so it can say where a line explains what the footage just showed or where a hard moment is talked over.
 It judges the opening, the reason to stay, how parts connect, repetition, what each quotation is for, whether it sounds spoken, and whether the ending answers the opening.
 It judges no facts: the chapter reviews do that afterwards and still fail closed.
+Nothing reads the whole again after them, so in a run started since #580 they correct what is wrong or unsupported and change nothing else ([A run that only corrects](#a-run-that-only-corrects)).
 
 **One rewrite.** A material finding buys one rewrite of the whole draft, checked exactly as the draft was, quotations resolved again.
 The rewrite is given the minor notes too, each with its weight, since it is the only one there will be.
@@ -1010,6 +1084,47 @@ When the script is automatic production's own and the ledger holds no record of 
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
 
+### A run that only corrects
+
+A script made from footage is read once as a whole and rewritten once before it is committed ([The story as a whole](#the-story-as-a-whole)), and nothing reads it whole again.
+A chapter's review and repair used to come after that with less in view than that reader had: the film's words in earlier chapters, the silences and the moments nobody speaks in were not shown to them.
+So a repair could add a line that said what a quotation had just said, or explain what the film was about to show (#580).
+
+Every run started from a source collection since #580 carries a mark, `source.correctsOnly` on its run record.
+It is set when the run starts and never added later, and the pass reads the mode from it alone.
+A run without the mark, which is every run started before and every video researched from the web (its script has no reading of the whole), keeps the review and repair described above to the letter: the same prompts, inputs, severities and fingerprints, pinned in `tests/autopilot-whole-story-review.test.ts`.
+
+In a marked run:
+
+- **Both models read everything the viewer has met** (`StoryAround` in `editorial.ts`), in the order the storyboard plays it, before the chapter, between its lines and right after it.
+  That is the narrator's lines, the film's own words, each planned silence, how long the film stays after a quotation ("up to", since the film may leave less room), and each moment of film with nobody speaking.
+  Such a moment is shown only as its length, and the models are told that they are not told what it shows: what the writer hoped it shows was never checked against the film.
+  A line of the person's own is said to be there and is never shown, a line held from narration is met by nobody, and the last chapter is told that the video ends after it.
+  All of it is context, as the earlier chapters' lines are, so it never makes a review stale.
+- **Only truth is material.**
+  A factual-accuracy or interpretation finding stays material whatever the critic called it, with everything that follows from that above.
+  Every other finding is a note (`editorial_note`), whatever the critic called it: it buys no repair, changes no line and holds nothing.
+  The server decides this (`parseFindings`), and the critic is told it, and asked never to suggest a new line, another order or an explanation.
+  That includes a line that breaks what the brief says to avoid (audience relevance): it is a note the creator can read, and is not repaired.
+  A repetition finding names the earlier words it repeats, the film's included.
+- **A repair corrects the lines named, and nothing else** (`parseCorrection`, `correctable`).
+  The story director answers with a list of corrections, each one line reworded or taken out, and has no way to give a new line.
+  It may change only the lines a finding about truth names, and of those only what a repair may change above, so a line the person wrote, a scene they decided or a script they approved stays theirs.
+  Such a finding about the chapter as a whole names no line, and nothing says which line it is about.
+  It opens every line of the chapter that may be changed only when no material finding of that review names a line that may be changed.
+  Otherwise it stays open and is reported as the other open findings are; when the review after the correction finds it again and names no such line, the second round may repair it.
+  A line is taken out only where its section may lose lines, keeps another line, and no planned silence or room depends on the line.
+- **What an answer asks for beyond that is left out, and the run goes on.**
+  That is a new line, a change of a line that was not named, the removal of a line that has to stay, and corrections that would make the video longer than its format allows.
+  A finding this leaves open is reported as any other after the second round.
+  Only an answer that cannot be read, names a line the chapter does not have or one line twice, or cites a claim it may not cite is refused, as a repair is.
+- **Each line has a number of words to keep to**, its own and five more, room to say that something seems so and not for an explanation.
+  A longer line is not refused, because a refused answer stops the run: the step's report gives the words of each corrected line before and after, says which passed the number, and counts what was left out.
+
+So no line is ever added or moved, none changes without a finding about truth that names it or, where none names a line that may be changed, one about its whole chapter, and nothing else about the script buys a repair.
+It is not a promise that a corrected line reads better: the model still chooses its words, and the chapter is reviewed once more after it.
+A correction is stored, committed, counted as a round and recovered after a crash exactly as a repair is.
+
 ## Narration
 
 Within a narration budget the person sets, a narrated run narrates each scene that says something, once per content (#348).
@@ -1209,9 +1324,14 @@ If the run cannot be started after the production was created (its run record ca
 ## Limits
 
 - Footage is chosen from notes made of the videos, not by looking at them again, so a wrong note is a wrong picture; "Why these pictures" shows each picture that was chosen.
+- Black film before a quotation's first word or under its words, or after one the assistant added, is not avoided, only reported by the check of the finished video.
+- Black film with something else drawn on it, as a label or a burned-in subtitle, and a clip that ends in a fade before it is black for 0.2 seconds, are not found in the finished video.
+- A white-out in film with black bars all round is taken for a bright thing on a dark ground and is not found, and a flat bright band across the middle of a dark frame, from edge to edge, is taken for a white-out between bars.
+- A held picture that moves closer to a detail is measured by the middle of its frame, not by the part it ends on.
 - The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
 - The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
 - A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.
+  In a run that only corrects (#580) a line can still be reworded into an explanation, or taken out from under the line that leaned on it; the corrector is told not to, given each line's length, and every line that grew is in the step's report.
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.

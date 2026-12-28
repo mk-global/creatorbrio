@@ -12,11 +12,14 @@ import { DIALOGUE_LIMITS } from "../autopilot/script";
 import { wordlessAround } from "../autopilot/scene-cut";
 import { MAX_SEARCH_LIMIT } from "../library/source-library";
 import type { MomentFinder } from "../library/understanding/find";
+import { keptClear, type FilmLooks } from "../media/blank-picture";
 import { onlyTitles, wordsOver } from "../library/understanding/moment-index";
 import { SECONDS, type Finder, type FoundFilm } from "./changes";
 
 /** The most moments one search offers to choose from. */
 const OFFERED = 8;
+/** How often another stretch is looked for when one ran into film without a picture (#581). */
+const STRETCHES_TRIED = 6;
 
 export interface FilmDeps {
   finder: Pick<MomentFinder, "find" | "understood">;
@@ -25,12 +28,15 @@ export interface FilmDeps {
   /** The videos the run was given, or all of its collection. */
   mediaIds(): Promise<string[]>;
   collectionId: string;
+  /** Finds where film has no picture in it (#581). */
+  looks: Pick<FilmLooks, "blankIn">;
 }
 
-export function filmFinder({ finder, library, mediaIds, collectionId }: FilmDeps): Finder {
+export function filmFinder({ finder, library, mediaIds, collectionId, looks }: FilmDeps): Finder {
   let read: Promise<SourceLibrary> | null = null;
   const books = () => (read ??= library());
   let usd = 0;
+  const unsure = new Set<SourceRange>();
   return {
     costUsd: () => usd,
     async film(find) {
@@ -55,8 +61,18 @@ export function filmFinder({ finder, library, mediaIds, collectionId }: FilmDeps
     },
     async wordless({ source, atUs }: FoundFilm, ms, avoid) {
       const analysis = (await books()).analysis(source.mediaId);
-      return analysis && wordlessAround(analysis, source, atUs, ms * 1000, SECONDS.moment.min * 1_000_000, avoid.filter((r: SourceRange) => r.mediaId === source.mediaId));
+      if (!analysis) return null;
+      const taken = avoid.filter((r: SourceRange) => r.mediaId === source.mediaId);
+      for (let tried = 0; tried < STRETCHES_TRIED; tried++) {
+        const stretch = wordlessAround(analysis, source, atUs, ms * 1000, SECONDS.moment.min * 1_000_000, taken);
+        const blank = stretch && (await looks.blankIn(stretch));
+        if (stretch && !blank) unsure.add(stretch);
+        if (!blank?.length) return stretch;
+        taken.push(...blank.map(keptClear));
+      }
+      return null;
     },
+    unsure: (source) => unsure.has(source),
     async words(said, near) {
       if (said.trim().split(/\s+/).length < DIALOGUE_LIMITS.minWords) return null;
       const hits = (await books()).searchText(said, { collectionId, limit: MAX_SEARCH_LIMIT }).filter((hit) => wholeWords(said, hit.text));

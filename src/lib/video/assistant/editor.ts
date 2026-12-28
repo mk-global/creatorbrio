@@ -208,7 +208,7 @@ export interface AssistantDeps {
   follows(state: string): boolean;
   understood(mediaIds: readonly string[]): Promise<MediaUnderstanding[]>;
   /** What looks through the video's own source, made when a change first needs it; null for a video without one. */
-  finder(run: { collectionId: string; mediaIds: string[] | null }): Finder;
+  finder(run: { collectionId: string; mediaIds: string[] | null; canvas: { width: number; height: number } }): Finder;
   /** The creator's own music that can be used, the newest first (#559). */
   music(): Promise<MusicFile[]>;
   now(): string;
@@ -539,7 +539,7 @@ export class VideoAssistant {
     const { doc, refs, input } = await this.written(productionId, turn, {}, true);
     const { status } = await this.read(productionId);
     const { source } = status.run;
-    const finder = source ? this.deps.finder({ collectionId: source.collectionId, mediaIds: source.mediaIds ?? null }) : NO_FILM;
+    const finder = source ? this.deps.finder({ collectionId: source.collectionId, mediaIds: source.mediaIds ?? null, canvas: doc.format }) : NO_FILM;
     const ideas: ReviewIdea[] = [];
     const kept: ReviewWork["ideas"] = [];
     let works = "";
@@ -680,7 +680,7 @@ export class VideoAssistant {
     const run = (await this.read(productionId)).status.run;
     if (wishes.length === 0 || !run.source) return null;
     await this.update(productionId, turn.id, { stage: "finding" });
-    const finder = this.deps.finder({ collectionId: run.source.collectionId, mediaIds: run.source.mediaIds ?? null });
+    const finder = this.deps.finder({ collectionId: run.source.collectionId, mediaIds: run.source.mediaIds ?? null, canvas: doc.format });
     const found = await filmFor(finder, wishes.map(({ change }) => change.find), signal).finally(() => this.spent(productionId, turn, finder.costUsd?.() ?? 0));
     if (signal.aborted) throw new Unable("Stopped.");
     if (found.every((f) => f.length === 0)) return null;
@@ -758,9 +758,9 @@ export class VideoAssistant {
     const missed = [...(giveUp ?? [])];
     const stage = (s: WorkStage) => this.update(productionId, turn.id, { stage: s });
     await stage("changing");
-    const { status } = await this.read(productionId);
+    const { doc: before, status } = await this.read(productionId);
     const { source } = status.run;
-    const finder = source ? this.deps.finder({ collectionId: source.collectionId, mediaIds: source.mediaIds ?? null }) : NO_FILM;
+    const finder = source ? this.deps.finder({ collectionId: source.collectionId, mediaIds: source.mediaIds ?? null, canvas: before.format }) : NO_FILM;
     for (let attempt = 0; attempt < COMMIT_TRIES; attempt++) {
       const { doc, status: now, history } = await this.read(productionId);
       // Stopped meanwhile: the plan would change and nothing would make its picture and sound.
