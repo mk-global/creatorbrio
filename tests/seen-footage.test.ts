@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 // What is seen in footage as something to research (#537): the notes' text and how a passage is traced to its moment,
 // what each model is told when a claim rests on one, the search of a collection longer than one call reads, and what
 // the footage screen says of such a choice. No model and no file.
+import { textHash } from "@/lib/research/synthesis";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { FIND_FOOTAGE_SCHEMA, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, MAX_FOUND, parseFootagePlan, parseFoundFootage, planFootageInput } from "@/lib/video/autopilot/find-footage";
 import { hasNote, isSeenSource, noteText, sayer, sayersIn, SEEN_EDITOR_ADDENDUM, SEEN_RESEARCH_ADDENDUM, SEEN_SCRIPT_ADDENDUM, SEEN_VERIFIER_ADDENDUM, SeenNotes, seenRange, seenTitle } from "@/lib/video/autopilot/seen";
@@ -17,7 +18,7 @@ import { defaultFootage, footageAdvice, openingFootage, RESEARCH_WORDS } from "@
 import type { CollectionUnderstandingView } from "@/lib/video/studio/types";
 import type { MediaUnderstanding, Moment, MomentPicture, Said, VideoStory } from "@/types/understanding";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
-import { longSnapshot, SECOND_FILM, STORY, storedMoment, withSecondFilm } from "./helpers/understanding-fixtures";
+import { crowdMoments, crowdSnapshot, longSnapshot, SECOND_FILM, STORY, storedMoment, withSecondFilm } from "./helpers/understanding-fixtures";
 
 const COLLECTION = FIXTURE_COLLECTIONS.shorts;
 const CLIP = FIXTURE_MEDIA.clip;
@@ -212,6 +213,22 @@ describe("a collection longer than one call reads", () => {
     // The same collection with a second film nobody watched.
     const reading = okay(readWhole(doc, createSourceLibrary(withSecondFilm(snapshot)), COLLECTION, much));
     expect([reading.seen.length, reading.input.includes(LETTER)]).toEqual([0, false]);
+  });
+});
+
+describe("a choice of moments whose scenes are more than one call reads (#579)", () => {
+  /** The scenes of ten shots, some 17,000 characters each: no call reads the ten of them. */
+  const crowd = createSourceLibrary(crowdSnapshot(10));
+  const film = (library: typeof crowd, more = ""): Watched => known(understood(CLIP, { shots: library.analysis(CLIP)!.shots, moments: crowdMoments(library.analysis(CLIP)!.shots, more) }));
+  const choice = (...numbers: number[]) => numbers.map((n) => ({ mediaId: CLIP, momentId: `m${String(n).padStart(4, "0")}`, why: "" }));
+  /** One moment of each scene, not in the order of the film. */
+  const TEN = choice(95, 5, 85, 15, 75, 25, 65, 35, 55, 45);
+
+  it("is read as it always was when it was made before, scene by scene until the call is full", () => {
+    const reading = okay(readFound(doc, crowd, COLLECTION, film(crowd), TEN));
+    // Fixed at the commit before #579: a production made then is compared with exactly this text, and its research is asked for with exactly these words.
+    expect([reading.input.length, reading.chunks.length, reading.seen[0].momentIds.length]).toEqual([106_724, 18, 60]);
+    expect([textHash(reading.documents), textHash(sourceResearcherPrompt(reading))]).toEqual(["3e81f06700af9b8e552d9b04e96a66d5bfb283052de42dd20769c9895a3a0505", "01604827e0fe8265e20912d9c7a92b6960fad19a6b19b5292de05901841ac943"]);
   });
 });
 
