@@ -1,27 +1,32 @@
 /**
  * The steady sound under a passage (#582): one stretch of the film's own room,
- * without words and without music anyone named, laid under a whole narrated
- * scene at one level. The pictures' own sound stays closed there, so nothing
+ * without words and without music, laid under a whole narrated scene at one
+ * level. The pictures' own sound stays closed there, so nothing
  * jumps where a picture changes, two people are never heard at once, and a
  * silence sounds like a room. The mix lowers it under the voice, as it does
  * music.
  *
- * Stretches are ranked and not refused by how loud they are: a loud one is
- * turned down and a quiet one is played as it is, never turned up, because the
- * Studio's preview cannot play a sound louder than its file. Pure: how loud a
- * stretch is comes from `hear`.
+ * A stretch without words is often scored, and a score that loops under a voice
+ * is worse than no sound: what sounds tonal (`tonal.ts`) is never used. The rest
+ * are ranked, plain, quiet and even before long: a loud one is turned down and a
+ * quiet one is played as it is, never turned up, because the Studio's preview
+ * cannot play a sound louder than its file. Pure: how a stretch sounds comes
+ * from `hear`.
  */
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import type { FilmSound, FrameRate, SourceRange, TranscriptWord } from "@/types/production";
 import type { Moment } from "@/types/understanding";
 import { AFTER_WORD, BEFORE_WORD, outside, type Span } from "./film-sound";
 import type { SceneShot } from "./picture-layout";
+import { TONE_PIECE_S, TONE_STEP_S } from "./tonal";
 
 /** The sound of a scene's place: a stretch of film at one level, played again from its start at each of the frames `at`, from the scene's first. */
 export interface RoomBed {
   source: SourceRange;
   gainDb: number;
   at: number[];
+  /** Nearly nothing is heard of it, and no film near had more. */
+  faint?: true;
 }
 
 /** A stretch of a video nothing is said in, in seconds. `edge`: before its first word or after its last, where opening titles and credits can be. */
@@ -29,8 +34,13 @@ export interface FreeStretch extends Span {
   edge: boolean;
 }
 
-/** How loud a stretch of a media is, in dBFS for each LEVEL_STEP_S; empty when it has no sound, null when it cannot be read now. */
-export type Hear = (range: SourceRange) => Promise<number[] | null>;
+/** How a stretch sounds: its level in dBFS for each LEVEL_STEP_S and how tonal it is in dB for each TONE_STEP_S (`tonality`). Empty when it has no sound. */
+export interface Heard {
+  levels: number[];
+  tones: number[];
+}
+/** How a stretch of a media sounds; null when it cannot be read now. */
+export type Hear = (range: SourceRange) => Promise<Heard | null>;
 export const LEVEL_STEP_S = 0.1;
 
 /** How far under the narrator's own loudness the room is where nobody speaks, in dB; the ducking comes on top. */
@@ -41,23 +51,40 @@ const PEAK_OVER = 14;
 const LEAST_STRETCH = 1.5;
 const LONGEST = 12;
 const LEAST_PIECE = 0.5;
-/** Below this, in dBFS, a file holds no sound at all. */
+/** A stretch shorter than this is heard to repeat even when nothing happens in it, in seconds: only for want of another. */
+const A_BEAT = 3;
+/** Below this, in dBFS, a file holds no sound at all, and a sound played below the other is nearly none. */
 const NO_SOUND_DB = -80;
-/** How many stretches are heard for a scene in its own films, and with those of the scenes beside it. */
-const HEARD_OWN = 8;
-const HEARD_IN_ALL = 12;
+const FAINT_DB = -60;
+/**
+ * How tonal plain noise is, and how tonal the most tonal moment of a stretch may be. Over whole stretches of real films
+ * noise measured 4.5 dB, rooms 6.7 to 12 and scores 13.4 to 28.8, but a score that comes in halfway, or lies under a
+ * noise, hides in such an average from about 9 up: so every piece of a stretch is held to this, not its average.
+ */
+const PLAIN_TONE = 5;
+const MOST_TONAL = 9;
+/** A stretch this near one that held nothing but music is probably scored too, in seconds. */
+const SAME_SCORE = 45;
+/** How many stretches are heard for a scene in its own films, and with those of the scenes beside it: about one in six is plain. */
+const HEARD_OWN = 24;
+const HEARD_IN_ALL = 36;
+/** How many parts of a long stretch are offered on each side of the one nearest the picture. */
+const PARTS_BESIDE = 8;
 /** How long the sound takes to go and to come where it begins again, in frames on each side: too short to notice, long enough not to click. */
 export const JOIN_FRAMES = 2;
 
 /** What notes call sung or played music. In lower case, so that a surname such as Singer is not one; a word that only sounds like it costs one stretch. */
-const MUSIC = /\b(?:songs?|sings?|singers?|singing|sang|sung|lyrics?|soundtracks?|music|musical|musicians?|melod(?:y|ies)|tunes?|choirs?|chorus|orchestras?|piano|guitars?|violins?|humming)\b/;
+const MUSIC = /\b(?:songs?|sings?|singers?|singing|sang|sung|lyrics?|soundtracks?|music|musical|musicians?|melod(?:y|ies)|tunes?|choirs?|chorus|orchestras?|piano|guitars?|violins?|humming|vocals|vocalists?)\b/;
 /** The same words where a sentence begins, but for the one that is also a surname. */
-const MUSIC_FIRST = /(?:^|[.!?:;]\s+)(?:Songs?|Singing|Sung|Lyrics|Soundtrack|Music|Musicians?|Melody|Choir|Orchestra|Piano|Guitar|Violin|Humming)\b/;
+const MUSIC_FIRST = /(?:^|[.!?:;]\s+)(?:Songs?|Singing|Sung|Lyrics|Soundtrack|Music|Musicians?|Melody|Choir|Orchestra|Piano|Guitar|Violin|Humming|Vocals|Vocalists?)\b/;
+/** A label that begins with that surname and goes on as one does not: "Singer (radio)", "Singer in the bar". */
+const SINGER_LABEL = /^Singers?\s+[(\[a-z]/;
 
 /** The moments of a watched video whose notes name a song, a singer or music, whoever is said to make it. */
 export function songRanges(mediaId: string, moments: ReadonlyArray<Pick<Moment, "startUs" | "endUs" | "seen" | "reading" | "people" | "said">>): SourceRange[] {
   const named = (text: string) => MUSIC.test(text) || MUSIC_FIRST.test(text);
-  return moments.filter((m) => [m.seen, m.reading, ...m.people.map((p) => p.who), ...m.said.map((s) => s.by ?? "")].some(named)).map((m) => ({ mediaId, inUs: m.startUs, outUs: m.endUs }));
+  const label = (text: string) => named(text) || SINGER_LABEL.test(text);
+  return moments.filter((m) => [m.seen, m.reading].some(named) || [...m.people.map((p) => p.who), ...m.said.map((s) => s.by ?? "")].some(label)).map((m) => ({ mediaId, inUs: m.startUs, outUs: m.endUs }));
 }
 
 /** The stretches of a video that can lie under a voice: clear of every word in its transcript, spoken or sung, and of `closed`, its titles and named songs. */
@@ -78,8 +105,9 @@ function longestSilence(voice: readonly Span[], length: number): Span {
 
 interface Candidate {
   source: SourceRange;
-  /** What speaks against it before it is heard, in the dB its unevenness is counted in. */
-  against: number;
+  /** What speaks against it before it is heard, in the dB its unevenness is counted in: where it is, and the least its length can cost. */
+  where: number;
+  least: number;
 }
 
 /** How far apart two spans are, in seconds. */
@@ -94,13 +122,19 @@ const partsOf = (shown: ReadonlyArray<{ film: Span; away: number }>) => (stretch
   const used = Math.min(stretch.to - stretch.from, LONGEST);
   const [near] = [...shown].sort((a, b) => a.away + between(a.film, stretch) - (b.away + between(b.film, stretch)));
   const first = Math.min(Math.max(stretch.from, (near.film.from + near.film.to - used) / 2), stretch.to - used);
-  const starts = Array.from({ length: 2 * HEARD_OWN + 1 }, (_, i) => first + (i - HEARD_OWN) * LONGEST).filter((from, i) => i === HEARD_OWN || (from >= stretch.from && from + used <= stretch.to));
+  const starts = Array.from({ length: 2 * PARTS_BESIDE + 1 }, (_, i) => first + (i - PARTS_BESIDE) * LONGEST).filter((from, i) => i === PARTS_BESIDE || (from >= stretch.from && from + used <= stretch.to));
   return starts.map((from) => ({ from, to: from + used, edge: stretch.edge, away: awayFrom({ from, to: from + used }) }));
 };
 
+/** What a stretch's length costs under a scene: how often it is heard again, and more where the longest silence outlasts it or it comes round like a beat. */
+function shortness(seconds: number, silence: Span, length: number): number {
+  const wanted = Math.min(LONGEST, length);
+  if (seconds >= wanted) return 0;
+  return 6 * Math.log2(wanted / seconds) + (seconds < silence.to - silence.from ? 10 : 0) + (seconds < A_BEAT ? 20 : 0);
+}
+
 /** The stretches of the films some shots show, best first by what is known without hearing them: long enough, and near what is on screen in the silence. */
 function candidates(shots: readonly SceneShot[], silence: Span, length: number, fps: FrameRate, free: (mediaId: string) => readonly FreeStretch[]): Candidate[] {
-  const wanted = Math.min(LONGEST, length);
   let at = 0;
   const shown = shots.flatMap((shot): Array<{ mediaId: string; film: Span; away: number }> => {
     const from = at / fps;
@@ -113,19 +147,54 @@ function candidates(shots: readonly SceneShot[], silence: Span, length: number, 
   return [...new Set(shown.map((s) => s.mediaId))]
     .flatMap((mediaId) =>
       free(mediaId).flatMap(partsOf(shown.filter((s) => s.mediaId === mediaId))).map(({ from, to, edge, away }): Candidate => {
-        const used = to - from;
-        const repeated = 4 * Math.log2(Math.max(1, wanted / used));
-        const heardAgain = used < silence.to - silence.from ? 10 : 0;
-        return {
-          source: { mediaId, inUs: Math.ceil(from * MICROSECONDS_PER_SECOND), outUs: Math.floor(to * MICROSECONDS_PER_SECOND) },
-          against: repeated + heardAgain + 3 * Math.log2(1 + away / 10) + (edge ? 30 : 0),
-        };
+        const where = 2 * Math.log2(1 + away / 10) + (edge ? 30 : 0);
+        return { source: { mediaId, inUs: Math.ceil(from * MICROSECONDS_PER_SECOND), outUs: Math.floor(to * MICROSECONDS_PER_SECOND) }, where, least: where + shortness(to - from, silence, length) };
       })
     )
-    .sort((a, b) => a.against - b.against);
+    .sort((a, b) => a.least - b.least);
 }
 
 const percentile = (sorted: readonly number[], p: number) => sorted[Math.floor(p * (sorted.length - 1))];
+
+interface Part {
+  source: SourceRange;
+  gainDb: number;
+  faint: boolean;
+  /** Good enough that no other scene's film is asked for a better one: neither nearly nothing nor so short that it is heard to repeat. */
+  good: boolean;
+  against: number;
+}
+
+/**
+ * The best part of a stretch that was heard, for a scene that wants `target` dBFS: every part of it, a piece at a time,
+ * that is not tonal anywhere, so what comes before a score begins can be used. Null when there is none.
+ */
+function bestPart({ source }: Candidate, { levels, tones }: Heard, target: number, wanted: number, cost: (seconds: number) => number): Part | null {
+  let best: Part | null = null;
+  // A piece is as tonal as the ones it runs into: the first moment of a note is too short to show in its own.
+  const around = tones.map((_, n) => Math.max(...tones.slice(Math.max(0, n - 1), n + 2)));
+  around.forEach((_, first) => {
+    let tonal = PLAIN_TONE;
+    for (let last = first; last < around.length; last++) {
+      tonal = Math.max(tonal, around[last]);
+      if (tonal > MOST_TONAL) return;
+      const from = first * TONE_STEP_S;
+      const to = last * TONE_STEP_S + TONE_PIECE_S;
+      const sorted = levels.slice(Math.round(from / LEVEL_STEP_S), Math.round(to / LEVEL_STEP_S)).sort((a, b) => a - b);
+      if (sorted.length === 0 || percentile(sorted, 0.1) < NO_SOUND_DB) continue;
+      const usual = percentile(sorted, 0.5);
+      const loudest = sorted[sorted.length - 1];
+      const gainDb = Math.round(Math.min(0, target - usual, target + PEAK_OVER - loudest) * 10) / 10;
+      const faint = usual + gainDb < Math.min(FAINT_DB, target - 1);
+      // How far it is from the level wanted counts both ways: what must be turned down far is an event, not a room, and what is too quiet cannot be turned up.
+      const against = cost(to - from) + 2 * (tonal - PLAIN_TONE) + loudest - percentile(sorted, 0.1) + Math.abs(target - usual) + (faint ? 10 : 0);
+      if (best && against >= best.against) continue;
+      const inUs = source.inUs + from * MICROSECONDS_PER_SECOND;
+      best = { source: { ...source, inUs, outUs: Math.min(source.outUs, inUs + (to - from) * MICROSECONDS_PER_SECOND) }, gainDb, faint, good: !faint && to - from >= Math.min(A_BEAT, wanted), against };
+    }
+  });
+  return best;
+}
 
 export interface RoomScene {
   sound: Exclude<FilmSound, "off">;
@@ -143,44 +212,54 @@ export interface RoomScene {
 
 /**
  * The sound of a scene's place. `none`: none of the film has a stretch with
- * any sound that can lie under a voice. `unread`: some might, and cannot be
- * read now.
+ * any sound, and without music, that can lie under a voice. `unread`: some
+ * might, and cannot be read now.
  */
 export async function roomUnder({ sound, shots, beside, voice, fps, voiceLufs, free, hear }: RoomScene): Promise<RoomBed | "none" | "unread"> {
   const frames = shots.reduce((sum, s) => sum + s.frames, 0);
   const length = frames / fps;
   const silence = longestSilence(voice, length);
   const target = voiceLufs - UNDER_VOICE[sound];
-  let heard = 0;
-  let unread = false;
-  const best = async (from: readonly SceneShot[], limit: number): Promise<RoomBed | null> => {
-    let found: { source: SourceRange; gainDb: number; against: number } | null = null;
-    for (const { source, against } of candidates(from, silence, length, fps, free)) {
+  // Films that did not answer, which are not asked again, and stretches heard already.
+  const unread = new Set<string>();
+  const heard = new Set<string>();
+  const best = async (from: readonly SceneShot[], limit: number): Promise<Part | null> => {
+    let found: Part | null = null;
+    const scored: SourceRange[] = [];
+    let left = candidates(from, silence, length, fps, free);
+    while (heard.size < limit) {
       // What is left can only be worse than what was found.
-      if (heard >= limit || (found && against >= found.against)) break;
-      heard += 1;
-      const levels = await hear(source);
-      if (levels === null) unread = true;
-      const sorted = [...(levels ?? [])].sort((a, b) => a - b);
-      if (sorted.length === 0 || percentile(sorted, 0.1) < NO_SOUND_DB) continue;
-      const usual = percentile(sorted, 0.5);
-      const loudest = sorted[sorted.length - 1];
-      const all = against + loudest - percentile(sorted, 0.1) + Math.max(0, target - usual);
-      if (found && all >= found.against) continue;
-      found = { source, gainDb: Math.round(Math.min(0, target - usual, target + PEAK_OVER - loudest) * 10) / 10, against: all };
+      left = left.filter((c) => !unread.has(c.source.mediaId) && !heard.has(keyOf(c.source)) && (!found || c.least < found.against));
+      const next = left.find(({ source }) => !scored.some((s) => s.mediaId === source.mediaId && Math.max(s.inUs - source.outUs, source.inUs - s.outUs) < SAME_SCORE * MICROSECONDS_PER_SECOND)) ?? left[0];
+      if (!next) break;
+      const sounds = await hear(next.source);
+      if (sounds === null) {
+        unread.add(next.source.mediaId);
+        continue;
+      }
+      heard.add(keyOf(next.source));
+      const part = bestPart(next, sounds, target, length, (seconds) => next.where + shortness(seconds, silence, length));
+      if (!part && sounds.tones.some((tone) => tone > MOST_TONAL)) scored.push(next.source);
+      if (part && (!found || part.against < found.against)) found = part;
     }
-    return found && { source: found.source, gainDb: found.gainDb, at: beginnings(frames, Math.floor(((found.source.outUs - found.source.inUs) * fps) / MICROSECONDS_PER_SECOND), voice, fps) };
+    return found;
   };
-  const own = await best(shots, HEARD_OWN);
-  if (own) return own;
+  let chosen = await best(shots, HEARD_OWN);
   // Film of its own that may do is worth waiting for: another scene's would then stay for good.
-  if (unread) return "unread";
-  for (const other of beside) {
-    const found = await best(other, HEARD_IN_ALL);
-    if (found) return found;
+  if (!chosen && unread.size > 0) return "unread";
+  if (unread.size === 0) {
+    for (const other of beside) {
+      if (chosen?.good) break;
+      const found = await best(other, HEARD_IN_ALL);
+      if (!chosen || found?.good || (chosen.faint && found?.faint === false)) chosen = found;
+    }
   }
-  return unread ? "unread" : "none";
+  if (!chosen) return unread.size > 0 ? "unread" : "none";
+  const { source, gainDb, faint } = chosen;
+  return { source, gainDb, at: beginnings(frames, Math.floor(((source.outUs - source.inUs) * fps) / MICROSECONDS_PER_SECOND), voice, fps), ...(faint ? { faint } : {}) };
 }
+
+const keyOf = (source: SourceRange) => `${source.mediaId}:${source.inUs}`;
 
 /**
  * The frames a stretch of `whole` frames begins at to fill `frames` frames: as

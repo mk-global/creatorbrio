@@ -696,15 +696,21 @@ Each picture's own sound changed wherever a picture did, fell away to nothing wh
 - One stretch of the film lies under a whole narrated scene at one level, and the pictures above it are silent (`room-tone.ts`).
   It is a scene's clips on a track of its own (`t-room`, shown as Film sound), role `ambience`, which the mix lowers by a further 12 dB while a voice is heard, as it does music.
 - The stretch holds no word of the film's transcript, spoken or sung, with the room words are given, no titles, and no moment whose notes name a singer, a song or music.
-  A song no note and no transcript names cannot be told from a room, so it can be chosen.
-- Stretches are ranked, not refused, by how they sound: long enough to repeat without being noticed, even, and near the picture shown in the scene's longest silence.
-  At most 12 seconds are used, and film before the first word or after the last only when there is nothing else.
-  FFmpeg measures them on this computer, at most 8 for a scene in its own films and 12 in all, each for at most 20 seconds; no model is asked.
+- Nor does it hold music nobody named, which film without words often is.
+  Held notes are lines in the spectrum that last, and a room has none: `tonality()` (`tonal.ts`) measures how far the strongest lines between about 120 and 2000 Hz stand above the noise beside them, for every second and a half.
+  A part of the film where any of these measures more than 9 dB is never used, also when there is nothing else, because a phrase of a score that comes round under a voice is worse than no sound.
+  Over whole stretches of real films plain noise measured 4.5 dB, rooms 6.7 to 12 and scores 13.4 to 28.8, but from about 9 dB up a score that comes in halfway, or lies under a noise, hides in such an average, so the limit holds for every moment and not for the average.
+  Music without held notes, such as a drum alone, cannot be told from a noise.
+- The parts left are ranked: plain, near the level wanted (what is louder counts against it), even, long enough to repeat without being noticed, and near the picture shown in the scene's longest silence.
+  At most 12 seconds are used, one shorter than 3 seconds only for want of another, and film before the first word or after the last only when there is nothing else.
+  They are measured on this computer from what FFmpeg decodes, at most 24 stretches for a scene in its own films and 36 in all, each for at most 20 seconds; no model is asked.
+  After a stretch that held only music the next one is taken from elsewhere in the film, and a film that does not answer is not asked again.
 - Its level is 29 dB under the narrator's own loudness for `quiet` and 23 dB for `present`.
   A loud stretch is turned down, and a quiet one is played as it is, never louder than its file, because the preview cannot play that.
 - A stretch shorter than the scene begins again under the narrator's words, in as few places as fill the scene, and in a silence only when no other way does.
-- A scene whose own films have no such stretch takes one from the films of the scenes nearest to it.
+- A scene whose own films have no such stretch, or only one that would play below about -60 dBFS or is shorter than 3 seconds, takes one from the films of the scenes nearest to it.
   When those have none either, an information finding names the scene (`no_film_sound`), its silences are silent, and the run goes on.
+  The same finding names a scene that has to do with a stretch so faint (`faint` on its record), and a narrated scene that shows no film.
 - When the film it would come from cannot be read, the scene stays as it was, with a finding that offers Resume (`film_sound_not_read`), and the video is not rendered until it can be read, as with a moment of film.
 - The stretch and its level are recorded with the scene's film, and kept with it: a film that cannot be read later changes nothing.
   A scene a person changed by hand is given none, and keeps the one it has as they left it.
@@ -748,6 +754,7 @@ After the scenes are laid out, every pass fits it to them (`music.ts`):
   A mastered song is far louder than a recorded voice, so a fixed gain would bury one narrator and be lost under another.
 - It comes up in the breaths between lines, and stays down in a silence that was left to the film (about a second or more with the film's own sound opened, `filmsOwn`), whose words, score or quiet are what is meant to be heard.
   In a scene with one steady sound of the film's place under it (#582) that is every silence of 0.8 seconds or more between the narrator's takes.
+  That sound is never tonal, so it adds no second tune to the creator's.
 
 It is separate from `direction`, so music on an older video never cuts it again.
 A plan written again keeps the video's music; a new video has its brand's ([Video Playbook](video-playbook.md)).

@@ -43,6 +43,7 @@ import { mediaLabel } from "@/lib/video/studio/media-labels";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
 import { measureLevels } from "./film-levels";
+import type { Heard } from "./room-tone";
 import { measureLoudness, SHORTEST_MUSIC_US, type MusicPiece } from "./music";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
 import type { MediaKind, Production, SourceRange, Transcript } from "@/types/production";
@@ -221,11 +222,11 @@ export class ProductionService {
     return lufs;
   }
 
-  /** How loud a stretch of a registered film is over time (#582), empty when it has no sound; null when it cannot be read now. */
-  async filmLevels(range: SourceRange, signal?: AbortSignal): Promise<number[] | null> {
+  /** How loud and how tonal a stretch of a registered film is over time (#582), empty when it has no sound; null when it cannot be read now. */
+  async filmLevels(range: SourceRange, signal?: AbortSignal): Promise<Heard | null> {
     const record = await this.#media.get(range.mediaId);
     if (!record) return null;
-    if (!record.facts.audio) return [];
+    if (!record.facts.audio) return { levels: [], tones: [] };
     return measureLevels(this.#media.originalPath(record), record.facts.audio, range, signal).catch(() => null);
   }
 

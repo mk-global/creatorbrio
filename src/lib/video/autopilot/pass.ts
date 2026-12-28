@@ -46,7 +46,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_VALIDATOR, RENDER_VERSION_ACCEPTED, SCENE_VALIDATOR, settledByPerson, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
-import { expectedCharacters, FILM_SOUND_NOT_READ, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, NO_FILM_SOUND, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
+import { expectedCharacters, FAINT_FILM_SOUND, FILM_SOUND_NOT_READ, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, NO_FILM_SHOWN, NO_FILM_SOUND, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
 import { expectedLengthFinding, expectedNarratedMs, lengthFinding, scenesMs, stillAccepted, takenFurther } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
@@ -95,7 +95,7 @@ import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
 import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
 import { mediaLabel, musicByHand } from "@/lib/video/studio/media-placement";
 import { musicOps, musicStretches, USUAL_VOICE_LUFS } from "./music";
-import { freeStretches, roomUnder, songRanges, type FreeStretch } from "./room-tone";
+import { freeStretches, roomUnder, songRanges, type FreeStretch, type Heard } from "./room-tone";
 import { earlierScenes, sameSubject, spansFrom, spansKept, spansText } from "./earlier-work";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet, type WordSpan } from "./take-pieces";
 
@@ -4067,23 +4067,28 @@ export class Pass {
       if (!free.has(mediaId)) free.set(mediaId, analysis ? freeStretches({ durationUs: analysis.durationUs, words: analysis.transcript.words }, [...titles, ...songs]) : []);
       return free.get(mediaId)!;
     };
-    const levels = new Map<string, number[] | null>();
+    const sounds = new Map<string, Heard | null>();
     // A film that did not answer is not waited for again in this pass.
     const unanswered = new Set<string>();
-    const hear = async (range: SourceRange): Promise<number[] | null> => {
+    const hear = async (range: SourceRange): Promise<Heard | null> => {
       if (unanswered.has(range.mediaId)) return null;
       const key = canonicalJson(range);
-      if (!levels.has(key)) levels.set(key, await this.deps.service.filmLevels(range, this.deps.signal));
+      if (!sounds.has(key)) sounds.set(key, await this.deps.service.filmLevels(range, this.deps.signal));
       this.checkAbort();
-      if (levels.get(key) === null) unanswered.add(range.mediaId);
-      return levels.get(key)!;
+      if (sounds.get(key) === null) unanswered.add(range.mediaId);
+      return sounds.get(key)!;
     };
     let voiceLufs: number | null = null;
     for (const [i, scene] of scenes.entries()) {
       const footage = footageOf.get(scene.id);
       const sound = this.filmSoundOf(scene);
       const take = this.narration.get(scene.id);
-      if (footage?.kind !== "shots" || !sound || sound === "off" || !take || heldBy(this.doc, scene) !== null) continue;
+      if (!sound || sound === "off" || !take || heldBy(this.doc, scene) !== null) continue;
+      if (footage?.kind !== "shots") {
+        // On the brand's background there is no film whose place could be heard.
+        if (!footage) this.findings.push({ code: "no_film_sound", severity: "info", sceneId: scene.id, message: NO_FILM_SHOWN });
+        continue;
+      }
       let room = footage.room;
       if (room === undefined) {
         voiceLufs ??= (await this.voiceLoudness([...this.narration.values()].map((t) => t.mediaId))) ?? USUAL_VOICE_LUFS;
@@ -4096,7 +4101,7 @@ export class Pass {
         room = found === "none" ? null : found;
         out.set(scene.id, { ...footage, room });
       }
-      if (room === null) this.findings.push({ code: "no_film_sound", severity: "info", sceneId: scene.id, message: NO_FILM_SOUND });
+      if (!room || room.faint) this.findings.push({ code: "no_film_sound", severity: "info", sceneId: scene.id, message: room ? FAINT_FILM_SOUND : NO_FILM_SOUND });
     }
     return { footageOf: out, unread };
   }
