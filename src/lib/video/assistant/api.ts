@@ -16,6 +16,8 @@ import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } 
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { AutopilotController, readCollectionLibrary } from "../autopilot/controller";
 import { SHORTEST_MUSIC_US } from "../autopilot/music";
+import { ProductionService } from "../autopilot/service";
+import { FilmLooks } from "../media/blank-picture";
 import { CollectionStore } from "../media/collections";
 import { scopeLibrary } from "../library/scoped";
 import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
@@ -45,6 +47,7 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
           finder: ctx.finder,
           collectionId,
           mediaIds: chosen,
+          looks: new FilmLooks((id) => new ProductionService(ctx.store, ctx.media, ctx.renders).previewFile(id), new AbortController().signal),
           library: async () => {
             const library = await readCollectionLibrary(ctx.media, collectionId);
             return mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library;

@@ -105,6 +105,8 @@ beforeEach(async () => {
   await answer("footage-search", SEARCH);
   await answer("footage-editor", CHOICE);
   await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S }]);
+  // The preview file film is measured on; what is in it is each test's to say.
+  await writeFile(path.join(ws.media.objectDir(CLIP), "proxy.mp4"), "a preview");
   const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Why they open the door", fromCollection: true }));
   if (created.status !== "applied") throw new Error(created.status);
 });
@@ -115,7 +117,9 @@ afterEach(async () => {
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 const notChosen = (report: { findings: Finding[] }) => report.findings.find((f) => f.code === "footage_not_chosen");
-async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"] } = {}) {
+/** Measures the film as having a picture throughout, unless a test says otherwise (#581). */
+const clear = async () => [];
+async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics, measureFilm = clear }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"]; measureFilm?: PassDeps["measureFilm"] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
@@ -130,7 +134,7 @@ async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
-    checkRender: async () => [], search: () => [], retrieve: async () => [], measureFrames: async (_, at) => at.map(() => null),
+    checkRender: async () => [], search: () => [], retrieve: async () => [], measureFrames: async (_, at) => at.map(() => null), measureFilm,
     narration: { installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: { ready: async () => ({ ok: true, identity: "stand-in" }), transcribe: async () => "" } },
   };
   return new Pass(deps, run, ID, "test").execute();
@@ -718,6 +722,104 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
       await pass({ ...named(), graphics });
       expect([CHOOSING, CHECKING].map((what) => calls.filter((c) => c.systemPrompt.includes(what)).length)).toEqual([1, 2]);
+    });
+  });
+
+  describe("film without a picture in it (#581)", () => {
+    const realized = async (sceneId: string) => (await ledger().listSteps()).filter((r) => r.kind === "realize" && r.unit === sceneId && r.status === "succeeded").at(-1)!;
+
+    it("leaves a video made before film was measured as it is, and measures none of it", async () => {
+      await pass();
+      const made = await doc();
+      // Both as they were made before (4104d19): the film of each scene, and what it is kept by.
+      expect(["scene-2", "scene-3"].map((id) => film(made, id).map((c) => [c.source.inUs, c.source.outUs]))).toEqual([
+        [[42_900_000, 48_000_000], [48_000_000, 53_100_000], [283_333, 3_716_666], [12_566_667, 16_000_000]],
+        [[30_533_333, 36_000_000], [36_000_000, 41_466_667]],
+      ]);
+      expect([(await realized("scene-2")).outputs.laidFor, (await realized("scene-3")).outputs.laidFor, ...(await ledger().listSteps()).filter((r) => r.kind === "script").map((r) => r.fingerprint)]).toEqual([
+        "504308b217f7fa249b5691f53b93f56835600fd2a243627d3929b1f0d7e3b0d7",
+        "7b9b2b9c99c2e89074b5a65b06184b0a5f18aa2c605153322d96d2fa1e338081",
+        "92ff7e630edc7d452bc6c6282d27373afef98965eb277f6d34d2dca05797ae12",
+      ]);
+      const records = await ledger().listSteps();
+      const [bills, measured] = [calls.length, vi.fn(async () => [{ inUs: 0, outUs: 64 * S }])];
+      const { run, report } = await pass({ measureFilm: measured as never });
+      expect([run.state, report.committedChangeSets, calls.length, measured.mock.calls.length]).toEqual(["idle", 0, bills, 0]);
+      expect(await ledger().listSteps()).toEqual(records);
+      expect((await doc()).timeline).toEqual(made.timeline);
+    });
+
+    /** Film with nothing to see in these stretches, given in seconds, as it is measured: with what is beside the film asked about. */
+    const blankAt = (...stretches: Array<[number, number]>) => vi.fn<NonNullable<PassDeps["measureFilm"]>>(async (_, film) => stretches.map(([from, to]) => ({ inUs: from * S, outUs: to * S })).filter((r) => r.inUs < film.outUs + 3.5 * S && film.inUs - 3.5 * S < r.outUs));
+    const touching = (clips: VideoClip[], ...stretches: Array<[number, number]>) => clips.filter(({ source }) => stretches.some(([from, to]) => source.inUs < to * S && from * S < source.outUs)).map((c) => c.id);
+    const laidFor = async (sceneId: string) => (await realized(sceneId)).outputs.laidFor;
+
+    it("lays a scene out clear of black and of its fades, wherever they fall, and measures and buys nothing again", async () => {
+      // In the boat's own shot after its picture, across the film that filled the rest, and in what would take its place.
+      const black: Array<[number, number]> = [[46.5, 48.5], [12, 13], [38, 38.6], [9, 9.5]];
+      const measured = blankAt(...black);
+      const { run, report } = await pass({ measureFilm: measured });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const d = await doc();
+      for (const sceneId of ["scene-2", "scene-3"]) {
+        const clips = film(d, sceneId);
+        expect(touching(clips, ...black)).toEqual([]);
+        for (const [i, c] of clips.entries()) if (i > 0) expect(c.start).toBe(clips[i - 1].start + clips[i - 1].duration);
+      }
+      // The moments chosen are still what is shown, and only what was picked was measured.
+      expect([shows(film(d, "scene-2")[0], 46), film(d, "scene-3").some((c) => shows(c, 34))]).toEqual([true, true]);
+      expect(codes(report)).not.toContain("film_blank");
+      expect(measured.mock.calls.length).toBeLessThan(40);
+      const [times, bills] = [measured.mock.calls.length, calls.length];
+      const again = await pass({ measureFilm: measured });
+      expect([again.report.committedChangeSets, measured.mock.calls.length, calls.length]).toEqual([0, times, bills]);
+    });
+
+    it("says that film could not be measured, tries it again on the next pass, and replaces it only if it is black", async () => {
+      const failing = vi.fn(async () => Promise.reject(new Error("no FFmpeg")));
+      const first = await pass({ measureFilm: failing });
+      expect(first.run.state, first.run.reason ?? "").toBe("idle");
+      const unsure = (report: { findings: Finding[] }) => report.findings.filter((f) => f.code === "film_unmeasured" && f.sceneId).map((f) => [f.sceneId, f.severity]);
+      expect(unsure(first.report)).toEqual([["scene-2", "info"], ["scene-3", "info"]]);
+      // Each piece twice, and no more.
+      const asked = failing.mock.calls.map((c) => JSON.stringify((c as unknown[])[1]));
+      expect(new Set(asked).size * 2).toBe(asked.length);
+      expect([await laidFor("scene-2"), await laidFor("scene-3")]).toEqual([undefined, undefined]);
+      const made = await doc();
+      const second = await pass({ measureFilm: failing });
+      expect([unsure(second.report).length, second.report.committedChangeSets]).toEqual([2, 0]);
+      // Measured at last: black under the second scene, and nothing wrong with the third.
+      const third = await pass({ measureFilm: blankAt([49, 50]) });
+      const now = await doc();
+      expect(unsure(third.report)).toEqual([]);
+      expect([touching(film(made, "scene-2"), [49, 50]).length, touching(film(now, "scene-2"), [49, 50]).length]).toEqual([1, 0]);
+      expect(film(now, "scene-3")).toEqual(film(made, "scene-3").map((c, i) => ({ ...c, start: film(now, "scene-3")[i].start })));
+      const settled = blankAt();
+      expect([(await pass({ measureFilm: settled })).report.committedChangeSets, settled.mock.calls.length]).toEqual([0, 0]);
+    });
+
+    it("ends when every film it turns to is black, stops nothing and says so", async () => {
+      let measured = 0;
+      const { run, report } = await pass({ measureFilm: async (_, f) => (measured++, [{ inUs: f.inUs, outUs: f.inUs + 200_000 }]) });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      expect(measured).toBeLessThan(60);
+      // There is no film left to show, so the scene keeps the brand background.
+      expect(film(await doc(), "scene-2")).toEqual([]);
+      expect(report.findings.filter((f) => f.code === "film_blank" && f.sceneId === "scene-2")).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("brand background") })]);
+    });
+
+    it("leaves a scene the person made final, and lays out clear of black only the one whose line changed", async () => {
+      await pass();
+      const made = await doc();
+      await edit([{ op: "setSceneStatus", sceneId: "scene-2", status: "final" }]);
+      await answer("footage-editor", { lines: [{ line: "L3", shots: [shot(1)], why: "The letter." }] });
+      await edit([{ op: "editScriptLine", lineId: made.storyboard!.scenes[2].scriptLineIds[0], text: "So the door was only ever a door, and the letter is what they were all of them talking about from the very start." }]);
+      const { report } = await pass({ measureFilm: blankAt([44.5, 47], [35, 35.5]) });
+      const now = await doc();
+      expect(film(now, "scene-2")).toEqual(film(made, "scene-2"));
+      expect(film(now, "scene-3").length).toBeGreaterThan(0);
+      expect(touching(film(now, "scene-3"), [44.5, 47], [35, 35.5])).toEqual([]);
+      expect(codes(report)).not.toContain("person_decision_kept");
     });
   });
 });

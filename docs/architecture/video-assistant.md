@@ -27,6 +27,7 @@ Pauses, the room around a quotation, film that plays by itself, quotations from 
 
 Everything is a change to the plan, never to clips, so a scene stays one that automatic production can cut again.
 Clips placed by hand outside scenes can be removed, and are otherwise never changed.
+Film it lets play by itself keeps clear of black or empty pictures and their fades (#581, [Film without a picture](video-autopilot.md#film-without-a-picture)), and the answer says so when that could not be checked.
 When scenes go or change places, such a clip keeps its place in the film: it moves with the scene it starts in, or with the end when it comes after the last one.
 Over a scene that is taken out it starts where the film goes on, and the answer says so.
 When it would then lie on another clip of its track, nothing is changed and the answer names it.

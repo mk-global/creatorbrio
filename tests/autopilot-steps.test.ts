@@ -29,7 +29,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
-const { checkRender, checkScene } = await import("@/lib/video/autopilot/checks");
+const { captionSpans, checkRender, checkScene, filmSpans } = await import("@/lib/video/autopilot/checks");
 const materialize = await import("@/lib/video/autopilot/materialize");
 const { OUTLINE_LIMITS, outlineInput, outlineOps, parseOutline, sceneDurationMs } = await import("@/lib/video/autopilot/outline");
 const { newAutopilotProduction, STUDIO_TRACKS } = await import("@/lib/video/production/new-production");
@@ -278,6 +278,91 @@ describe("checks", () => {
     expect(await evidence(good, { canvas: { width: 1920, height: 1080, fps: 30 } })).toEqual(["wrong_canvas"]);
     // Planned for ten seconds: the duration is wrong, and the frame at nine seconds is not there; each said once.
     expect(await evidence(good, { durationFrames: 300, sceneFrames: [{ sceneId: "scene-1", frame: 30 }, { sceneId: "scene-2", frame: 270 }] })).toEqual(["wrong_duration", "frame_unavailable"]);
+  });
+
+  describe.skipIf(FFMPEG_MISSING)("film without a picture in it (#581)", { timeout: 60_000 }, () => {
+    const canvas = { width: 320, height: 180, fps: 30 } as const;
+    const check = (videoPath: string, seconds: number, over: Partial<Parameters<typeof checkRender>[0]> = {}) =>
+      checkRender({ state: "succeeded", verificationOk: true, videoPath, canvas, durationFrames: seconds * 30, sceneFrames: [], film: [{ startFrame: 0, endFrame: seconds * 30, clipId: "clip-1", sceneId: "scene-1", plays: "footage" }], ...over });
+    /** A picture for two seconds, `between` for two, and a picture for two. */
+    const video = (name: string, between: string, over = "") => {
+      const file = path.join(workdir, `${name}.mp4`);
+      const picture = "testsrc2=s=320x180:r=30:d=2,setsar=1";
+      execFileSync(toolPath("ffmpeg")!, ["-nostdin", "-v", "error", "-filter_complex", `${picture}[a];${between},setsar=1[b];${picture}[c];[a][b][c]concat=n=3:v=1:a=0${over}`, "-c:v", "mpeg4", "-q:v", "2", "-pix_fmt", "yuv420p", "-y", file]);
+      return file;
+    };
+    const flat = (colour: string) => `color=c=${colour}:s=320x180:r=30:d=2`;
+
+    it("finds black under a caption between the middles of the scenes, and says when, which scene and what clears it", async () => {
+      // White words on the black: to the eye of a check that sees them, a picture.
+      const file = video("captioned", flat("black"), ",drawbox=x=80:y=140:w=160:h=16:color=white:t=fill:enable='between(t,1,5)'");
+      const found = { code: "black_frame", severity: "material", sceneId: "scene-1", clipId: "clip-1", message: expect.stringMatching(/^the picture is black from 0:02\.0 to 0:04\.0, .*; choose other footage/) };
+      expect(await check(file, 6, { sceneFrames: [{ sceneId: "scene-1", frame: 30 }], captions: [{ startFrame: 30, endFrame: 150, box: { left: 20, top: 130, right: 300, bottom: 165 } }] })).toEqual([found]);
+      expect(await check(file, 6)).toEqual([]);
+    });
+
+    it("finds a white-out and an empty colour, once for each clip it is in", async () => {
+      const film = [{ startFrame: 0, endFrame: 90, clipId: "clip-1", sceneId: "scene-1", plays: "moment" as const }, { startFrame: 90, endFrame: 180, clipId: "clip-2", sceneId: "scene-2", plays: "dialogue" as const }];
+      const [first, second, ...more] = await check(video("white", flat("white")), 6, { film });
+      expect([first.clipId, second.clipId, more]).toEqual(["clip-1", "clip-2", []]);
+      expect(first.message).toMatch(/^the picture is white from 0:02\.0 to 0:03\.0, .*another moment/);
+      expect(second.message).toMatch(/^the picture is white from 0:03\.0 to 0:04\.0, .*quoted words/);
+      expect((await check(video("grey", flat("gray")), 6)).map((f) => f.message)).toEqual([expect.stringContaining("one empty colour")]);
+    });
+
+    it("leaves a dark scene that can be read, a title on black, and a picture between black bars", async () => {
+      expect(await check(video("dark", "testsrc2=s=320x180:r=30:d=2,lutyuv=y=16+(val-16)/12:u=128:v=128"), 6)).toEqual([]);
+      expect(await check(video("title", `${flat("black")},drawbox=x=130:y=84:w=60:h=10:color=gray:t=fill`), 6)).toEqual([]);
+      const bars = ",drawbox=x=0:y=0:w=320:h=24:color=black:t=fill,drawbox=x=0:y=156:w=320:h=24:color=black:t=fill";
+      expect(await check(video("barred", "testsrc2=s=320x180:r=30:d=2", bars), 6)).toEqual([]);
+      expect(await check(video("barred-white", flat("white"), bars), 6)).toHaveLength(1);
+    });
+
+    it("judges only where the picture is film, and the middle of a scene by itself where it is not", async () => {
+      const file = video("fade", flat("black"));
+      const film = [{ startFrame: 0, endFrame: 60, clipId: "clip-1", sceneId: "scene-1" }, { startFrame: 120, endFrame: 180, clipId: "clip-2", sceneId: "scene-2" }];
+      expect(await check(file, 6, { film })).toEqual([]);
+      expect((await check(file, 6, { film, sceneFrames: [{ sceneId: "scene-1", frame: 90 }, { sceneId: "scene-2", frame: 150 }] })).map((f) => [f.sceneId, f.message])).toEqual([["scene-1", "the frame in the middle of this scene is black"]]);
+    });
+
+    it("says that the picture could not be read, when it was stopped or ends early, and never passes it", async () => {
+      const file = video("cut", flat("black"));
+      const stopped = new AbortController();
+      stopped.abort();
+      const evidence = { state: "succeeded", verificationOk: true, videoPath: file, canvas, durationFrames: 180, sceneFrames: [], film: [{ startFrame: 0, endFrame: 180, clipId: "clip-1" }] };
+      expect((await checkRender(evidence, stopped.signal)).map((f) => f.code)).toEqual(["picture_unmeasured"]);
+      expect((await check(file, 9)).map((f) => f.code)).toEqual(["wrong_duration", "picture_unmeasured"]);
+    });
+  });
+
+  it("reads from the plan where the picture is film: not under a card, a graphic that hides it, an image or the closing fade (#581)", () => {
+    const layer = (clipId: string, startFrame: number, durationFrames: number, more: object = {}) => ({ clipId, trackId: "t", trackIndex: 1, kind: "video", mediaId: "m", startFrame, durationFrames, sourceInUs: 0, placement: {}, ...more });
+    const graphic = (clipId: string, id: string, startFrame: number, durationFrames: number, more: object = {}) => ({ clipId, trackId: "g", trackIndex: 5, capability: { id, version: "1.0.0", params: {} }, startFrame, durationFrames, ...more });
+    const plan = {
+      durationFrames: 400,
+      video: [layer("back", 0, 300, { kind: "still", sourceInUs: undefined, trackIndex: 0 }), layer("film", 20, 80), layer("held", 100, 50, { kind: "still" }), layer("last", 300, 60)],
+      graphics: [graphic("words", "captions.timed", 0, 400), graphic("label", "graphics.lower-third", 40, 20), graphic("chart", "graphics.motion", 60, 30, { covers: { startFrame: 65, endFrame: 85 } }), graphic("end", "graphics.fade", 340, 20), graphic("card", "graphics.title-card", 380, 20)],
+    };
+    const clip = (id: string, start: number, duration: number, sceneId?: string) => ({ id, start, duration, kind: "video", ...(sceneId ? { sceneId } : {}) });
+    const doc = { timeline: { tracks: [{ id: "t", clips: [clip("film", 20, 80, "scene-1"), clip("held", 100, 50, "scene-1"), clip("last", 300, 60)] }] }, storyboard: { scenes: [{ id: "scene-1", scriptLineIds: ["l1"] }] } };
+    const film = { clipId: "film", sceneId: "scene-1", plays: "footage" };
+    expect(filmSpans(doc as never, plan as never)).toEqual([
+      { startFrame: 20, endFrame: 65, ...film },
+      { startFrame: 85, endFrame: 100, ...film },
+      { startFrame: 100, endFrame: 150, ...film, clipId: "held" },
+      { startFrame: 300, endFrame: 340, clipId: "last" },
+      // Nothing is drawn after the last clip until the card.
+      { startFrame: 360, endFrame: 380 },
+    ]);
+  });
+
+  it("finds where captions are drawn for as long as each cue is shown (#581)", () => {
+    const params = { preset: "sentence", position: "lower", accent: "#ffffff", cues: [{ start: 0, end: 30, text: "Short." }, { start: 30, end: 90, text: "A longer sentence that has to be set on more than one line to fit at all, whatever its size." }] };
+    const plan = { canvas: { width: 1920, height: 1080, fps: 30 }, graphics: [{ clipId: "words", capability: { id: "captions.timed", version: "1.0.0", params } }], captions: [{ clipId: "words", startFrame: 100, endFrame: 130, text: params.cues[0].text }, { clipId: "words", startFrame: 130, endFrame: 190, text: params.cues[1].text }] };
+    const [one, two] = captionSpans(plan as never);
+    expect([one.startFrame, one.endFrame, two.startFrame, two.endFrame]).toEqual([100, 130, 130, 190]);
+    expect(two.box.top).toBeLessThan(one.box.top);
+    expect([one.box.bottom, one.box.top > 540]).toEqual([two.box.bottom, true]);
   });
 
   it.skipIf(FFMPEG_MISSING)("hears narration where a take plays, expecting it quieter by the take's gain, and says when the sound cannot be read (#366)", { timeout: 60_000 }, async () => {

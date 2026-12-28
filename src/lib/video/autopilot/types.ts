@@ -170,6 +170,8 @@ export interface Finding {
   severity: "material" | "info";
   message: string;
   sceneId?: string;
+  /** The clip a finding of the finished video is about (#581), so what a person has decided of it since can be told. */
+  clipId?: string;
   /** The script lines a finding is about, so the Studio can mark them (#345). */
   lineIds?: string[];
   /**

@@ -42,7 +42,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
-| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, one non-black frame in the middle of each scene's clips as the production holds them, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`), like missing tools, is checked again on the next pass |
+| `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, a picture in every stretch of film ([Film without a picture](#film-without-a-picture)), one non-black frame in the middle of each scene's clips as the production holds them where that is not film, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`) and a picture it cannot read through (`picture_unmeasured`), like missing tools, is checked again on the next pass |
 
 When every scene is realized, the render passes its checks with no material finding, no editorial finding is open on what automatic production wrote (`editorial_open`) and no material narration finding stands (narration asked for and not made, or a take that does not say its words, [Narration](#narration)), the production advances to `review`.
 A scene the person keeps against changed inputs is reported on every pass but does not hold `review`: only the person can settle it, and they may choose to keep it.
@@ -545,6 +545,7 @@ The frame is taken as the cited words end or just after, inside the shot they en
 Before the script is committed, up to five such moments are measured with FFmpeg's `blurdetect` on the footage's preview file, and the clearest is held.
 The choice is written to the script's step record first (`outputs.frames`), so a restart commits the same frame and measures nothing again.
 Without FFmpeg, a preview file or its drive, or after 4 seconds, the default moment stands.
+A moment in a stretch without a picture is not among them, and when all of them are in one the line has moving footage ([Film without a picture](#film-without-a-picture)).
 Sharpness is all that is measured: nothing looks at what the frame shows, so the person should check that a hold shows what its line needs.
 
 **How a scene is laid out** (`picture-layout.ts`, deterministic).
@@ -588,6 +589,7 @@ That footage first keeps clear of everything the video shows and of the whole of
 It comes from a dream, a memory or a recap only when the evidence itself does, or when all other film near is shown already.
 It repeats film only when every kind of film near has been shown.
 Held frames and cards ([Pictures](#pictures)) keep their places, with chosen footage around them.
+None of it is black or empty ([Film without a picture](#film-without-a-picture)).
 
 **What is kept.**
 The choice is one step record per scene, for the text of its narrator lines and `FOOTAGE_CHOICE_VERSION` only.
@@ -611,6 +613,39 @@ When every watched moment is a title or on screen already, or the search finds n
 The finding then says there is no footage left to choose from and does not offer Resume; the first pass after more footage is watched, or after a changed line frees some, makes the choice.
 A scene that is about videos not watched yet is made with the footage near its evidence, with a `footage_not_watched` finding, and is recorded as made so: watching those videos later never changes a video's pictures by itself.
 A run started before #536 has no `choosesFootage` in its source and keeps the pictures it has.
+
+### Film without a picture
+
+Films are black, white or one flat colour for a moment between scenes, and fade into it and out of it (#581).
+The notes of a film do not say so, and a caption hides it from anyone who only samples a frame, so it is measured (`src/lib/video/media/blank-picture.ts`), with FFmpeg and no paid call.
+
+**What counts.**
+A frame is made 96 by 54 grey cells, and its contrast is how far its brightest cells are above its darkest, the outermost 0.2% of each left out.
+A contrast of 6 or less, of 255, for at least 0.2 seconds is a stretch without a picture.
+Brightness would not do: a face in a dark room can be darker than the end of a fade, and white is as empty as black.
+The limit was set on every frame of four episodes: the stretches found are the same at every limit from 2 to 16 except one short dip through black, which 6 finds and 5 misses.
+Black bars that stay throughout are left out first, above and below or at the sides, so a white-out between them is found and a dark film between them is not.
+The fade on each side belongs to the stretch: it is followed for as long as the picture a third of a second further on is still clearly stronger, for at most 3 seconds.
+
+**Choosing film.**
+In a run that chooses footage, the film picked for a narrator scene is measured on the preview file, with 3.5 seconds on each side so a whole fade is seen, and what is found is never shown: the scenes are laid out again without it, at most six times.
+Pinned footage is no exception, and a held picture in such a stretch gives way to moving film.
+Only film just picked is measured: a scene that keeps its film, or that the person holds, is neither measured nor changed.
+Film that cannot be measured is tried once more and then used, with a `film_unmeasured` information finding, and its scene is recorded so that the next pass measures it again.
+When film without a picture is all there is, or some may still be shown after the last try, a `film_blank` information finding says so.
+None of this stops a run.
+
+**A script's own film** (`script-film.ts`) is settled before the script is committed.
+A held frame gives way to another moment or to moving film, a moment of film keeps its longest part that has a picture or is left out when that is shorter than 1.5 seconds, and the film after a quotation ends where the fade begins.
+Quoted words are never cut.
+A `film_blank_avoided` information finding says how many were changed.
+
+**The finished video** is read once from beginning to end by `check-render`, without what lies under a caption (`captionBox`).
+Every stretch of film without a picture is a `black_frame` finding with its time, its scene and what clears it.
+Frames that show an image, a card or a graphic that hides the film, and the closing fade, are not judged as film.
+The finding is material, and is an information finding while the person holds the scene or placed the clip: that is decided each time the finding is read, so it follows the person's decision without checking the video again.
+A picture that cannot be read through in a minute and twice the video's length is `picture_unmeasured`: it never passes, and is tried again on the next pass.
+A video checked before this existed (version 2 of the check) stays checked, and keeps its film.
 
 ### What an edit leaves of the work already done
 
@@ -658,6 +693,7 @@ A held frame such a silence begins over is let go there: the film moves on from 
 It stays held when its shot ends too soon to be worth it.
 
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
+In a new script it also ends before a fade to black or white ([Film without a picture](#film-without-a-picture)).
 Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
 When a video ends on film, whatever of the ending's hold the film does not give after its last word is given by holding its last picture, and the fade lies at the end of it.
 The last picture stays at least as long as the fade lasts, so nothing said fades away.
@@ -1252,6 +1288,8 @@ If the run cannot be started after the production was created (its run record ca
 ## Limits
 
 - Footage is chosen from notes made of the videos, not by looking at them again, so a wrong note is a wrong picture; "Why these pictures" shows each picture that was chosen.
+- Black film before a quotation's first word or under its words, or after one the assistant added, is not avoided, only reported by the check of the finished video.
+- Black film with something else drawn on it, as a label or a burned-in subtitle, and a clip that ends in a fade before it is black for 0.2 seconds, are not found in the finished video.
 - The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
 - The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
 - A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.

@@ -194,8 +194,10 @@ export interface Finder {
   film(find: string): Promise<FoundFilm[]>;
   /** What the searches made so far used, in US dollars. */
   costUsd?(): number;
-  /** The stretch around a found moment that can play by itself, about `ms` long, clear of `avoid`. */
+  /** The stretch around a found moment that can play by itself, about `ms` long, clear of `avoid` and of film without a picture in it (#581). */
   wordless(found: FoundFilm, ms: number, avoid: readonly SourceRange[]): Promise<SourceRange | null>;
+  /** Whether a stretch given by `wordless` could not be checked for black or empty pictures (#581). */
+  unsure?(source: SourceRange): boolean;
   words(said: string, near: readonly string[]): Promise<{ text: string; spoken: SpokenAnchor; range: SourceRange } | null>;
 }
 
@@ -462,7 +464,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         used.push(source);
         const lengthMs = Math.round((source.outUs - source.inUs) / 1000);
         place(at, newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
-        done.push(`${secs(lengthMs / 1000)} of film by itself ${scene ? "after" : "before everything else, ahead of"} ${quoted((scene ? [...scene.scriptLineIds].reverse() : (draft.scenes[1]?.scriptLineIds ?? [])).map((id) => lines.get(id)?.text).find(Boolean) ?? (scene ?? draft.scenes[1])?.title ?? "the opening")}: ${short(found.shows, 110)}`);
+        done.push(`${secs(lengthMs / 1000)} of film by itself ${scene ? "after" : "before everything else, ahead of"} ${quoted((scene ? [...scene.scriptLineIds].reverse() : (draft.scenes[1]?.scriptLineIds ?? [])).map((id) => lines.get(id)?.text).find(Boolean) ?? (scene ?? draft.scenes[1])?.title ?? "the opening")}: ${short(found.shows, 110)}${finder.unsure?.(source) ? " (it could not be checked for black pictures)" : ""}`);
         break;
       }
       case "quote": {
