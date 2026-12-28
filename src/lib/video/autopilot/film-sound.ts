@@ -115,12 +115,16 @@ export function filmGain(sound: FilmSound, source: SourceRange, frames: number, 
  * begins over it: the film moves on from that very frame, with its own sound,
  * so the silence is the film's and not a stopped picture without any. The
  * frame is then held still, because a moving picture would jump as it is let
- * go. `film` gives a video's length and shots; null keeps its frames held.
+ * go. `film` gives a video's length, its shots and where it is known to have no
+ * picture, which no frame is let go into (#581): it is held longer, so that the
+ * film ends where its picture does, or for good. Null keeps its frames held.
  */
-export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[] } | null): SceneShot[] {
+export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[]; blank?: readonly SourceRange[] } | null): SceneShot[] {
   const total = shots.reduce((sum, s) => sum + s.frames, 0) / fps;
   const silences = outside(voice, total, FILMS_OWN);
   const out: SceneShot[] = [];
+  /** How far a video can be shown from a moment in it before it has no picture. */
+  const pictureUntil = (mediaId: string, fromUs: number) => Math.min(Infinity, ...(film(mediaId)?.blank ?? []).filter((b) => b.outUs > fromUs).map((b) => Math.max(fromUs, b.inUs)));
   let at = 0;
   for (const shot of shots) {
     at += shot.frames;
@@ -129,7 +133,7 @@ export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[]
     if (shot.kind === "film" && last?.kind === "film" && last.released && last.source.mediaId === shot.source.mediaId && Math.abs(shot.source.inUs - last.source.inUs) < 1_000_000 / fps) {
       const frames = last.frames + shot.frames;
       const outUs = last.source.inUs + framesToSourceSpanUs(frames, fps);
-      if (outUs <= (film(shot.source.mediaId)?.durationUs ?? 0)) {
+      if (outUs <= Math.min(film(shot.source.mediaId)?.durationUs ?? 0, pictureUntil(shot.source.mediaId, last.source.inUs))) {
         out[out.length - 1] = { ...last, frames, source: { ...last.source, outUs } };
         continue;
       }
@@ -140,7 +144,7 @@ export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[]
       out.push(shot);
       continue;
     }
-    let frames = Math.min(shot.frames, Math.round((at / fps - quiet.from) * fps));
+    let frames = Math.min(shot.frames, Math.round((at / fps - quiet.from) * fps), Math.floor(((pictureUntil(shot.mediaId, shot.frameUs) - shot.frameUs) * fps) / 1e6));
     const ends = () => shot.frameUs + framesToSourceSpanUs(frames, fps);
     const cut = video.shots.map((s) => s.endUs).filter((c) => c > shot.frameUs && c < ends());
     // Held a little longer rather than let go into a flash of the next shot.

@@ -724,7 +724,7 @@ There it is the gain of the footage's own clip (`film-sound.ts`), so the preview
 It is low under the voice, comes up where the narrator is quiet, and is silent around anything said in the film while the narrator speaks, so two people are never heard at once.
 A silence of 1.2 seconds or more is left to the film with all its sound: a song's words are in a transcript too, and muting them there would be a hole.
 A held frame such a silence begins over is let go there: the film moves on from that very frame, with its sound, so the silence is the film's and not a stopped picture without any.
-It stays held when its shot ends too soon to be worth it.
+It is held longer where the film ahead has no picture, so that what plays ends before that ([Film without a picture](#film-without-a-picture)), and it stays held when its shot or its picture ends too soon to be worth it.
 
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
 In a new script it also ends before a fade to black or white ([Film without a picture](#film-without-a-picture)).

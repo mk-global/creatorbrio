@@ -775,6 +775,24 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       expect([again.report.committedChangeSets, measured.mock.calls.length, calls.length]).toEqual([0, times, bills]);
     });
 
+    it("lets a held frame go in a planned silence only as far as the film has a picture", async () => {
+      // A short line, so the frame held for it is still on screen when it ends.
+      await answer("director", { ...SCRIPT, chapters: [{ ...SCRIPT.chapters[0], sections: [SCRIPT.chapters[0].sections[0], says("context", "It is a clear warning, and she looks.", "And yet nobody in the room moves, and nobody says what every one of them must be thinking about by now, which is that it was opened long before any of them came here tonight.")] }, SCRIPT.chapters[1]] });
+      await answer("footage-editor", { lines: [{ line: "L1", shots: [shot(BOAT, 1, true)], why: "She looks." }, ...CHOICE.lines.slice(1)] });
+      const black: Array<[number, number]> = [[47.2, 49.5]];
+      const measureFilm = blankAt(...black);
+      await pass({ measureFilm });
+      const scene = (await doc()).storyboard!.scenes[1];
+      await edit([{ op: "editScene", sceneId: "scene-2", patch: { cut: { pauses: [{ lineId: scene.scriptLineIds[0], ms: 2500 }] } } }]);
+      const { run, report } = await pass({ measureFilm });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const clips = film(await doc(), "scene-2");
+      expect(touching(clips, ...black)).toEqual([]);
+      // It was let go all the same: film plays on from the very frame that was held.
+      expect(clips.some((c) => Math.abs(c.source.inUs - 46 * S) < 40_000)).toBe(true);
+      expect(codes(report)).not.toContain("film_blank");
+    });
+
     it("says that film could not be measured, tries it again on the next pass, and replaces it only if it is black", async () => {
       const failing = vi.fn(async () => Promise.reject(new Error("no FFmpeg")));
       const first = await pass({ measureFilm: failing });

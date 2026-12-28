@@ -4032,7 +4032,7 @@ export class Pass {
     const voice = this.voiceIn(take);
     const film = (mediaId: string) => {
       const analysis = library.analysis(mediaId);
-      return analysis && { durationUs: analysis.durationUs, shots: this.shotsIn(library, blank)(mediaId) };
+      return analysis && { durationUs: analysis.durationUs, shots: this.shotsIn(library, blank)(mediaId), blank: blank.filter((b) => b.mediaId === mediaId) };
     };
     const released = releaseHolds(shots, voice, fps, film);
     if (this.steadySound) return released;
