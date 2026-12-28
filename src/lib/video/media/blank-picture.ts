@@ -39,8 +39,8 @@ const GROWS = { share: 1.05, by: 2 } as const;
 const SPECK = 0.002;
 /** Black at the edges is only taken for bars where at least this share of the frame is left between them: a 9:16 picture in a 16:9 frame leaves 0.32. */
 const LEAST_BETWEEN_BARS = 0.3;
-/** The most by which two bars may differ, in cells. */
-const UNEVEN_BARS = 1;
+/** The most by which two bars may differ, as a share of that side of the frame: one cell of a wide picture's height, two of a tall one's. */
+const UNEVEN_BARS = 0.019;
 /** Film measured on each side of what is asked about: a whole fade and what it is compared with, so a fade that began outside is known. */
 export const AROUND_US = FADE_US + 500_000;
 /** Frames measured in each second of film. */
@@ -104,7 +104,7 @@ function betweenBars(frames: readonly GreyFrame[], { width, height }: Grid): Cel
     if (first === -1) return [0, brightest.length];
     // The cells beside a bar are part bar and part picture, so they go with it.
     const [before, after] = [first, brightest.length - 1 - last];
-    if (Math.abs(before - after) > UNEVEN_BARS || last + 1 - first < brightest.length * LEAST_BETWEEN_BARS) return [0, brightest.length];
+    if (Math.abs(before - after) > Math.round(brightest.length * UNEVEN_BARS) || last + 1 - first < brightest.length * LEAST_BETWEEN_BARS) return [0, brightest.length];
     return [before === 0 ? 0 : first + 1, after === 0 ? brightest.length : last];
   };
   const [top, bottom] = within(rows);

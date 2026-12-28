@@ -629,7 +629,7 @@ Only a pair of bars of the same size, with at least three tenths of the frame be
 The fade on each side belongs to the stretch: it is followed for as long as the picture a third of a second further on is still clearly stronger, for at most 3 seconds.
 
 **Choosing film.**
-In a run that chooses footage, the film picked for a narrator scene is measured on the preview file, with 3.5 seconds on each side so a whole fade is seen, and what is found is never shown: the scenes are laid out again without it, at most six times.
+In a run that chooses footage, the film picked for a narrator scene is measured on the preview file, with 3.5 seconds on each side so a whole fade is seen, and what is found is never shown: the scenes are laid out again without it, at most six times in all, and as often once more in a pass that chooses motion graphics.
 Only the middle of the film that covers the video's canvas is measured, because that is all a tall or square video shows of a wide film.
 Each stretch is kept clear of by two frames more on each side, since its edges are found up to about a frame apart from one measuring to the next.
 Pinned footage is no exception, and a held picture in such a stretch gives way to moving film.

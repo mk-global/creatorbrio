@@ -83,6 +83,13 @@ describe("how a small grey frame looks", () => {
     expect(contrast(frame((x) => (x >= 33 && x < 63 ? 255 : 0)))).toEqual([0]);
   });
 
+  it("takes bars of nearly the same size for bars in a tall frame as in a wide one", () => {
+    const tall = gridFor({ width: 1080, height: 1920 });
+    const between = (g: typeof tall, top: number, bottom: number) => looksOf([{ cells: Uint8Array.from({ length: g.width * g.height }, (_, i) => (Math.floor(i / g.width) >= top && Math.floor(i / g.width) < g.height - bottom ? 255 : 0)) }], g)[0].contrast;
+    expect([between(tall, 11, 13), between(grid, 7, 8)]).toEqual([0, 0]);
+    expect([between(tall, 11, 14), between(grid, 7, 9)].map((c) => c > 200)).toEqual([true, true]);
+  });
+
   it("takes a flat bright thing on a dark ground for a picture, not for one between bars", () => {
     const lit = (left: number, top: number, right: number, bottom: number) => contrast(frame((x, y) => (x >= left && x < right && y >= top && y < bottom ? 250 : 2)))[0] > 200;
     // Dark below only, at one side only, more at one side than at the other, and all round, in the middle too.
