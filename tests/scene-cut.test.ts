@@ -185,10 +185,17 @@ describe("the film's sound under the narrator", () => {
     // Too little film before it: held for good. Black before the frame or after the silence changes nothing.
     expect(go([10.2, 14])).toEqual([hold]);
     expect(go([8, 9.5], [12, 14])).toEqual(go());
-    // Nor does the film that went on from the frame go on in one piece across it.
+    // The film that goes on from the frame counts too: one piece up to the black, or the frame stays held. Never the same moment twice.
     const on = { kind: "film" as const, frames: 60, source: { mediaId: "m", inUs: 10 * S, outUs: 12 * S } };
-    const joined = releaseHolds([hold, on], [{ from: 0, to: 4 }, { from: 7, to: 8 }], 30, film([12.5, 15]));
-    expect(joined.map((s) => [s.kind, s.frames])).toEqual([["hold", 120], ["film", 60], ["film", 60]]);
+    const going = (length: number, ...blank: Array<[number, number]>) => releaseHolds([hold, on], [{ from: 0, to: 4 }, { from: 7, to: 8 }], 30, () => ({ ...film(...blank)(), durationUs: length * S }));
+    expect(going(60, [13.5, 15])).toEqual([
+      { kind: "hold", frames: 135, mediaId: "m", frameUs: 10 * S },
+      { kind: "film", frames: 105, source: { mediaId: "m", inUs: 10 * S, outUs: 13.5 * S }, released: true },
+    ]);
+    expect(going(60, [12.5, 15])).toEqual([hold, on]);
+    // The end of the video is no different.
+    expect(going(13.5)).toEqual(going(60, [13.5, 15]));
+    expect(going(12.5)).toEqual([hold, on]);
   });
 
   it("knows a word's end can hold the silence after it", () => {

@@ -793,6 +793,26 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       expect(codes(report)).not.toContain("film_blank");
     });
 
+    it("never plays the same moment twice where the film goes on from a held picture and has none soon after", async () => {
+      const again: Array<[string, string]> = [];
+      for (const [i, [frame, pause, black]] of ([[37, 2500, [39, 41]], [37, 1500, [39.5, 41]], [37, 2500, [40.5, 43]]] as Array<[number, number, [number, number]]>).entries()) {
+        const measureFilm = blankAt(black);
+        if (i === 0) {
+          await answer("director", { ...SCRIPT, chapters: [{ ...SCRIPT.chapters[0], sections: [SCRIPT.chapters[0].sections[0], says("context", "It is a clear warning, and she looks.", "And yet nobody in the room moves, and nobody says what every one of them must be thinking about by now, which is that it was opened long before any of them came here tonight.")] }, SCRIPT.chapters[1]] });
+          await pass({ measureFilm });
+        }
+        const scene = (await doc()).storyboard!.scenes[1];
+        const line = scene.scriptLineIds[0];
+        await edit([{ op: "editScene", sceneId: "scene-2", patch: { visual: { ...scene.visual, pictures: [{ kind: "hold", lineId: line, mediaId: CLIP, frameUs: frame * S, move: "none", purpose: "Who is meant" }] }, cut: { pauses: [{ lineId: line, ms: pause }] } } }]);
+        const { run } = await pass({ measureFilm });
+        expect(run.state, run.reason ?? "").toBe("idle");
+        const clips = film(await doc(), "scene-2");
+        expect(touching(clips, black)).toEqual([]);
+        for (const [n, c] of clips.entries()) for (const o of clips.slice(n + 1)) if (c.source.mediaId === o.source.mediaId && c.source.inUs < o.source.outUs - 40_000 && o.source.inUs < c.source.outUs - 40_000) again.push([`${frame} ${pause}`, `${c.id} ${o.id}`]);
+      }
+      expect(again).toEqual([]);
+    });
+
     it("says that film could not be measured, tries it again on the next pass, and replaces it only if it is black", async () => {
       const failing = vi.fn(async () => Promise.reject(new Error("no FFmpeg")));
       const first = await pass({ measureFilm: failing });
