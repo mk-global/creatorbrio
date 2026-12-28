@@ -28,8 +28,8 @@ import { digest } from "@/lib/video/autopilot/fingerprint";
 import { chapterViews, takenOn, type EditorialFinding } from "@/lib/video/autopilot/editorial";
 import { DEFAULT_ROOM, withRoom } from "@/lib/video/autopilot/scene-cut";
 import { dialogueSceneMs, narratorSceneMs } from "@/lib/video/autopilot/scene-length";
-import { dialogueBoundsBroken, lineDigest, type NarratableClaim } from "@/lib/video/autopilot/script";
-import { parseSourceScript, quotationIn, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "@/lib/video/autopilot/source-script";
+import { dialogueBoundsBroken, lineDigest, scriptBudget, type NarratableClaim } from "@/lib/video/autopilot/script";
+import { parseSourceScript, quotationIn, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, SOURCE_SCRIPT_SCHEMA, SOURCE_SCRIPT_SYSTEM_PROMPT, type SourceOffer } from "@/lib/video/autopilot/source-script";
 import { chunksByBlob } from "@/lib/video/autopilot/verification";
 import { SPEECH_LATER_TRACK } from "@/lib/video/library/analysers";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
@@ -273,6 +273,25 @@ describe("what a source script is bought for", () => {
     expect([...sourceOffer(evidence, () => true).quotable.keys()]).toEqual(["claim-0", "claim-1"]);
     expect(sourceOffer(evidence, () => false).quotable.size).toBe(0);
   });
+
+  it("never offers a passage shorter than a quotation may be, and still lets the narrator cite its claim (#574)", () => {
+    const lib = library();
+    const span = (words: string) => lib.searchText(words, { collectionId: COLLECTION })[0];
+    const passage = (words: string) => ({ quote: words, span: span(words) });
+    // Three words, then four: quoting the first whole, as the prompt asks, would refuse the script.
+    const offer = sourceOffer([
+      { claimId: "claim-door", passages: [passage("Open the door"), passage(DOOR)] },
+      { claimId: "claim-again", passages: [passage("close it again")] },
+    ], () => true);
+    expect(offer.quotable.get("claim-door")!.map((p) => p.span.text)).toEqual([DOOR]);
+    expect(offer.quotable.has("claim-again")).toBe(false);
+    const production = newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "A door that cannot be closed", fromCollection: true });
+    const input = sourceScriptInput(production, BRAND.name, CLAIMS, offer, scriptBudget(production, { wpm: 150, takes: 0 }));
+    expect(input).toContain("Passages you may quote for C1 (1):");
+    expect(input).toContain("Passages you may quote for C2: none");
+    // The narrator cites C2, whose only passage is too short to quote.
+    expect(parse(scriptWith(dialogue(["C1", DOOR])), lib, offer).ok).toBe(true);
+  });
 });
 
 // --- Through the pass ---------------------------------------------------------------------------------------
@@ -293,9 +312,16 @@ let ws: AutopilotWorkspace;
 let service: ProductionService;
 let engine: StandInNarrationEngine;
 let directed: ModelCall[];
+/** Runs after each call of the story director, so a test can change what it answers next. */
+let answered: () => Promise<void>;
 
 beforeEach(async () => {
   directed = [];
+  answered = async () => undefined;
+  await fresh();
+});
+
+async function fresh(): Promise<void> {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
@@ -305,7 +331,7 @@ beforeEach(async () => {
   await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 24_000_000 }]);
   const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Make a short film essay about a door that cannot be closed", fromCollection: true }));
   if (created.status !== "applied") throw new Error(created.status);
-});
+}
 
 afterEach(async () => {
   vi.restoreAllMocks();
@@ -314,11 +340,11 @@ afterEach(async () => {
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 
-async function pass(lib: SourceLibrary | null = library()) {
+async function pass(lib: SourceLibrary | null = library(), capUsd = 5) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
-    run = l.newRun(5, AT, 100_000);
+    run = l.newRun(capUsd, AT, 100_000);
     run.pipeline = "narrated";
     run.source = { collectionId: COLLECTION };
   }
@@ -345,9 +371,12 @@ function recordingRuntime(): ModelRuntime {
   const real = new ModelRuntime(DEFAULT_ROUTES);
   return Object.assign(Object.create(null), {
     route: real.route.bind(real),
-    call: (call: ModelCall) => {
-      if (call.role === "director.script") directed.push(call);
-      return real.call(call);
+    call: async (call: ModelCall) => {
+      if (call.role !== "director.script") return real.call(call);
+      directed.push(call);
+      const outcome = await real.call(call);
+      await answered();
+      return outcome;
     },
   }) as ModelRuntime;
 }
@@ -620,10 +649,71 @@ describe("a run made from a source collection", () => {
     const { run } = await pass();
     expect(run.state).toBe("failed");
     expect(run.reason).toContain("the script was not usable: a quotation for C1 is not whole words of any passage it may quote for it");
-    expect(await directorCalls()).toBe(1);
+    // Asked for once more with the reason (#574), and no further.
+    expect(await directorCalls()).toBe(2);
     expect(await scriptRecord()).toBeUndefined();
     expect((await doc()).script).toBeNull();
     expect((await doc()).media).toEqual([]);
+  });
+
+  const TOO_SHORT = scriptWith(dialogue(["C1", "Open the door"]));
+  const directorAnswers = (script: unknown) => writeFile(path.join(ws.fakeDir, "output-director.json"), JSON.stringify(script));
+  const scriptSteps = (report: { steps: Array<{ kind: string; outcome: string; why: string; costUsd: number | null }> }) => report.steps.filter((s) => s.kind === "script");
+
+  it("sends a script refused for one short quotation back to its writer with the reason, and goes on with the answer (#574)", { timeout: 120_000 }, async () => {
+    await directorAnswers(TOO_SHORT);
+    answered = () => directorAnswers(SOURCE_SCRIPT);
+    const { run, report } = await pass();
+    expect(run.state, run.reason ?? "").not.toBe("failed");
+    expect(lines(await doc()).filter((l) => l.speaker === "on-camera").map((l) => l.text)).toEqual([DOOR, AGAIN]);
+
+    expect(directed).toHaveLength(2);
+    // The second call reads all the first did, then why it was refused and what was refused, as untrusted content.
+    expect(directed[1].input.startsWith(directed[0].input)).toBe(true);
+    const added = directed[1].input.slice(directed[0].input.length);
+    expect(added).toContain("a quotation for C1 has fewer than 4 words");
+    expect(added).toContain(JSON.stringify(TOO_SHORT.chapters[0].title));
+    expect(added.match(/<untrusted-page-content/g)).toHaveLength(2);
+    expect(directed[1].systemPrompt).toBe(directed[0].systemPrompt);
+
+    const steps = scriptSteps(report);
+    expect(steps.map((s) => s.outcome)).toEqual(["skipped", "ran"]);
+    expect(steps[0].why).toContain("a quotation for C1 has fewer than 4 words");
+    // Each call was reserved and charged by itself, and counts for the same script.
+    const attempts = (await ledger().listAttempts()).filter((a) => a.role === "director.script");
+    expect(attempts.map((a) => a.status)).toEqual(["succeeded", "succeeded"]);
+    expect(new Set(attempts.map((a) => a.fingerprint)).size).toBe(1);
+    expect(steps.every((s) => s.costUsd !== null && s.costUsd > 0)).toBe(true);
+  });
+
+  it("never attempts a script more than three times, corrections included, and says why the last was refused (#574)", { timeout: 120_000 }, async () => {
+    await directorAnswers(TOO_SHORT);
+    const first = await pass();
+    expect(scriptSteps(first.report).map((s) => s.outcome)).toEqual(["skipped", "failed"]);
+    expect(first.run.reason).toContain("the script was not usable: a quotation for C1 has fewer than 4 words");
+    // One attempt is left: the last, so its refusal is not sent back.
+    const second = await pass();
+    expect(scriptSteps(second.report).map((s) => s.outcome)).toEqual(["failed"]);
+    expect((await pass()).run.reason).toContain("the script was attempted 3 times without being kept");
+    expect(directed).toHaveLength(3);
+    expect((await doc()).script).toBeNull();
+  });
+
+  it("does not ask again when the budget cannot cover it, and gives the refusal as the reason (#574)", { timeout: 120_000 }, async () => {
+    await directorAnswers(TOO_SHORT);
+    // What is left after the first answer is brought just under the cap of one more call.
+    const cap = DEFAULT_ROUTES["director.script"].capUsd;
+    const { run: probe } = await pass();
+    const spent = probe.budget.spentUsd;
+    const perCall = (await ledger().listAttempts()).find((a) => a.role === "director.script")!.costUsd!;
+    await ws.dispose();
+    await fresh();
+    await directorAnswers(TOO_SHORT);
+    directed = [];
+    const { run } = await pass(library(), spent - perCall + cap - 0.001);
+    expect(directed).toHaveLength(1);
+    expect(run.state).toBe("failed");
+    expect(run.reason).toContain("the script was not usable: a quotation for C1 has fewer than 4 words");
   });
 
   it("stops before any model call while a script is due and the library cannot be read, or no longer holds the collection", { timeout: 120_000 }, async () => {

@@ -79,7 +79,7 @@ export interface EvidencePassage {
   span: WordSpan | null;
 }
 
-/** A passage the director may quote: an evidence quote that resolves, in footage the production can anchor a line to. */
+/** A passage the director may quote: an evidence quote that resolves, long enough to be quoted, in footage the production can anchor a line to. */
 export interface QuotablePassage {
   /** The footage's label in the director's input: F1, F2, ... in the order the passages are offered. */
   footage: string;
@@ -117,7 +117,8 @@ export function resolveEvidence(doc: Production, claims: readonly NarratableClai
 /**
  * The offer a source script is written from: every resolved passage whose footage the production may anchor a line to
  * (`footage`: registered as video, and not used by the production in a role other than a-roll or b-roll), labelled
- * by footage in the order offered. A passage twice under one claim is offered once.
+ * by footage in the order offered. A passage twice under one claim is offered once. One with fewer words than a quotation
+ * needs is not offered (#574): quoting it whole, as the prompt asks, would refuse the script. Its claim can still be cited.
  */
 export function sourceOffer(evidence: SourceOffer["evidence"], footage: (mediaId: string) => boolean, seenOf: (claimId: string) => SeenMoment[] = () => []): SourceOffer {
   const labels = new Map<string, string>();
@@ -126,7 +127,7 @@ export function sourceOffer(evidence: SourceOffer["evidence"], footage: (mediaId
   for (const { claimId, passages } of evidence) {
     const offered: QuotablePassage[] = [];
     for (const { span } of passages) {
-      if (!span || !footage(span.mediaId)) continue;
+      if (!span || !footage(span.mediaId) || spokenWords(span.text).length < DIALOGUE_LIMITS.minWords) continue;
       if (offered.some((p) => p.span.anchor.mediaId === span.anchor.mediaId && p.span.anchor.fromWordId === span.anchor.fromWordId && p.span.anchor.toWordId === span.anchor.toWordId)) continue;
       if (!labels.has(span.mediaId)) labels.set(span.mediaId, `F${labels.size + 1}`);
       offered.push({ footage: labels.get(span.mediaId)!, span });

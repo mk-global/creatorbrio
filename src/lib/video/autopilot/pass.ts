@@ -65,7 +65,7 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { directsCut, sceneCaption, sceneCaptionSource, type TakeWord } from "@/lib/video/production/narration";
-import { isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
+import { correctionInput, isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
 import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_BEFORE_SPACE, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
 import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
@@ -681,7 +681,7 @@ export class Pass {
    */
   private async reserve(args: { fingerprint: string; role: string; model: string; effort: string; capUsd: number; exhausted: string; unless?: () => boolean }): Promise<AttemptRecord> {
     if ((await this.attemptsMade(args.fingerprint, args.role)) >= MAX_ATTEMPTS) throw new Stop("failed", args.exhausted);
-    if (remainingUsd(this.run.budget) - this.inFlightUsd < Math.max(args.capUsd, MIN_CALL_USD)) {
+    if (!this.affords(args.capUsd)) {
       throw new Stop("budget_exhausted", `the next model call may cost up to $${args.capUsd.toFixed(2)}, more than this production's remaining budget; raise it to continue`);
     }
     this.checkAbort();
@@ -721,6 +721,16 @@ export class Pass {
   private covered(capUsd: number): void {
     const left = remainingUsd(this.run.budget);
     if (left < capUsd) throw new Stop("budget_exhausted", `choosing them may cost up to $${capUsd.toFixed(2)} and only $${(Math.floor(left * 100) / 100).toFixed(2)} of this video's budget is left`);
+  }
+
+  /** Whether one more call of a role for a step fingerprint would be reserved now: an attempt is left, and the budget covers it. */
+  private async canCall(role: ModelRole, fingerprint: string): Promise<boolean> {
+    return (await this.attemptsMade(fingerprint, role)) < MAX_ATTEMPTS && this.affords(this.deps.runtime.route(role).capUsd);
+  }
+
+  /** Whether the budget covers a call's whole cap beside the calls in flight. */
+  private affords(capUsd: number): boolean {
+    return remainingUsd(this.run.budget) - this.inFlightUsd >= Math.max(capUsd, MIN_CALL_USD);
   }
 
   /** What the pass has paid since it had cost `fromUsd`: the cost of a step made of several calls. */
@@ -1433,7 +1443,7 @@ export class Pass {
    * the lines whose claims changed are revised one by one instead.
    */
   private async script(): Promise<void> {
-    const started = Date.now();
+    let started = Date.now();
     const unit = this.productionId;
     const claims = narratableClaims(this.doc);
     const brief = this.doc.brief;
@@ -1476,22 +1486,35 @@ export class Pass {
     const reusable = record?.status === "committing" || record?.status === "succeeded";
     const budget = scriptBudget(this.doc, rate, source ? DEFAULT_DIRECTION.ending : undefined);
     if (!reusable) {
-      const bought = await this.callModel({
-        role: "director.script",
-        // Its attempts are counted without the rate, so a rate that moved between them never allows more.
-        fingerprint: fingerprint({ kind: "script", unit, inputs: all }).fingerprint,
-        step: { kind: "script", unit, started },
-        what: "the script",
-        exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-        systemPrompt: withPlaybookRule(source ? sourceScriptPrompt(source.offer) : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
-        schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
-        input: source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget),
-      });
-      cost = bought.costUsd;
-      model = bought.model;
+      // Its attempts are counted without the rate, so a rate that moved between them never allows more.
+      const attempts = fingerprint({ kind: "script", unit, inputs: all }).fingerprint;
+      const input = source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget);
       const format = { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps };
-      // A quotation is resolved against the library read for this pass's inputs, so the words recorded are where the fingerprint says the passages are.
-      const parsed = source ? parseSourceScript(bought.output, claims, source.offer, source.library, collectionId!, budget, format) : parseScript(bought.output, claims, budget, format);
+      const write = async (reads: string, since: number) => {
+        const bought = await this.callModel({
+          role: "director.script",
+          fingerprint: attempts,
+          step: { kind: "script", unit, started: since },
+          what: "the script",
+          exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
+          systemPrompt: withPlaybookRule(source ? sourceScriptPrompt(source.offer) : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
+          schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
+          input: reads,
+        });
+        cost = bought.costUsd;
+        model = bought.model;
+        // A quotation is resolved against the library read for this pass's inputs, so the words recorded are where the fingerprint says the passages are.
+        return { output: bought.output, parsed: source ? parseSourceScript(bought.output, claims, source.offer, source.library, collectionId!, budget, format) : parseScript(bought.output, claims, budget, format) };
+      };
+      const first = await write(input, started);
+      let parsed = first.parsed;
+      // A refused script goes back to its writer once, with why, before the person is asked for anything (#574).
+      if (!parsed.ok && (await this.canCall("director.script", attempts))) {
+        this.report("script", unit, "skipped", `refused, and asked for once more with the reason: ${parsed.message}`, started, cost, model);
+        why = `${why}; the first answer was refused, and this one puts it right`;
+        started = Date.now();
+        parsed = (await write(correctionInput(input, parsed.message, first.output), started)).parsed;
+      }
       if (!parsed.ok) {
         this.report("script", unit, "failed", parsed.message, started, cost, model);
         throw new Stop("failed", `the script was not usable: ${parsed.message}; Resume tries again`);
