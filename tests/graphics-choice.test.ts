@@ -88,6 +88,13 @@ describe("what the editor reads", () => {
     expect(own).toContain("(When), drawn as 1. …: [what]; what:");
   });
 
+  it("says that a list's numbers are drawn as shapes set beside one another", () => {
+    const boats: MotionInput = { id: "boats", type: "list", label: "Boats", min: 1, max: 4, item: [{ id: "count", type: "number", label: "Count", default: 1, min: 0, max: 900 }], default: [{ count: 4 }, { count: 8 }] };
+    const made = structuredClone(offered("statistic", [boats]).graphic);
+    made.content.design.layers = [{ type: "repeat", input: "boats", children: [{ type: "rect", box: { h: 40 }, fill: "$accent", tracks: [{ prop: "scaleX", by: "item.count", keys: [[0, 0], [1, 1]] }] }] }];
+    expect(graphicsEditorInput({ ...REQUEST, graphics: [asOffered(made, FORMAT)] })).toContain("(Count), drawn as a shape as long as it is beside the others");
+  });
+
   it("leaves out a damaged graphic alone", () => {
     const [fine, other] = [offered("statistic").graphic, structuredClone(offered("quote").graphic)];
     delete (other.editorial as Partial<LibraryGraphic["editorial"]>).mood;
