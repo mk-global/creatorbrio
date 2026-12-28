@@ -100,6 +100,8 @@ beforeEach(async () => {
   await answer("footage-search", SEARCH);
   await answer("footage-editor", CHOICE);
   await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S }]);
+  // The preview file its picture is measured on (#581), which is there throughout.
+  await writeFile(path.join(ws.media.objectDir(CLIP), "proxy.mp4"), "a preview");
   // Its picture and its sound, as the render plan reads them.
   const record = path.join(ws.media.objectDir(CLIP), "record.json");
   const stored = JSON.parse(await readFile(record, "utf8"));
@@ -130,7 +132,7 @@ async function pass({ steady = false, moments = watchedAll }: { steady?: boolean
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
-    checkRender: async () => [], search: () => [], retrieve: async () => [], measureFrames: async (_, at) => at.map(() => null),
+    checkRender: async () => [], search: () => [], retrieve: async () => [], measureFrames: async (_, at) => at.map(() => null), measureFilm: async () => [],
     narration: { installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: { ready: async () => ({ ok: true, identity: "stand-in" }), transcribe: async () => "" } },
   };
   return new Pass(deps, run, ID, "test").execute();
