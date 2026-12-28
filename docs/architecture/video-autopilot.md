@@ -30,8 +30,8 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
 | `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
 | `revise-line` (per line, narrated runs only) | model (`director.script`) | the line, its neighbours, what the claims it cites say now and the claims it may cite; for a run made from a source collection, also each of those observations' quotes in the transcript windows the verifier reads them in, under a prompt version of its own (#482) | that one line rewritten, in a change set scoped to the line and its scene; only after a claim it cites changed, and never for a line a person edited or in a scene they locked |
-| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
-| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter |
+| `review-chapter` (per chapter, narrated runs only) | model (`critic.editorial`) | the lines automatic production wrote in the chapter, the titles it set on its scenes, the chapter's own title and the claims those lines cite, whether any claim assessed as supported may be cited at all, the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations those lines cite (#482) and the chapter's quoted lines, in place as the film's own words, never judged (#485); the brief, the neighbouring lines, the earlier chapters' lines and the chapter's earlier repair rounds are read as context only, and in a run that only corrects everything the viewer has met (#580) | findings against the editorial rubric, kept in the step ledger; see [Editorial review](#editorial-review) |
+| `repair-chapter` (per chapter and round, narrated runs only) | model (`director.script`) | the chapter's lines in their sections with what may change marked, its material findings, the claims it may cite, what its earlier rounds found and changed and the rubric and prompt versions, and for a run made from a source collection the transcript windows of the observations it may cite (#482) and the chapter's quoted lines, in place as the film's own words, never changed (#485); the earlier chapters' lines are read as context only | the chapter as it should read: lines reworded, added, split, moved and removed, in one change set scoped to those lines and the scenes that show them, and remembered as written like the script's lines; at most two rounds per chapter; in [a run that only corrects](#a-run-that-only-corrects) (#580), only the lines a finding about truth names, reworded or taken out |
 | `narrate` (per scene, narrated runs with a narration budget only) | narration engine | the scene's text, the engine and its adapter version, model, voice, delivery and the pronunciations the text uses | the take, registered as generated media with its word timings beside the production, the narration track and the take's media added by the service; see [Narration](#narration) |
 | `choose-footage` (runs made from a source collection only) | model (`footage.search`, then `footage.editor`) | the whole script, the instruction and the moments of the collection's watched videos; a scene's choice is kept for what its narrator lines say and the prompt version only | for each narrator line, the moments shown while it is said, in order, each with its picture and whether that is held, and why, kept for its scene; see [Footage under narration](#footage-under-narration) |
 | `choose-graphics` (narrated runs started since #531) | model (`footage.editor`, then `verifier`) | the whole script, the claims it cites with their quotes, what each scene shows, the library's graphics this video can use and the brand's Video Playbook; what a scene was asked and given is kept once for the scene and compared with its lines | the motion graphics in the plan, filled from what their lines and sources say; see [Motion graphics](#motion-graphics) |
@@ -460,6 +460,7 @@ Removing a captions clip and inserting a new one with the same words is authorin
 The reviser of a line reads the same way: the line, the lines before and after it, the claims the line cited when it was written (each marked as still citable or not) and the claims it may cite are each inside an untrusted block, because the lines restate the claims one step on; only the labels and the markers are outside.
 The script and revision prompt versions (`SCRIPT_PROMPT_VERSION`, `REVISE_PROMPT_VERSION`) are raised when the prompt or this input changes; the editorial rubric and prompt versions (`EDITORIAL_RUBRIC_VERSION`, `EDITORIAL_PROMPT_VERSION`) are raised when the rubric, its severity rules, or the critic's or repairer's prompt or input changes.
 What only a run made from a source collection is told or reads has versions of its own (#482): `SOURCE_EDITORIAL_PROMPT_VERSION`, which such a run's reviews and repairs name beside the editorial prompt version (`editorialPromptVersion`, `7+source.2` today), and `SOURCE_REVISE_PROMPT_VERSION`, which its revisions name beside the revision prompt version; raising either changes nothing a generated run names, so no generated chapter is reviewed again, given its repair rounds back or revised (pinned in `tests/autopilot-editorial-repair.test.ts`).
+What only [a run that only corrects](#a-run-that-only-corrects) is told or reads has one version, `CORRECTS_ONLY_PROMPT_VERSION` (#580), which its reviews and corrections name in the prompt version alone (`7+source.2+corrects.1` today); raising it touches no other run, and such a run never takes a review made under a name without it for its own.
 
 Lines are always looked at by their id, in the document as the earlier commits of the pass left it, never by position: a person's line inserted between two revisions' commits moves the lines after it, and nothing of theirs is rewritten.
 A revision is refused as an unusable answer when its words are the line's own and a claim the line cited can no longer be narrated, since the line would still state it.
@@ -775,6 +776,7 @@ A narrator line may carry one of the seven narration tones, stored as that line'
 It also reads each silence, how long the film stays after a quotation, and each moment nobody speaks over, so it can say where a line explains what the footage just showed or where a hard moment is talked over.
 It judges the opening, the reason to stay, how parts connect, repetition, what each quotation is for, whether it sounds spoken, and whether the ending answers the opening.
 It judges no facts: the chapter reviews do that afterwards and still fail closed.
+Nothing reads the whole again after them, so in a run started since #580 they correct what is wrong or unsupported and change nothing else ([A run that only corrects](#a-run-that-only-corrects)).
 
 **One rewrite.** A material finding buys one rewrite of the whole draft, checked exactly as the draft was, quotations resolved again.
 The rewrite is given the minor notes too, each with its weight, since it is the only one there will be.
@@ -1010,6 +1012,45 @@ When the script is automatic production's own and the ledger holds no record of 
 The first memory of a line (taken on the first pass after the loss, for uncited lines too) is its baseline, so the person's edit, with its claim links kept or cleared, makes it theirs and settles it.
 A line the person inserts after the loss is reviewed the same way until they edit it.
 
+### A run that only corrects
+
+A script made from footage is read once as a whole and rewritten once before it is committed ([The story as a whole](#the-story-as-a-whole)), and nothing reads it whole again.
+A chapter's review and repair used to come after that with less in view than that reader had: the film's words in earlier chapters, the silences and the moments nobody speaks in were not shown to them.
+So a repair could add a line that said what a quotation had just said, or explain what the film was about to show (#580).
+
+Every run started from a source collection since #580 carries a mark, `source.correctsOnly` on its run record.
+It is set when the run starts and never added later, and the pass reads the mode from it alone.
+A run without the mark, which is every run started before and every video researched from the web (its script has no reading of the whole), keeps the review and repair described above to the letter: the same prompts, inputs, severities and fingerprints, pinned in `tests/autopilot-whole-story-review.test.ts`.
+
+In a marked run:
+
+- **Both models read everything the viewer has met** (`StoryAround` in `editorial.ts`), in the order the storyboard plays it, before the chapter, between its lines and right after it.
+  That is the narrator's lines, the film's own words, each planned silence, how long the film stays after a quotation ("up to", since the film may leave less room), and each moment of film with nobody speaking.
+  Such a moment is shown only as its length, and the models are told that they are not told what it shows: what the writer hoped it shows was never checked against the film.
+  A line of the person's own is said to be there and is never shown, a line held from narration is met by nobody, and the last chapter is told that the video ends after it.
+  All of it is context, as the earlier chapters' lines are, so it never makes a review stale.
+- **Only truth is material.**
+  A factual-accuracy or interpretation finding stays material whatever the critic called it, with everything that follows from that above.
+  Every other finding is a note (`editorial_note`), whatever the critic called it: it buys no repair, changes no line and holds nothing.
+  The server decides this (`parseFindings`), and the critic is told it, and asked never to suggest a new line, another order or an explanation.
+  That includes a line that breaks what the brief says to avoid (audience relevance): it is a note the creator can read, and is not repaired.
+  A repetition finding names the earlier words it repeats, the film's included.
+- **A repair corrects the lines named, and nothing else** (`parseCorrection`, `correctable`).
+  The story director answers with a list of corrections, each one line reworded or taken out, and has no way to give a new line.
+  It may change only the lines a finding about truth names, and of those only what a repair may change above, so a line the person wrote, a scene they decided or a script they approved stays theirs.
+  A finding about truth in the chapter as a whole names every line of it.
+  A line is taken out only where its section may lose lines, keeps another line, and no planned silence or room depends on the line.
+- **What an answer asks for beyond that is left out, and the run goes on.**
+  That is a new line, a change of a line that was not named, the removal of a line that has to stay, and corrections that would make the video longer than its format allows.
+  A finding this leaves open is reported as any other after the second round.
+  Only an answer that cannot be read, names a line the chapter does not have or one line twice, or cites a claim it may not cite is refused, as a repair is.
+- **Each line has a number of words to keep to**, its own and five more, room to say that something seems so and not for an explanation.
+  A longer line is not refused, because a refused answer stops the run: the step's report gives the words of each corrected line before and after, says which passed the number, and counts what was left out.
+
+So no line is ever added or moved, none changes without a finding about truth that names it, and nothing else about the script buys a repair.
+It is not a promise that a corrected line reads better: the model still chooses its words, and the chapter is reviewed once more after it.
+A correction is stored, committed, counted as a round and recovered after a crash exactly as a repair is.
+
 ## Narration
 
 Within a narration budget the person sets, a narrated run narrates each scene that says something, once per content (#348).
@@ -1212,6 +1253,7 @@ If the run cannot be started after the production was created (its run record ca
 - The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
 - The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
 - A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.
+  In a run that only corrects (#580) a line can still be reworded into an explanation, or taken out from under the line that leaned on it; the corrector is told not to, given each line's length, and every line that grew is in the step's report.
 - Each commit section is one undo step, under the store's 100-step history limit.
 - Automatic labels beyond the newest ten that the run created are removed; a person's labels, and `auto-` labels a person made before #280, are never removed.
 - The outline and the script are never regenerated whole, so a changed instruction does not change an existing video; only lines whose claims changed are revised.

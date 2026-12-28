@@ -145,6 +145,8 @@ process.stdin.on("end", () => {
         ? "reviser"
         : argv.includes("repairing lines of one chapter")
           ? "repairer"
+          : argv.includes("correcting lines of one chapter")
+            ? "corrector"
           : argv.includes("You are the story editor")
             ? "editor"
           : argv.includes("You are the editorial critic")

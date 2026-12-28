@@ -110,6 +110,12 @@ export interface RunRecord {
     choosesFootage?: true;
     /** Whether research reads what is seen as well as what is said, and finds its scenes in a collection longer than one call reads (#537). Set when the run starts. */
     readsSeen?: true;
+    /**
+     * Whether a chapter's review reads everything the viewer has met and its repair only corrects the lines that are wrong
+     * or unsupported (#580), the script having been read whole before it was committed. Set when the run starts and never
+     * added later, so an earlier video keeps its reviews and the repairs it has.
+     */
+    correctsOnly?: true;
   };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the

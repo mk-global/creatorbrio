@@ -72,8 +72,8 @@ import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
-import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
-import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
+import { chapterViews, CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT, CORRECTS_ONLY_PROMPT_VERSION, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, repairChanges, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
+import { canCommit, correctable, CORRECTION_SCHEMA, CORRECTION_SYSTEM_PROMPT, correctionReport, isChapterRepair, linesWritten, parseCorrection, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
 import { chunksByBlob, contextAround, isFootageSource, isSeenWindow, isStoredVerification, isTranscriptSource, locateQuote, MISSING_PLACE, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifierPrompt, verifyInput, evidenceSpan, type LocatedPassage, type MissingFrom, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { briefPart, collectionTexts, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SeenDocument, type SourceReading, type Watched } from "./source-research";
@@ -1926,12 +1926,13 @@ export class Pass {
    * holds and every title of a scene whose plan it last changed. A person's own lines and titles are not in them. After a
    * lost ledger the lines nothing attributes to anyone are in them too, never to be changed (`unattributed`): a review that
    * left them out would let the hold disappear with the records.
+   * A run that only corrects reads them with everything the viewer has met (#580).
    */
   private async editorialState(): Promise<{ views: ChapterView[]; unattributed: ReadonlySet<string> }> {
     const { memories, lost } = await this.lineMemory();
     const unattributed = this.unattributed(memories, lost);
     const reviewed = new Set(this.scriptLines().filter((l) => unattributed.has(l.id) || automaticMayRevise(l, memories.get(l.id) ?? [], lineDigest(l))).map((l) => l.id));
-    return { views: chapterViews(this.doc, reviewed), unattributed };
+    return { views: chapterViews(this.doc, reviewed, { correctsOnly: this.correctsOnly() }), unattributed };
   }
 
   /**
@@ -1976,7 +1977,9 @@ export class Pass {
       const changeable = this.changeableLines(view, unattributed);
       // A repair is bought only for a finding it can act on, and may then change every line of the chapter that is its to change: what settles a finding about order or number is often in the lines around the one it names (#386).
       const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
-      if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, changeable, round + 1, history))) {
+      // Not in a run that only corrects (#580): the order and number of its lines were settled when the script was read whole, so only the lines the findings name may change.
+      const targets = view.story ? correctable(material, changeable) : changeable;
+      if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, targets, round + 1, history))) {
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
@@ -1989,15 +1992,20 @@ export class Pass {
     return (this.run.source?.collectionId ?? null) !== null;
   }
 
+  /** Whether this run's chapter reviews and repairs only correct what is wrong or unsupported (#580), as it was started. */
+  private correctsOnly(): boolean {
+    return this.run.source?.correctsOnly === true;
+  }
+
   /** The rubric version this run's reviews and repairs name (#409): a generated run's is unchanged. */
   private rubricVersion(): number | string {
     // The versions are read here, as imported, so a change to either reaches every review and repair this pass names.
     return editorialRubricVersion(this.sourceDriven(), EDITORIAL_RUBRIC_VERSION, INTERPRETATION_RUBRIC_VERSION);
   }
 
-  /** The prompt version this run's reviews and repairs name (#482): a generated run's is unchanged. */
+  /** The prompt version this run's reviews and repairs name (#482, #580): a generated run's is unchanged. */
   private promptVersion(): number | string {
-    return editorialPromptVersion(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION);
+    return editorialPromptVersion(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION, this.correctsOnly() ? CORRECTS_ONLY_PROMPT_VERSION : 0);
   }
 
   /**
@@ -2064,7 +2072,8 @@ export class Pass {
    * what is gone. A change to automatic content (a revised or repaired line, a corrected claim) is a new item and is
    * reviewed again. Without `buy`, only a review already made is used (null when none holds).
    * What the critic reads as context is no input either, so it never makes a review stale: the brief, the earlier chapters'
-   * lines, and what the chapter's earlier repair rounds found and changed (`earlier`, #386).
+   * lines, everything else the viewer has met (#580), and what the chapter's earlier repair rounds found and changed
+   * (`earlier`, #386).
    */
   private async review(view: ChapterView, buy: boolean, earlier: readonly ChapterRepair[]): Promise<{ findings: EditorialFinding[] } | null> {
     const started = Date.now();
@@ -2103,7 +2112,7 @@ export class Pass {
       step: { kind: "review-chapter", unit, started },
       what: "a chapter's editorial review",
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
-      systemPrompt: withSeenRule(withPlaybookJudgeRule(this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()), windows === null ? null : windows.byClaim.values()),
+      systemPrompt: withSeenRule(withPlaybookJudgeRule(view.story ? CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT : this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()), windows === null ? null : windows.byClaim.values()),
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
       input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
@@ -2138,7 +2147,7 @@ export class Pass {
     if (exact?.status === "succeeded" && isStoredFindings(exact.proposal)) return { findings: exact.proposal, removed: 0 };
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.unit === unit && r.status === "succeeded");
     const takenOut = new Set(records.filter((r) => r.kind === "repair-chapter").flatMap((r) => (r.outputs.removed ?? "").split(",")).filter((item) => item !== "" && !items.includes(item)));
-    const previous = new Set(previousEditorialPromptVersions(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION).map((v) => digest(v)));
+    const previous = new Set(previousEditorialPromptVersions(this.sourceDriven(), EDITORIAL_PROMPT_VERSION, SOURCE_EDITORIAL_PROMPT_VERSION, this.correctsOnly() ? CORRECTS_ONLY_PROMPT_VERSION : 0).map((v) => digest(v)));
     // What a source-driven review read of the transcript is compared per observation still cited (#482), so a person's edit that takes the only line citing one out of the chapter costs nothing.
     // A generated review read none; with no library nothing can say what the transcript is now, and a review made for these lines holds; one made before #482 recorded none and counts as made under the version before.
     const readSame = (review: StepRecord) => {
@@ -2167,6 +2176,8 @@ export class Pass {
    * commit keeps it), together with the round, the anchor it followed (see `repairHistory`) and the lines it took out (see
    * `keptReview`). A new line's id comes from the repair's fingerprint, so a repair committed after a crash is the change
    * set it was. False when a stored repair is not valid: nothing was applied and the chapter's findings stand.
+   * In a run that only corrects (#580) the answer is the corrections of the lines in `changeable` alone, stored and
+   * committed as any repair is, and the step's report says how each line's length changed and what was left out.
    */
   private async repairChapter(view: ChapterView, material: readonly EditorialFinding[], changeable: ReadonlySet<string>, round: number, history: { named: readonly string[]; earlier: readonly ChapterRepair[] }): Promise<boolean> {
     const started = Date.now();
@@ -2191,6 +2202,8 @@ export class Pass {
         anchor: history.named,
         // The earlier rounds change the answer, so they are an input; the earlier chapters' lines are context and are not.
         earlier: history.earlier,
+        // Which lines a correction may not take out, whatever its section allows.
+        ...(view.story ? { stays: view.story.stays } : {}),
         rubric: this.rubricVersion(),
         prompt: this.promptVersion(),
         ...(windows === null ? {} : { transcripts: windows.digest }),
@@ -2201,20 +2214,31 @@ export class Pass {
     let model: string | null = null;
     let why = `round ${round} of ${MAX_REPAIR_ROUNDS}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
     if (!((record?.status === "committing" || record?.status === "succeeded") && record.proposal !== null)) {
+      const rules = view.story ? CORRECTION_SYSTEM_PROMPT : windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT;
       const bought = await this.callModel({
         role: "director.script",
         fingerprint: fp.fingerprint,
         step: { kind: "repair-chapter", unit, started },
         what: "a chapter's repair",
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
-        systemPrompt: withSeenRule(withPlaybookRule(windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT, this.doc.brief.playbook, windows !== null), windows === null ? null : windows.byClaim.values()),
-        schema: REPAIR_SCHEMA,
+        systemPrompt: withSeenRule(withPlaybookRule(rules, this.doc.brief.playbook, windows !== null), windows === null ? null : windows.byClaim.values()),
+        schema: view.story ? CORRECTION_SCHEMA : REPAIR_SCHEMA,
         input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, this.doc.brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
       cost = bought.costUsd;
       model = bought.model;
       const before = sectionsOf(view);
-      const parsed = parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
+      let ignored = 0;
+      const corrected = view.story ? parseCorrection(bought.output, view, changeable, claims) : null;
+      if (corrected?.ok) {
+        ignored = corrected.ignored;
+        // Taking lines out while others grow could still pass the format's length. That too asks for more than a correction may, so none of it is applied and the run goes on.
+        if (tooLong(this.doc, { before, sections: corrected.sections }, (await this.voiceRate()).wpm) !== null) {
+          ignored += repairChanges({ findings: [], before, sections: corrected.sections }).length;
+          corrected.sections = before;
+        }
+      }
+      const parsed = corrected ?? parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
       const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }, (await this.voiceRate()).wpm) : parsed.message;
       if (!parsed.ok || refused !== null) {
         this.report("repair-chapter", unit, "failed", refused!, started, cost, model);
@@ -2226,7 +2250,7 @@ export class Pass {
       const left = new Set(parsed.sections.flatMap((x) => x.lines.map((l) => l.lineId)));
       const items = this.reviewItems(view);
       const removed = view.lines.flatMap((l, i) => (left.has(l.id) ? [] : [items[i]]));
-      const outputs = { round: String(round), anchor: history.named.join(","), ...(removed.length > 0 ? { removed: removed.join(",") } : {}), ...written };
+      const outputs = { round: String(round), anchor: history.named.join(","), ...(removed.length > 0 ? { removed: removed.join(",") } : {}), ...(ignored > 0 ? { ignored: String(ignored) } : {}), ...written };
       record = this.record("repair-chapter", unit, fp, { status: "committing", proposal: repair, changeSetId: `cs-repair-${fp.fingerprint.slice(0, 16)}`, costUsd: cost, model, outputs });
       await this.deps.ledger.writeStep(record);
     } else {
@@ -2239,6 +2263,8 @@ export class Pass {
       this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
       return false;
     }
+    // Kept with the record, so a correction committed after a crash still says what of its answer was left out.
+    const corrections = view.story ? correctionReport(proposal, Number(record!.outputs.ignored) || 0) : "";
     const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal, (await this.voiceRate()).wpm);
     if (ops.length > 0) {
       // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
@@ -2252,6 +2278,7 @@ export class Pass {
     } else {
       why = `round ${round}: the repair changed no line`;
     }
+    if (corrections) why = `${why}; ${corrections}`;
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
     this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
