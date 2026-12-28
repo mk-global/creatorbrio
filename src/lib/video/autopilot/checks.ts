@@ -28,7 +28,7 @@ import { captionBox, CAPTION_LIMITS, type TimedCaptions } from "@/lib/video/capa
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
-import { blankStretches, gridFor, looksOf, readGrey, type Cells, type Grid, type GreyFrame, type Look } from "@/lib/video/media/blank-picture";
+import { blankStretches, gridFor, leastBlank, looksOf, readGrey, type Cells, type Grid, type GreyFrame, type Look } from "@/lib/video/media/blank-picture";
 import { toolPath } from "@/lib/video/media/tools";
 import { heldBy } from "@/lib/video/production/changes";
 import type { RenderPlan } from "@/lib/video/render/plan";
@@ -296,7 +296,11 @@ const clock = (seconds: number): string => {
   return `${Math.floor(tenths / 600)}:${String(Math.floor((tenths % 600) / 10)).padStart(2, "0")}.${tenths % 10}`;
 };
 
-/** The stretches of a video's film without a picture, each clip judged by itself: a black stretch over two clips is found in both. */
+/**
+ * The stretches of a video's film without a picture, by the clip they lie in. Each clip's black bars are its own, but a
+ * stretch goes on over a cut, as it does for whoever watches: it is found in every clip that has enough of it by itself,
+ * or, where none has, in each it lies in, with its whole length.
+ */
 async function blankFilm({ canvas, videoPath, durationFrames, captions = [] }: RenderEvidence, film: readonly FilmSpan[], signal?: AbortSignal): Promise<Array<{ span: FilmSpan; from: number; to: number; level: number }>> {
   const grid = gridFor(canvas);
   const covered = captions.map((c) => ({ ...c, cells: cellsUnder(c.box, grid, canvas) }));
@@ -327,7 +331,19 @@ async function blankFilm({ canvas, videoPath, durationFrames, captions = [] }: R
   if (at < film.length) judge();
   // A file that ends early was not read through; a frame or two less is how it was cut.
   if (n < film[film.length - 1].endFrame - 2) throw new Error("the picture ends before the film does");
-  return film.flatMap((span, i) => blankStretches(looks[i], canvas.fps).map((s) => ({ span, from: span.startFrame + s.blankFrom, to: span.startFrame + s.blankTo, level: s.level })));
+  const out: Array<{ span: FilmSpan; from: number; to: number; level: number }> = [];
+  for (let first = 0, next = 1; first < film.length; first = next++) {
+    while (next < film.length && film[next].startFrame === film[next - 1].endFrame) next++;
+    const begins = film[first].startFrame;
+    const joined = looks.slice(first, next).flat();
+    for (const { blankFrom, blankTo, level } of blankStretches(joined, canvas.fps)) {
+      const [from, to] = [begins + blankFrom, begins + blankTo];
+      const parts = film.slice(first, next).flatMap((span) => (span.startFrame < to && from < span.endFrame ? [{ span, from: Math.max(from, span.startFrame), to: Math.min(to, span.endFrame) }] : []));
+      const enough = parts.filter((p) => p.to - p.from >= leastBlank(canvas.fps));
+      out.push(...(enough.length > 0 ? enough.map((p) => ({ ...p, level: joined[((p.from + p.to - 1) >> 1) - begins].level })) : parts.map(({ span }) => ({ span, from, to, level }))));
+    }
+  }
+  return out;
 }
 
 const around = (boxes: readonly Cells[]): Cells => ({ left: Math.min(...boxes.map((b) => b.left)), top: Math.min(...boxes.map((b) => b.top)), right: Math.max(...boxes.map((b) => b.right)), bottom: Math.max(...boxes.map((b) => b.bottom)) });

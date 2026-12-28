@@ -41,13 +41,13 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
       autopilot: autopilotFor(ctx),
       follows: (state) => AutopilotController.follows(state as Parameters<typeof AutopilotController.follows>[0]),
       understood: (mediaIds) => ctx.finder.understood(mediaIds),
-      finder: ({ collectionId, mediaIds }) => {
+      finder: ({ collectionId, mediaIds, canvas }) => {
         const chosen = async () => mediaIds ?? (await new CollectionStore(ctx.media).get(collectionId))?.mediaIds ?? [];
         return filmFinder({
           finder: ctx.finder,
           collectionId,
           mediaIds: chosen,
-          looks: new FilmLooks((id) => new ProductionService(ctx.store, ctx.media, ctx.renders).previewFile(id), new AbortController().signal),
+          looks: new FilmLooks((id) => new ProductionService(ctx.store, ctx.media, ctx.renders).previewFile(id), () => canvas, new AbortController().signal),
           library: async () => {
             const library = await readCollectionLibrary(ctx.media, collectionId);
             return mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library;

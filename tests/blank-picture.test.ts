@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Where film has no picture in it (#581): the pure rules on synthetic numbers and frames, then the same through FFmpeg.
-import { BLANK_CONTRAST, blankStretches, gridFor, looksOf, measureBlank, type Cells, type GreyFrame } from "@/lib/video/media/blank-picture";
+import { BLANK_CONTRAST, blankStretches, gridFor, keptClear, looksOf, measureBlank, touches, type Cells, type GreyFrame } from "@/lib/video/media/blank-picture";
 import { toolPath } from "@/lib/video/media/tools";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
@@ -79,6 +79,16 @@ describe("how a small grey frame looks", () => {
     expect(contrast(frame((x, y) => (wide(y) ? (x * 5) % 200 : 0)))[0]).toBeGreaterThan(150);
   });
 
+  it("finds a white-out in an upright picture between bars that leave less than a third of the frame", () => {
+    expect(contrast(frame((x) => (x >= 33 && x < 63 ? 255 : 0)))).toEqual([0]);
+  });
+
+  it("takes a flat bright thing on a dark ground for a picture, not for one between bars", () => {
+    const lit = (left: number, top: number, right: number, bottom: number) => contrast(frame((x, y) => (x >= left && x < right && y >= top && y < bottom ? 250 : 2)))[0] > 200;
+    // Dark below only, at one side only, more at one side than at the other, and all round, in the middle too.
+    expect([lit(0, 0, 96, 27), lit(30, 0, 96, 54), lit(20, 0, 86, 54), lit(36, 8, 60, 47), lit(20, 10, 76, 44)]).toEqual([true, true, true, true, true]);
+  });
+
   it("takes a title on a black card, however small, for a picture", () => {
     expect(contrast(frame((x, y) => (y >= 26 && y < 28 && x >= 40 && x < 56 ? 130 : 0)))[0]).toBeGreaterThan(100);
   });
@@ -95,6 +105,7 @@ describe.skipIf(FFMPEG_MISSING !== null)("film measured through FFmpeg", { timeo
   let dir: string;
   const S = 1_000_000;
   const { signal } = new AbortController();
+  const WIDE = { width: 1920, height: 1080 };
   const make = (name: string, filter: string) => {
     const file = path.join(dir, `${name}.mp4`);
     // Concat refuses pictures whose pixels differ in shape, which scaling to a bar's height leaves them.
@@ -103,7 +114,7 @@ describe.skipIf(FFMPEG_MISSING !== null)("film measured through FFmpeg", { timeo
   };
   const picture = (seconds: number, more = "") => `testsrc2=s=640x360:r=24:d=${seconds}${more}`;
   /** The edges measured, in seconds. */
-  const measured = async (file: string, from: number, to: number) => (await measureBlank(file, { inUs: from * S, outUs: to * S }, signal)).map((r) => [r.inUs / S, r.outUs / S]);
+  const measured = async (file: string, from: number, to: number, canvas = WIDE) => (await measureBlank(file, { inUs: from * S, outUs: to * S }, signal, canvas)).map((r) => [r.inUs / S, r.outUs / S]);
   beforeAll(async () => {
     dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-blank-test-"));
   });
@@ -129,8 +140,37 @@ describe.skipIf(FFMPEG_MISSING !== null)("film measured through FFmpeg", { timeo
     expect(await measured(make("dark", picture(6, ",lutyuv=y=16+(val-16)/12:u=128:v=128")), 2, 4)).toEqual([]);
   });
 
+  it("looks only at the part of the film a video of its canvas shows", async () => {
+    // Lit at the left side only: a picture in a wide video, black in a tall or a square one.
+    const side = make("side", picture(4, ",drawbox=x=130:y=0:w=510:h=360:color=black:t=fill"));
+    expect(await measured(side, 1, 3)).toEqual([]);
+    for (const canvas of [{ width: 1080, height: 1920 }, { width: 1080, height: 1080 }]) expect(await measured(side, 1, 3, canvas)).toEqual([[0, 4]]);
+    // And lit at the top only, in film taller than the video.
+    const top = make("top", "testsrc2=s=360x640:r=24:d=4,drawbox=x=0:y=200:w=360:h=440:color=black:t=fill");
+    expect([await measured(top, 1, 3, { width: 1080, height: 1920 }), await measured(top, 1, 3)]).toEqual([[], [[0, 4]]]);
+  });
+
+  it("finds nothing more once film is put clear of a stretch, wherever its measuring begins", async () => {
+    const file = make("edges", `${picture(8)}[a];color=black:s=640x360:r=24:d=3[b];${picture(9)}[c];[a][b][c]concat=n=3:v=1:a=0,fps=24000/1001`);
+    type Film = { inUs: number; outUs: number };
+    /** How often film of 3 s just before and just after a stretch is found to touch it again. */
+    const again = async (r: Film) => {
+      let times = 0;
+      for (const next of [{ inUs: r.outUs, outUs: r.outUs + 3 * S }, { inUs: r.inUs - 3 * S, outUs: r.inUs }]) times += (await measureBlank(file, next, signal, WIDE)).filter((s) => touches(s, next)).length;
+      return times;
+    };
+    let beside = 0;
+    for (const off of [0, 7, 13, 21, 29, 37]) {
+      const [stretch] = await measureBlank(file, { inUs: 7 * S + off * 1000, outUs: 12 * S + off * 1000 }, signal, WIDE);
+      beside += await again(stretch);
+      expect(await again(keptClear({ mediaId: "m", ...stretch }))).toBe(0);
+    }
+    // Put exactly beside it, some of the film touched it again.
+    expect(beside).toBeGreaterThan(0);
+  });
+
   it("says so when the film is not there to measure", async () => {
-    await expect(measureBlank(make("short", picture(2)), { inUs: 5 * S, outUs: 6 * S }, signal)).rejects.toThrow();
-    await expect(measureBlank(path.join(dir, "none.mp4"), { inUs: 0, outUs: S }, signal)).rejects.toThrow();
+    await expect(measureBlank(make("short", picture(2)), { inUs: 5 * S, outUs: 6 * S }, signal, WIDE)).rejects.toThrow();
+    await expect(measureBlank(path.join(dir, "none.mp4"), { inUs: 0, outUs: S }, signal, WIDE)).rejects.toThrow();
   });
 });

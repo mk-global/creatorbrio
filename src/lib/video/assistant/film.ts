@@ -12,7 +12,7 @@ import { DIALOGUE_LIMITS } from "../autopilot/script";
 import { wordlessAround } from "../autopilot/scene-cut";
 import { MAX_SEARCH_LIMIT } from "../library/source-library";
 import type { MomentFinder } from "../library/understanding/find";
-import type { FilmLooks } from "../media/blank-picture";
+import { keptClear, type FilmLooks } from "../media/blank-picture";
 import { onlyTitles, wordsOver } from "../library/understanding/moment-index";
 import { SECONDS, type Finder, type FoundFilm } from "./changes";
 
@@ -68,7 +68,7 @@ export function filmFinder({ finder, library, mediaIds, collectionId, looks }: F
         const blank = stretch && (await looks.blankIn(stretch));
         if (stretch && !blank) unsure.add(stretch);
         if (!blank?.length) return stretch;
-        taken.push(...blank);
+        taken.push(...blank.map(keptClear));
       }
       return null;
     },

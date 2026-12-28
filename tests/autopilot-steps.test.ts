@@ -318,6 +318,26 @@ describe("checks", () => {
       expect(await check(video("barred-white", flat("white"), bars), 6)).toHaveLength(1);
     });
 
+    it("finds black that lies over a cut, however little of it each clip has, and names no clip that has too little beside one with enough", async () => {
+      const cut = (name: string, from: number, to: number) => video(name, "testsrc2=s=320x180:r=30:d=2", `,drawbox=x=0:y=0:w=320:h=180:color=black:t=fill:enable='between(n,${from},${to - 1})'`);
+      const film = [[0, 90], [90, 150], [150, 180]].map(([startFrame, endFrame], i) => ({ startFrame, endFrame, clipId: `clip-${i + 1}`, sceneId: `scene-${i + 1}`, plays: "footage" as const }));
+      const found = async (file: string, spans = film) => (await check(file, 6, { film: spans })).map((f) => [f.clipId, ...(/from (\S+) to (\S+),/.exec(f.message) ?? []).slice(1)]);
+      // Five frames on each side of the cut at frame 90: a third of a second.
+      const over = cut("over-cut", 85, 95);
+      expect(await found(over)).toEqual([["clip-1", "0:02.8", "0:03.2"], ["clip-2", "0:02.8", "0:03.2"]]);
+      // Two frames of the first clip, and enough of the second by itself.
+      expect(await found(cut("beside-cut", 88, 111))).toEqual([["clip-2", "0:03.0", "0:03.7"]]);
+      // Something else is shown between the clips, so nobody sees one stretch.
+      expect(await found(over, [film[0], { ...film[1], startFrame: 91 }])).toEqual([]);
+    });
+
+    it("leaves a flat bright thing on a dark ground, at one side or in the middle", async () => {
+      for (const [name, box] of [["half", "x=0:y=0:w=320:h=90"], ["door", "x=90:y=25:w=140:h=130"]]) {
+        const file = video(name, `${flat("black")},drawbox=${box}:color=white:t=fill`);
+        expect(await check(file, 6, { film: [{ startFrame: 60, endFrame: 120, clipId: "clip-1", sceneId: "scene-1", plays: "footage" }] })).toEqual([]);
+      }
+    });
+
     it("judges only where the picture is film, and the middle of a scene by itself where it is not", async () => {
       const file = video("fade", flat("black"));
       const film = [{ startFrame: 0, endFrame: 60, clipId: "clip-1", sceneId: "scene-1" }, { startFrame: 120, endFrame: 180, clipId: "clip-2", sceneId: "scene-2" }];

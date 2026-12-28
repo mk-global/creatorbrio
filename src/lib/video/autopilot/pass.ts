@@ -30,7 +30,7 @@ import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
-import { FilmLooks, type FilmMeasurer } from "@/lib/video/media/blank-picture";
+import { FilmLooks, keptClear, type FilmMeasurer } from "@/lib/video/media/blank-picture";
 import { clearestMoment, measureBlur, stretchAround, type FrameMeasurer } from "./held-frames";
 import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
@@ -333,6 +333,8 @@ export class Pass {
   /** Film measured this pass, and what was found to have no picture in it (#581): never shown in a scene laid out now. */
   private readonly looks: FilmLooks;
   private blank: SourceRange[] = [];
+  /** The scenes film was laid out for this pass (#581). A pass can lay them out more than once, and only the first time finds what is in the way. */
+  private readonly wereLaid = new Set<string>();
   /** The scenes laid out this pass whose film could not be measured, still has a stretch without a picture, or is none for want of any with one (#581). */
   private readonly unsure = new Map<string, keyof typeof UNSURE_FILM>();
   /** The voice's measured rate, read once a pass when first needed (#396). */
@@ -354,7 +356,7 @@ export class Pass {
     private readonly trigger: string
   ) {
     this.startedAt = deps.now();
-    this.looks = new FilmLooks((mediaId) => deps.service.previewFile(mediaId), deps.signal, deps.measureFilm);
+    this.looks = new FilmLooks((mediaId) => deps.service.previewFile(mediaId), () => this.doc.format, deps.signal, deps.measureFilm);
     this.grantedBefore = run.lengthGranted?.id ?? null;
   }
 
@@ -3842,10 +3844,9 @@ export class Pass {
    */
   private async sceneFootage(held: ReadonlyMap<string, PictureSize | null>): Promise<Map<string, SceneFootage>> {
     if (!this.run.source?.choosesFootage) return (await this.layFootage(held)).footage;
-    const wereLaid = new Set<string>();
     for (let round = 1; ; round++) {
       const { footage, laid } = await this.layFootage(held);
-      for (const sceneId of laid) wereLaid.add(sceneId);
+      for (const sceneId of laid) this.wereLaid.add(sceneId);
       const shown = laid.map((sceneId) => ({ sceneId, film: filmOf(footage.get(sceneId)!) }));
       const pieces = shown.flatMap((s) => s.film);
       await eachLimited(pieces, FILM_CONCURRENCY, (r) => this.looks.blankIn(r));
@@ -3853,10 +3854,10 @@ export class Pass {
       this.checkAbort();
       const found = (await Promise.all(pieces.map((r) => this.looks.blankIn(r)))).flatMap((r) => r ?? []);
       const fresh = found.filter((r, i) => ![...this.blank, ...found.slice(0, i)].some((b) => b.mediaId === r.mediaId && b.inUs <= r.inUs && r.outUs <= b.outUs));
-      this.blank = [...this.blank, ...fresh];
+      this.blank = [...this.blank, ...fresh.map(keptClear)];
       if (fresh.length > 0 && round < FILM_ROUNDS) continue;
       this.unsure.clear();
-      for (const sceneId of wereLaid) if (!footage.has(sceneId)) this.unsure.set(sceneId, "none");
+      for (const sceneId of this.wereLaid) if (!footage.has(sceneId)) this.unsure.set(sceneId, "none");
       for (const { sceneId, film } of shown) {
         const blank = await Promise.all(film.map((r) => this.looks.blankIn(r)));
         if (blank.some((r) => r === null)) this.unsure.set(sceneId, "unmeasured");

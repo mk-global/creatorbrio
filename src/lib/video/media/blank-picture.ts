@@ -9,7 +9,9 @@
  * the same number for black, white and any other flat colour.
  *
  * Black bars that are part of the film are left out first, or a white-out
- * between them would have all the contrast there is.
+ * between them would have all the contrast there is. Only a pair of them is
+ * taken for bars: one dark side, or dark all round, is how a flat bright thing
+ * on a dark ground looks, and that is a picture.
  *
  * What it does not find: a frame of black with a logo, a burned-in subtitle or
  * strong noise in it has contrast, and a fade that never reaches a flat
@@ -35,12 +37,19 @@ const AHEAD_US = 333_333;
 const GROWS = { share: 1.05, by: 2 } as const;
 /** The share of the brightest and of the darkest cells left out of a frame's contrast, so a speck is no picture. */
 const SPECK = 0.002;
-/** Black at the edges is only taken for bars where at least this share of the frame's width and height is left between them. */
-const LEAST_BETWEEN_BARS = 0.2;
+/** Black at the edges is only taken for bars where at least this share of the frame is left between them: a 9:16 picture in a 16:9 frame leaves 0.32. */
+const LEAST_BETWEEN_BARS = 0.3;
+/** The most by which two bars may differ, in cells. */
+const UNEVEN_BARS = 1;
 /** Film measured on each side of what is asked about: a whole fade and what it is compared with, so a fade that began outside is known. */
 export const AROUND_US = FADE_US + 500_000;
 /** Frames measured in each second of film. */
 const FILM_RATE = 24;
+/**
+ * How much further than it was measured a stretch reaches when film is laid out clear of it: two frames. Its edges move by
+ * up to about one with where the measured film begins, so film put exactly beside it could be found to touch it again.
+ */
+const EDGE_US = Math.ceil(2_000_000 / FILM_RATE);
 /** How long measuring some film may take: this, and as long as the film lasts. */
 const MEASURE_MS = 10_000;
 /** How much of the film asked about may be missing at its end, which a preview file can lack a few frames of. */
@@ -75,7 +84,7 @@ export interface Look {
 
 const inside = (c: Cells, x: number, y: number) => x >= c.left && x < c.right && y >= c.top && y < c.bottom;
 
-/** The part of the frames between the black bars that stay throughout; the whole frame where there are none, or where nothing else is there. */
+/** The part of the frames between two black bars that stay throughout, above and below or at the sides; the whole frame where there are none. */
 function betweenBars(frames: readonly GreyFrame[], { width, height }: Grid): Cells {
   const rows = new Uint8Array(height);
   const columns = new Uint8Array(width);
@@ -94,12 +103,13 @@ function betweenBars(frames: readonly GreyFrame[], { width, height }: Grid): Cel
     const last = brightest.findLastIndex(lit);
     if (first === -1) return [0, brightest.length];
     // The cells beside a bar are part bar and part picture, so they go with it.
-    const from = first === 0 ? 0 : first + 1;
-    const to = last === brightest.length - 1 ? brightest.length : last;
-    return to - from >= brightest.length * LEAST_BETWEEN_BARS ? [from, to] : [0, brightest.length];
+    const [before, after] = [first, brightest.length - 1 - last];
+    if (Math.abs(before - after) > UNEVEN_BARS || last + 1 - first < brightest.length * LEAST_BETWEEN_BARS) return [0, brightest.length];
+    return [before === 0 ? 0 : first + 1, after === 0 ? brightest.length : last];
   };
   const [top, bottom] = within(rows);
   const [left, right] = within(columns);
+  if (bottom - top < height && right - left < width) return { left: 0, top: 0, right: width, bottom: height };
   return { left, top, right, bottom };
 }
 
@@ -137,10 +147,13 @@ export interface BlankStretch {
   level: number;
 }
 
+/** The fewest frames of a stretch without a picture, at `rate` a second. */
+export const leastBlank = (rate: number): number => Math.ceil((LEAST_BLANK_US * rate) / 1_000_000 - 1e-6);
+
 /** The stretches without a picture among frames shown `rate` a second. A null is a frame nobody asks about, which ends a stretch as a picture does. */
 export function blankStretches(looks: ReadonlyArray<Look | null>, rate: number): BlankStretch[] {
   const frames = (us: number) => Math.max(1, Math.round((us * rate) / 1_000_000));
-  const least = Math.ceil((LEAST_BLANK_US * rate) / 1_000_000 - 1e-6);
+  const least = leastBlank(rate);
   const blank = (i: number) => (looks[i]?.contrast ?? 255) <= BLANK_CONTRAST;
   /** The last frame that is still fading, from the blank frame `at`; the first frame of a picture after a hard cut is taken with it. */
   const faded = (at: number, way: 1 | -1) => {
@@ -164,20 +177,27 @@ export function blankStretches(looks: ReadonlyArray<Look | null>, rate: number):
   return out;
 }
 
-/** Reads a file's picture as small grey frames, each handed over once; `span` in microseconds, the whole file without it. */
-export async function readGrey(file: string, grid: Grid, each: (cells: Uint8Array) => void, options: { span?: Pick<SourceRange, "inUs" | "outUs">; rate?: number; most: number; timeoutMs: number; signal?: AbortSignal }): Promise<void> {
-  const { span, rate, most, timeoutMs, signal } = options;
+/** The width and height of the picture a video is made in. */
+export interface Canvas {
+  width: number;
+  height: number;
+}
+
+/** Reads a file's picture as small grey frames, each handed over once; `span` in microseconds, the whole file without it. With `canvas`, only the middle of the picture that covers it, which is what a video shows of its film. */
+export async function readGrey(file: string, grid: Grid, each: (cells: Uint8Array) => void, options: { span?: Pick<SourceRange, "inUs" | "outUs">; canvas?: Canvas; rate?: number; most: number; timeoutMs: number; signal?: AbortSignal }): Promise<void> {
+  const { span, canvas, rate, most, timeoutMs, signal } = options;
   const size = grid.width * grid.height;
   let frame = new Uint8Array(size);
   let filled = 0;
   const seconds = (us: number) => (us / 1_000_000).toFixed(6);
+  const shown = canvas ? [`crop=w='min(iw,ih*${canvas.width}/${canvas.height})':h='min(ih,iw*${canvas.height}/${canvas.width})'`] : [];
   await runTool(
     "ffmpeg",
     [
       "-nostdin", "-v", "error",
       ...(span ? ["-ss", seconds(span.inUs), "-t", seconds(span.outUs - span.inUs)] : []),
       "-i", fileUrl(file), "-map", "0:v:0", "-an", "-sn", "-dn",
-      "-vf", [...(rate ? [`fps=${rate}`] : []), `scale=${grid.width}:${grid.height}:flags=area:out_range=pc`, "format=gray"].join(","),
+      "-vf", [...(rate ? [`fps=${rate}`] : []), ...shown, `scale=${grid.width}:${grid.height}:flags=area:out_range=pc`, "format=gray"].join(","),
       "-fps_mode", "passthrough", "-frames:v", String(most), "-f", "rawvideo", "-",
     ],
     {
@@ -200,21 +220,24 @@ export async function readGrey(file: string, grid: Grid, each: (cells: Uint8Arra
   );
 }
 
-/** The stretches without a picture in or beside some film of a file, in microseconds and with their fades. Fails where the film cannot be measured. */
-export type FilmMeasurer = (file: string, film: Pick<SourceRange, "inUs" | "outUs">, signal: AbortSignal) => Promise<Array<Pick<SourceRange, "inUs" | "outUs">>>;
+/** The stretches without a picture in or beside some film of a file, as a video of this canvas shows it, in microseconds and with their fades. Fails where the film cannot be measured. */
+export type FilmMeasurer = (file: string, film: Pick<SourceRange, "inUs" | "outUs">, signal: AbortSignal, canvas: Canvas) => Promise<Array<Pick<SourceRange, "inUs" | "outUs">>>;
 
-export const measureBlank: FilmMeasurer = async (file, film, signal) => {
+export const measureBlank: FilmMeasurer = async (file, film, signal, canvas) => {
   const span = { inUs: Math.max(0, film.inUs - AROUND_US), outUs: film.outUs + AROUND_US };
   const seconds = (span.outUs - span.inUs) / 1_000_000;
-  const grid = gridFor({ width: 16, height: 9 });
+  const grid = gridFor(canvas);
   const frames: GreyFrame[] = [];
-  await readGrey(file, grid, (cells) => frames.push({ cells }), { span, rate: FILM_RATE, most: Math.ceil(seconds * FILM_RATE) + 1, timeoutMs: MEASURE_MS + seconds * 1000, signal });
+  await readGrey(file, grid, (cells) => frames.push({ cells }), { span, canvas, rate: FILM_RATE, most: Math.ceil(seconds * FILM_RATE) + 1, timeoutMs: MEASURE_MS + seconds * 1000, signal });
   const at = (frame: number) => span.inUs + Math.round((frame * 1_000_000) / FILM_RATE);
   if (frames.length === 0 || at(frames.length) < film.outUs - MISSING_US) throw new Error("the film ends before what is asked about");
   return blankStretches(looksOf(frames, grid), FILM_RATE).map(({ from, to }) => ({ inUs: at(from), outUs: at(to) }));
 };
 
 export const touches = (a: Pick<SourceRange, "inUs" | "outUs">, b: Pick<SourceRange, "inUs" | "outUs">): boolean => a.inUs < b.outUs && b.inUs < a.outUs;
+
+/** A stretch as film laid out from now on keeps clear of it: a little further on each side than it was measured. */
+export const keptClear = (stretch: SourceRange): SourceRange => ({ ...stretch, inUs: Math.max(0, stretch.inUs - EDGE_US), outUs: stretch.outUs + EDGE_US });
 
 /** What is left of some film without other stretches of it, in order. */
 export function without<T extends Pick<SourceRange, "inUs" | "outUs">>(film: T, stretches: ReadonlyArray<Pick<SourceRange, "inUs" | "outUs">>): T[] {
@@ -228,11 +251,12 @@ export function without<T extends Pick<SourceRange, "inUs" | "outUs">>(film: T, 
   return out;
 }
 
-/** Measures film on its preview files, each piece once, and once more when it could not be measured. */
+/** Measures film on its preview files as a video of one canvas shows it, each piece once, and once more when it could not be measured. */
 export class FilmLooks {
   private readonly known = new Map<string, Promise<SourceRange[] | null>>();
   constructor(
     private readonly fileOf: (mediaId: string) => Promise<string | null>,
+    private readonly canvas: () => Canvas,
     private readonly signal: AbortSignal,
     private readonly measure: FilmMeasurer = measureBlank
   ) {}
@@ -251,7 +275,7 @@ export class FilmLooks {
     for (let tries = 0; tries < 2 && !this.signal.aborted; tries++) {
       try {
         const file = await this.fileOf(film.mediaId);
-        if (file !== null) return (await this.measure(file, film, this.signal)).filter((r) => touches(r, film)).map(({ inUs, outUs }) => ({ mediaId: film.mediaId, inUs, outUs }));
+        if (file !== null) return (await this.measure(file, film, this.signal, this.canvas())).filter((r) => touches(r, film)).map(({ inUs, outUs }) => ({ mediaId: film.mediaId, inUs, outUs }));
       } catch {
         // Tried once more, then said to be unmeasured by whoever asked.
       }

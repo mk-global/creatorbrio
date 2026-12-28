@@ -808,6 +808,46 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       expect(report.findings.filter((f) => f.code === "film_blank" && f.sceneId === "scene-2")).toEqual([expect.objectContaining({ severity: "info", message: expect.stringContaining("brand background") })]);
     });
 
+    it("says so also in a pass that lays its scenes out twice, for the graphics and then for good", async () => {
+      const black: NonNullable<PassDeps["measureFilm"]> = async (_, f) => [{ inUs: f.inUs, outUs: f.inUs + 200_000 }];
+      const { design, category, ...label } = structuredClone(STARTERS.find((s) => s.id === "starter-lower-third")!);
+      const graphics = async (): Promise<LibraryGraphic[]> => [{ ...label, category: category as LibraryGraphic["category"], format: 1, collection: null, favourite: false, brandId: null, parentId: null, origin: "starter", revision: 1, content: { design, values: {}, style: {}, speed: 1 }, versions: [], createdAt: AT, updatedAt: AT }];
+      await answer("graphics-editor", { graphics: [] });
+      await pass({ measureFilm: black });
+      await ledger().updateRun((r) => ({ ...r!, choosesGraphics: true }));
+      const { run, report } = await pass({ measureFilm: black, graphics });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      expect(report.steps.filter((s) => s.kind === "choose-graphics").map((s) => s.outcome)).toEqual(["ran"]);
+      const d = await doc();
+      for (const sceneId of ["scene-2", "scene-3"]) {
+        expect(film(d, sceneId)).toEqual([]);
+        expect(report.findings.filter((f) => f.code === "film_blank" && f.sceneId === sceneId)).toEqual([expect.objectContaining({ message: expect.stringContaining("brand background") })]);
+      }
+    });
+
+    it("uses up no round on an edge that is found a little further on each time it is measured", async () => {
+      // As its edges move with where the measuring begins: 10 ms more every time, up to 80 ms.
+      const times = new Map<number, number>();
+      const canvases: unknown[] = [];
+      const measured: NonNullable<PassDeps["measureFilm"]> = async (_, f, _signal, canvas) => {
+        canvases.push(canvas);
+        return [[46.5, 48.5], [12, 13]].flatMap(([from, to]) => {
+          const more = Math.min(8, times.get(from) ?? 0) * 10_000;
+          const r = { inUs: from * S - more, outUs: to * S + more };
+          if (r.inUs >= f.outUs || f.inUs >= r.outUs) return [];
+          times.set(from, (times.get(from) ?? 0) + 1);
+          return [r];
+        });
+      };
+      const { report } = await pass({ measureFilm: measured });
+      expect(codes(report)).not.toContain("film_blank");
+      expect([await laidFor("scene-2"), await laidFor("scene-3")]).not.toContain(undefined);
+      // Found by the pieces that showed it, all measured in one round, and by none after it.
+      expect(Math.max(...times.values())).toBeLessThanOrEqual(2);
+      // Measured as this video shows it.
+      expect(canvases[0]).toMatchObject({ width: 1920, height: 1080 });
+    });
+
     it("leaves a scene the person made final, and lays out clear of black only the one whose line changed", async () => {
       await pass();
       const made = await doc();

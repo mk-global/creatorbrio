@@ -26,6 +26,17 @@ describe("a moment of film found for the assistant", () => {
     expect(all.mock.calls.length).toBeLessThanOrEqual(6);
   });
 
+  it("keeps clear of an edge that is found a little further on when it is measured again", async () => {
+    const plain = (await finding(async () => []).wordless(found, 2_000, []))!;
+    let times = 0;
+    const looks = vi.fn(async (film: SourceRange): Promise<SourceRange[]> => {
+      const blank = { mediaId: CLIP, inUs: plain.inUs - 100_000, outUs: plain.inUs + 100_000 + times * 10_000 };
+      return film.inUs < blank.outUs && blank.inUs < film.outUs ? (times++, [blank]) : [];
+    });
+    expect(await finding(looks).wordless(found, 2_000, [])).not.toBeNull();
+    expect([times, looks.mock.calls.length]).toEqual([1, 2]);
+  });
+
   it("is given all the same when it cannot be measured, and said to be so", async () => {
     const finder = finding(async () => null);
     const stretch = (await finder.wordless(found, 2_000, []))!;

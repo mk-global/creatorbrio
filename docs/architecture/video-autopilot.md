@@ -625,14 +625,17 @@ A contrast of 6 or less, of 255, for at least 0.2 seconds is a stretch without a
 Brightness would not do: a face in a dark room can be darker than the end of a fade, and white is as empty as black.
 The limit was set on every frame of four episodes: the stretches found are the same at every limit from 2 to 16 except one short dip through black, which 6 finds and 5 misses.
 Black bars that stay throughout are left out first, above and below or at the sides, so a white-out between them is found and a dark film between them is not.
+Only a pair of bars of the same size, with at least three tenths of the frame between them, is taken for bars: one dark side, or dark all round, is a bright thing on a dark ground, which is a picture.
 The fade on each side belongs to the stretch: it is followed for as long as the picture a third of a second further on is still clearly stronger, for at most 3 seconds.
 
 **Choosing film.**
 In a run that chooses footage, the film picked for a narrator scene is measured on the preview file, with 3.5 seconds on each side so a whole fade is seen, and what is found is never shown: the scenes are laid out again without it, at most six times.
+Only the middle of the film that covers the video's canvas is measured, because that is all a tall or square video shows of a wide film.
+Each stretch is kept clear of by two frames more on each side, since its edges are found up to about a frame apart from one measuring to the next.
 Pinned footage is no exception, and a held picture in such a stretch gives way to moving film.
 Only film just picked is measured: a scene that keeps its film, or that the person holds, is neither measured nor changed.
 Film that cannot be measured is tried once more and then used, with a `film_unmeasured` information finding, and its scene is recorded so that the next pass measures it again.
-When film without a picture is all there is, or some may still be shown after the last try, a `film_blank` information finding says so.
+When film without a picture is all there is, or some may still be shown after the last try, a `film_blank` information finding says so, also in a pass that lays the scenes out twice because it chooses motion graphics.
 None of this stops a run.
 
 **A script's own film** (`script-film.ts`) is settled before the script is committed.
@@ -642,6 +645,7 @@ A `film_blank_avoided` information finding says how many were changed.
 
 **The finished video** is read once from beginning to end by `check-render`, without what lies under a caption (`captionBox`).
 Every stretch of film without a picture is a `black_frame` finding with its time, its scene and what clears it.
+A stretch goes on over a cut between two clips: each clip with 0.2 seconds of it is named, or, where none has that much, each clip it lies in.
 Frames that show an image, a card or a graphic that hides the film, and the closing fade, are not judged as film.
 The finding is material, and is an information finding while the person holds the scene or placed the clip: that is decided each time the finding is read, so it follows the person's decision without checking the video again.
 A picture that cannot be read through in a minute and twice the video's length is `picture_unmeasured`: it never passes, and is tried again on the next pass.
@@ -1290,6 +1294,8 @@ If the run cannot be started after the production was created (its run record ca
 - Footage is chosen from notes made of the videos, not by looking at them again, so a wrong note is a wrong picture; "Why these pictures" shows each picture that was chosen.
 - Black film before a quotation's first word or under its words, or after one the assistant added, is not avoided, only reported by the check of the finished video.
 - Black film with something else drawn on it, as a label or a burned-in subtitle, and a clip that ends in a fade before it is black for 0.2 seconds, are not found in the finished video.
+- A white-out in film with black bars all round is taken for a bright thing on a dark ground and is not found, and a flat bright band across the middle of a dark frame, from edge to edge, is taken for a white-out between bars.
+- A held picture that moves closer to a detail is measured by the middle of its frame, not by the part it ends on.
 - The whole-story plan, review and rewrite are for videos made from footage. A video about a topic keeps the script step above, with the brand's playbook.
 - The story review reads a transcript's words and estimated times, never the picture or the recorded voice.
 - A chapter repair after the story review can still change a join between two chapters; it is not reviewed as a whole again.
