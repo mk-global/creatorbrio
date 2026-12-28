@@ -18,8 +18,11 @@ const stretches = (durationS: number, said: TranscriptWord[], closed: Array<[num
   freeStretches({ durationUs: durationS * S, words: said }, closed.map(([from, to]) => ({ inUs: from * S, outUs: to * S }))).map((s) => ({ ...s, from: Math.round(s.from * 100) / 100, to: Math.round(s.to * 100) / 100 }));
 const film = (from: number, seconds: number, mediaId = FILM): SceneShot => ({ kind: "film", frames: seconds * FPS, source: { mediaId, inUs: from * S, outUs: (from + seconds) * S } });
 const level = (db: number, range: SourceRange) => Array.from({ length: Math.floor((range.outUs - range.inUs) / S / LEVEL_STEP_S) }, () => db);
-/** What is heard of a stretch: its levels, and how tonal each piece of it is, that of a plain room unless the test says otherwise by when it begins in the film. */
-const sound = (levels: number[], range: SourceRange, tone: (atS: number) => number = () => 6): Heard => ({ levels, tones: Array.from({ length: Math.floor(((range.outUs - range.inUs) / S - TONE_PIECE_S + 0.001) / TONE_STEP_S) + 1 }, (_, i) => tone(range.inUs / S + i * TONE_STEP_S)) });
+/** What is heard of a stretch: its levels, and how tonal each piece of it is, among notes and among beeps, that of a plain room unless the test says otherwise by when it begins in the film. */
+const sound = (levels: number[], range: SourceRange, tone: (atS: number) => number = () => 6, beep: (atS: number) => number = () => 8): Heard => {
+  const pieces = (measure: (atS: number) => number) => Array.from({ length: Math.floor(((range.outUs - range.inUs) / S - TONE_PIECE_S + 0.001) / TONE_STEP_S) + 1 }, (_, i) => measure(range.inUs / S + i * TONE_STEP_S));
+  return { levels, tones: pieces(tone), beeps: pieces(beep) };
+};
 const room = (db: number, range: SourceRange, tone?: (atS: number) => number) => sound(level(db, range), range, tone);
 const SCORE = 20;
 
@@ -68,16 +71,16 @@ describe("the steady sound under a passage (#582)", () => {
   });
 
   it("turns a loud stretch down, and plays a very quiet one as it is, never louder than the film", async () => {
-    expect((await bedOf({ hear: async (r) => room(-20, r) })).gainDb).toBe(-33);
+    expect((await bedOf({ hear: async (r) => room(-40, r) })).gainDb).toBe(-13);
     expect((await bedOf({ hear: async (r) => room(-68, r) })).gainDb).toBe(0);
-    expect((await bedOf({ sound: "present", hear: async (r) => room(-20, r) })).gainDb).toBe(-27);
+    expect((await bedOf({ sound: "present", hear: async (r) => room(-40, r) })).gainDb).toBe(-7);
     // One loud moment is held down too, where a part without it would be too short.
     expect((await bedOf({ films: { [FILM]: [{ from: 100, to: 103, edge: false }] }, hear: async (r) => sound([...level(-50, r).slice(0, 15), -30, ...level(-50, r).slice(16)], r) })).gainDb).toBe(-9);
   });
 
   it("takes an even stretch before a nearer one that jumps", async () => {
     const films = { [FILM]: [{ from: 96, to: 108, edge: false }, { from: 130, to: 142, edge: false }] };
-    const uneven = async (r: SourceRange) => (r.inUs < 120 * S ? sound(level(-50, r).map((db, i) => (i % 9 === 0 ? -20 : db)), r) : room(-50, r));
+    const uneven = async (r: SourceRange) => (r.inUs < 120 * S ? sound(level(-50, r).map((db, i) => (i % 9 === 0 ? -32 : db)), r) : room(-50, r));
     expect((await bedOf({ films })).source.inUs).toBeLessThan(120 * S);
     expect((await bedOf({ films, hear: uneven })).source.inUs).toBe(130 * S);
   });
@@ -94,7 +97,7 @@ describe("the steady sound under a passage (#582)", () => {
     expect((await bedOf({ films })).source.inUs).toBe(700 * S);
     const silent = async (r: SourceRange) => room(r.inUs > 600 * S ? -100 : -50, r);
     expect((await bedOf({ films, hear: silent })).source.inUs).toBeLessThan(120 * S);
-    expect(await roomUnder(scene({ hear: async () => ({ levels: [], tones: [] }) }))).toBe("none");
+    expect(await roomUnder(scene({ hear: async () => ({ levels: [], tones: [], beeps: [] }) }))).toBe("none");
   });
 
   it("listens to another part of a long stretch where the nearest has a noise in it, or no sound at all", async () => {
@@ -151,7 +154,7 @@ describe("the steady sound under a passage (#582)", () => {
 
   it("takes a quiet stretch before a longer loud one as near and as even", async () => {
     const films = { [FILM]: [{ from: 98, to: 110, edge: false }, { from: 111, to: 116, edge: false }] };
-    const hear = async (r: SourceRange) => room(r.inUs < 110.5 * S ? -30 : -52, r);
+    const hear = async (r: SourceRange) => room(r.inUs < 110.5 * S ? -36 : -52, r);
     expect((await bedOf({ films, hear })).source.inUs).toBe(111 * S);
   });
 
@@ -181,6 +184,45 @@ describe("the steady sound under a passage (#582)", () => {
     expect((await bedOf({ films })).source.mediaId).toBe(FILM);
   });
 
+  it("never uses a stretch that must be turned down far, as a crowd must: a scene beside it is asked, and without one nothing is played", async () => {
+    const films = { [FILM]: [{ from: 98, to: 112, edge: false }], [OTHER]: [{ from: 0, to: 20, edge: false }] };
+    const beside = [[film(5, 4, OTHER)]];
+    const hear = (own: number) => async (r: SourceRange) => room(r.mediaId === FILM ? own : -50, r);
+    expect((await bedOf({ films, beside, hear: hear(-24) })).source.mediaId).toBe(OTHER);
+    expect(await roomUnder(scene({ films, hear: hear(-24) }))).toBe("none");
+    // The narrator is at -24, so the sound is wanted at -53: what is 20 dB over that is still used, and not what is further.
+    expect((await bedOf({ films, hear: hear(-33) })).gainDb).toBe(-20);
+    expect(await roomUnder(scene({ films, hear: hear(-32.9) }))).toBe("none");
+  });
+
+  it("never uses a stretch with one loud burst in it, which would come round: a scene beside it is asked, and without one nothing is played", async () => {
+    // Three seconds with a burst in their middle, so no part long enough is without it.
+    const films = { [FILM]: [{ from: 100, to: 103, edge: false }], [OTHER]: [{ from: 0, to: 20, edge: false }] };
+    const beside = [[film(5, 4, OTHER)]];
+    const hear = (burst: number) => async (r: SourceRange) => (r.mediaId === FILM ? sound(level(-56, r).map((db, i) => (i === 14 || i === 15 ? burst : db)), r) : room(-50, r));
+    expect((await bedOf({ films, beside, hear: hear(-30) })).source.mediaId).toBe(OTHER);
+    expect(await roomUnder(scene({ films, hear: hear(-30) }))).toBe("none");
+    // A step in a room is no burst.
+    expect((await bedOf({ films, beside, hear: hear(-40) })).source.mediaId).toBe(FILM);
+  });
+
+  it("uses the even part of a stretch that has a burst at its end", async () => {
+    const films = { [FILM]: [{ from: 100, to: 110, edge: false }] };
+    const { source } = await bedOf({ films, hear: async (r) => sound(level(-56, r).map((db, i) => (i >= 90 ? -30 : db)), r) });
+    expect([source.inUs, source.outUs]).toEqual([100 * S, 109 * S]);
+  });
+
+  it("never uses a stretch with a beep in it: another of its film is taken, or a scene beside it, and without either nothing is played", async () => {
+    const beeping = (r: SourceRange) => r.mediaId === FILM && r.inUs < 200 * S;
+    const hear = async (r: SourceRange) => sound(level(-50, r), r, () => 6, () => (beeping(r) ? 19 : 8));
+    const own = { from: 98, to: 112, edge: false };
+    const films = { [FILM]: [own, { from: 900, to: 912, edge: false }], [OTHER]: [{ from: 0, to: 20, edge: false }] };
+    expect((await bedOf({ films, hear })).source.inUs).toBe(900 * S);
+    const only = { ...films, [FILM]: [own] };
+    expect((await bedOf({ films: only, hear, beside: [[film(5, 4, OTHER)]] })).source.mediaId).toBe(OTHER);
+    expect(await roomUnder(scene({ films: only, hear }))).toBe("none");
+  });
+
   it("finds a stretch wherever it begins, however its ends are rounded", async () => {
     for (let i = 0; i < 200; i++) {
       const from = i * 7.1000001 + 0.45;
@@ -191,7 +233,7 @@ describe("the steady sound under a passage (#582)", () => {
   it("listens to a few stretches of a film with hundreds", async () => {
     let heard = 0;
     const many = Array.from({ length: 300 }, (_, i) => ({ from: i * 10, to: i * 10 + 6, edge: false }));
-    const hear = async () => ((heard += 1), { levels: [], tones: [] });
+    const hear = async () => ((heard += 1), { levels: [], tones: [], beeps: [] });
     expect(await roomUnder(scene({ films: { [FILM]: many, [OTHER]: many }, beside: [[film(5, 4, OTHER)]], hear }))).toBe("none");
     expect(heard).toBe(36);
   });

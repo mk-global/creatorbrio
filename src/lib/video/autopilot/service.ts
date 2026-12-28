@@ -226,7 +226,7 @@ export class ProductionService {
   async filmLevels(range: SourceRange, signal?: AbortSignal): Promise<Heard | null> {
     const record = await this.#media.get(range.mediaId);
     if (!record) return null;
-    if (!record.facts.audio) return { levels: [], tones: [] };
+    if (!record.facts.audio) return { levels: [], tones: [], beeps: [] };
     return measureLevels(this.#media.originalPath(record), record.facts.audio, range, signal).catch(() => null);
   }
 

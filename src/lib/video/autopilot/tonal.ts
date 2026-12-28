@@ -1,17 +1,18 @@
 /**
- * How tonal a sound is (#582): how far its strongest lasting lines between about
- * 120 and 2000 Hz stand above the noise beside them. The held notes of a score
- * are such lines, and the sound of a room has none, so this tells the two apart
- * where neither the transcript nor the library's notes name the music. Pure, on
- * plain samples; `film-levels.ts` reads them.
+ * How tonal a sound is (#582): how far its strongest lasting lines in a band of
+ * the spectrum stand above the noise beside them. The held notes of a score are
+ * such lines, as are the beeps of a telephone or a monitor, and the sound of a
+ * room has none, so this tells them apart where neither the transcript nor the
+ * library's notes name them. Pure, on plain samples; `film-levels.ts` reads them.
  */
 
 /** How long each measured piece is, and how far the next one begins after it, in seconds: a note lasts, a step or a door does not. */
 export const TONE_PIECE_S = 1.5;
 export const TONE_STEP_S = 0.5;
 
-const LOWEST_HZ = 120;
-const HIGHEST_HZ = 2000;
+/** Where the notes of a score are, and where beeps are, in Hz. */
+export const NOTES = { fromHz: 120, toHz: 2000 };
+export const BEEPS = { fromHz: 2000, toHz: 7000 };
 /** The spectrum: lines about 2 Hz apart, averaged over the piece's overlapping windows, so what does not last weighs little. */
 const LINE_HZ = 2;
 const WINDOW_STEP_S = 0.1875;
@@ -55,12 +56,12 @@ function spectrum(size: number) {
   };
 }
 
-/** The measure for each TONE_PIECE_S of some samples, one every TONE_STEP_S, in dB; one for all of them when they are shorter, and none when they are too short to tell. */
-export function tonality(samples: ArrayLike<number>, rate: number): number[] {
+/** The measure in a band for each TONE_PIECE_S of some samples, one every TONE_STEP_S, in dB; one for all of them when they are shorter, and none when they are too short to tell. */
+export function tonality(samples: ArrayLike<number>, rate: number, { fromHz, toHz }: typeof NOTES): number[] {
   const size = 2 ** Math.round(Math.log2(rate / LINE_HZ));
   const add = spectrum(size);
-  const first = Math.ceil((LOWEST_HZ * size) / rate);
-  const last = Math.floor((HIGHEST_HZ * size) / rate);
+  const first = Math.ceil((fromHz * size) / rate);
+  const last = Math.floor((toHz * size) / rate);
   const piece = Math.min(Math.round(TONE_PIECE_S * rate), samples.length);
   const out: number[] = [];
   if (piece < size) return out;

@@ -7,7 +7,8 @@
  * music.
  *
  * A stretch without words is often scored, and a score that loops under a voice
- * is worse than no sound: what sounds tonal (`tonal.ts`) is never used. The rest
+ * is worse than no sound: what sounds tonal (`tonal.ts`) is never used. Nor is
+ * what is far too loud or uneven for a room, such as a crowd or one bang. The rest
  * are ranked, plain, quiet and even before long: a loud one is turned down and a
  * quiet one is played as it is, never turned up, because the Studio's preview
  * cannot play a sound louder than its file. Pure: how a stretch sounds comes
@@ -34,10 +35,11 @@ export interface FreeStretch extends Span {
   edge: boolean;
 }
 
-/** How a stretch sounds: its level in dBFS for each LEVEL_STEP_S and how tonal it is in dB for each TONE_STEP_S (`tonality`). Empty when it has no sound. */
+/** How a stretch sounds: its level in dBFS for each LEVEL_STEP_S and how tonal it is in dB for each TONE_STEP_S (`tonality`), among the notes of music and among beeps. Empty when it has no sound. */
 export interface Heard {
   levels: number[];
   tones: number[];
+  beeps: number[];
 }
 /** How a stretch of a media sounds; null when it cannot be read now. */
 export type Hear = (range: SourceRange) => Promise<Heard | null>;
@@ -47,6 +49,9 @@ export const LEVEL_STEP_S = 0.1;
 const UNDER_VOICE: Record<Exclude<FilmSound, "off">, number> = { quiet: 29, present: 23 };
 /** How far one loud moment of it may stand over its usual level, in dB. */
 const PEAK_OVER = 14;
+/** What must be turned down further, or has a moment further over its quiet ones, in dB, is an event and no room: it is never used, because it would come round with every repeat. */
+const MOST_DOWN = 20;
+const MOST_UNEVEN = 20;
 /** The shortest stretch that can be repeated, the longest one used and the shortest last piece, in seconds. */
 const LEAST_STRETCH = 1.5;
 const LONGEST = 12;
@@ -63,6 +68,8 @@ const FAINT_DB = -60;
  */
 const PLAIN_TONE = 5;
 const MOST_TONAL = 9;
+/** The same for beeps: in the higher band the plain rooms of real films measured 6.3 to 9.6 dB, and a beep heard in one 19.4. */
+const MOST_BEEPING = 12;
 /** A stretch this near one that held nothing but music is probably scored too, in seconds. */
 const SAME_SCORE = 45;
 /** How many stretches are heard for a scene in its own films, and with those of the scenes beside it: about one in six is plain. */
@@ -156,6 +163,9 @@ function candidates(shots: readonly SceneShot[], silence: Span, length: number, 
 
 const percentile = (sorted: readonly number[], p: number) => sorted[Math.floor(p * (sorted.length - 1))];
 
+/** The measure of each piece, or of one beside it when that is more. */
+const widest = (pieces: readonly number[]) => pieces.map((_, n) => Math.max(...pieces.slice(Math.max(0, n - 1), n + 2)));
+
 interface Part {
   source: SourceRange;
   gainDb: number;
@@ -167,17 +177,19 @@ interface Part {
 
 /**
  * The best part of a stretch that was heard, for a scene that wants `target` dBFS: every part of it, a piece at a time,
- * that is not tonal anywhere, so what comes before a score begins can be used. Null when there is none.
+ * that is not tonal anywhere, so what comes before a score begins can be used, and neither too loud nor too uneven for a
+ * room. Null when there is none.
  */
-function bestPart({ source }: Candidate, { levels, tones }: Heard, target: number, wanted: number, cost: (seconds: number) => number): Part | null {
+function bestPart({ source }: Candidate, { levels, tones, beeps }: Heard, target: number, wanted: number, cost: (seconds: number) => number): Part | null {
   let best: Part | null = null;
   // A piece is as tonal as the ones it runs into: the first moment of a note is too short to show in its own.
-  const around = tones.map((_, n) => Math.max(...tones.slice(Math.max(0, n - 1), n + 2)));
+  const around = widest(tones);
+  const beeping = widest(beeps);
   around.forEach((_, first) => {
     let tonal = PLAIN_TONE;
     for (let last = first; last < around.length; last++) {
       tonal = Math.max(tonal, around[last]);
-      if (tonal > MOST_TONAL) return;
+      if (tonal > MOST_TONAL || beeping[last] > MOST_BEEPING) return;
       const from = first * TONE_STEP_S;
       const to = last * TONE_STEP_S + TONE_PIECE_S;
       const sorted = levels.slice(Math.round(from / LEVEL_STEP_S), Math.round(to / LEVEL_STEP_S)).sort((a, b) => a - b);
@@ -185,9 +197,11 @@ function bestPart({ source }: Candidate, { levels, tones }: Heard, target: numbe
       const usual = percentile(sorted, 0.5);
       const loudest = sorted[sorted.length - 1];
       const gainDb = Math.round(Math.min(0, target - usual, target + PEAK_OVER - loudest) * 10) / 10;
+      const uneven = loudest - percentile(sorted, 0.1);
+      if (gainDb < -MOST_DOWN || uneven > MOST_UNEVEN) continue;
       const faint = usual + gainDb < Math.min(FAINT_DB, target - 1);
       // How far it is from the level wanted counts both ways: what must be turned down far is an event, not a room, and what is too quiet cannot be turned up.
-      const against = cost(to - from) + 2 * (tonal - PLAIN_TONE) + loudest - percentile(sorted, 0.1) + Math.abs(target - usual) + (faint ? 10 : 0);
+      const against = cost(to - from) + 2 * (tonal - PLAIN_TONE) + uneven + Math.abs(target - usual) + (faint ? 10 : 0);
       if (best && against >= best.against) continue;
       const inUs = source.inUs + from * MICROSECONDS_PER_SECOND;
       best = { source: { ...source, inUs, outUs: Math.min(source.outUs, inUs + (to - from) * MICROSECONDS_PER_SECOND) }, gainDb, faint, good: !faint && to - from >= Math.min(A_BEAT, wanted), against };
@@ -212,7 +226,7 @@ export interface RoomScene {
 
 /**
  * The sound of a scene's place. `none`: none of the film has a stretch with
- * any sound, and without music, that can lie under a voice. `unread`: some
+ * a steady sound, and without music or beeps, that can lie under a voice. `unread`: some
  * might, and cannot be read now.
  */
 export async function roomUnder({ sound, shots, beside, voice, fps, voiceLufs, free, hear }: RoomScene): Promise<RoomBed | "none" | "unread"> {
@@ -239,7 +253,7 @@ export async function roomUnder({ sound, shots, beside, voice, fps, voiceLufs, f
       }
       heard.add(keyOf(next.source));
       const part = bestPart(next, sounds, target, length, (seconds) => next.where + shortness(seconds, silence, length));
-      if (!part && sounds.tones.some((tone) => tone > MOST_TONAL)) scored.push(next.source);
+      if (!part && (sounds.tones.some((tone) => tone > MOST_TONAL) || sounds.beeps.some((tone) => tone > MOST_BEEPING))) scored.push(next.source);
       if (part && (!found || part.against < found.against)) found = part;
     }
     return found;

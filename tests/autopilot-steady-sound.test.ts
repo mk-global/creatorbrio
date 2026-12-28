@@ -200,9 +200,10 @@ describe("a video made before the steady sound (#582)", { timeout: 120_000 }, ()
 });
 
 describe("one steady sound under each narrated scene (#582)", { timeout: 120_000 }, () => {
+  const pieces = (range: SourceRange, tone: number) => Array.from({ length: Math.floor((range.outUs - range.inUs) / 500_000) - 2 }, () => tone);
   /** A stretch as it is heard: at one level throughout, and as tonal throughout as a room (6 dB) or a score (20 dB). */
-  const heard = (range: SourceRange, db: number, tone: number): Heard => ({ levels: Array.from({ length: Math.floor((range.outUs - range.inUs) / 100_000) }, () => db), tones: Array.from({ length: Math.floor((range.outUs - range.inUs) / 500_000) - 2 }, () => tone) });
-  /** The level of every stretch of the film while it can be read. */
+  const heard = (range: SourceRange, db: number, tone: number): Heard => ({ levels: Array.from({ length: Math.floor((range.outUs - range.inUs) / 100_000) }, () => db), tones: pieces(range, tone), beeps: pieces(range, 8) });
+  /** The level of every stretch of the film while it can be read; the test narrator is a quiet one, so -50 dBFS is a room under it. */
   const levels = (db: number) => vi.spyOn(service, "filmLevels").mockImplementation(async (range) => heard(range, db, 6));
   const roomOf = async (sceneId?: string) => clipsOf(await doc(), "t-room", sceneId) as AudioClip[];
   const film = async (sceneId: string) => clipsOf(await doc(), "t-images", sceneId).filter((c): c is VideoClip => c.kind === "video");
@@ -210,7 +211,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   const quiet = async (sceneId: string, level: "off" | "quiet" | "present") => edit([{ op: "editScene", sceneId, patch: { cut: { filmSound: level } } }]);
 
   it("plays under the whole of a scene at one level, from film nobody speaks in, and no picture's own sound with it", async () => {
-    levels(-40);
+    levels(-50);
     await pass({ steady: true });
     await pause();
     const { report } = await pass();
@@ -242,7 +243,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("keeps what it laid when nothing changed, also when the film cannot be read then", async () => {
-    levels(-40);
+    levels(-50);
     await pass({ steady: true });
     const before = await roomOf();
     expect(before.length).toBeGreaterThan(0);
@@ -255,7 +256,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("keeps the level and the clips its creator changed", async () => {
-    levels(-40);
+    levels(-50);
     await pass({ steady: true });
     const [mine] = await roomOf("scene-2");
     await edit([{ op: "setClipKeyframes", clipId: mine.id, property: "gainDb", keyframes: [{ frame: 0, value: -30 }] }]);
@@ -265,7 +266,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("gives none to a scene its creator changed by hand, also when it is asked for afterwards", async () => {
-    levels(-40);
+    levels(-50);
     await pass({ steady: true });
     await quiet("scene-2", "off");
     await quiet("scene-3", "off");
@@ -289,7 +290,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
     expect(report.steps.find((s) => s.kind === "render")?.outcome).not.toBe("ran");
     expect((await doc()).storyboard!.scenes.map((s) => s.realization !== undefined)).toEqual([true, false, false]);
     vi.restoreAllMocks();
-    levels(-40);
+    levels(-50);
     const again = (await pass()).report;
     expect(again.findings.filter((f) => f.code === "film_sound_not_read")).toEqual([]);
     expect(again.steps.find((s) => s.kind === "render")?.outcome).toBe("ran");
@@ -297,7 +298,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("names the scenes no film has a sound for, and finishes the video", async () => {
-    const heard = vi.spyOn(service, "filmLevels").mockResolvedValue({ levels: [], tones: [] });
+    const heard = vi.spyOn(service, "filmLevels").mockResolvedValue({ levels: [], tones: [], beeps: [] });
     const { report } = await pass({ steady: true });
     const none = (r: typeof report) => r.findings.filter((f) => f.code === "no_film_sound").map((f) => [f.sceneId, f.severity]);
     expect(none(report)).toEqual([["scene-2", "info"], ["scene-3", "info"]]);
@@ -311,7 +312,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("plays no music that nobody named, says so, and leaves its silences to the creator's own", async () => {
-    vi.spyOn(service, "filmLevels").mockImplementation(async (range) => heard(range, -40, 20));
+    vi.spyOn(service, "filmLevels").mockImplementation(async (range) => heard(range, -50, 20));
     vi.spyOn(service, "musicPiece").mockResolvedValue({ mediaId: CLIP, durationUs: 60 * S, lufs: -14, name: "Mine.wav" });
     await pass({ steady: true });
     await pause();
@@ -323,6 +324,13 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
     expect(music.length).toBeGreaterThan(0);
     // Nothing of the film is to be heard there, so the creator's music is not held down for it.
     for (const clip of music) expect(new Set(clip.gainDb.map((k) => k.value)).size).toBe(1);
+  });
+
+  it("plays no film that is far too loud for a room, and says so", async () => {
+    levels(-20);
+    const { report } = await pass({ steady: true });
+    expect(report.findings.filter((f) => f.code === "no_film_sound").map((f) => [f.sceneId, f.severity, f.message.includes("steady stretch")])).toEqual([["scene-2", "info", true], ["scene-3", "info", true]]);
+    expect(await roomOf()).toEqual([]);
   });
 
   it("names a scene whose only sound is nearly none, now and in every pass that keeps it", async () => {
@@ -337,7 +345,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("names a narrated scene that shows no film", async () => {
-    levels(-40);
+    levels(-50);
     // The film is no video any more once the scenes are planned, so they show the brand's background.
     vi.spyOn(service, "mediaKind").mockImplementation(async () => ((await doc()).storyboard ? null : "video"));
     const { report } = await pass({ steady: true });
@@ -345,7 +353,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("does not play a song the library names, and says so when there is nothing else", async () => {
-    levels(-40);
+    levels(-50);
     const sung = (fromS: number): PassDeps["moments"] => ({ holds: async () => ({ watched: [{ ...SEEN, moments: SEEN.moments.map((m) => (m.endUs > 20 * S ? { ...m, startUs: fromS * S, endUs: 62 * S, seen: "A woman sings as the boat leaves" } : m)) }], index: INDEX, nameOf: () => "Signal" }) });
     await pass({ steady: true, moments: sung(20) });
     // What is left is the short stretch between two lines, repeated.
@@ -359,7 +367,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
   });
 
   it("lets a moment of film come in and go over half a second, only in a run started with it", async () => {
-    levels(-40);
+    levels(-50);
     await pass({ steady: true });
     await moment();
     await pass();
@@ -375,7 +383,7 @@ describe("one steady sound under each narrated scene (#582)", { timeout: 120_000
     expect(await service.filmLevels({ ...range, mediaId: "0".repeat(64) })).toBeNull();
     const film = (await ws.media.get(CLIP))!;
     vi.spyOn(ws.media, "get").mockResolvedValue({ ...film, facts: { ...film.facts, audio: undefined } });
-    expect(await service.filmLevels(range)).toEqual({ levels: [], tones: [] });
+    expect(await service.filmLevels(range)).toEqual({ levels: [], tones: [], beeps: [] });
   });
 
   // Mixed from its plan with a real film as long as the fixture: a room's quiet noise throughout, a loud tone where its words are, and no sound at all for a while.
