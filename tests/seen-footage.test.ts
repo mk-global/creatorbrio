@@ -305,10 +305,31 @@ describe("a choice of moments whose scenes are more than one call reads (#579)",
     const read = notes(reading).length;
     expect(read).toBeGreaterThan(8);
     expect(reading.unread).toEqual({ left: choice(...Array.from({ length: 20 }, (_, i) => 100 - i * 5).slice(read)), gone: [], chosen: 20 });
-    expect(runs(reading)[0]).toEqual(around(notes(reading)[0], 1));
+    // Leaving out the rest made room for three sentences around each that is read.
+    expect(runs(reading)[0]).toEqual(around(notes(reading)[0], 3));
     wordy.seen = "It turns once more. ".repeat(6_000);
     const passed = okay(readFound(doc, crowd, COLLECTION, watched, choice(95, 85, 75), READS_MOMENTS));
     expect([notes(passed), passed.unread]).toEqual([[75, 95], { left: choice(85), gone: [], chosen: 3 }]);
+  });
+
+  it("gives the moments it reads the most sentences that fit, once one too long for any call is left out", () => {
+    const at = (chars: number) => {
+      const watched = film(crowd, "x".repeat(chars));
+      watched.watched[0].moments.find((m) => m.id === "m0085")!.seen = "It turns once more. ".repeat(6_000);
+      const reading = okay(readFound(doc, crowd, COLLECTION, watched, TEN, READS_MOMENTS));
+      // The same nine are read and the same one is left out, whatever is read around them.
+      expect(notes(reading)).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 95]);
+      expect(reading.unread).toEqual({ left: choice(85), gone: [], chosen: 10 });
+      const more = runs(reading)[0][1] - around(5, 0)[1];
+      expect(runs(reading)).toEqual(notes(reading).map((n) => around(n, more)));
+      expect(reading.input.length).toBeLessThanOrEqual(MAX_SOURCE_RESEARCH_CHARS);
+      return [more, reading.input.length] as const;
+    };
+    const [most, base] = at(0);
+    expect(most).toBe(3);
+    // The other nine notes take the room up to the limit and past it.
+    const room = Math.floor((MAX_SOURCE_RESEARCH_CHARS - base) / 9);
+    expect([at(room - 10)[0], at(room + 100)[0], at(room + 300)[0]]).toEqual([3, 2, 1]);
   });
 
   it("quotes the transcript's own words from a stretch, and nothing that joins two of them", () => {

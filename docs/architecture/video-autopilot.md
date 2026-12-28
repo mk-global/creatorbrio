@@ -241,6 +241,7 @@ Research then reads every moment chosen, in one call of at most 120,000 characte
   The number is the same for every moment, and is the largest at which all of them fit.
   A moment in which nobody speaks is read with its note and the sentences nearest to it.
 - Where even one sentence around each is too much, it reads as many moments as fit in the order of importance; one too long to fit gives its place to the next.
+  Those same moments are then read with three sentences around each, or two, where that fits, so one very long moment that is left out does not cut the others short.
 
 When nothing chosen fits, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.
 What it reads are parts of the collection's own documents, so a passage is resolved, verified and quoted exactly as when a collection is read whole.

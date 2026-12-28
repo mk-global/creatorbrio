@@ -46,7 +46,7 @@ export { MAX_SOURCE_RESEARCH_CHARS };
 const MAX_QUOTES = LIMITS.count.evidencePerClaim;
 /** The most the stories of the films read may take of a call, shared by them (#537): the rest is for the scenes. */
 const STORY_CHARS = 24_000;
-/** How many sentences are read before and after each moment chosen (#579), from the most to the fewest: the first number at which all of them fit. A part of the layout `READS_MOMENTS` names. */
+/** How many sentences are read before and after each moment chosen (#579), from the most to the fewest: the first number at which all of them fit, or all that are read. A part of the layout `READS_MOMENTS` names. */
 const SENTENCES_AROUND = [3, 2, 1] as const;
 /** The most moments a finding names: the step's record names all of them. */
 const MAX_NAMED = 40;
@@ -438,9 +438,9 @@ function asManyAsFit<T>(items: Iterable<T>, layOut: (chosen: readonly T[]) => La
  *
  * With `reads` as `READS_MOMENTS` (#579), the whole scene of every moment where all of them fit. Where they do not, every
  * moment itself with its own note and the same number of sentences around each, the largest at which all fit. Where the
- * fewest are too many, as many moments as fit, the most important first. Before #579 it was always whole scenes, the most
- * important first until the call was full, and a choice made then is still read so, character for character: research
- * bought for it is compared with this text.
+ * fewest are too many, as many moments as fit with those, the most important first, and then the largest number at which
+ * the same moments fit. Before #579 it was always whole scenes, the most important first until the call was full, and a
+ * choice made then is still read so, character for character: research bought for it is compared with this text.
  *
  * Where nothing chosen fits, the transcripts alone, when those do. What was chosen and is not read is in `unread`.
  */
@@ -518,7 +518,15 @@ export function readFound(doc: Production, library: SourceLibrary, collectionId:
     }
     const fewest = near(SENTENCES_AROUND[SENTENCES_AROUND.length - 1]);
     const { read, laid } = asManyAsFit(fewest, momentsOnly);
-    if (laid) return result("moments", laid, fewest.filter((h) => !read.includes(h)));
+    if (laid) {
+      const left = fewest.filter((h) => !read.includes(h));
+      // One very long moment left out can free most of the call: those that are read get the most sentences that fit, still the same number for all.
+      for (const around of SENTENCES_AROUND.slice(0, -1)) {
+        const more = momentsOnly(near(around).filter((_, i) => read.includes(fewest[i])));
+        if (fits(more)) return result("moments", more, left);
+      }
+      return result("moments", laid, left);
+    }
   } else {
     const { read, laid } = asManyAsFit(units.values(), wholeScenes);
     // A moment that reaches into a scene read beside its own can have its note there.
