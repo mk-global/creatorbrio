@@ -63,3 +63,27 @@ export function longSnapshot(snapshot: LibrarySnapshot = fixtureSnapshot()): Lib
   film.scenes.push({ id: "scene-long", startUs: from, endUs: film.durationUs, shotIds: ["shot-long"], characters: [], summary: "A crowd murmurs." });
   return snapshot;
 }
+
+/** The shots the last take of `crowdSnapshot` is cut into, after the film's own. */
+export const CROWD_SHOTS = 100;
+/**
+ * The film of `longSnapshot` with its last take cut into shots of 16 sentences, so many of them to a scene, and each sentence
+ * told apart by a number of its own: many moments, in scenes that no research call reads all of (#579).
+ */
+export function crowdSnapshot(shotsPerScene: number, snapshot: LibrarySnapshot = longSnapshot()): LibrarySnapshot {
+  const film = snapshot.analyses.find((a) => a.mediaId === FIXTURE_MEDIA.clip)!;
+  const take = film.shots.pop()!;
+  film.scenes.pop();
+  const shots = Array.from({ length: CROWD_SHOTS }, (_, i): Shot => ({ id: `crowd-${i}`, startUs: take.startUs + i * 160_000, endUs: take.startUs + (i + 1) * 160_000 }));
+  film.shots.push(...shots);
+  for (let i = 0; i < CROWD_SHOTS; i += shotsPerScene) {
+    const its = shots.slice(i, i + shotsPerScene);
+    film.scenes.push({ id: `crowd-scene-${i}`, startUs: its[0].startUs, endUs: its.at(-1)!.endUs, shotIds: its.map((s) => s.id), characters: ["Ada"], summary: `A crowd murmurs, from shot ${i}.` });
+  }
+  for (const [i, word] of film.transcript.words.filter((w) => w.id.startsWith("wx")).entries()) if (i % 10 === 0) word.text = `Line${i / 10}`;
+  return snapshot;
+}
+
+/** One moment of each shot of that take, numbered from 1: what is seen, and `more` of it. */
+export const crowdMoments = (shots: readonly Shot[], more = ""): Moment[] =>
+  Array.from({ length: CROWD_SHOTS }, (_, i) => storedMoment(shots, i + 1, shots.length - CROWD_SHOTS + i, shots.length - CROWD_SHOTS + i, { seen: `The crowd turns for the time numbered ${i + 1}. ${more}`.trim() }));

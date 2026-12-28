@@ -14,10 +14,22 @@ import type { MediaUnderstanding } from "@/types/understanding";
 import { fit } from "./research";
 import { noteText } from "./seen";
 
-/** Raised when a prompt, a schema or how an answer is read changes. */
+/**
+ * Raised when a prompt, a schema or how an answer is read changes. Not raised when the editor was told how research reads
+ * its choice (#579): both answers are kept under it, so a run that paid for them would pay again, and a production already
+ * researched could no longer be compared with what its research read. `READS_MOMENTS` says how a choice is read instead.
+ */
 export const FIND_FOOTAGE_VERSION = 2;
+/**
+ * How research reads a choice, kept with it as `reads` (#579): its whole scenes, or its moments with a little around them,
+ * as `readFound` lays them out. A choice without it was made before and is read as it was then. A change to that layout (the
+ * sentences around a moment, a heading, the line of notes in order) needs a new value here, and this one must keep its
+ * layout: every pass lays the choice out again, and a production researched before the change would be told that its source
+ * collection changed.
+ */
+export const READS_MOMENTS = "moments";
 const MAX_SEARCHES = 12;
-/** The most scenes chosen: more than research can read, so the last are the spare ones. */
+/** The most entries chosen: what research has no room for is left out from the end, and named to the person (#579). */
 export const MAX_FOUND = 60;
 /** The candidates read, shared by the searches: at most so many, and so many characters of them. */
 const MAX_CANDIDATES = 420;
@@ -60,11 +72,11 @@ export const PLAN_FOOTAGE_SCHEMA = {
   },
 } as const;
 
-export const FIND_FOOTAGE_SYSTEM_PROMPT = `You choose the scenes a narrated video is researched from, for CreatorBrio, a studio that makes such videos from a person's own footage. You get the instruction, what was looked for, and numbered entries a search found: each a moment of a video, as a librarian's note with its time, or several moments of one video and what they mean together. S01E02 is season 1, episode 2. Research will read the scenes of the entries you choose, in full, and nothing else, so what you leave out cannot be in the video.
+export const FIND_FOOTAGE_SYSTEM_PROMPT = `You choose the scenes a narrated video is researched from, for CreatorBrio, a studio that makes such videos from a person's own footage. You get the instruction, what was looked for, and numbered entries a search found: each a moment of a video, as a librarian's note with its time, or several moments of one video and what they mean together. S01E02 is season 1, episode 2. Research reads what you choose and nothing else, so the story cannot rest on what you leave out. Where the whole scenes of all the entries you choose fit in what it reads at once, it reads those. Otherwise it reads the moments themselves, each with a few of the sentences said around it, in your order until its room is used, so the last may not be read.
 
 Choose up to ${MAX_FOUND}, the most important first:
 - Choose for one story, not for one search each: moments that answer, contradict or explain each other are worth more together. When you choose a setup, choose its payoff. Of something that changes, choose where it stands before and after, also when they are in different videos.
-- An entry of several moments brings the scenes of all of them. Choose it when they are worth having together; when only one of them matters, choose that moment instead, because a long entry takes the place of other scenes.
+- An entry of several moments brings all of them. Choose it when they are worth having together; when only one of them matters, choose that moment instead, because a long entry takes the place of other moments.
 - What an entry says is a dream, a memory or a recap is not the story happening then. Choose it as what it is.
 - Keep what argues against the instruction when it is strong.
 - Take moments from as many videos as the story truly draws on, and no more. Do not take several entries that show the same thing: take the best one.

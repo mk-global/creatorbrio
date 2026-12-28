@@ -16,6 +16,7 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
+import { textHash } from "@/lib/research/synthesis";
 import { footageCandidatesFor, parseFootagePlan } from "@/lib/video/autopilot/find-footage";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
@@ -35,7 +36,7 @@ import type { MediaUnderstanding } from "@/types/understanding";
 import { AT, autopilotWorkspace, BRAND, PRODUCTION_ID as ID, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { registerMedia } from "./helpers/media-fixtures";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
-import { longSnapshot, SECOND_FILM, STORY, storedMoment, withSecondFilm } from "./helpers/understanding-fixtures";
+import { crowdMoments, crowdSnapshot, longSnapshot, SECOND_FILM, STORY, storedMoment, withSecondFilm } from "./helpers/understanding-fixtures";
 
 const COLLECTION = FIXTURE_COLLECTIONS.shorts;
 const CLIP = FIXTURE_MEDIA.clip;
@@ -295,6 +296,100 @@ describe("a video researched from what is seen", { timeout: 120_000 }, () => {
     const { run, report } = await pass(longTwo, { seen: moments(SEEN, SECOND_SEEN) });
     expect(run.state, run.reason ?? "").toBe("idle");
     expect(report.findings.find((f) => f.code === "footage_partly_searched")?.message).toMatch(/^1 of the 2 videos .* when they were searched/);
+  });
+
+  // Ten scenes, more than one call reads (#579), and what is seen in each of their shots.
+  const crowd = createSourceLibrary(crowdSnapshot(10));
+  const crowded = (more = ""): MediaUnderstanding => ({ ...SEEN, shots: crowd.analysis(CLIP)!.shots, moments: crowdMoments(crowd.analysis(CLIP)!.shots, more) });
+  /** Has the choice made of these moments of the crowd, in this order, and one of them cited. */
+  async function chooses(watched: MediaUnderstanding, numbers: readonly number[]) {
+    const plan = { searches: [0, 1, 2].map((i) => ({ for: `The crowd, part ${i}`, notes: ["The crowd turns for the time numbered."], words: numbers.filter((_, k) => k % 3 === i).map(String) })) };
+    const { index } = await moments(watched)!.holds([CLIP]);
+    const items = footageCandidatesFor(parseFootagePlan(plan)!, index, nameOf);
+    await answer("find-plan", plan);
+    await answer("find-scenes", { scenes: numbers.map((n) => ({ n: items.findIndex((c) => c.moments[0].id === `m${String(n).padStart(4, "0")}`) + 1, why: "It turns." })) });
+    await answer("researcher", { claims: [{ text: "The crowd turns.", sensitive: false, evidence: [{ document: "V1", quote: `The crowd turns for the time numbered ${numbers[0]}.` }] }] });
+  }
+  const TEN = [95, 5, 85, 15, 75, 25, 65, 35, 55, 45];
+  /** Leaves the records of this run as the version before #579 wrote them. */
+  async function asBefore() {
+    for (const step of (await ledger().listSteps()).filter((r) => r.kind === "find-footage" || r.kind === "research")) {
+      const outputs = Object.fromEntries(Object.entries(step.outputs).filter(([name]) => !["reads", "left", "gone"].includes(name)));
+      await ledger().writeStep({ ...step, outputs, findings: [] });
+    }
+  }
+
+  const unread = (findings: ReadonlyArray<{ code: string; severity: string; message: string }>) => findings.filter((f) => f.code === "moments_not_read").map((f) => [f.severity, f.message]);
+  const researched = async () => (await ledger().listSteps()).find((s) => s.kind === "research")!;
+  const id = (n: number) => `${CLIP}/m${String(n).padStart(4, "0")}`;
+
+  it("reads every moment chosen where their scenes are more than one call reads, and has nothing to say of it", async () => {
+    const watched = crowded();
+    await chooses(watched, TEN);
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const read = await stdin("researcher");
+    for (const n of TEN) expect(read).toContain(`The crowd turns for the time numbered ${n}.`);
+    expect([unread(report.findings), Object.keys((await researched()).outputs)]).toEqual([[], ["sources"]]);
+    expect((await doc()).research!.claims[0]).toMatchObject({ status: "supported" });
+    const asked = calls.length;
+    const again = await pass(crowd, { seen: moments(watched) });
+    expect([calls.length, again.report.findings.some((f) => f.code === "source_collection_changed")]).toEqual([asked, false]);
+  });
+
+  it("names the moments chosen that did not fit, on every pass, and goes on without asking anyone", async () => {
+    const watched = crowded("It turns again. ".repeat(500));
+    const many = [...TEN, ...TEN.map((n) => n + 1)];
+    await chooses(watched, many);
+    // The server stops once research is paid for, and before it is committed.
+    vi.spyOn(service, "apply").mockRejectedValueOnce(new Error("the server stopped"));
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
+    const left = (await researched()).outputs.left.split(",");
+    expect(left.length).toBeGreaterThan(3);
+    // The least important, as the choice has them.
+    expect(left).toEqual(many.slice(-left.length).map(id));
+    await resumed();
+    const said = [["info", expect.stringMatching(new RegExp(`^${left.length} of the 20 moments chosen for this video were not read by its research, because it reads a limited amount at once: Signal at 0:`))]];
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(unread(report.findings)).toEqual(said);
+    expect((await researched()).outputs).toEqual({ left: left.join(","), sources: expect.any(String) });
+    const asked = calls.length;
+    const again = await pass(crowd, { seen: moments(watched) });
+    expect([unread(again.report.findings), calls.length, again.report.committedChangeSets]).toEqual([said, asked, 0]);
+    expect(calls.filter((c) => c.role === "researcher")).toHaveLength(1);
+  });
+
+  it("reads a choice made before #579 as it was read then, and buys neither the plan nor the choice again", async () => {
+    const watched = crowded();
+    await chooses(watched, TEN);
+    await writeFile(path.join(ws.fakeDir, "output-researcher.1.json"), JSON.stringify({ claims: "none" }));
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
+    await asBefore();
+    await resumed();
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    // Both fixed at the commit before #579.
+    expect([textHash(await stdin("researcher")), textHash(promptOf("researcher").at(-1)!), found()]).toEqual(["1f77a92ec1a804c2d5f96161db0bf9f877fbb9a666923d811e14757b1b1119da", "01604827e0fe8265e20912d9c7a92b6960fad19a6b19b5292de05901841ac943", 2]);
+    // It left out as many as ever, and now says so.
+    expect([unread(report.findings), (await researched()).outputs.left]).toEqual([[["info", expect.stringMatching(/^4 of the 10 moments chosen/)]], [65, 35, 55, 45].map(id).join(",")]);
+  });
+
+  it("changes nothing of a production researched before #579, and buys nothing for it", async () => {
+    const watched = crowded();
+    await chooses(watched, TEN);
+    // Chosen, and then researched, as it was before.
+    await writeFile(path.join(ws.fakeDir, "output-researcher.1.json"), JSON.stringify({ claims: "none" }));
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
+    await asBefore();
+    await resumed();
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("idle");
+    await asBefore();
+    const [before, records, asked] = [await doc(), await ledger().listSteps(), calls.length];
+    const { report } = await pass(crowd, { seen: moments(watched) });
+    expect([calls.length, report.committedChangeSets, await doc()]).toEqual([asked, 0, before]);
+    expect(await ledger().listSteps()).toEqual(records);
+    expect(report.findings.filter((f) => ["moments_not_read", "source_collection_changed", "instruction_changed"].includes(f.code))).toEqual([]);
   });
 
   it("waits for a collection still being transcribed, whatever was watched of it", async () => {

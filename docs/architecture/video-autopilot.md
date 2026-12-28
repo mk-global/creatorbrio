@@ -25,7 +25,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | Step | Kind | Reads | Produces |
 |---|---|---|---|
 | `research` (narrated runs only) | web search, page reading and model (`researcher`); for a run made from a source collection, the collection's transcripts instead | the instruction, the links in it and the brief's questions; for a collection, the instruction, the questions and the collection's research documents with their scene summaries | sources and claims with quoted evidence in the research dossier, in one change set, and each cited page's or document's text as a side file; see [Research](#research) |
-| `find-footage` (runs made from a source collection too long to read whole) | model (`footage.editor`, twice) | the instruction, the questions and what every watched video is about, then the moments the searches propose; its answers are kept for the instruction, the questions, the collection, its chosen media, the playbook and the prompt version | the moments whose scenes research reads, the most important first; see [Finding what to research](#finding-what-to-research) |
+| `find-footage` (runs made from a source collection too long to read whole) | model (`footage.editor`, twice) | the instruction, the questions and what every watched video is about, then the moments the searches propose; its answers are kept for the instruction, the questions, the collection, its chosen media, the playbook and the prompt version | the moments research reads, the most important first; see [Finding what to research](#finding-what-to-research) |
 | `verify-claim` (per claim, narrated runs only) | model (`verifier`), or deterministic | the claim's content basis (its text, sources, evidence and their stored text), the prompt and rubric versions | the claim's verdict, reason and quote check, through the service-only verdict operation; see [Claim verification](#claim-verification) |
 | `script` (narrated runs only) | model (`director.script`) | the brief, its target length, the format, the brand name, the claims that may be narrated and the voice's measured rate ([Length](#length)); for a run made from a source collection, also each claim's evidence quotes and where each resolves in the collection's transcript now | the chaptered script with its hooks, and one title-card scene per section titled by its chapter, in one change set; a source script's dialogue sections hold quoted lines anchored to the footage, which the change set registers as a-roll; see [Script](#script) |
 | `review-story` and `rewrite-story` (runs made from a source collection only) | model (`critic.editorial`, then `director.script`) | the draft of the source script, before it is committed; the brief and the claims are read as context | advice about the story as a whole, kept with the step, and at most one rewrite of the draft, which is what is then committed; see [The story as a whole](#the-story-as-a-whole) |
@@ -234,10 +234,31 @@ A longer collection is searched instead, once at least one of its videos has bee
 
 The two calls would cost about US$1.40 to 1.80 at API prices for a series of 115 to 200 videos, inside the production's budget, and take about a minute.
 
-Research then reads the whole scene each chosen moment is in (the one it shares most time with), its dialogue with who speaks and its notes, always with the chosen moment's own note, in order of importance until the call is full; a scene too long to fit gives its place to the next.
-When no chosen scene fits, as in a talk filmed in one take, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.
+Research then reads every moment chosen, in one call of at most 120,000 characters (#579):
+
+- Where the whole scenes of all of them fit, it reads those: for each moment the scene it shares most time with, its dialogue with who speaks, its summary and the notes of its moments, always with the chosen moment's own note.
+- Otherwise it reads the moments themselves: each with its own note and the sentences said in it and around it, three before and after, or two, or one.
+  The number is the same for every moment, and is the largest at which all of them fit.
+  A moment in which nobody speaks is read with its note and the sentences nearest to it.
+- Where even one sentence around each is too much, it reads as many moments as fit in the order of importance; one too long to fit gives its place to the next.
+  Those same moments are then read with three sentences around each, or two, where that fits, so one very long moment that is left out does not cut the others short.
+
+When nothing chosen fits, the transcripts are read alone if they fit, and otherwise the run stops and says that its scenes are too long.
 What it reads are parts of the collection's own documents, so a passage is resolved, verified and quoted exactly as when a collection is read whole.
-The researcher is told that these are scenes found for the instruction, that a document may jump from one scene to a much later one, and to claim nothing about the collection as a whole.
+A sentence that two documents hold is shown once, and a stretch ends where a sentence is missing.
+The researcher is told that these are scenes, or moments, found for the instruction, that a document may jump from one to a much later one, and to claim nothing about the collection as a whole.
+Where it reads moments, it is also told never to join two stretches in one passage and not to name who says a line whose note it is not given, and a line before the documents lists the notes in the order of importance, because the documents are in the order of the episodes.
+
+What was chosen and is not read is said, and stops nothing.
+The finding `moments_not_read` (`info`) gives how many of the moments chosen were not read and names up to 40 of them by film and time; it is kept on the research step's record as research is bought, and repeated on every later pass.
+The record's `outputs.left` holds all of them as `<media id>/<moment id>`.
+A moment the library no longer holds when research reads the choice is counted in a finding of its own and is in `outputs.gone`.
+Being read is not being used: research returns at most 20 claims, so many moments that are read are in none of them, and nothing says which.
+
+The choice's record says how it is read (`outputs.reads`, `moments`).
+A choice made before #579 has no such mark and is read as it was then, whole scenes in order of importance until the call is full, so its research is still compared with what it read; when its research is bought now, what is left out is said as above.
+The prompt and layout versions were not raised for this, because every run that paid for a plan, a choice or research would pay again.
+A later change to how moments are laid out needs a new value of the mark, and `moments` keeps the layout it has.
 
 Both answers are kept as step records before research is asked for, so a run that is resumed or repeated reads the same scenes and pays for them once.
 How much of the collection was watched is not part of their fingerprint: a video watched later never moves a production that has its research.

@@ -76,8 +76,8 @@ import { chapterViews, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORI
 import { canCommit, isChapterRepair, linesWritten, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
 import { chunksByBlob, contextAround, isFootageSource, isSeenWindow, isStoredVerification, isTranscriptSource, locateQuote, MISSING_PLACE, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifierPrompt, verifyInput, evidenceSpan, type LocatedPassage, type MissingFrom, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
-import { briefPart, collectionTexts, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, type SeenDocument, type SourceReading, type Watched } from "./source-research";
-import { FIND_FOOTAGE_SCHEMA, FIND_FOOTAGE_SYSTEM_PROMPT, FIND_FOOTAGE_VERSION, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, parseFootagePlan, parseFoundFootage, PLAN_FOOTAGE_SCHEMA, PLAN_FOOTAGE_SYSTEM_PROMPT, planFootageInput, type FoundScene } from "./find-footage";
+import { briefPart, collectionTexts, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SeenDocument, type SourceReading, type Watched } from "./source-research";
+import { FIND_FOOTAGE_SCHEMA, FIND_FOOTAGE_SYSTEM_PROMPT, FIND_FOOTAGE_VERSION, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, parseFootagePlan, parseFoundFootage, PLAN_FOOTAGE_SCHEMA, PLAN_FOOTAGE_SYSTEM_PROMPT, planFootageInput, READS_MOMENTS, type FoundScene } from "./find-footage";
 import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange, seenTitle, withSeenRule, type SeenMoment } from "./seen";
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
@@ -801,7 +801,7 @@ export class Pass {
         if (!paid) found = await this.findFootage(true);
       }
       if (found) {
-        reading = readFound(this.doc, this.deps.library!, collectionId!, known, found.scenes);
+        reading = readFound(this.doc, this.deps.library!, collectionId!, known, found.scenes, found.reads);
         searched = found.watched;
       }
     }
@@ -814,6 +814,8 @@ export class Pass {
           : null;
     if (hasResearch(this.doc)) {
       const last = await this.lastRecord("research", unit);
+      // What it did not read of the choice is said on every pass (#579): the person sees the latest report only.
+      this.findings.push(...(last?.findings ?? []));
       // What a collection's research read can only be compared while the library can be read; the research is kept either way.
       if (fp && last && last.fingerprint !== fp.fingerprint) {
         if (reading !== null && changedInputs(last.inputs, fp.inputs).includes("documents")) {
@@ -843,7 +845,9 @@ export class Pass {
       const bought = reading?.ok ? await this.buySourceResearch(fp!.fingerprint, reading, started) : await this.buyResearch(fp!.fingerprint, instruction, links, started);
       cost = bought.costUsd;
       model = bought.model;
-      record = this.record("research", unit, fp!, { status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp!.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      // Kept with the research as it is bought, so a server that stops before the commit still says what was not read (#579).
+      const unread = reading?.ok && reading.unread && known ? unreadRecord(reading.unread, known) : {};
+      record = this.record("research", unit, fp!, { ...unread, status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp!.fingerprint.slice(0, 16)}`, costUsd: cost, model });
       await this.deps.ledger.writeStep(record);
     } else {
       why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
@@ -857,7 +861,8 @@ export class Pass {
       if (searched < all) this.findings.push({ code: "footage_partly_searched", severity: "info", message: `${searched} of the ${all} videos in the source collection had been watched when they were searched for this video, so only those were searched; a new production searches the ones watched since` });
     }
     if (ops.length > 0) await this.commit(reading === null ? "Research from the instruction" : "Research from the source collection", [{ id: record!.changeSetId!, ops }]);
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...record!.outputs, sources: digest(proposal.sources.map((s) => s.id)) }, at: this.deps.now() });
+    this.findings.push(...record!.findings);
     const unsupported = proposal.claims.filter((c) => c.status === "unsupported").length;
     if (proposal.quotes.found < proposal.quotes.offered) {
       this.findings.push({
@@ -1085,9 +1090,10 @@ export class Pass {
    * The scenes research reads in a collection longer than one call reads (#537): planned from what every watched video is
    * about, proposed by the library's index and chosen for the story by one editor's call. Both answers are kept for the
    * instruction and the collection, never for how much of it is watched, so a run resumed or repeated reads the same
-   * scenes and pays once; "watched" is how many videos the choice was made among. Null when none were kept and `buy` is false.
+   * scenes and pays once; "watched" is how many videos the choice was made among, and "reads" how research reads it (#579),
+   * absent for one made before that was kept. Null when none were kept and `buy` is false.
    */
-  private async findFootage(buy: boolean): Promise<{ scenes: FoundScene[]; watched: number } | null> {
+  private async findFootage(buy: boolean): Promise<{ scenes: FoundScene[]; watched: number; reads?: string } | null> {
     const seen = this.seen!;
     const unit = this.productionId;
     const started = Date.now();
@@ -1105,7 +1111,7 @@ export class Pass {
     const kept = await this.deps.ledger.readStep(scenesFp.fingerprint);
     if (kept?.status === "succeeded" && isFoundFootage(kept.proposal)) {
       if (!hasResearch(this.doc)) this.report("find-footage", unit, "reused", "the scenes found earlier for this instruction", started);
-      return { scenes: kept.proposal, watched: Number(kept.outputs.watched) };
+      return { scenes: kept.proposal, watched: Number(kept.outputs.watched), reads: kept.outputs.reads };
     }
     if (!buy) return null;
     const call = { role: "footage.editor" as const, step: { kind: "find-footage" as const, unit, started } };
@@ -1133,9 +1139,9 @@ export class Pass {
     if (!found || found.length === 0) throw failed("no scene was chosen", chosen);
     cost += chosen.costUsd;
     const videos = new Set(found.map((f) => f.mediaId)).size;
-    await this.deps.ledger.writeStep(this.record("find-footage", unit, scenesFp, { proposal: found, costUsd: chosen.costUsd, model: chosen.model, outputs: { videos: String(videos), watched: String(seen.watched.length) } }));
+    await this.deps.ledger.writeStep(this.record("find-footage", unit, scenesFp, { proposal: found, costUsd: chosen.costUsd, model: chosen.model, outputs: { videos: String(videos), watched: String(seen.watched.length), reads: READS_MOMENTS } }));
     this.report("find-footage", unit, "ran", `${found.length} moments of ${videos} ${videos === 1 ? "video" : "videos"} chosen from ${candidates.length} read, after ${searches.length} searches of ${seen.watched.length} videos`, started, cost, chosen.model);
-    return { scenes: found, watched: seen.watched.length };
+    return { scenes: found, watched: seen.watched.length, reads: READS_MOMENTS };
   }
 
   // -- claim verification ----------------------------------------------------------
