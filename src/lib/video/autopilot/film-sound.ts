@@ -5,6 +5,11 @@
  * silence left on purpose is the film's: it plays there with all its sound. Written as the gain of
  * the footage's own clip, so the preview and the export play the same and the
  * sound stays with its picture when a person moves it.
+ *
+ * A run started since #582 (`source.steadySound`) has one steady sound under a
+ * passage instead (`room-tone.ts`). `filmGain` is what every run before it was
+ * made with, and stays as it is: changing it would change videos nobody asked
+ * to change.
  */
 import type { TakeWord } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
@@ -17,8 +22,8 @@ export const SILENT_DB = -96;
 /** The film's level under the voice and in its pauses, in dB of the film's own. */
 const LEVELS: Record<Exclude<FilmSound, "off">, { under: number; open: number }> = { quiet: { under: -20, open: -10 }, present: { under: -14, open: -5 } };
 /** Room around the film's words, whose times from subtitles are approximate, in seconds. */
-const BEFORE_WORD = 0.35;
-const AFTER_WORD = 0.45;
+export const BEFORE_WORD = 0.35;
+export const AFTER_WORD = 0.45;
 /** The shortest stretch between two of the film's words worth hearing, the shortest silence of the narrator the film comes up in, and how long a change of level takes, in seconds. */
 const LEAST_HEARD = 1;
 const LEAST_OPEN = 0.7;
@@ -29,13 +34,13 @@ const LEAST_RELEASED = 0.8;
 const FLASH = 0.5;
 const RAMP = 0.2;
 
-interface Span {
+export interface Span {
   from: number;
   to: number;
 }
 
 /** The parts of `0` to `length` outside `spans`, at least `least` long. */
-function outside(spans: readonly Span[], length: number, least: number): Span[] {
+export function outside(spans: readonly Span[], length: number, least: number): Span[] {
   const out: Span[] = [];
   let at = 0;
   for (const s of [...spans].sort((a, b) => a.from - b.from)) {
@@ -46,15 +51,15 @@ function outside(spans: readonly Span[], length: number, least: number): Span[] 
   return out;
 }
 
-/** When the narrator speaks in a scene, in seconds from its start: each run of words with no silence in it long enough for the film. */
-export function voiceSpans(words: readonly TakeWord[], speechEndUs: number): Span[] {
+/** When the narrator speaks in a scene, in seconds from its start: each run of words with no silence of `least` in it, which is by default one long enough for the film. */
+export function voiceSpans(words: readonly TakeWord[], speechEndUs: number, least = LEAST_OPEN): Span[] {
   const spans: Span[] = [];
   words.forEach((w, i) => {
     const from = w.startUs / 1e6;
     // A word's end can hold the silence after it, so a word lasts no longer than one is ever said for.
     const to = Math.min(w.endUs, w.startUs + 900_000, words[i + 1]?.startUs ?? speechEndUs) / 1e6;
     const last = spans.at(-1);
-    if (last && from - last.to < LEAST_OPEN) last.to = Math.max(last.to, to);
+    if (last && from - last.to < least) last.to = Math.max(last.to, to);
     else spans.push({ from, to });
   });
   return spans;

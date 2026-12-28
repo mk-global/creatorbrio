@@ -56,6 +56,15 @@ describe("the plan's music under a video (#559)", () => {
   };
   const placed = (doc: Production) => (doc.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.music)!.clips as Clip[]).map((c) => [c.id, c.start, c.duration]);
 
+  it("stays down in the silences of a scene with one steady sound of the film's place under it (#582)", () => {
+    const doc = video([{ seconds: 20 }]);
+    const sound = (id: string, start: number, duration: number) => ({ kind: "audio", id, sceneId: "s1", start, duration, source: { mediaId: "f".repeat(64), inUs: 0, outUs: duration * 40_000 }, gainDb: [{ frame: 0, value: -12 }] });
+    const over = (room: unknown[]) => ({ ...doc, timeline: { ...doc.timeline, tracks: [...doc.timeline.tracks, { id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", clips: [sound("v1", 0, 200), sound("v2", 210, 90), sound("v3", 360, 200)] }, { id: STUDIO_TRACKS.room, kind: "audio", role: "ambience", clips: room }] } }) as unknown as Production;
+    // Not in the short breath after the first take, and where the last words are over.
+    expect(filmsOwn(over([sound("r1", 0, 300), sound("r2", 300, 300)]))).toEqual([{ from: 300, to: 360 }, { from: 560, to: 600 }]);
+    expect(filmsOwn(over([]))).toEqual([]);
+  });
+
   it("stays down in a silence left to the film, and comes up in a breath between two lines", () => {
     const doc = video([{ seconds: 20 }]);
     const gain = (...keys: Array<[number, number]>): Keyframe<number>[] => keys.map(([frame, value]) => ({ frame, value }));

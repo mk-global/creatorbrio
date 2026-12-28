@@ -23,6 +23,7 @@ const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.motion]: "Motion graphics",
   [STUDIO_TRACKS.narration]: "Narration",
   [STUDIO_TRACKS.sounds]: "Sounds",
+  [STUDIO_TRACKS.room]: "Film sound",
 };
 
 const ROLE_LABELS: Record<string, string> = {

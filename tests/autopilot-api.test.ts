@@ -552,7 +552,7 @@ describe("starting from a source collection (#471)", () => {
       await controller().idle(id);
       const production = (await human("production", of(id))).body.production;
       expect(production).toMatchObject({ workflow: "hybrid", brandId: "default" });
-      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true, correctsOnly: true });
+      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
       // Set when the run starts, and never on one there is already.
       expect(await controller().start(id, 5, { pipeline: "narrated" })).toMatchObject({ ok: false, code: "already_started" });
       // The researcher was given the collection's transcript, never a web page.
@@ -625,7 +625,7 @@ describe("starting from a source collection (#471)", () => {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [media(7)] });
       await controller().idle(one);
       expect(await documents()).toBe(both / 2);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true, correctsOnly: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
       expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
     } finally {
@@ -648,7 +648,7 @@ describe("starting from a source collection (#471)", () => {
     try {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [first] });
       await controller().idle(one);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true, correctsOnly: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }

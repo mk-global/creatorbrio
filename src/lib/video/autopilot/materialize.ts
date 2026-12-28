@@ -27,6 +27,10 @@
  * captions of the film's own words and the fade a video ends with. A
  * production without them gets exactly the clips it always got.
  *
+ * In a run with a steady sound (#582) one sound of the film's place lies under a
+ * whole narrated scene, on a track of its own that the mix lowers under the
+ * voice, and the footage above it is silent (`room-tone.ts`).
+ *
  * The motion graphics of the plan (#531) lie over a narrator scene, on a track
  * of their own above its captions, where `graphics-layout.ts` places them.
  */
@@ -53,6 +57,7 @@ import { SILENT_DB } from "./film-sound";
 import { piecesUs } from "./take-pieces";
 import type { SceneShot } from "./picture-layout";
 import type { PlacedGraphic } from "./graphics-layout";
+import { JOIN_FRAMES, roomPieces, type RoomBed } from "./room-tone";
 import type { Finding } from "./types";
 
 export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background", generatorVersion: "1" } as const;
@@ -114,8 +119,14 @@ export const framesFor = (doc: Production, ms: number) => Math.max(1, Math.round
  * were chosen for its lines (#513), the shots `layoutPictures` made of footage and pictures, as long as the scene; or a
  * moment of film that plays by itself (#554). `words` is what is said in the film it plays, when that is captioned; `still`
  * is the picture the video ends on when its last film stops on its words, with no room to fade after them.
+ *
+ * In a run with a steady sound (#582) `room` is what lies under a narrated scene's shots, null when none of the film has
+ * any, and `edgeMs` how long a moment's sound takes to come in and to go. Without them a scene sounds as it always did.
  */
-export type SceneFootage = { kind: "dialogue" | "moment"; source: SourceRange; words?: TakeWord[]; still?: { frameUs: number; ms: number } } | { kind: "footage"; pieces: SourceRange[] } | { kind: "shots"; shots: SceneShot[] };
+export type SceneFootage =
+  | { kind: "dialogue" | "moment"; source: SourceRange; words?: TakeWord[]; still?: { frameUs: number; ms: number }; edgeMs?: number }
+  | { kind: "footage"; pieces: SourceRange[] }
+  | { kind: "shots"; shots: SceneShot[]; room?: RoomBed | null };
 
 /** Muted, for footage shown under narration: its own sound is not heard. */
 export const FOOTAGE_GAIN_DB = SILENT_DB;
@@ -140,6 +151,9 @@ export function sceneMs(scene: Scene, narration: SceneNarration | null, footage:
 /** How long a sound takes to come in or go at a cut of a video with a direction, in seconds: too short to notice, long enough not to click (#554). */
 const EDGE_SECONDS = 0.15;
 
+/** How long a moment of film takes to be heard and to go in a run with a steady sound, in milliseconds: it begins and ends in the middle of its own sound, which started abruptly (#582). */
+export const MOMENT_EDGE_MS = 500;
+
 /** The video's direction and, for its last scene, how it ends. */
 function directionOf(doc: Production, scene: Scene) {
   const direction = doc.storyboard?.structure?.direction;
@@ -147,10 +161,10 @@ function directionOf(doc: Production, scene: Scene) {
   return { direction, fadeFrames: last && direction?.ending && direction.ending.fadeMs > 0 ? framesFor(doc, direction.ending.fadeMs) : 0 };
 }
 
-/** Film as a video clip of `duration` frames from `start`: its source from the range's start, as long as the clip at normal speed, with its own sound, or at `gainDb` under narration. `fades`: its sound comes in and goes gently, over `out` frames when it is the last. */
-function filmClip(doc: Production, scene: Scene, id: string, range: SourceRange, start: number, duration: number, gainDb: Keyframe<number>[] | null, fades: { out: number } | null = null): Omit<VideoClip, "provenance"> {
+/** Film as a video clip of `duration` frames from `start`: its source from the range's start, as long as the clip at normal speed, with its own sound, or at `gainDb` under narration. `fades`: its sound comes in and goes gently, over `out` frames when it is the last and over `edgeMs` when that is asked. */
+function filmClip(doc: Production, scene: Scene, id: string, range: SourceRange, start: number, duration: number, gainDb: Keyframe<number>[] | null, fades: { out: number; edgeMs?: number } | null = null): Omit<VideoClip, "provenance"> {
   const source = { mediaId: range.mediaId, inUs: range.inUs, outUs: range.inUs + framesToSourceSpanUs(duration, doc.format.fps) };
-  const edge = Math.min(Math.round(EDGE_SECONDS * doc.format.fps), Math.floor(duration / 3));
+  const edge = Math.min(Math.round((fades?.edgeMs === undefined ? EDGE_SECONDS : fades.edgeMs / 1000) * doc.format.fps), Math.floor(duration / 3));
   const audio = fades ? { gainDb: gainDb ?? [], fadeInFrames: edge, fadeOutFrames: Math.min(duration - edge, Math.max(edge, fades.out)) } : gainDb ? { gainDb } : null;
   return { kind: "video", id, start, duration, source, ...(audio ? { audio } : {}), sceneId: scene.id };
 }
@@ -171,6 +185,17 @@ function shotClips(doc: Production, scene: Scene, shots: readonly SceneShot[], b
       { trackId: STUDIO_TRACKS.images, clip: { kind: "still", id, ...place, mediaId: backgroundId } },
       { trackId: STUDIO_TRACKS.titles, clip: { kind: "graphics", id: `${id}-card`, ...place, capability: { ...TITLE_CARD, params: { title: shot.text, align: "center", scrim: false } }, layer: "front" } },
     ];
+  });
+}
+
+/** The steady sound under a scene's shots as clips from `start` (#582): it comes and goes at the scene's edges, with the picture where the video ends, and for a moment where the stretch begins again. */
+function roomClips(doc: Production, scene: Scene, bed: RoomBed, start: number, sceneFrames: number): Array<{ trackId: string; clip: DesiredClip }> {
+  const { fadeFrames } = directionOf(doc, scene);
+  const edge = Math.round(EDGE_SECONDS * doc.format.fps);
+  return roomPieces(bed, sceneFrames, doc.format.fps).map(({ at, frames, source }, i, all) => {
+    const fadeInFrames = Math.min(i === 0 ? edge : JOIN_FRAMES, Math.floor(frames / 2));
+    const fadeOutFrames = Math.min(i === all.length - 1 ? Math.max(edge, fadeFrames) : JOIN_FRAMES, frames - fadeInFrames);
+    return { trackId: STUDIO_TRACKS.room, clip: { kind: "audio", id: `${scene.id}-room-${i + 1}`, start: start + at, duration: frames, source, gainDb: [{ frame: 0, value: bed.gainDb }], fadeInFrames, fadeOutFrames, sceneId: scene.id } };
   });
 }
 
@@ -305,7 +330,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
     const shown = cues.length > 0 ? besideOthers(doc, start, frames, cues) : null;
     return [
       // The film's sound goes with the picture: what the fade takes of it before a held picture, if any.
-      { trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-${footage.kind}`, footage.source, start, frames, null, direction || footage.kind === "moment" ? { out: Math.max(0, fadeFrames - still) } : null) },
+      { trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-${footage.kind}`, footage.source, start, frames, null, direction || footage.kind === "moment" ? { out: Math.max(0, fadeFrames - still), ...(footage.edgeMs === undefined ? {} : { edgeMs: footage.edgeMs }) } : null) },
       ...(footage.still ? [{ trackId: STUDIO_TRACKS.footage, clip: { kind: "still" as const, id: `${scene.id}-last`, start: start + frames, duration: still, mediaId: footage.source.mediaId, frameUs: footage.still.frameUs, sceneId: scene.id } }] : []),
       ...(shown ? [captionClip(doc, scene, start + shown.from, shown.frames, shown.cues)] : []),
       ...fade(frames + still),
@@ -335,6 +360,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
   // With every line held there is nothing to caption: no caption clip, so the held text is shown nowhere.
   if (caption.length > 0 && cues !== null && cues.length > 0 && !scene.captions.hidden) clips.push(captionClip(doc, scene, start, duration, cues));
   if (narration) clips.push(...voiceClips(doc, scene, narration, start, duration).map((clip) => ({ trackId: STUDIO_TRACKS.narration, clip })));
+  if (shots && footage?.kind === "shots" && footage.room) clips.push(...roomClips(doc, scene, footage.room, start, duration));
   clips.push(...fade(duration));
   for (const g of graphics) {
     clips.push({ trackId: STUDIO_TRACKS.motion, clip: { kind: "graphics", id: g.id, start: start + g.start, duration: g.duration, capability: { ...MOTION, params: g.graphic as unknown as JsonValue }, layer: "front", sceneId: scene.id, plannedAt: g.plannedAt } });

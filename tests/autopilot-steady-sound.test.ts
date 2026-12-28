@@ -4,7 +4,7 @@ import path from "node:path";
 
 // The sound under a passage (#582): what a video made before it keeps, byte for byte, and what a run started with
 // `steadySound` gets in its place. The library is the synthetic fixture, its understanding is authored, the models are the
-// stand-in CLI, and how loud the film is comes from the test: no sound is read.
+// stand-in CLI, and how loud the film is comes from the test, but for the one that mixes a real one.
 const cli = vi.hoisted(() => ({ path: "" }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 vi.mock("@/lib/video/media/facts", async (importOriginal) => {
@@ -15,20 +15,26 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
+import { measureLevels } from "@/lib/video/autopilot/film-levels";
+import { digest } from "@/lib/video/autopilot/fingerprint";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
+import { probeFile } from "@/lib/video/media/facts";
+import { runTool } from "@/lib/video/media/tools";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import type { Clip, Production, VideoClip } from "@/types/production";
-import { digest } from "@/lib/video/autopilot/fingerprint";
+import { masterAudio } from "@/lib/video/render/audio-master";
+import { profileFor } from "@/lib/video/render/profile";
+import { boostsAboveUnity, previewElements } from "@/lib/video/studio/preview-plan";
+import type { AudioClip, Clip, Production, VideoClip } from "@/types/production";
 import type { LibrarySnapshot } from "@/types/source-library";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { AT, autopilotWorkspace, BRAND, PRODUCTION_ID as ID, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
-import { registerMedia } from "./helpers/media-fixtures";
+import { FFMPEG_MISSING, registerMedia } from "./helpers/media-fixtures";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 import { STORY, storedMoment } from "./helpers/understanding-fixtures";
 
@@ -108,18 +114,18 @@ afterEach(async () => {
 });
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
-async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"] } = {}) {
+async function pass({ steady = false, moments = watchedAll }: { steady?: boolean; moments?: PassDeps["moments"] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
-    run = l.newRun(capUsd, AT, 100_000);
+    run = l.newRun(8, AT, 100_000);
     run.pipeline = "narrated";
-    run.source = { collectionId: COLLECTION, ...(chooses ? { choosesFootage: true as const } : {}) };
+    run.source = { collectionId: COLLECTION, choosesFootage: true, ...(steady ? { steadySound: true as const } : {}) };
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
-    service, ledger: l, library, moments, ...(graphics ? { graphics } : {}),
+    service, ledger: l, library, moments,
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
@@ -189,5 +195,192 @@ describe("a video made before the steady sound (#582)", { timeout: 120_000 }, ()
       "73e3e7e749800998a62a849ed991367d7de434bc6cac05fb32de2ef8e20d7e6f",
     ]);
     expect((await pass()).report.committedChangeSets).toBe(0);
+  });
+});
+
+describe("one steady sound under each narrated scene (#582)", { timeout: 120_000 }, () => {
+  /** The level of every stretch of the film while it can be read. */
+  const levels = (db: number) => vi.spyOn(service, "filmLevels").mockImplementation(async (range) => Array.from({ length: Math.floor((range.outUs - range.inUs) / 100_000) }, () => db));
+  const roomOf = async (sceneId?: string) => clipsOf(await doc(), "t-room", sceneId) as AudioClip[];
+  const film = async (sceneId: string) => clipsOf(await doc(), "t-images", sceneId).filter((c): c is VideoClip => c.kind === "video");
+  const spanOf = (clips: readonly Clip[]) => [clips[0].start, Math.max(...clips.map((c) => c.start + c.duration))];
+  const quiet = async (sceneId: string, level: "off" | "quiet" | "present") => edit([{ op: "editScene", sceneId, patch: { cut: { filmSound: level } } }]);
+
+  it("plays under the whole of a scene at one level, from film nobody speaks in, and no picture's own sound with it", async () => {
+    levels(-40);
+    await pass({ steady: true });
+    await pause();
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code.includes("sound"))).toEqual([]);
+    const d = await doc();
+    expect(d.timeline.tracks.find((t) => t.id === "t-room")).toMatchObject({ kind: "audio", role: "ambience", muted: false });
+    for (const sceneId of ["scene-2", "scene-3"]) {
+      const room = await roomOf(sceneId);
+      const shown = await film(sceneId);
+      expect(shown.length).toBeGreaterThan(0);
+      // Where the pictures changed level, and a level opened, there is nothing of theirs to hear.
+      for (const clip of shown) expect(clip.audio?.gainDb).toEqual([{ frame: 0, value: -96 }]);
+      expect(spanOf(room)).toEqual(spanOf(shown));
+      for (const [i, clip] of room.entries()) {
+        if (i > 0) expect(clip.start).toBe(room[i - 1].start + room[i - 1].duration);
+        expect(clip.gainDb).toEqual(room[0].gainDb);
+        expect(clip.gainDb).toHaveLength(1);
+        expect(clip.gainDb[0].value).toBeLessThan(0);
+        // After the fixture's last word but one, with room, and before its last.
+        expect(clip.source.inUs).toBeGreaterThanOrEqual(22.25 * S);
+        expect(clip.source.outUs).toBeLessThanOrEqual(61.65 * S);
+      }
+    }
+    // The film speaks for itself in the scene that quotes it, and nothing lies under that.
+    expect(await roomOf("scene-1")).toEqual([]);
+    // The video ends on it as it does on its picture.
+    expect((await roomOf("scene-3")).at(-1)!.fadeOutFrames).toBe(30);
+    expect((await roomOf("scene-2")).at(-1)!.fadeOutFrames).toBe(5);
+  });
+
+  it("keeps what it laid when nothing changed, also when the film cannot be read then", async () => {
+    levels(-40);
+    await pass({ steady: true });
+    const before = await roomOf();
+    expect(before.length).toBeGreaterThan(0);
+    const heard = vi.spyOn(service, "filmLevels").mockClear().mockResolvedValue(null);
+    const { report } = await pass();
+    expect(report.committedChangeSets).toBe(0);
+    expect(report.findings.filter((f) => f.code === "film_sound_not_read")).toEqual([]);
+    expect(heard).not.toHaveBeenCalled();
+    expect(await roomOf()).toEqual(before);
+  });
+
+  it("keeps the level and the clips its creator changed", async () => {
+    levels(-40);
+    await pass({ steady: true });
+    const [mine] = await roomOf("scene-2");
+    await edit([{ op: "setClipKeyframes", clipId: mine.id, property: "gainDb", keyframes: [{ frame: 0, value: -30 }] }]);
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code === "hand_edit_kept")).toEqual([]);
+    expect((await roomOf("scene-2"))[0].gainDb).toEqual([{ frame: 0, value: -30 }]);
+  });
+
+  it("gives none to a scene its creator changed by hand, also when it is asked for afterwards", async () => {
+    levels(-40);
+    await pass({ steady: true });
+    await quiet("scene-2", "off");
+    await quiet("scene-3", "off");
+    await pass();
+    expect(await roomOf()).toEqual([]);
+    const [shown] = await film("scene-2");
+    await edit([{ op: "setClipKeyframes", clipId: shown.id, property: "gainDb", keyframes: [{ frame: 0, value: -12 }] }]);
+    const mine = await film("scene-2");
+    await quiet("scene-2", "quiet");
+    await quiet("scene-3", "quiet");
+    await pass();
+    expect(await roomOf("scene-2")).toEqual([]);
+    expect(await film("scene-2")).toEqual(mine);
+    expect((await roomOf("scene-3")).length).toBeGreaterThan(0);
+  });
+
+  it("says which scene waits for a film that cannot be read, renders nothing yet, and goes on when it can", async () => {
+    vi.spyOn(service, "filmLevels").mockResolvedValue(null);
+    const { report } = await pass({ steady: true });
+    expect(report.findings.filter((f) => f.code === "film_sound_not_read")).toMatchObject([{ sceneId: "scene-2", severity: "material", resumable: true }, { sceneId: "scene-3", severity: "material", resumable: true }]);
+    expect(report.steps.find((s) => s.kind === "render")?.outcome).not.toBe("ran");
+    expect((await doc()).storyboard!.scenes.map((s) => s.realization !== undefined)).toEqual([true, false, false]);
+    vi.restoreAllMocks();
+    levels(-40);
+    const again = (await pass()).report;
+    expect(again.findings.filter((f) => f.code === "film_sound_not_read")).toEqual([]);
+    expect(again.steps.find((s) => s.kind === "render")?.outcome).toBe("ran");
+    expect((await roomOf("scene-2")).length).toBeGreaterThan(0);
+  });
+
+  it("names the scenes no film has a sound for, and finishes the video", async () => {
+    const heard = vi.spyOn(service, "filmLevels").mockResolvedValue([]);
+    const { report } = await pass({ steady: true });
+    const none = (r: typeof report) => r.findings.filter((f) => f.code === "no_film_sound").map((f) => [f.sceneId, f.severity]);
+    expect(none(report)).toEqual([["scene-2", "info"], ["scene-3", "info"]]);
+    expect(report.steps.find((s) => s.kind === "render")?.outcome).toBe("ran");
+    expect(await roomOf()).toEqual([]);
+    heard.mockClear();
+    const again = (await pass()).report;
+    expect(none(again)).toEqual(none(report));
+    expect(again.committedChangeSets).toBe(0);
+    expect(heard).not.toHaveBeenCalled();
+  });
+
+  it("does not play a song the library names, and says so when there is nothing else", async () => {
+    levels(-40);
+    const sung = (fromS: number): PassDeps["moments"] => ({ holds: async () => ({ watched: [{ ...SEEN, moments: SEEN.moments.map((m) => (m.endUs > 20 * S ? { ...m, startUs: fromS * S, endUs: 62 * S, seen: "A woman sings as the boat leaves" } : m)) }], index: INDEX, nameOf: () => "Signal" }) });
+    await pass({ steady: true, moments: sung(20) });
+    // What is left is the short stretch between two lines, repeated.
+    const room = await roomOf("scene-2");
+    expect(room.length).toBeGreaterThan(1);
+    for (const clip of room) expect(clip.source.outUs).toBeLessThanOrEqual(20 * S);
+    await edit(["scene-2", "scene-3"].map((sceneId) => ({ op: "editScene", sceneId, patch: { cut: { filmSound: "present" } } })));
+    const { report } = await pass({ moments: sung(10) });
+    expect(report.findings.filter((f) => f.code === "no_film_sound").map((f) => f.sceneId)).toEqual(["scene-2", "scene-3"]);
+    expect(await roomOf()).toEqual([]);
+  });
+
+  it("lets a moment of film come in and go over half a second, only in a run started with it", async () => {
+    levels(-40);
+    await pass({ steady: true });
+    await moment();
+    await pass();
+    const [beat] = clipsOf(await doc(), "t-footage", "beat-1") as VideoClip[];
+    expect([beat.audio?.fadeInFrames, beat.audio?.fadeOutFrames]).toEqual([15, 15]);
+    expect((await pass()).report.committedChangeSets).toBe(0);
+  });
+
+  it("tells a film without sound from one that cannot be read", async () => {
+    const range = { mediaId: CLIP, inUs: 0, outUs: 2 * S };
+    // The fixture's file is no film.
+    expect(await service.filmLevels(range)).toBeNull();
+    expect(await service.filmLevels({ ...range, mediaId: "0".repeat(64) })).toBeNull();
+    const film = (await ws.media.get(CLIP))!;
+    vi.spyOn(ws.media, "get").mockResolvedValue({ ...film, facts: { ...film.facts, audio: undefined } });
+    expect(await service.filmLevels(range)).toEqual([]);
+  });
+
+  // Mixed from its plan with a real film as long as the fixture: a room's quiet noise throughout, a loud tone where its words are, and no sound at all for a while.
+  it.skipIf(FFMPEG_MISSING !== null)("is heard in the finished mix, in every silence and in the preview the same", async () => {
+    const file = path.join(ws.workdir, "room.mp4");
+    const words = library.analysis(CLIP)!.transcript.words.filter((w) => w.kind === "word");
+    const said = words.map((w) => `between(t,${w.startUs / S},${w.endUs / S})`).join("+");
+    await runTool("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=s=160x90:r=24:d=64", "-f", "lavfi", "-i", "anoisesrc=d=64:a=0.02:c=pink:seed=7:r=48000", "-f", "lavfi", "-i", "sine=frequency=700:sample_rate=48000:duration=64",
+      "-filter_complex", `[1:a]volume=0:enable='between(t,36,41)'[room];[2:a]volume='if(${said},3,0)':eval=frame[said];[room][said]amix=inputs=2:normalize=0,aformat=channel_layouts=stereo[a]`, "-map", "0:v", "-map", "[a]", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", file], { timeoutMs: 60_000 });
+    const { audio } = await probeFile(file);
+    vi.spyOn(service, "filmLevels").mockImplementation((range, signal) => measureLevels(file, audio!, range, signal));
+    await pass({ steady: true });
+    await pause();
+    await pass();
+    const d = await doc();
+    const compiled = await service.preview(d);
+    if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+    const { plan } = compiled;
+
+    // The preview plays each piece of it by itself, at the level the mix gives it, which no player has to boost.
+    const rooms = plan.audio.filter((a) => a.trackId === "t-room");
+    expect(rooms).toHaveLength((await roomOf()).length);
+    for (const sound of rooms) {
+      expect(previewElements(plan).find((e) => e.clipId === sound.clipId)).toMatchObject({ tag: "audio", file: "proxy.mp4", mediaId: CLIP, layer: null, sound });
+      expect(boostsAboveUnity(sound.envelope)).toBe(false);
+    }
+
+    const files = new Map<string, { path: string; channels: number }>([[CLIP, { path: file, channels: 2 }]]);
+    for (const { mediaId } of plan.audio) if (!files.has(mediaId)) files.set(mediaId, { path: (await service.mediaFile(mediaId))!, channels: 1 });
+    const at = (name: string) => path.join(ws.workdir, name);
+    const graphFor = async (name: string, run: { graph: string }) => (await writeFile(at(`${name}.graph`), run.graph), ["-/filter_complex", at(`${name}.graph`)]);
+    const { file: mixed } = await masterAudio({ plan, profile: profileFor(d.format), files, at, graphFor, signal: new AbortController().signal });
+    const levelsOf: number[] = [];
+    for (let inUs = 0; inUs < (plan.durationFrames / 30) * S; inUs += 20 * S) levelsOf.push(...(await measureLevels(mixed, { codec: "pcm", channels: 2, sampleRate: 48_000 }, { inUs, outUs: inUs + 20 * S })));
+    // From the first narrated scene to where the video begins to fade, no moment without any sound, also where one scene follows another.
+    const narrated = levelsOf.slice(Math.ceil((await roomOf("scene-2"))[0].start / 3), Math.floor(plan.durationFrames / 3) - 11);
+    expect(Math.min(...narrated)).toBeGreaterThan(-68);
+    // The silence of two seconds sounds like one room, from beginning to end.
+    const [before, after] = clipsOf(d, "t-narration", "scene-2");
+    const silence = levelsOf.slice(Math.ceil((before.start + before.duration) / 3) + 4, Math.floor(after.start / 3) - 1);
+    // Past the third of a second the mix takes to let it up after the voice.
+    expect(silence.length).toBeGreaterThan(9);
+    expect(Math.max(...silence) - Math.min(...silence)).toBeLessThan(10);
   });
 });
