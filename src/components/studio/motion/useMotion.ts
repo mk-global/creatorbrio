@@ -118,7 +118,7 @@ export function useMotionRequests(library: MotionLibraryState) {
       }
     },
     cancel: (job: MotionJob) => void api.controlMotionJob(job.id, "cancel").then(library.reload, (e) => toast(problemOf(e), { tone: "alert" })),
-    dismiss: (job: MotionJob) => void api.controlMotionJob(job.id, "dismiss").then(library.setJobs, () => undefined),
+    dismiss: (job: MotionJob) => void api.controlMotionJob(job.id, "dismiss").then(library.setJobs, (e) => toast(problemOf(e), { tone: "alert" })),
   };
 }
 

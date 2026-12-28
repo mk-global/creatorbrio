@@ -14,6 +14,7 @@
  */
 import { canonicalJson, type ProductionOp } from "@/lib/video/production/changes";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import { runTool } from "@/lib/video/media/tools";
 import { LAID_MUSIC, musicByHand, SHORTEST_MUSIC_SECONDS } from "@/lib/video/studio/media-placement";
@@ -112,10 +113,9 @@ export function musicStretches(doc: Production): Stretch[] {
   const out: Stretch[] = [];
   let open = false;
   for (const scene of doc.storyboard?.scenes ?? []) {
-    const clips = doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === scene.id));
-    if (clips.length === 0) continue;
-    const from = Math.min(...clips.map((c) => c.start));
-    const to = Math.max(...clips.map((c) => c.start + c.duration));
+    const span = sceneSpan(doc, scene.id);
+    if (!span) continue;
+    const { start: from, end: to } = span;
     const plays = (!only || only.has(scene.id)) && !hasQuotedLine(doc, scene) && !momentOf(scene);
     if (plays && open) out[out.length - 1].to = to;
     else if (plays) out.push({ from, to });

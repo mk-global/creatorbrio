@@ -30,7 +30,7 @@ export const statistic: Starter = {
     layers: [
       { type: "rect", name: "Ground", bleed: true, fill: { type: "radial", x: 50, y: 40, stops: [{ color: "$surface", at: 0 }, { color: "$background", at: 90 }] }, tracks: [{ prop: "opacity", keys: [[0, 0], [0.3, 1], [4.6, 1], [5, 0]] }] },
       {
-        type: "group", name: "Dial", box: { wide: { x: 670, y: 90, w: 580, h: 580 }, tall: { x: 220, y: 440, w: 640, h: 640 } },
+        type: "group", name: "Dial", box: { wide: { x: 670, y: 90, w: 580, h: 580 }, tall: { x: 220, y: 280, w: 640, h: 640 } },
         tracks: [{ prop: "scale", keys: [[0.1, 0.9], [0.9, 1, "out-strong"], [4.4, 1], [4.8, 0.96, "in"]] }, { prop: "opacity", keys: [[0.1, 0], [0.5, 1], [4.4, 1], [4.8, 0]] }],
         children: [
           { type: "ellipse", name: "Track", stroke: { color: "$secondary/60", width: 18 } },
@@ -38,7 +38,7 @@ export const statistic: Starter = {
           { type: "number", name: "Number", input: "value", suffix: "%", box: { wide: { x: 60, y: 170, w: 460, h: 240 }, tall: { x: 70, y: 190, w: 500, h: 260 } }, font: "heading", weight: 800, size: 210, color: "$text", align: "center", valign: "middle", count: { at: 0.4, duration: 1.8, from: 0 } },
         ],
       },
-      { type: "text", name: "Label", text: "{{label}}", box: { wide: { x: 460, y: 730, w: 1000, h: 200 }, tall: { x: 120, y: 1160, w: 840, h: 280 } }, font: "body", weight: 500, size: { wide: 48, tall: 56 }, lineHeight: 1.3, color: "$muted", align: "center", maxLines: 4, reveal: { by: "word", effect: "rise", at: 1.2, over: 0.6, duration: 0.5 }, exit: { by: "block", effect: "fade", at: 4.4, over: 0, duration: 0.3 } },
+      { type: "text", name: "Label", text: "{{label}}", box: { wide: { x: 460, y: 730, w: 1000, h: 200 }, tall: { x: 120, y: 960, w: 830, h: 280 } }, font: "body", weight: 500, size: { wide: 48, tall: 56 }, lineHeight: 1.3, color: "$muted", align: "center", maxLines: 4, reveal: { by: "word", effect: "rise", at: 1.2, over: 0.6, duration: 0.5 }, exit: { by: "block", effect: "fade", at: 4.4, over: 0, duration: 0.3 } },
     ],
   },
 };

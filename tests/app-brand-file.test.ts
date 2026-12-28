@@ -23,7 +23,7 @@ const FULL = {
   fonts: { heading: "Space Grotesk", body: "Lora" },
   styleKeywords: ["bold", "quiet"],
   narration: { engine: "elevenlabs", voiceId: "voice-june", voiceName: "June Hale", model: "eleven_v4", direction: { energy: "calm", tone: "dry", pitchShift: -2 }, pronunciations: { Nguyen: "win" } },
-  playbook: { tone: "Dry.", hooks: "Start with the surprise.", mix: { dialogueSeconds: 60, breathingSeconds: 20, pictures: { dialogue: 20, moving: 20, stills: 30, graphics: 15, other: 15 } }, channelName: "Second Look TV" },
+  playbook: { tone: "Dry.", hooks: "Start with the surprise.", mix: { dialogueSeconds: 60, breathingSeconds: 20, pictures: { dialogue: 20, moving: 20, stills: 30, graphics: 15, other: 15 } }, graphics: { energy: "calm", size: "smaller", kinds: { quote: "never" } }, channelName: "Second Look TV" },
   lessons: [{ text: "Name the person before the clip." }, { text: "End on an image.", example: "The empty chair." }],
 };
 
@@ -99,6 +99,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand file in the built app${MISSI
     await shows("pronunciations: Nguyen as “win”; a pitch shift of -2");
     await shows("End on an image.");
     expect([await value("bname"), await value("hex-accent"), await value("voice-voiceId"), await value("playbook-tone"), await value("font-heading")]).toEqual(["Third Look", "#303030", "voice-june", "Drier still.", "Space Grotesk"]);
+    expect([await value("playbook-graphics-energy"), await value("playbook-graphics-pace"), await value("playbook-graphics-size")]).toEqual(["calm", "as-designed", "smaller"]);
     await shot("brand-file-imported");
     expect(await brands()).toHaveLength(before);
 

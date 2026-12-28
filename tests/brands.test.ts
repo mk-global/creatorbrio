@@ -661,10 +661,11 @@ describe("a brand's Video Playbook (#512)", () => {
 
   it("is stored per brand, keeps its lessons through a form saved from before them, and is removed without them", async () => {
     const mix = { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 15 } };
-    const post = await postBrandsRoute(new Request("http://127.0.0.1:3000/x", { method: "POST", body: JSON.stringify({ name: "Second Look", playbook: { tone: "Dry", mix } }) }));
+    const graphics = { energy: "calm", pace: "faster", kinds: { quote: "never" } };
+    const post = await postBrandsRoute(new Request("http://127.0.0.1:3000/x", { method: "POST", body: JSON.stringify({ name: "Second Look", playbook: { tone: "Dry", mix, graphics } }) }));
     expect(post.status).toBe(201);
     const { id } = await post.json();
-    expect((await getBrandById(id))!.playbook!.mix).toEqual(mix);
+    expect((await getBrandById(id))!.playbook).toEqual({ tone: "Dry", mix, graphics });
     const other = await createBrand({ name: "Quiet Hour", playbook: { tone: "Tender" } });
 
     const kept = await keep(id, { text: " Name the person first. ", example: "" });
@@ -701,6 +702,8 @@ describe("a brand's Video Playbook (#512)", () => {
     const shares = await put("default", { name: "Changed", playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 10, stills: 10, graphics: 10, other: 10 } } } });
     expect(shares.status).toBe(400);
     expect((await shares.json()).error).toContain("add up to 50%");
+    const graphics = await put("default", { name: "Changed", playbook: { graphics: { size: "huge" } } });
+    expect([graphics.status, (await graphics.json()).error]).toEqual([400, "playbook: the motion graphics' size is smaller, as-designed or larger"]);
     for (const body of [{}, { text: "" }, { text: "x".repeat(401) }, { text: "ok", example: "x".repeat(601) }, null]) expect((await keep("default", body)).status).toBe(400);
     expect((await keep("no-such-brand", { text: "ok" })).status).toBe(404);
     expect(JSON.stringify(await getBrandById("default"))).toBe(before);

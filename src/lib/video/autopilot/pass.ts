@@ -24,7 +24,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, writeBackground, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, sceneMs, strayGraphics, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -33,7 +33,14 @@ import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { clearestMoment, measureBlur, momentsOf, stretchAround, type FrameMeasurer } from "./held-frames";
 import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
-import { fillTime, layoutPictures, lineTimes, shotRanges, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
+import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
+import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
+import type { LibraryGraphic } from "@/lib/video/motion/library-types";
+import { drawnWords } from "@/lib/video/motion/measure";
+import { canonicalJson } from "@/lib/video/production/changes/realization";
+import { fillTime, layoutPictures, lineTimes, shotRanges, wordTimes, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CHECK_POLICY, checkRender, checkScene, RENDER_VALIDATOR, SCENE_VALIDATOR, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
@@ -75,8 +82,10 @@ import { isPictureRange, isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
 import { LIMITS } from "@/lib/video/production/limits";
-import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VideoMusic, type VoiceSettings } from "@/types/production";
-import type { BrandNarration } from "@/types/brand";
+import { sceneSpan } from "@/lib/video/production/scene-span";
+import { GRAPHIC_KINDS } from "@/types/playbook";
+import { CLAIM_VERDICTS, PRODUCTION_STAGES, type Claim, type ClaimVerification, type Clip, type FilmSound, type Keyframe, type NarrationEngineName, type PlannedGraphic, type Production, type ProductionStage, type Rect, type Scene, type SourceRange, type VideoMusic, type VoiceSettings } from "@/types/production";
+import type { Brand, BrandNarration } from "@/types/brand";
 import type { MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
@@ -132,6 +141,9 @@ const NO_NOTES = "this video rests on what is seen in its source collection, and
 const FOOTAGE_NONE_LEFT = "there is no footage left to choose from";
 const FIND_EXHAUSTED = `the footage was searched ${MAX_ATTEMPTS} times without a usable answer; start a new production, perhaps with a clearer instruction`;
 const FOOTAGE_EXHAUSTED = `the choice of footage was tried ${MAX_ATTEMPTS} times without a usable answer`;
+const GRAPHICS_EXHAUSTED = `the choice of motion graphics was tried ${MAX_ATTEMPTS} times without a usable answer`;
+/** Why nobody is asked for motion graphics (#531): there is none to choose from, or no room to read any beside the script. */
+const NO_GRAPHICS_TO_READ: ReadonlySet<string | null> = new Set(["the library has no motion graphic this video can use", "the script is too long to choose motion graphics for in one call"]);
 const STORED_RESEARCH_INVALID = "the stored research proposal is not valid, so Resume would stop here again; start a new production to research again, or change the instruction through the Production API and then press Resume";
 /**
  * What the person can do about a claim that could not be verified. The Studio does not edit claims; the Production API does, and a claim
@@ -143,7 +155,7 @@ export interface PassDeps {
   service: ProductionService;
   ledger: Ledger;
   runtime: ModelRuntime;
-  brand: { name: string; colors: { primary?: string; secondary?: string } | null; narration?: BrandNarration };
+  brand: { name: string; colors: { primary?: string; secondary?: string } | null; narration?: BrandNarration; /** The look motion graphics take (#531). */ look?: Pick<Brand, "colors" | "fonts"> };
   signal: AbortSignal;
   now: () => string;
   log: (event: string, fields: Record<string, unknown>) => void;
@@ -161,6 +173,8 @@ export interface PassDeps {
   library?: SourceLibrary;
   /** What the library has seen of its videos (#534), to choose footage by; absent, footage is taken near each scene's evidence. */
   moments?: Pick<MomentFinder, "holds">;
+  /** The motion graphics library, to choose from for what the narrator says (#531); absent, none is chosen. */
+  graphics?: () => Promise<LibraryGraphic[]>;
   /** Measures how blurred a preview file's frames are, to hold a clear one (#513); FFmpeg's unless a test replaces it. */
   measureFrames?: FrameMeasurer;
   /** Whether the pass follows an edit now (#556), made before it or while it runs: what it commits next is undone with the edit. */
@@ -368,6 +382,7 @@ export class Pass {
         await this.enter("narrate", () => this.narrate());
       } else await this.enter("outline", () => this.outline());
       await this.enter("choose-footage", () => this.chooseFootage(true));
+      await this.enter("choose-graphics", () => this.chooseGraphics(true));
       await this.enter("background", () => this.background());
       await this.enter("realize", () => this.realize());
       await this.enter("check-scene", () => this.verifyScenes());
@@ -700,6 +715,12 @@ export class Pass {
     await this.save();
     await this.deps.ledger.writeAttempt({ ...attempt, model: outcome.model, status: outcome.status, costUsd: known ? charged : null, endedAt: this.deps.now() });
     return charged;
+  }
+
+  /** Stops a choice whose calls the budget may not cover, before the first of them is made. */
+  private covered(capUsd: number): void {
+    const left = remainingUsd(this.run.budget);
+    if (left < capUsd) throw new Stop("budget_exhausted", `choosing them may cost up to $${capUsd.toFixed(2)} and only $${(Math.floor(left * 100) / 100).toFixed(2)} of this video's budget is left`);
   }
 
   /** Whether one more call of a role for a step fingerprint would be reserved now: an attempt is left, and the budget covers it. */
@@ -2369,6 +2390,7 @@ export class Pass {
       await this.background();
       // Footage chosen before stays; none is bought for a pass that stops here.
       await this.chooseFootage(false);
+      await this.chooseGraphics(false);
       // Narration is not settled in a pass that stops here, so a narrated scene is left as it is: the compiler already keeps a held line out of what it says (#348).
       await this.realize(true);
     } catch (error) {
@@ -3256,14 +3278,16 @@ export class Pass {
     return ms > 0 ? { still: { frameUs: Math.max(source.inUs, source.outUs - framesToSourceSpanUs(1, this.doc.format.fps)), ms } } : {};
   }
 
-  /** A narrator scene's length in frames, and when each line it narrates now is said in it. */
-  private saidLines(scene: Scene): { frames: number; lines: Array<{ lineId: string; text: string; from: number; to: number }> } {
+  /** A narrator scene's length in frames, and when each line it narrates now, and each of its words, is said in it. */
+  private saidLines(scene: Scene): { frames: number; lines: SaidLine[] } {
     const frames = framesFor(this.doc, sceneMs(scene, this.narration.get(scene.id) ?? null));
     const lines = spokenLines(this.doc, scene, this.narratableIds());
     const take = this.narration.get(scene.id);
     const words = take?.pieces ? wordsInPieces(take.words, take.pieces) : (take?.words ?? null);
-    const times = lineTimes(lines.map((l) => l.text), words, frames, this.doc.format.fps);
-    return { frames, lines: lines.map((l, i) => ({ lineId: l.id, text: l.text, ...times[i] })) };
+    const texts = lines.map((l) => l.text);
+    const times = lineTimes(texts, words, frames, this.doc.format.fps);
+    const each = wordTimes(texts, words, frames, this.doc.format.fps);
+    return { frames, lines: lines.map((l, i) => ({ lineId: l.id, text: l.text, ...times[i], words: each[i] })) };
   }
 
   /**
@@ -3416,10 +3440,6 @@ export class Pass {
       });
     const instruction = this.doc.brief.objective?.value ?? "";
     const call = { fingerprint: tries, step: { kind: "choose-footage" as const, unit: this.productionId, started }, what: "the choice of footage", exhausted: FOOTAGE_EXHAUSTED, optional: { fromUsd } };
-    const covered = (capUsd: number) => {
-      const left = remainingUsd(this.run.budget);
-      if (left < capUsd) throw new Stop("budget_exhausted", `choosing them may cost up to $${capUsd.toFixed(2)} and only $${(Math.floor(left * 100) / 100).toFixed(2)} of this video's budget is left`);
-    };
     const unusable = (paid: { model: string }) => {
       this.report("choose-footage", this.productionId, "skipped", "the answer named no line it was asked about, or was not in the requested shape", started, this.costSince(fromUsd), paid.model);
       return new Stop("failed", null);
@@ -3446,7 +3466,7 @@ export class Pass {
     const editorUsd = this.deps.runtime.route("footage.editor").capUsd;
     if (unsearched.length > 0) {
       // A search whose choice the budget cannot cover is not worth buying.
-      covered(this.deps.runtime.route("footage.search").capUsd + editorUsd);
+      this.covered(this.deps.runtime.route("footage.search").capUsd + editorUsd);
       const asked = scriptFor(new Map(unsearched));
       const search = await this.callModel({ ...call, role: "footage.search", systemPrompt: FOOTAGE_SEARCH_SYSTEM_PROMPT, schema: FOOTAGE_SEARCH_SCHEMA, input: footageSearchInput(asked, instruction) });
       const found = parseFootageSearch(search.output, asked);
@@ -3466,7 +3486,7 @@ export class Pass {
     const offered = queries.map(([lineId, query]) => inTurn(cites.get(lineId)!, index.search(query, index.items.length).filter((f) => left.has(f)).slice(0, each)));
     const candidates = editorCandidates(offered, left, shotsOf, roomForNotes(asked, instruction));
     if (candidates.length === 0) throw new Stop("failed", FOOTAGE_NONE_LEFT);
-    covered(editorUsd);
+    this.covered(editorUsd);
     const editor = await this.callModel({ ...call, role: "footage.editor", systemPrompt: FOOTAGE_EDITOR_SYSTEM_PROMPT, schema: FOOTAGE_EDITOR_SCHEMA, input: footageEditorInput(asked, instruction, candidates, cites, shotsOf) });
     const choice = parseFootageChoice(editor.output, asked, candidates);
     if (!choice) throw unusable(editor);
@@ -3482,10 +3502,261 @@ export class Pass {
     return missed;
   }
 
+  // -- motion graphics ---------------------------------------------------------------
+
+  /**
+   * Chooses motion graphics for what the narrator says (#531), in a run started since they are chosen: an editor's call
+   * reads the whole script and fills graphics of the library, the server refuses what its rules do not allow
+   * (`judgeGraphic`), and a second reader's call judges the words of the rest. One pair of calls for every scene that
+   * wants any. What was asked and chosen is kept for each scene before it is put in the plan, so nothing is bought twice
+   * and what the plan lost is put back (`planGraphics`). Never in a scene where the film speaks, one that is a moment of
+   * film, or one the person keeps. A choice that could not be made leaves the video without: nothing here stops a run.
+   */
+  private async chooseGraphics(buy: boolean): Promise<void> {
+    const structure = this.doc.storyboard?.structure;
+    if (!this.run.choosesGraphics || !structure) return;
+    const started = Date.now();
+    const narrated = this.doc.storyboard!.scenes.filter((s) => !hasQuotedLine(this.doc, s) && !momentOf(s));
+    const records = new Map<string, GraphicsRecord>();
+    for (const { id } of narrated) {
+      const kept = await this.deps.ledger.readStep(this.graphicsFingerprint(id).fingerprint);
+      if (kept?.status === "succeeded" && isGraphicsRecord(kept.proposal)) records.set(id, kept.proposal);
+    }
+    const planFor = (scenes: readonly Scene[]) => planGraphics(this.doc, scenes.map((s) => ({ sceneId: s.id, lineIds: this.saidLines(s).lines.map((l) => l.lineId) })), records);
+    const plan = planFor(narrated.filter((s) => heldBy(this.doc, s) === null));
+    this.findings.push(...plan.wordsKept.map((g) => wordsKeptFinding(this.doc, g)));
+    let graphics = plan.graphics;
+    let bought = false;
+    if (buy && plan.asks.length > 0) {
+      // A scene the person holds counts among what is tried for, so holding one never starts the tries again.
+      const tries = fingerprint({ kind: "choose-graphics", unit: this.productionId, inputs: { version: GRAPHICS_CHOICE_VERSION, lines: planFor(narrated).asks.map((a) => a.lines) } }).fingerprint;
+      const chosen = await this.buyGraphics(plan, tries, started);
+      if (chosen) [graphics, bought] = [chosen, true];
+    }
+    if (canonicalJson(graphics) === canonicalJson(structure.graphics ?? [])) {
+      if (!bought && plan.asks.length === 0 && records.size > 0) this.report("choose-graphics", this.productionId, "reused", "unchanged", started);
+      return;
+    }
+    const { graphics: before = [], ...rest } = structure;
+    try {
+      await this.commit("Motion graphics", [{ id: `cs-graphics-${digest([this.doc.revision, graphics]).slice(0, 16)}`, ops: [{ op: "setStoryStructure", structure: { ...rest, ...(graphics.length > 0 ? { graphics } : {}) } }] }]);
+    } catch (error) {
+      if (!(error instanceof Stop) || error.state !== "failed") throw error;
+      this.findings.push({ code: "graphics_not_chosen", severity: "info", message: "the motion graphics chosen for this video could not be put in its plan, so it is made without them" });
+      return;
+    }
+    if (bought) return;
+    const back = graphics.filter((g) => !before.some((b) => b.id === g.id)).length;
+    this.report("choose-graphics", this.productionId, "ran", back > 0 ? `${back} chosen before put back in the plan` : "those that no longer fit their lines taken out of the plan", started);
+  }
+
+  /** What a scene's motion graphics are kept under: its lines are in the record, which says what of it still holds. */
+  private graphicsFingerprint(sceneId: string) {
+    return fingerprint({ kind: "choose-graphics", unit: sceneId, inputs: {} });
+  }
+
+  /** The plan's graphics with those chosen for the scenes that want any, each scene's answer kept; null, with a finding, when the choice could not be made. */
+  private async buyGraphics(plan: GraphicsPlan, tries: string, started: number): Promise<PlannedGraphic[] | null> {
+    const fromUsd = this.cost;
+    let why: string;
+    let advice = "Resume tries again";
+    let reported = true;
+    let noneFit = false;
+    /** The call still wanted: the check, once the editor's answer is kept. */
+    const wanted: { role: ModelRole } = { role: "footage.editor" };
+    try {
+      return await this.askForGraphics(plan, tries, started, wanted);
+    } catch (error) {
+      if (error instanceof Retry || (error instanceof Stop && error.state !== "failed" && error.state !== "budget_exhausted")) throw error;
+      const stop = error instanceof Stop ? error : new Stop("failed", null);
+      if (stop !== error) this.deps.log("graphics_failed", { productionId: this.productionId, name: (error as Error)?.name });
+      const overBudget = stop.state === "budget_exhausted";
+      noneFit = NO_GRAPHICS_TO_READ.has(stop.reason);
+      why = (overBudget || noneFit) && stop.reason ? stop.reason : "it could not be made";
+      if (overBudget) advice = "raise the budget, then Resume tries again";
+      // Any other failure was reported with its call.
+      reported = stop === error && !overBudget && !noneFit && stop.reason !== GRAPHICS_EXHAUSTED;
+    }
+    const usedUp = (await this.attemptsMade(tries, wanted.role)) >= MAX_ATTEMPTS;
+    if (usedUp) why = `it was tried ${MAX_ATTEMPTS} times without a usable answer`;
+    if (!reported) this.report("choose-graphics", this.productionId, "skipped", why, started, this.costSince(fromUsd) || null);
+    // Nothing to choose from is no failure: the step says so.
+    if (noneFit) return null;
+    const { length } = plan.asks;
+    this.findings.push({
+      code: "graphics_not_chosen",
+      severity: "info",
+      message: `no motion graphics were chosen for what ${length === 1 ? "one scene says" : `${length} scenes say`}, because ${why}${usedUp ? "" : `; ${advice}`}`,
+      ...(usedUp ? {} : { resumable: true }),
+    });
+    return null;
+  }
+
+  /**
+   * Both calls. The budget must cover the two before the first is made. Throws `Stop` when the choice cannot be made or
+   * used, or could not be checked: nothing is shown unchecked, and the editor's answer is kept, so only the check is
+   * made again. A check that was answered without passing a graphic is a no to it (R16), and final.
+   */
+  private async askForGraphics(plan: GraphicsPlan, tries: string, started: number, wanted: { role: ModelRole }): Promise<PlannedGraphic[]> {
+    const { format, brandId, brief } = this.doc;
+    const { look } = this.deps.brand;
+    const fromFootage = this.run.source !== undefined;
+    const { kinds = {}, pace } = brief.playbook?.graphics ?? {};
+    const never = GRAPHIC_KINDS.filter((kind) => kinds[kind] === "never");
+    let offered: OfferedGraphic[];
+    try {
+      offered = asOfferedAll(offeredGraphics((await this.deps.graphics?.()) ?? [], { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, format }), format);
+    } catch (error) {
+      this.deps.log("graphics_unreadable", { productionId: this.productionId, name: (error as Error)?.name });
+      this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
+      throw new Stop("failed", null);
+    }
+    const film = await this.filmShown();
+    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan, film), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
+    const inReach = { ...request, graphics: graphicsInReach(request) };
+    if (inReach.graphics.length === 0) throw new Stop("failed", [...NO_GRAPHICS_TO_READ][offered.length === 0 ? 0 : 1]);
+    const input = graphicsEditorInput(inReach);
+    // The answer names graphics and lines by number, so it is an answer to exactly what was read.
+    const reading = fingerprint({ kind: "choose-graphics", unit: this.productionId, inputs: { version: GRAPHICS_CHOICE_VERSION, input } });
+    const kept = await this.deps.ledger.readStep(reading.fingerprint);
+    const paid = kept?.status === "succeeded" ? { output: kept.proposal, costUsd: 0, model: kept.model ?? "" } : null;
+    this.covered((paid ? 0 : this.deps.runtime.route("footage.editor").capUsd) + this.deps.runtime.route("verifier").capUsd);
+    const call = { fingerprint: tries, step: { kind: "choose-graphics" as const, unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd: this.cost } };
+    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: GRAPHICS_EDITOR_SYSTEM_PROMPT, schema: GRAPHICS_EDITOR_SCHEMA, input }));
+    const answer = parseGraphicsChoice(editor.output, inReach);
+    if (!answer) {
+      this.report("choose-graphics", this.productionId, "skipped", "the answer was not in the requested shape", started, editor.costUsd, editor.model);
+      throw new Stop("failed", null);
+    }
+    if (!paid) await this.deps.ledger.writeStep(this.record("choose-graphics", this.productionId, reading, { proposal: editor.output, costUsd: editor.costUsd, model: editor.model }));
+    wanted.role = "verifier";
+
+    const refused = [...answer.refused];
+    const passed = this.judged(answer.proposed, plan, refused).map(({ proposed, graphic }) => {
+      const { sceneId, lines, landsOn, why, offered: { graphic: { category }, covers } } = proposed;
+      const entry = plannedEntry(this.doc, { fromLineId: lines[0].id, toLineId: lines.at(-1)!.id, kind: category, graphic, ...(landsOn ? { landsOn } : {}), why });
+      const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+      const reach = entry && !covers ? reachOf(entry, { said: this.saidLines(scene).lines, format }) : null;
+      return { proposed, graphic, entry, over: covers ? null : reach ? (film.get(sceneId)?.(reach.from, reach.to) ?? "") : "" };
+    });
+    let checkUsd = 0;
+    let checked: ReturnType<typeof parseGraphicsCheck> = null;
+    if (passed.length > 0) {
+      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g }, lines }, graphic, over }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), over, lines })), format);
+      const check = await this.callModel({ ...call, what: "the check of the motion graphics", role: "verifier", systemPrompt: GRAPHICS_CHECK_SYSTEM_PROMPT, schema: GRAPHICS_CHECK_SCHEMA, input: drawn });
+      checkUsd = check.costUsd;
+      checked = parseGraphicsCheck(check.output, passed.length);
+    }
+    const chosen = new Map<string, PlannedGraphic[]>();
+    for (const [i, { proposed, entry }] of passed.entries()) {
+      if (entry && checked?.[i].ok) chosen.set(proposed.sceneId, [...(chosen.get(proposed.sceneId) ?? []), entry]);
+      else refused.push(16);
+    }
+    const { graphics, records } = withChosen(plan, chosen);
+    const costUsd = editor.costUsd + checkUsd;
+    for (const [sceneId, record] of records) await this.deps.ledger.writeStep(this.record("choose-graphics", sceneId, this.graphicsFingerprint(sceneId), { proposal: record, costUsd: costUsd / records.size, model: editor.model }));
+    const count = [...chosen.values()].flat().length;
+    const rules = [...new Set(refused)].sort((a, b) => a - b).map((rule) => `R${rule} ${refused.filter((r) => r === rule).length}`);
+    this.report("choose-graphics", this.productionId, "ran", `${count} ${count === 1 ? "graphic" : "graphics"} chosen for ${records.size} ${records.size === 1 ? "scene" : "scenes"} from ${inReach.graphics.length} read${refused.length > 0 ? `; ${refused.length} refused by rule: ${rules.join(", ")}` : ""}`, started, costUsd, editor.model);
+    return graphics;
+  }
+
+  /** The proposed graphics the server's rules allow (R4 to R15), in the order they are said; each other one's rule is added to `refused`. */
+  private judged(proposed: readonly ProposedGraphic[], plan: GraphicsPlan, refused: number[]): Array<{ proposed: ProposedGraphic; graphic: PlannedGraphic["graphic"] }> {
+    const { format, brief } = this.doc;
+    const { look } = this.deps.brand;
+    const size = brief.playbook?.graphics?.size;
+    const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
+    const passed: ReturnType<Pass["judged"]> = [];
+    for (const scene of this.doc.storyboard?.scenes ?? []) {
+      const own = proposed.filter((p) => p.sceneId === scene.id);
+      if (own.length === 0) continue;
+      const { frames, lines } = this.saidLines(scene);
+      const from = (lineId: string) => lines.find((l) => l.lineId === lineId)?.from ?? frames;
+      // Where the graphics that stay begin; each one allowed joins them, the last first, so one before it ends in time.
+      const begins = plan.graphics.filter((g) => !g.removed && !lapsed.has(g) && scene.scriptLineIds.includes(g.fromLineId)).map((g) => from(g.fromLineId));
+      const allowed: typeof passed = [];
+      for (const p of own.sort((a, b) => from(b.lines[0].id) - from(a.lines[0].id))) {
+        const at = from(p.lines[0].id);
+        const seconds = (Math.min(frames, ...begins.filter((b) => b > at)) - at) / format.fps;
+        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
+        if (!verdict.ok) {
+          refused.push(verdict.rule);
+          this.deps.log("graphic_refused", { productionId: this.productionId, graphic: p.offered.graphic.id, rule: verdict.rule });
+          continue;
+        }
+        begins.push(at);
+        allowed.unshift({ proposed: p, graphic: verdict.graphic });
+      }
+      passed.push(...allowed);
+    }
+    return passed;
+  }
+
+  /**
+   * What is on screen between two frames of each narrator scene (`onScreen`): read from the very cut the scenes are about
+   * to get, with the film pinned to a line, held or put in to fill the time, never from what was chosen for one. A
+   * scene nothing is known of is not among them.
+   */
+  private async filmShown(): Promise<Map<string, (from: number, to: number) => string>> {
+    if (!this.seen) return new Map();
+    const { watched } = this.seen;
+    const footageOf = await this.sceneFootage(await this.heldVideos());
+    return new Map(
+      (this.doc.storyboard?.scenes ?? []).flatMap((scene) => {
+        const footage = footageOf.get(scene.id);
+        if (footage?.kind !== "footage" && footage?.kind !== "shots") return [];
+        const lengths = footagePieces(this.doc, this.saidLines(scene).frames);
+        const shots = footage.kind === "shots" ? footage.shots : footage.pieces.map((source, i): SceneShot => ({ kind: "film", frames: lengths[i], source }));
+        return [[scene.id, (from: number, to: number) => onScreen(shots, from, to, watched)] as const];
+      })
+    );
+  }
+
+  /** The whole script as the graphics' editor reads it, with what each scene shows already. */
+  private graphicsScenes(plan: GraphicsPlan, film: Awaited<ReturnType<Pass["filmShown"]>>): GraphicsScene[] {
+    const text = new Map(this.scriptLines().map((l) => [l.id, l]));
+    const asked = new Set(plan.asks.flatMap((a) => a.lines.map((l) => l.lineId)));
+    const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
+    return (this.doc.storyboard?.scenes ?? []).map((scene): GraphicsScene => {
+      const { id: sceneId, title } = scene;
+      if (hasQuotedLine(this.doc, scene) || momentOf(scene)) return { kind: "dialogue", sceneId, title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id)?.text ?? "" })) };
+      const stay = plan.graphics.filter((g) => !g.removed && !lapsed.has(g) && scene.scriptLineIds.includes(g.fromLineId));
+      return {
+        kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
+        lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
+          const shows = film.get(sceneId)?.(from, to);
+          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
+        }),
+        has: [
+          ...(this.run.source ? [] : [`a card with the title "${title}" on a plain ground, no film`]),
+          ...(scene.visual.pictures ?? []).map((p) => (p.kind === "card" ? `a card that says "${p.text}"` : `a held picture: ${p.purpose}`)),
+          ...stay.map((g) => `a motion graphic, ${g.graphic.from?.name ?? g.kind}`),
+        ],
+      };
+    });
+  }
+
+  /**
+   * The claims a line cites with the words they rest on, as a graphic on it is written and judged by them. What a note
+   * says is seen in the footage (#537) was said by no one, so it stands with the claim and is never there to be quoted.
+   */
+  private citedClaims(claimIds: readonly string[]): CitedClaim[] {
+    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
+    return claimIds.flatMap((id) => {
+      const claim = claims.get(id);
+      if (!claim) return [];
+      const sources = this.evidenceSources(claim);
+      const quotes = (claim.evidence ?? []).map((e, i) => ({ quote: e.quote, seen: sources[i] !== null && isSeenSource(sources[i]) }));
+      return [{ id, text: [claim.text, ...quotes.filter((q) => q.seen).map((q) => `Seen in the footage: ${q.quote}`)].join(" "), quotes: quotes.filter((q) => !q.seen).map((q) => q.quote) }];
+    });
+  }
+
   // -- realize and layout --------------------------------------------------------
 
   private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null) {
     const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
+    const graphics = plannedIn(this.doc, scene);
     return fingerprint({
       kind: "realize",
       unit: sceneId,
@@ -3500,8 +3771,19 @@ export class Pass {
         ...(narration ? { narration: narration.mediaId } : {}),
         // Only a scene of a run made from a source collection shown with film footage names it (#483): a generated scene's evidence is unchanged.
         ...(footage ? { footage } : {}),
+        // Only a scene with motion graphics in the plan names them (#531), as chosen: what the person changed of one is theirs, and no reason to say that their scene is out of date.
+        ...(graphics.length > 0 ? { graphics: graphics.map(({ id, fromLineId, toLineId, basis, graphic, landsOn }) => ({ id, fromLineId, toLineId, basis, graphic, landsOn })) } : {}),
       },
     });
+  }
+
+  /** Where a scene's motion graphics go now (#531): none in one that narrates nothing, and none that `working` still has in a scene the person keeps. */
+  private sceneGraphics(scene: Scene, backgroundId: string, footage: SceneFootage | null, working: Production): GraphicsLayout {
+    const kept = new Set(working.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId !== scene.id).map((c) => c.id)));
+    const shown = shownGraphics(this.doc, scene, this.narratableIds()).filter((s) => !kept.has(s.entry.id));
+    if (shown.length === 0) return { placed: [], left: [] };
+    const { frames, lines } = this.saidLines(scene);
+    return placeGraphics(shown, { format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage), backgroundId });
   }
 
   /**
@@ -3696,7 +3978,10 @@ export class Pass {
       const choice = this.choiceFor(scene).filter((l) => l.moments.length > 0);
       const sound = this.filmSoundOf(scene);
       const pictures = (scene.visual.pictures ?? []).map((p) => [p, p.kind === "hold" && held.has(p.mediaId) ? { size: held.get(p.mediaId) } : null]);
-      const inputs = { said: this.saidLines(scene), choice, cites: choice.length > 0 ? null : cites, pictures, format: { width, height, fps }, ...(sound ? { sound } : {}) };
+      const { frames, lines } = this.saidLines(scene);
+      // Lines, not words: the digest a scene made before its words were timed (#531) was kept with.
+      const said = { frames, lines: lines.map(({ lineId, text, from, to }) => ({ lineId, text, from, to })) };
+      const inputs = { said, choice, cites: choice.length > 0 ? null : cites, pictures, format: { width, height, fps }, ...(sound ? { sound } : {}) };
       // The titles of the films it shows, which for a scene citing nothing are those of a neighbour's evidence.
       const titles = (film: SceneFootage) => [...new Set(filmOf(film).map((r) => r.mediaId))].sort().map((id) => this.titlesFor(scene.id, id));
       const laidFor = (film: SceneFootage) => digest({ ...inputs, titles: titles(film) });
@@ -3804,12 +4089,19 @@ export class Pass {
     const scenes = this.doc.storyboard?.scenes ?? [];
     const backgroundId = backgroundMediaId(this.doc);
     if (!backgroundId || scenes.length === 0) return;
-    const batches: Array<{ id: string; ops: ProductionOp[]; scope: { sceneIds: string[] } }> = [];
+    const batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }> = [];
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string; film: Partial<StepRecord> & { outputs: Record<string, string> } }> = [];
     const footageOf = await this.registerFootage(await this.sceneFootage(await this.heldVideos()));
     await this.placeFadeTrack();
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
+    /** A change made before a scene's own. */
+    const first = (what: string, ops: ProductionOp[], sceneIds?: string[]) => {
+      batches.push({ id: `cs-${what}-${digest([this.doc.revision, ops]).slice(0, 16)}`, ops, ...(sceneIds ? { scope: { sceneIds } } : {}) });
+      working = provisional(working, ops);
+    };
+    const strays = keepNarrated ? [] : scenes.filter((s) => heldBy(this.doc, s) === null).flatMap((s) => strayGraphics(this.doc, s).map((op) => ({ sceneId: s.id, op })));
+    if (strays.length > 0) first("graphics", strays.map((s) => s.op), [...new Set(strays.map((s) => s.sceneId))]);
     for (const scene of scenes) {
       const started = Date.now();
       // The engine's rule: a scene the person marked, edited by hand or filled
@@ -3844,19 +4136,26 @@ export class Pass {
         this.report("realize", scene.id, "skipped", blockers.map((b) => b.code).join(", "), started);
         continue;
       }
+      const { placed: graphics, left } = this.sceneGraphics(scene, backgroundId, footage, working);
+      this.findings.push(...left.map((l) => notShownFinding(scene.id, l)));
       const record = await this.deps.ledger.readStep(fp.fingerprint);
       // The film is recorded with what it was laid out for, so the scene can keep it (`keptFilm`).
       const laidFor = footage && this.laidFor.get(scene.id)?.(footage);
       const film = laidFor ? { proposal: footage, outputs: { laidFor } } : { outputs: {} as Record<string, string> };
-      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage)) {
+      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage, graphics)) {
         await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded" || record.outputs.laidFor !== film.outputs.laidFor) await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { ...film, outputs: { ...film.outputs, realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
         continue;
       }
+      // Above the captions, which a graphic that fills the picture hides, and under the closing fade.
+      if (graphics.length > 0 && !working.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.motion)) {
+        const fade = working.timeline.tracks.findIndex((t) => t.id === STUDIO_TRACKS.fade);
+        first("motion-track", [{ op: "addTrack", track: { id: STUDIO_TRACKS.motion, kind: "graphics", hidden: false, clips: [] }, index: fade === -1 ? working.timeline.tracks.length : fade }]);
+      }
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
-      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage);
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage, graphics);
       const after = provisional(working, ops);
       const clip = inTheWay(after);
       if (clip) {
@@ -4023,11 +4322,8 @@ export class Pass {
       const job = await this.deps.service.readRender(this.productionId, video.renderId);
       // The middle of each scene's clips as they are: a scene the person kept may not be its target length.
       const sceneFrames = scenes.flatMap((s) => {
-        const owned = ownedClips(this.doc, s.id);
-        if (owned.length === 0) return [];
-        const start = Math.min(...owned.map((o) => o.clip.start));
-        const end = Math.max(...owned.map((o) => o.clip.start + o.clip.duration));
-        return [{ sceneId: s.id, frame: start + Math.floor((end - start) / 2) }];
+        const span = sceneSpan(this.doc, s.id);
+        return span ? [{ sceneId: s.id, frame: span.start + Math.floor((span.end - span.start) / 2) }] : [];
       });
       // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
       // unless they turned it down until it is hardly heard.
@@ -4094,6 +4390,7 @@ export class Pass {
 function provisional(doc: Production, ops: ProductionOp[]): Production {
   const tracks = doc.timeline.tracks.map((t) => ({ ...t, clips: [...t.clips] }));
   for (const op of ops) {
+    if (op.op === "addTrack") tracks.splice(op.index, 0, { ...op.track, clips: [...op.track.clips] } as (typeof tracks)[number]);
     if (op.op === "removeClip") for (const t of tracks) t.clips = t.clips.filter((c) => c.id !== op.clipId) as typeof t.clips;
     if (op.op === "moveClip") {
       for (const t of tracks) t.clips = t.clips.map((c) => (c.id === op.clipId ? { ...c, start: op.start } : c)) as typeof t.clips;
@@ -4153,9 +4450,8 @@ function legacyHoldDigest(doc: Production): string {
 
 /** A scene's clips with their starts relative to the scene's first frame. */
 function relativeClips(doc: Production, sceneId: string): Array<{ track: string; clip: Record<string, unknown> }> {
-  const owned = ownedClips(doc, sceneId);
-  const first = owned.length > 0 ? Math.min(...owned.map((o) => o.clip.start)) : 0;
-  return owned.map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
+  const first = sceneSpan(doc, sceneId)?.start ?? 0;
+  return ownedClips(doc, sceneId).map((o) => ({ track: o.trackId, clip: { ...(clipSlice(o.clip) as Record<string, unknown>), start: o.clip.start - first } }));
 }
 
 /**

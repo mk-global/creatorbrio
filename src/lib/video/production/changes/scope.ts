@@ -18,7 +18,9 @@
  *   targeted scene does downstream. A clip of no scene that goes on
  *   from one that stays, such as the next piece of music, or would be moved
  *   into it, stays too (#559). Media may be added, but no listed media
- *   may change or disappear.
+ *   may change or disappear. The plan's motion graphics are the engine's to
+ *   keep for a person or an agent (`syncPlannedGraphics`, #531), so what their
+ *   clips change there is not outside anything.
  */
 
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
@@ -127,7 +129,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
     updatedAt: undefined,
     media: undefined,
     research: doc.research && { ...doc.research, claims: doc.research.claims.filter((c) => !claims.has(c.id)) },
-    storyboard: doc.storyboard && { ...doc.storyboard, scenes: otherScenes.map(sceneView) },
+    storyboard: doc.storyboard && { ...doc.storyboard, structure: doc.storyboard.structure && { ...doc.storyboard.structure, graphics: undefined }, scenes: otherScenes.map(sceneView) },
     script: doc.script && {
       ...doc.script,
       sections: doc.script.sections

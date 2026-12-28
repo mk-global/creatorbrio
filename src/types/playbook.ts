@@ -4,6 +4,8 @@
  * video is made. Its rules are in `src/lib/video-playbook.ts`.
  */
 
+import { CATEGORIES, type MotionCategory } from "@/lib/video/motion/library-types";
+
 /** The playbook's written parts, in the order they are shown and read. */
 export const PLAYBOOK_KEYS = ["audience", "personality", "language", "structure", "tone", "hooks", "humor", "ending", "dialogue", "pacing", "visuals", "captions", "avoid", "examples"] as const;
 export type PlaybookKey = (typeof PLAYBOOK_KEYS)[number];
@@ -31,6 +33,34 @@ export interface PlaybookMusic {
   level: "quiet" | "present";
 }
 
+/** The kinds of motion graphic that can be chosen for a video by itself: never a transition. */
+export type GraphicKind = Exclude<MotionCategory, "transition">;
+export const GRAPHIC_KINDS = CATEGORIES.filter((c): c is GraphicKind => c !== "transition");
+export const GRAPHIC_ENERGIES = ["calm", "medium", "high", "any"] as const;
+export const GRAPHIC_PACES = ["slower", "as-designed", "faster"] as const;
+export const GRAPHIC_SIZES = ["smaller", "as-designed", "larger"] as const;
+
+/** How a brand likes the motion graphics chosen for its videos (#531): between what a video sets itself and what a graphic was designed with. */
+export interface PlaybookGraphics {
+  /** Advice to whoever chooses; `any` is none, said so that nothing learned is offered again. */
+  energy?: (typeof GRAPHIC_ENERGIES)[number];
+  /** How fast they move. */
+  pace?: (typeof GRAPHIC_PACES)[number];
+  /** How large those that leave the film in view are. */
+  size?: (typeof GRAPHIC_SIZES)[number];
+  /** A kind that is not named is allowed. */
+  kinds?: Partial<Record<GraphicKind, "never" | "allowed">>;
+}
+
+/** What two of a brand's videos teach about its motion graphics (#531, `src/lib/video/motion/learned.ts`), with their names, the newer first. */
+export type LearnedPreference = { from: [string, string] } & (
+  | { setting: "pace"; value: NonNullable<PlaybookGraphics["pace"]> }
+  | { setting: "size"; value: NonNullable<PlaybookGraphics["size"]> }
+  | { setting: "kinds"; kind: GraphicKind; value: "never" }
+  /** From the videos graphics were learned from. Only ever offered: it says what the person looks at, not what they do in their own videos. */
+  | { setting: "energy"; value: "calm" | "medium" | "high" }
+);
+
 /** What a lesson says, without the record of when it was kept. */
 export interface LessonNote {
   text: string;
@@ -48,6 +78,7 @@ export interface PlaybookLesson extends LessonNote {
 export type VideoPlaybook = Partial<Record<PlaybookKey, string>> & {
   mix?: PlaybookMix;
   music?: PlaybookMusic;
+  graphics?: PlaybookGraphics;
   lessons?: PlaybookLesson[];
 };
 

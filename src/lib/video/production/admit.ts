@@ -59,6 +59,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 12, to: 13, migrate: (doc) => ({ ...doc, schemaVersion: 13 }) },
   // Version 14 (#559) only adds the storyboard's optional music and the playbook's.
   { from: 13, to: 14, migrate: (doc) => ({ ...doc, schemaVersion: 14 }) },
+  // Version 15 (#531) only adds the storyboard's optional motion graphics, the optional mark on their clips and the playbook's optional preferences for them.
+  { from: 14, to: 15, migrate: (doc) => ({ ...doc, schemaVersion: 15 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

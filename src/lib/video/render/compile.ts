@@ -67,6 +67,8 @@ import type { CapabilityCatalog, CapabilityDefinition, MediaPicture } from "@/li
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { captionShown, directsCut, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
+import { graphicShown } from "@/lib/video/production/planned-graphics";
+import { isPlanned } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, LaidTake, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { buildEnvelope, type Interval } from "./audio-envelope";
@@ -90,7 +92,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 3;
+export const COMPILER_VERSION = 4;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -174,6 +176,7 @@ class Compilation {
   readonly video: VideoLayer[] = [];
   readonly graphics: GraphicPlacement[] = [];
   readonly captions: CaptionCue[] = [];
+  private readonly withheld: CompileNotice[] = [];
   readonly durationFrames: number;
   /** The claims that may be narrated now, worked out the first time a captions clip needs them. */
   private narratable: ReadonlySet<string> | undefined;
@@ -315,6 +318,15 @@ class Compilation {
         this.issue("invalid_capability_params", `${path}/capability/params${problem.path}`, problem.message, clip.id);
       }
       return;
+    }
+    if (isPlanned(clip)) {
+      // Its words were checked against what its lines and their claims said then (#531): it is drawn only while that holds.
+      this.narratable ??= narratableClaimIds(this.production);
+      const allowed = graphicShown(this.production, clip, this.narratable);
+      if (!allowed.shown) {
+        this.withheld.push({ code: "graphic_withheld", path, message: `this graphic is not shown: ${allowed.why}`, clipId: clip.id });
+        return;
+      }
     }
     let capability = clip.capability;
     let value = parsed.value;
@@ -474,7 +486,7 @@ class Compilation {
         speech.words.push(...this.spoken(clip, words!, directed ? "clip" : null));
         // A person moved it if its words are no longer said from where its scene's other clips begin, or, for a take
         // laid in pieces, from where its piece was laid after them: a trim, a split or a fade leaves that as it was (#554).
-        const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip).map((c) => c.start)));
+        const begins = Math.min(...this.production.timeline.tracks.flatMap((t) => t.clips.filter((c) => c.sceneId === scene!.id && c !== clip && !isPlanned(c)).map((c) => c.start)));
         const frameOf = (us: number) => Math.round((us * this.fps) / 1_000_000);
         const piece = speech.laid?.pieces.findLast((p) => p.inUs <= clip.source.inUs);
         speech.moved ||= clip.provenance.by !== "system" && clip.start - frameOf(clip.source.inUs) !== begins + (piece ? piece.at - frameOf(piece.inUs) : 0);
@@ -485,9 +497,9 @@ class Compilation {
     return (this.takes = { heard, silent });
   }
 
-  /** What the plan leaves out that does not stop the export: the narration takes not heard, with why (#348). */
+  /** What the plan leaves out that does not stop the export: the narration takes not heard (#348) and the graphics not shown (#531), with why. */
   notices(): CompileNotice[] {
-    return [...this.narrationTakes().silent.values()];
+    return [...this.narrationTakes().silent.values(), ...this.withheld];
   }
 
   private countCaptionClips(): ReadonlyMap<string, number> {

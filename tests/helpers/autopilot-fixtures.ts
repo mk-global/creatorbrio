@@ -65,6 +65,9 @@ export function asSourceScript<T extends { chapters: ReadonlyArray<{ sections: R
 /** The stand-in critic's answer when a chapter has nothing to report (#346). */
 export const NO_FINDINGS = { findings: [] };
 
+/** The answer of the stand-in that chooses motion graphics, unless a test sets another (#531). */
+export const NO_GRAPHICS = { graphics: [] };
+
 /** The stand-in reviser's line (#345). */
 export const REVISION = { text: "One study found that morning light soon after waking was followed by an earlier bedtime.", claims: ["C1"] };
 
@@ -156,7 +159,11 @@ process.stdin.on("end", () => {
                     ? "find-plan"
                     : argv.includes("You choose the scenes a narrated video")
                       ? "find-scenes"
-                      : "other";
+                      : argv.includes("where a narrated video gets a motion graphic")
+                        ? "graphics-editor"
+                        : argv.includes("the last reader before motion graphics")
+                          ? "graphics-check"
+                          : "other";
   // The k-th call of a role answers from output-<role>.<k>.json when that file exists (#346).
   const k = (fs.existsSync(path.join(dir, "roles")) ? fs.readFileSync(path.join(dir, "roles"), "utf8").split("\\n").filter((r) => r === role).length : 0) + 1;
   fs.appendFileSync(path.join(dir, "roles"), role + "\\n");
@@ -226,6 +233,7 @@ export async function autopilotWorkspace(): Promise<AutopilotWorkspace> {
     await writeFile(path.join(fakeDir, "output-reviser.json"), JSON.stringify(REVISION));
     await writeFile(path.join(fakeDir, "output-critic.json"), JSON.stringify(NO_FINDINGS));
     await writeFile(path.join(fakeDir, "output-editor.json"), JSON.stringify(NO_FINDINGS));
+    await writeFile(path.join(fakeDir, "output-graphics-editor.json"), JSON.stringify(NO_GRAPHICS));
     await scenario("ok");
     await renders.start();
   } catch (error) {

@@ -29,9 +29,9 @@ export const lowerThird: Starter = {
     ],
     layers: [
       {
-        type: "group", name: "Label", box: { wide: { x: 120, y: 780, w: 760, h: 170 }, tall: { x: 70, y: 1130, w: 760, h: 170 } },
+        type: "group", name: "Label", box: { wide: { x: 120, y: 780, w: 760, h: 170 }, tall: { x: 70, y: 1060, w: 760, h: 170 } },
         children: [
-          { type: "rect", name: "Plate", box: { x: 0, y: 0, w: 760, h: 170 }, fill: { type: "linear", angle: 90, stops: [{ color: "$surface/92", at: 0 }, { color: "$surface/70", at: 60 }, { color: "$surface/0", at: 100 }] }, revealFrom: "left", tracks: [{ prop: "reveal", keys: [[0.25, 0], [0.8, 1, "out-strong"], [3.95, 1], [4.4, 0, "in"]] }] },
+          { type: "rect", name: "Plate", box: { x: 0, y: 0, w: 760, h: 170 }, fill: { type: "linear", angle: 90, stops: [{ color: "$surface/92", at: 0 }, { color: "$surface/88", at: 90 }, { color: "$surface/0", at: 100 }] }, revealFrom: "left", tracks: [{ prop: "reveal", keys: [[0.25, 0], [0.8, 1, "out-strong"], [3.95, 1], [4.4, 0, "in"]] }] },
           { type: "rect", name: "Sweep", box: { x: 0, y: 0, w: 10, h: 170 }, fill: "$accent", origin: [0, 50], tracks: [{ prop: "scaleY", keys: [[0, 0], [0.3, 1, "out-strong"], [4.1, 1], [4.4, 0, "in"]] }] },
           { type: "text", name: "Name", text: "{{name}}", box: { x: 44, y: 24, w: 640, h: 72 }, font: "heading", weight: 700, size: 58, color: "$text", maxLines: 1, valign: "middle", reveal: { by: "line", effect: "mask", at: 0.45, over: 0, duration: 0.6, ease: "out-strong" }, exit: { by: "block", effect: "fade", at: 3.9, over: 0, duration: 0.3 } },
           { type: "text", name: "Role", text: "{{role}}", box: { x: 46, y: 100, w: 640, h: 48 }, font: "body", weight: 500, size: 32, color: "$muted", maxLines: 1, valign: "middle", reveal: { by: "line", effect: "mask", at: 0.6, over: 0, duration: 0.6, ease: "out-strong" }, exit: { by: "block", effect: "fade", at: 3.85, over: 0, duration: 0.3 } },

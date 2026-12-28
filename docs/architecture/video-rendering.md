@@ -79,7 +79,14 @@ A scene realized with every line held has no captions clip, so a line released t
 In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
-Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513).
+Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), and 4 since graphics from the plan can be withheld (#531).
+
+**Graphics from the plan (#531).**
+A motion graphic automatic production chose has an entry in the plan (`storyboard.structure.graphics`) and a clip marked `plannedAt`.
+Its words were checked against the lines it is about and the claims they cite, and the entry keeps a digest of those (`graphicBasis` in `src/lib/video/production/planned-graphics.ts`).
+Preview, render and export draw it only while `graphicShown` allows it: its lines are still a run of one scene, each may be narrated now, and either the digest still matches or a person gave the graphic other words.
+A change of its look, pace or place alone is not other words, nor is taking the library's newer version of its design (`sameWords`).
+A graphic left out is named, with why, in the compile result's `notices` (`graphic_withheld`, with its clip), and never stops the export.
 
 **Visibility.**
 - The output lasts until the end of the last clip on any track, hidden and muted tracks included.

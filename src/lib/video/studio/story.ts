@@ -4,6 +4,7 @@
  * whether a line is the narrator's or the film's own words, with the place in
  * the film its footage is from. Pure, read from the stored production.
  */
+import { isPlanned } from "@/lib/video/production/scene-span";
 import { mediaLabel, runningTime } from "@/lib/video/studio/media-labels";
 import type { MediaView } from "@/lib/video/studio/types";
 import type { Clip, Production, Scene, ScriptLine, StoryPlan } from "@/types/production";
@@ -14,11 +15,11 @@ export interface FrameRange {
   end: number;
 }
 
-/** When each scene plays: from its first clip to the end of its last. A scene with no clip on the timeline has no range. */
+/** When each scene plays: from its first clip to the end of its last, but for the plan's motion graphics (`sceneSpan`, #531). A scene with no clip on the timeline has no range. */
 export function sceneRanges(production: Pick<Production, "timeline">): Map<string, FrameRange> {
   const ranges = new Map<string, FrameRange>();
   for (const clip of production.timeline.tracks.flatMap((t): Clip[] => t.clips)) {
-    if (!clip.sceneId) continue;
+    if (!clip.sceneId || isPlanned(clip)) continue;
     const range = ranges.get(clip.sceneId);
     const end = clip.start + clip.duration;
     ranges.set(clip.sceneId, range ? { start: Math.min(range.start, clip.start), end: Math.max(range.end, end) } : { start: clip.start, end });

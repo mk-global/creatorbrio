@@ -32,8 +32,9 @@
 import type { JsonValue } from "@/types/production";
 import { animation, DEFAULT_ACCENT, escapeHtml, fitFontSize, OUTLINED_TEXT, showKeyframes, showWindow, unit, zoneSize } from "./emit";
 import { pointer, Reader, textLength } from "./params";
-import { CAPTION_LAYOUT, captionBand } from "./safe-zone";
-import type { CapabilityDefinition, ClipCaptionCue, ClipFrame, EmitContext, Emitted, ParseResult } from "./types";
+import { setText } from "@/lib/video/motion/text";
+import { CAPTION_LAYOUT, captionBand, safeZoneFor, type Canvas } from "./safe-zone";
+import type { CapabilityDefinition, ClipCaptionCue, ClipFrame, EmitContext, Emitted, ParseResult, SafeZone } from "./types";
 
 export const CAPTION_LIMITS = { cues: 500, text: 120, words: 1_500 } as const;
 /** The longest phrase a caption cue shows when a scene's lines are split, in characters. */
@@ -144,29 +145,53 @@ export function captionWords(text: string): string {
   return wordsOf(text).join(" ");
 }
 
+/** What decides where captions are: their parameters, as stored or as read. */
+type CaptionShape = Pick<TimedCaptions, "preset" | "position"> & { cues: readonly { text: string }[] };
+
+/** The type of a clip's captions, sized for its longest cue, and the box of three lines that holds each. */
+function captionType(canvas: Canvas, safeZone: SafeZone, params: CaptionShape) {
+  const zone = zoneSize(safeZone);
+  const kinetic = params.preset === "kinetic";
+  const padX = unit(canvas, CAPTION_LAYOUT.padX);
+  const padY = unit(canvas, CAPTION_LAYOUT.padY);
+  const longest = params.cues.reduce((max, cue) => Math.max(max, textLength(cue.text)), 1);
+  const maxPx = unit(canvas, kinetic ? CAPTION_LAYOUT.kineticMaxPx : CAPTION_LAYOUT.sentenceMaxPx);
+  const size = fitFontSize(longest, CAPTION_LAYOUT.lines, zone.width - 2 * padX, maxPx);
+  const lineHeight = Math.ceil(size * CAPTION_LAYOUT.lineHeight);
+  const boxHeight = CAPTION_LAYOUT.lines * lineHeight + 2 * padY;
+  // Lower captions sit on the band's bottom edge; centred ones in the middle of the safe zone.
+  const boxTop = params.position === "lower" ? captionBand(canvas, safeZone).bottom - boxHeight : safeZone.top + Math.floor((zone.height - boxHeight) / 2);
+  return { padX, padY, size, weight: kinetic ? 800 : 700, lineHeight, boxHeight, boxTop, inner: zone.width - 2 * padX };
+}
+
+/**
+ * Where a clip's captions are drawn while these of its cues are shown (#531),
+ * so a graphic over the film can keep clear of them: as many lines as the
+ * longest of them needs, with the space around them, and never fewer: words
+ * that only just fit may be given a line more. Null when none is shown.
+ */
+export function captionBox(canvas: Canvas, params: CaptionShape, cues: readonly { text: string }[]): SafeZone | null {
+  if (cues.length === 0) return null;
+  const zone = safeZoneFor(canvas);
+  const { padY, size, weight, lineHeight, boxHeight, boxTop, inner } = captionType(canvas, zone, params);
+  const lines = Math.max(...cues.map((cue) => setText(cue.text, { font: "sans", weight, tracking: 0 }, { width: inner, maxLines: CAPTION_LAYOUT.lines, lineHeight: CAPTION_LAYOUT.lineHeight, size, minSize: size }).lines.length));
+  const height = lines * lineHeight + 2 * padY;
+  const top = boxTop + (params.position === "lower" ? boxHeight - height : Math.floor((boxHeight - height) / 2));
+  return { left: zone.left, top, right: zone.right, bottom: top + height };
+}
+
 function emit(params: TimedCaptions, ctx: EmitContext): Emitted {
   const { prefix: c, fps, startFrame } = ctx;
   const zone = zoneSize(ctx.safeZone);
   const kinetic = params.preset === "kinetic";
-  const padX = unit(ctx.canvas, CAPTION_LAYOUT.padX);
-  const padY = unit(ctx.canvas, CAPTION_LAYOUT.padY);
-  const longest = params.cues.reduce((max, cue) => Math.max(max, textLength(cue.text)), 1);
-  const maxPx = unit(ctx.canvas, kinetic ? CAPTION_LAYOUT.kineticMaxPx : CAPTION_LAYOUT.sentenceMaxPx);
-  const size = fitFontSize(longest, CAPTION_LAYOUT.lines, zone.width - 2 * padX, maxPx);
-  const lineHeight = Math.ceil(size * CAPTION_LAYOUT.lineHeight);
-  const boxHeight = CAPTION_LAYOUT.lines * lineHeight + 2 * padY;
-  const band = captionBand(ctx.canvas, ctx.safeZone);
-  // Lower captions sit on the band's bottom edge; centred ones in the middle of the safe zone.
-  const box =
-    params.position === "lower"
-      ? `top: ${band.bottom - boxHeight}px; height: ${boxHeight}px; justify-content: flex-end`
-      : `top: ${ctx.safeZone.top + Math.floor((zone.height - boxHeight) / 2)}px; height: ${boxHeight}px; justify-content: center`;
+  const { padX, padY, size, weight, lineHeight, boxHeight, boxTop } = captionType(ctx.canvas, ctx.safeZone, params);
+  const box = `top: ${boxTop}px; height: ${boxHeight}px; justify-content: ${params.position === "lower" ? "flex-end" : "center"}`;
 
   const css: string[] = [
     showKeyframes(`${c}-show`),
     `.${c} { position: absolute; left: 0; top: 0; width: ${ctx.canvas.width}px; height: ${ctx.canvas.height}px; visibility: hidden; animation: ${showWindow(`${c}-show`, startFrame, ctx.durationFrames, fps)} }`,
     `.${c}-q { position: absolute; left: ${ctx.safeZone.left}px; width: ${zone.width}px; ${box}; box-sizing: border-box; padding: ${padY}px ${padX}px; display: flex; flex-direction: column; align-items: center; visibility: hidden }`,
-    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${kinetic ? 800 : 700}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere;${params.wrap ? " text-wrap: balance;" : ""} ${OUTLINED_TEXT} }`,
+    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${weight}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere;${params.wrap ? " text-wrap: balance;" : ""} ${OUTLINED_TEXT} }`,
   ];
   if (kinetic) {
     css.push(

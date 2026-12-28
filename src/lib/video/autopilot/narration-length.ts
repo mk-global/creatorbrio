@@ -7,16 +7,16 @@
  * estimate.
  */
 import type { Production, Scene } from "@/types/production";
-import { framesFor, ownedClips, sceneMs } from "./materialize";
+import { sceneSpan } from "@/lib/video/production/scene-span";
+import { framesFor, sceneMs } from "./materialize";
 import { NARRATION_TAIL_MS, type SceneNarration } from "./narration";
 import type { Finding } from "./types";
 import { MIN_TAKES, type VoiceRate } from "./voice-rate";
 
 /** A scene as long as it is now: its clips' span, else its planned length. */
 function currentFrames(doc: Production, scene: Scene): number {
-  const owned = ownedClips(doc, scene.id);
-  if (owned.length === 0) return framesFor(doc, scene.durationTargetMs.max);
-  return Math.max(...owned.map((o) => o.clip.start + o.clip.duration)) - Math.min(...owned.map((o) => o.clip.start));
+  const span = sceneSpan(doc, scene.id);
+  return span ? span.end - span.start : framesFor(doc, scene.durationTargetMs.max);
 }
 
 /**
@@ -50,8 +50,8 @@ const seconds = (ms: number) => String(Math.round(ms / 100) / 10);
 /** How long the scenes last as they stand, in milliseconds: not what a person placed beyond them. */
 export function scenesMs(doc: Production): number {
   const frames = (doc.storyboard?.scenes ?? []).reduce((sum, s) => {
-    const owned = ownedClips(doc, s.id).map((o) => o.clip);
-    return owned.length === 0 ? sum : sum + Math.max(...owned.map((c) => c.start + c.duration)) - Math.min(...owned.map((c) => c.start));
+    const span = sceneSpan(doc, s.id);
+    return span ? sum + span.end - span.start : sum;
   }, 0);
   return (frames * 1000) / doc.format.fps;
 }

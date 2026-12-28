@@ -22,8 +22,10 @@ import { ProductionService } from "@/lib/video/autopilot/service";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import type { LibraryGraphic } from "@/lib/video/motion/library-types";
+import { STARTERS } from "@/lib/video/motion/starters";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import type { Clip, Production, VideoClip } from "@/types/production";
+import type { Clip, Production, StillClip, VideoClip } from "@/types/production";
 import type { Finding } from "@/lib/video/autopilot/types";
 import type { LibrarySnapshot } from "@/types/source-library";
 import type { MediaUnderstanding } from "@/types/understanding";
@@ -113,7 +115,7 @@ afterEach(async () => {
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 const notChosen = (report: { findings: Finding[] }) => report.findings.find((f) => f.code === "footage_not_chosen");
-async function pass({ moments = watchedAll, chooses = true, capUsd = 8 }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number } = {}) {
+async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
@@ -124,7 +126,7 @@ async function pass({ moments = watchedAll, chooses = true, capUsd = 8 }: { mome
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
-    service, ledger: l, library, moments,
+    service, ledger: l, library, moments, ...(graphics ? { graphics } : {}),
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
@@ -412,6 +414,8 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     await pass(seeing(untitled));
     expect((await clips()).some(showsTitle)).toBe(true);
     const before = await laidFor();
+    // The digest scenes made before their words were timed (#531) were kept with: another one would lay all of them out again.
+    expect(before).toBe("f4128d93daab340e102099acd82ac42d221fa4a9a01544edaaf705feb229db68");
     // A title the scenes do not show moves nothing, and is remembered with the film they keep.
     expect((await pass()).report.committedChangeSets).toBe(0);
     expect(await laidFor()).not.toBe(before);
@@ -644,5 +648,76 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     const { report } = await pass();
     expect(report.footage!.map((f) => f.sceneId)).toEqual(["scene-3"]);
     expect(film(await doc(), "scene-2")[0]).toMatchObject({ id: clip.id, duration: 45 });
+  });
+
+  describe("what a motion graphic is said to lie over (#531)", () => {
+    const PEOPLE: Record<string, string> = { m0004: "Ada", m0005: "Ben", m0006: "Cleo" };
+    /** The film as watched, with who is in it, and each note as long as `more` makes it. */
+    const named = (more = "") => seeing(SEEN.moments.map((m) => ({ ...m, seen: `${m.seen}${more}`, people: PEOPLE[m.id] ? [{ who: PEOPLE[m.id], basis: "named" as const }] : [] })));
+    const { design, category, ...label } = structuredClone(STARTERS.find((s) => s.id === "starter-lower-third")!);
+    const graphics = async (): Promise<LibraryGraphic[]> => [{ ...label, category: category as LibraryGraphic["category"], format: 1, collection: null, favourite: false, brandId: null, parentId: null, origin: "starter", revision: 1, content: { design, values: {}, style: {}, speed: 1 }, versions: [], createdAt: AT, updatedAt: AT }];
+    const CHECKING = "the last reader before motion graphics";
+    const CHOOSING = "where a narrated video gets a motion graphic";
+    /** The label's clip after a pass that chooses it, with who the pictures under it show and what its reader was told. */
+    async function labelled({ change, more, lands = "" }: { change?: (d: Production) => unknown; more?: string; lands?: string }) {
+      await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands, values: { name: "a warning", role: "" }, why: "It is the point." }] });
+      await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
+      await pass({ ...named(more), graphics });
+      expect(calls.filter((c) => c.systemPrompt.includes(CHECKING))).toHaveLength(0);
+      if (change) await edit([change(await doc())]);
+      await ledger().updateRun((r) => ({ ...r!, choosesGraphics: true }));
+      await pass({ ...named(more), graphics });
+      const d = await doc();
+      const clip = d.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => "plannedAt" in c)!;
+      const under = (d.timeline.tracks.find((t) => t.id === "t-images")!.clips as Clip[]).filter((c): c is VideoClip | StillClip => (c.kind === "video" || c.kind === "still") && c.start < clip.start + clip.duration && c.start + c.duration > clip.start);
+      const who = under.flatMap((c) => {
+        const at = c.kind === "video" ? (c.source.inUs + c.source.outUs) / 2 : c.frameUs!;
+        return PEOPLE[SEEN.moments.find((m) => m.startUs <= at && at < m.endUs)?.id ?? ""] ?? [];
+      });
+      const told = /On screen while it is there: (.*)/.exec(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input)![1];
+      return { who: [...new Set(who)], told };
+    }
+
+    it("is everyone in the shots chosen for its line, however long each note is", async () => {
+      await answer("footage-editor", { lines: [{ ...CHOICE.lines[0], shots: [shot(BOAT), shot(LETTER)] }, CHOICE.lines[1], { ...CHOICE.lines[2], shots: [shot(4)] }] });
+      const { who, told } = await labelled({ more: `, ${"slowly ".repeat(120)}`, lands: "make them stop" });
+      for (const name of who) expect(told).toContain(`${name}: `);
+      expect(told).toMatch(/Ben: .*; then Ada: /);
+    });
+
+    it("is also who comes on after its line, while it is still there", async () => {
+      await answer("footage-editor", { lines: [CHOICE.lines[0], { ...CHOICE.lines[1], shots: [shot(LETTER)] }, { ...CHOICE.lines[2], shots: [shot(4)] }] });
+      const { who, told } = await labelled({ lands: "make them stop" });
+      expect(who).toContain("Ada");
+      expect(told).toMatch(/^Ben: A boat leaves; .*then Ada: Someone lifts a letter$/);
+    });
+
+    it("is the footage pinned to its line, not what was chosen before", async () => {
+      const { who, told } = await labelled({ change: (d) => ({ op: "editScene", sceneId: "scene-2", patch: { cut: { footage: [{ lineId: d.storyboard!.scenes[1].scriptLineIds[0], source: { mediaId: CLIP, inUs: 56 * S, outUs: 60 * S }, atUs: 58 * S }] } } }) });
+      expect(who).toContain("Cleo");
+      expect(told).toMatch(/^Cleo: A door stays shut/);
+      expect(told).not.toContain("Ben");
+    });
+
+    it("is the picture held under its line", async () => {
+      const { who, told } = await labelled({ change: (d) => {
+        const { visual, scriptLineIds } = d.storyboard!.scenes[1];
+        return { op: "editScene", sceneId: "scene-2", patch: { visual: { ...visual, pictures: [{ kind: "hold", lineId: scriptLineIds[0], mediaId: CLIP, frameUs: 58 * S, move: "push-in", purpose: "Who is meant." }] } } };
+      } });
+      expect(who).toContain("Cleo");
+      expect(told).toContain("Cleo: A door stays shut");
+      for (const name of who) expect(told).toContain(`${name}: `);
+    });
+
+    it("reads the same after the video is laid out, so a check that failed is made again without choosing again", async () => {
+      await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands: "", values: { name: "a warning", role: "" }, why: "It is the point." }] });
+      await pass({ ...named(), graphics });
+      await ledger().updateRun((r) => ({ ...r!, choosesGraphics: true }));
+      await writeFile(path.join(ws.fakeDir, "output-graphics-check.json"), "not json");
+      await pass({ ...named(), graphics });
+      await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
+      await pass({ ...named(), graphics });
+      expect([CHOOSING, CHECKING].map((what) => calls.filter((c) => c.systemPrompt.includes(what)).length)).toEqual([1, 2]);
+    });
   });
 });

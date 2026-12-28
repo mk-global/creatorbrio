@@ -15,7 +15,7 @@
  * no paths, owners, attempts' raw output or provider messages.
  */
 import { getBrandById, getDefaultBrandId } from "@/lib/brand";
-import { mixProblem, playbookSnapshot } from "@/lib/video-playbook";
+import { mixProblem, playbookSnapshot, withLearned } from "@/lib/video-playbook";
 import { voiceSnapshot } from "@/lib/video/narration/config";
 import { checkProductionName, nameFromText, PRODUCTION_NAME_MAX } from "@/lib/video/studio/production-ids";
 import { defaultNarrationCharacters } from "../../autopilot/budget-limits";
@@ -29,6 +29,7 @@ import type { PlaybookMix, VideoPlaybook } from "@/types/playbook";
 import { isCollectionId } from "../../library/collection-id";
 import type { ApiContext } from "./handlers";
 import { authorize, run } from "./handlers";
+import { learnedFor } from "./learned-handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
 
 /** Control characters other than the line break, which an instruction keeps (#498). */
@@ -163,9 +164,10 @@ export function startAutopilot(request: Request): Promise<Response> {
       title = checked.name;
     }
 
-    // The brand's Video Playbook is copied into the brief unless the person leaves it out of this video (#512).
+    // The brand's Video Playbook is copied into the brief unless the person leaves it out of this video (#512), with what
+    // the brand's earlier videos teach about their motion graphics where it says nothing itself (#531).
     if (fields.playbook !== undefined && typeof fields.playbook !== "boolean") throw invalid("playbook must be true or false");
-    let playbook: VideoPlaybook | null = fields.playbook === false ? null : playbookSnapshot(brand.playbook);
+    let playbook: VideoPlaybook | null = fields.playbook === false ? null : withLearned(playbookSnapshot(brand.playbook), (await learnedFor(ctx, brand.id)) ?? []);
     // A balance for this video only (#514) takes the place of the whole mix in the video's own copy. The brand is never
     // changed, and a video without a playbook gets one that holds nothing else.
     if (fields.mix !== undefined) {
@@ -224,7 +226,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

@@ -18,6 +18,7 @@
  */
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { LIMITS } from "@/lib/video/production/limits";
+import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
 import type { Clip, MediaKind, MediaRole, Production, VideoMusic } from "@/types/production";
 import { hasControlCharacter } from "./production-ids";
@@ -134,12 +135,10 @@ export function musicWithout(production: Production, gone: ReadonlySet<string>):
   const music = production.storyboard?.structure?.music;
   const pieces = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as Clip[]);
   if (!music || !pieces.some((c) => gone.has(c.id) && c.kind === "audio" && c.source.mediaId === music.mediaId)) return undefined;
-  const clips = production.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId));
   const heard = production.storyboard!.scenes.flatMap(({ id }) => {
-    const own = clips.filter((c) => c.sceneId === id);
-    if (own.length === 0 || (music.scenes && !music.scenes.includes(id))) return [];
-    const from = Math.min(...own.map((c) => c.start));
-    const to = Math.max(...own.map((c) => c.start + c.duration));
+    const span = sceneSpan(production, id);
+    if (!span || (music.scenes && !music.scenes.includes(id))) return [];
+    const { start: from, end: to } = span;
     const under = (of: readonly Clip[]) => of.reduce((sum, p) => sum + Math.max(0, Math.min(to, p.start + p.duration) - Math.max(from, p.start)), 0);
     const [taken, left] = [under(pieces.filter((p) => gone.has(p.id))), under(pieces.filter((p) => !gone.has(p.id)))];
     return taken + left > 0 ? [{ id, taken, left }] : [];

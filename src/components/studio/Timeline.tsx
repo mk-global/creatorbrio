@@ -11,7 +11,8 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
-import { findClip, neighbours, overlaps, planMoveGesture, planTrimGesture, trimRange, type Edit } from "@/lib/video/studio/edits";
+import { isPlanned } from "@/lib/video/production/scene-span";
+import { findClip, neighbours, overlaps, planMoveGesture, planReorder, planTrimGesture, trimRange, type Edit } from "@/lib/video/studio/edits";
 import { freezeOutcome, pictureAt, planFreeze } from "@/lib/video/studio/hold-edits";
 import { secondsToFrame, timelineEndFrame } from "@/lib/video/studio/frames";
 import { commandEdit, keyCommand, type TimelineCommand } from "@/lib/video/studio/timeline-keys";
@@ -133,11 +134,10 @@ export function Timeline() {
   };
 
   const frame = playheadState.frame;
-  const around = selected ? neighbours(selected.track, selected.clip.id) : null;
   const can = {
-    split: !!selected && frame > selected.clip.start && frame < selected.clip.start + selected.clip.duration,
-    earlier: !!around?.prev,
-    later: !!around?.next,
+    split: !!selected && !isPlanned(selected.clip) && frame > selected.clip.start && frame < selected.clip.start + selected.clip.duration,
+    earlier: !!selected && planReorder(production, selected.clip.id, "earlier") !== null,
+    later: !!selected && planReorder(production, selected.clip.id, "later") !== null,
     delete: !!selected,
   };
   // With nothing selected, Freeze frame means the clip on screen: it is found from the player, not the timeline.

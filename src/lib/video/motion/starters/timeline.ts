@@ -41,22 +41,22 @@ export const timeline: Starter = {
     ],
     layers: [
       { type: "rect", name: "Ground", bleed: true, fill: { type: "linear", angle: 160, stops: [{ color: "$surface", at: 0 }, { color: "$background", at: 70 }] }, tracks: [{ prop: "opacity", keys: [[0, 0], [0.4, 1], [7.5, 1], [8, 0]] }] },
-      { type: "text", name: "Title", text: "{{title}}", box: { wide: { x: 160, y: 150, w: 1600, h: 130 }, tall: { x: 90, y: 200, w: 900, h: 200 } }, font: "heading", weight: 700, size: { wide: 96, tall: 92 }, color: "$text", maxLines: { wide: 1, tall: 2 }, valign: "middle", reveal: { by: "word", effect: "mask", at: 0.3, over: 0.2, duration: 0.7, ease: "out-strong" }, exit: { by: "block", effect: "fade", at: 7.3, over: 0, duration: 0.4 } },
+      { type: "text", name: "Title", text: "{{title}}", box: { wide: { x: 160, y: 150, w: 1600, h: 130 }, tall: { x: 90, y: 280, w: 860, h: 170 } }, font: "heading", weight: 700, size: { wide: 96, tall: 80 }, color: "$text", maxLines: { wide: 1, tall: 2 }, valign: "middle", reveal: { by: "word", effect: "mask", at: 0.3, over: 0.2, duration: 0.7, ease: "out-strong" }, exit: { by: "block", effect: "fade", at: 7.3, over: 0, duration: 0.4 } },
       { type: "rect", name: "Line", only: "wide", box: { x: 160, y: 459, w: 1600, h: 4 }, fill: "$muted/50", origin: [0, 50], tracks: [{ prop: "scaleX", keys: [[0.8, 0], [4, 1, "in-out"]] }, { prop: "opacity", keys: [[7.3, 1], [7.7, 0]] }] },
-      { type: "rect", name: "Line", only: "tall", box: { x: 113, y: 480, w: 4, h: 1200 }, fill: "$muted/50", origin: [50, 0], tracks: [{ prop: "scaleY", keys: [[0.8, 0], [4, 1, "in-out"]] }, { prop: "opacity", keys: [[7.3, 1], [7.7, 0]] }] },
+      { type: "rect", name: "Line", only: "tall", box: { x: 113, y: 500, w: 4, h: 740 }, fill: "$muted/50", origin: [50, 0], tracks: [{ prop: "scaleY", keys: [[0.8, 0], [4, 1, "in-out"]] }, { prop: "opacity", keys: [[7.3, 1], [7.7, 0]] }] },
       {
-        type: "repeat", name: "Events", input: "events", stagger: 1.1, layout: { wide: "row", tall: "column" }, gap: { wide: 48, tall: 24 },
-        box: { wide: { x: 160, y: 440, w: 1600, h: 500 }, tall: { x: 94, y: 480, w: 900, h: 1200 } },
+        type: "repeat", name: "Events", input: "events", stagger: 1.1, layout: { wide: "row", tall: "column" }, gap: { wide: 48, tall: 16 },
+        box: { wide: { x: 160, y: 440, w: 1600, h: 500 }, tall: { x: 94, y: 500, w: 860, h: 740 } },
         tracks: [{ prop: "opacity", keys: [[7.3, 1], [7.7, 0]] }],
         children: [
           { type: "ellipse", name: "Ring", box: { x: 0, y: 0, w: 42, h: 42 }, fill: "$background", stroke: { color: "$accent", width: 5 }, tracks: [{ prop: "scale", keys: [[1, 0], [1.45, 1, "out-back"]] }] },
           { type: "ellipse", name: "Dot", box: { x: 13, y: 13, w: 16, h: 16 }, fill: "$accent", tracks: [{ prop: "scale", keys: [[1.2, 0], [1.6, 1, "out-back"]] }] },
           {
-            type: "group", layout: "column", gap: 12, box: { wide: { x: 0, y: 80, h: 400 }, tall: { x: 90, y: -8, h: 300 } },
+            type: "group", layout: "column", gap: { wide: 12, tall: 6 }, box: { wide: { x: 0, y: 80, h: 400 }, tall: { x: 90, y: -6 } },
             children: [
-              { type: "text", name: "When", text: "{{item.when}}", font: "heading", weight: 700, size: { wide: 78, tall: 66 }, color: "$accent", maxLines: 1, reveal: { by: "block", effect: "rise", at: 1.2, over: 0, duration: 0.5 } },
-              { type: "text", name: "What", text: "{{item.what}}", font: "heading", weight: 600, size: { wide: 50, tall: 48 }, lineHeight: 1.2, color: "$text", maxLines: 2, reveal: { by: "line", effect: "rise", at: 1.35, over: 0.1, duration: 0.5 } },
-              { type: "text", name: "Detail", text: "{{item.detail}}", font: "body", weight: 400, size: { wide: 36, tall: 36 }, minSize: 26, color: "$muted", maxLines: 3, reveal: { by: "block", effect: "fade", at: 1.6, over: 0, duration: 0.6 } },
+              { type: "text", name: "When", text: "{{item.when}}", font: "heading", weight: 700, size: { wide: 78, tall: 60 }, color: "$accent", maxLines: 1, reveal: { by: "block", effect: "rise", at: 1.2, over: 0, duration: 0.5 } },
+              { type: "text", name: "What", text: "{{item.what}}", font: "heading", weight: 600, size: { wide: 50, tall: 42 }, lineHeight: 1.2, color: "$text", maxLines: 2, reveal: { by: "line", effect: "rise", at: 1.35, over: 0.1, duration: 0.5 } },
+              { type: "text", name: "Detail", text: "{{item.detail}}", font: "body", weight: 400, size: { wide: 36, tall: 34 }, minSize: 26, color: "$muted", maxLines: 3, reveal: { by: "block", effect: "fade", at: 1.6, over: 0, duration: 0.6 } },
             ],
           },
         ],

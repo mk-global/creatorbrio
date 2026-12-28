@@ -9,7 +9,7 @@
  * brand's playbook, then CreatorBrio's own defaults.
  */
 import { isBoundedText } from "./creative-brief";
-import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LessonNote, type PictureKey, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type PlaybookPictures, type VideoPlaybook } from "@/types/playbook";
+import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LearnedPreference, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type PlaybookPictures, type VideoPlaybook } from "@/types/playbook";
 
 export const PLAYBOOK_LIMITS = { text: 600, examples: 2_000, channelName: 120, channelUrl: 300, musicName: 255, lessons: 30, lesson: 400, example: 600 } as const;
 /** The length the mix is stated for. */
@@ -150,6 +150,20 @@ export function musicProblem(music: unknown): string | null {
   return music.level === "quiet" || music.level === "present" ? null : "the music is quiet or present";
 }
 
+/** How much faster a motion graphic moves than it was designed, at each pace a brand can like (#531). */
+export const PACE_SPEED = { slower: 0.85, "as-designed": 1, faster: 1.2 } as const satisfies Record<NonNullable<PlaybookGraphics["pace"]>, number>;
+
+/** Why `graphics` is not how a brand can like its motion graphics (#531), or null. What says nothing is left out, so there is one way to have no preference. */
+export function graphicsProblem(graphics: unknown): string | null {
+  const settings = { energy: GRAPHIC_ENERGIES, pace: GRAPHIC_PACES, size: GRAPHIC_SIZES } as const;
+  if (!isRecord(graphics) || Object.keys(graphics).length === 0 || Object.keys(graphics).some((k) => k !== "kinds" && !Object.hasOwn(settings, k))) return "the motion graphics have an energy, a pace, a size or kinds, or are left out";
+  for (const [key, choices] of Object.entries(settings)) if (graphics[key] !== undefined && !(choices as readonly unknown[]).includes(graphics[key])) return `the motion graphics' ${key} is ${choices.slice(0, -1).join(", ")} or ${choices.at(-1)}`;
+  if (graphics.kinds === undefined) return null;
+  const { kinds } = graphics;
+  const known = (k: string) => (GRAPHIC_KINDS as readonly string[]).includes(k);
+  return isRecord(kinds) && Object.keys(kinds).length > 0 && Object.entries(kinds).every(([k, v]) => known(k) && (v === "never" || v === "allowed")) ? null : `each kind of motion graphic is never or allowed: ${GRAPHIC_KINDS.join(", ")}`;
+}
+
 export function lessonProblem(lesson: unknown): string | null {
   if (!isRecord(lesson)) return "a lesson is a note, with an example if you like";
   if (!isBoundedText(lesson.text, PLAYBOOK_LIMITS.lesson)) return `a lesson's note is 1 to ${PLAYBOOK_LIMITS.lesson} characters`;
@@ -161,7 +175,7 @@ export function lessonProblem(lesson: unknown): string | null {
 export function playbookProblem(value: unknown): string | null {
   if (!isRecord(value)) return "a playbook is an object";
   const keys = PLAYBOOK_KEYS as readonly string[];
-  const unknown = Object.keys(value).find((k) => !keys.includes(k) && k !== "mix" && k !== "music" && k !== "lessons");
+  const unknown = Object.keys(value).find((k) => !keys.includes(k) && k !== "mix" && k !== "music" && k !== "graphics" && k !== "lessons");
   if (unknown !== undefined) return "a playbook has a part that is not one of its own";
   for (const key of PLAYBOOK_KEYS) if (value[key] !== undefined && !isBoundedText(value[key], maxOf(key))) return `${labelOf(key)} is 1 to ${maxOf(key).toLocaleString("en-US")} characters`;
   if (value.mix !== undefined) {
@@ -170,6 +184,10 @@ export function playbookProblem(value: unknown): string | null {
   }
   if (value.music !== undefined) {
     const problem = musicProblem(value.music);
+    if (problem) return problem;
+  }
+  if (value.graphics !== undefined) {
+    const problem = graphicsProblem(value.graphics);
     if (problem) return problem;
   }
   if (value.lessons !== undefined) {
@@ -258,15 +276,38 @@ export function playbookSnapshot(playbook: BrandPlaybook | undefined): VideoPlay
   return isEmpty(video) ? null : video;
 }
 
+/** What a brand says itself of what was learned; undefined when it says nothing. */
+export const saidOf = (graphics: PlaybookGraphics, l: LearnedPreference): string | undefined => (l.setting === "kinds" ? graphics.kinds?.[l.kind] : graphics[l.setting]);
+
+/** A new video's playbook with what was learned wherever its brand says nothing itself. An energy is never applied by itself. */
+export function withLearned(playbook: VideoPlaybook | null, learned: readonly LearnedPreference[]): VideoPlaybook | null {
+  const own = playbook?.graphics;
+  const graphics: PlaybookGraphics = {};
+  const kinds: NonNullable<PlaybookGraphics["kinds"]> = {};
+  for (const l of learned) {
+    if (l.setting === "pace") graphics.pace = l.value;
+    else if (l.setting === "size") graphics.size = l.value;
+    else if (l.setting === "kinds") kinds[l.kind] = l.value;
+  }
+  Object.assign(graphics, own);
+  Object.assign(kinds, own?.kinds);
+  if (Object.keys(kinds).length > 0) graphics.kinds = kinds;
+  return Object.keys(graphics).length > 0 ? { ...playbook, graphics } : playbook;
+}
+
+/** Whether those who write and judge a video are told of its playbook: one that only says how its motion graphics are is for whoever chooses those (#531). */
+const speaks = (playbook: VideoPlaybook | undefined): playbook is VideoPlaybook => playbook !== undefined && !(playbook.graphics && Object.keys(playbook).length === 1);
+
 /**
  * A production's playbook as a model reads it in its brief, one JSON value: each part by name, the mix in seconds of
  * this video's own length, the picture shares in percents and seconds of it (#514), and the lessons as notes. Undefined, so absent from the JSON, when the video has none.
  */
 export function playbookFacts(playbook: VideoPlaybook | undefined, targetMs: { min: number; max: number }, fromFootage: boolean): Record<string, unknown> | undefined {
-  if (!playbook) return undefined;
-  // The music is laid out by the server from the plan, so no model is told of a file.
-  const { mix, lessons, music, ...parts } = playbook;
+  if (!speaks(playbook)) return undefined;
+  // The music is laid out by the server from the plan, so no model is told of a file, and only the choice of motion graphics is told how they should be.
+  const { mix, lessons, music, graphics, ...parts } = playbook;
   void music;
+  void graphics;
   const seconds = (targetMs.min + targetMs.max) / 2_000;
   return {
     ...parts,
@@ -293,7 +334,7 @@ export const PLAYBOOK_JUDGE_RULE = `- The brief's "playbook" is how this creator
 export const PLAYBOOK_PICTURES_JUDGE_RULE = `- The playbook's preferredPictures is a starting preference for the pictures, in percents and seconds of this video. Missing a share is never a finding, and never ask for a picture, a graphic or an excerpt to reach one.`;
 
 const withRules = (systemPrompt: string, playbook: VideoPlaybook | undefined, fromFootage: boolean, rule: string, picturesRule: string): string =>
-  playbook ? [systemPrompt, rule, ...(fromFootage && playbook.mix?.pictures ? [picturesRule] : [])].join("\n") : systemPrompt;
+  speaks(playbook) ? [systemPrompt, rule, ...(fromFootage && playbook.mix?.pictures ? [picturesRule] : [])].join("\n") : systemPrompt;
 
 export const withPlaybookJudgeRule = (systemPrompt: string, playbook: VideoPlaybook | undefined, fromFootage: boolean): string => withRules(systemPrompt, playbook, fromFootage, PLAYBOOK_JUDGE_RULE, PLAYBOOK_PICTURES_JUDGE_RULE);
 

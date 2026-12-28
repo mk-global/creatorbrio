@@ -15,13 +15,14 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 
 Seven starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
+When the app puts a starter's own design right, a library gets it once, only in a starter nobody has changed (`STARTERS_VERSION`, `refresh()` in `store.ts`).
 
 ## One library for every brand
 
 The library is a set of reusable, editable designs, however each was made: by hand, in words, learned from a video, or found by research (the owner's principle of 2026-12-25).
 
 - **A graphic is for every brand unless it belongs to one.** What is made belongs to every brand unless the person says otherwise. A graphic of one brand is for a design that is that brand's own.
-- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays.
+- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays. A brand's pace, size and kinds are in the same place in that order for the graphics chosen automatically ([below](#chosen-automatically)).
 - **A video keeps what it has.** Its copy, with its look, is changed only by the person in that video. A newer version of the design that is taken from the library keeps the video's look.
 - What changes from use to use is an input or a setting of the use: words, pictures, colours, typefaces, pace, length, place and size. A second graphic is needed only for a different design, never for other content or another brand.
 
@@ -51,6 +52,7 @@ Text is measured on the server with the bundled fonts' own metrics, wrapped, mad
 **A brand needs nothing new.**
 `brandStyle()` works a style out from the colours and fonts a brand already stores, so brand files ([brand-file.md](brand-file.md)) are unchanged and stay compatible.
 The style is copied into the graphic or the clip: changing a brand changes nothing already made.
+Two of a brand's colours can meet in a design and not read on each other; `readable()` moves the one that is not the brand's ground or text until its words have a contrast of 3, in the style only, never in the design.
 
 ## Where it is
 
@@ -60,6 +62,7 @@ The style is copied into the graphic or the clip: changing a brand changes nothi
 | Fonts, measuring and layout | `fonts.ts`, `font-metrics.json` (made by `scripts/motion-font-metrics.mjs`), `text.ts`, `layout.ts` |
 | Time, and the document's CSS and markup | `timing.ts`, `emit.ts` |
 | The capability, and when a graphic hides what is under it | `capability.ts`, `coverage.ts` |
+| Where its words are drawn and on what, and a look they can be read in | `measure.ts`, `readable.ts` |
 | One graphic by itself, for previews and contact sheets | `document.ts` |
 | The designer: its brief, its answers, its looks at the result | `prompt.ts`, `assistant.ts` |
 | Requests in the background | `jobs.ts` |
@@ -227,7 +230,7 @@ How good a channel's graphics are cannot be told from a web search, so they are 
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
 | `data/motion-references/<id>.json` | One video that was studied: where it is, or its public address, title and channel, what was read from it and what was made. No picture of it |
 | `data/motion-research/<id>.json` | One subject that was researched: the videos and why, what was seen in them, what was chosen, what was made and what the person decided |
-| `data/motion-library.json` | Which starters were put in the library |
+| `data/motion-library.json` | Which starters were put in the library, and up to which version of their designs |
 | `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
 
 ## API
@@ -239,17 +242,28 @@ Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, ke
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
 
+## Chosen automatically
+
+Automatic production chooses graphics from the library for what the narrator says (#531).
+It goes by a graphic's `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, so what those say decides whether and how well one is used.
+It takes the graphic in the look of the video's brand, copies it whole into the video's plan and never writes to the library.
+What the brand prefers (`playbook.graphics`, [video-playbook.md](video-playbook.md#what-it-holds)) is applied to that copy as it is chosen (`graphics-rules.ts`), from the video's own copy of the playbook:
+
+- **Pace** is a step from the graphic's own speed, to 0.85 or 1.2 of it.
+- **Size** makes one that leaves the film in view 0.85 or 1.15 as large, from the edges of the picture it stands nearest to, so a label at the lower left stays there.
+  One that would leave the part of the picture that is always seen, have no room above the captions or, made smaller, have text too small to read stays as designed.
+- **Kinds** the brand never wants are not offered. A person can still put one in a video.
+
+So one library file gives two brands different graphics, and there is no second file for a brand.
+Where the brand says nothing, correcting the pace or size of graphics the same way in two of its videos, or deleting every one of a kind in both, decides for the next ones ([What two videos teach](video-playbook.md#what-two-videos-teach)).
+A graphic that needs a picture, a transition, one without a purpose and a use, and one whose own example does not fit the video's format are not offered.
+What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
+
 ## In the usage report
 
 A graphic whose ground hides the film counts as original work, and as still frames of the film when it shows a frame of it ([video-usage-report.md](video-usage-report.md)).
 A label over footage changes nothing: the film under it is still what is seen.
 The media a graphic shows are inputs of the render plan like any clip's, so their collection's credits and internal-only marking reach the export.
-
-## What the next assignments build on
-
-- **Choosing graphics automatically (#531)** reads `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, and places one with `placeGraphic()`. A brand's own preferences for pace and energy come between the video's settings and the graphic's there.
-
-That does not exist yet, and nothing here is a stub for it.
 
 ## Known limits
 

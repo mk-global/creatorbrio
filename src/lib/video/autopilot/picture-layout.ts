@@ -29,18 +29,30 @@ export interface LineTime {
   to: number;
 }
 
+/** The frame each word of a scene is said at, by its place among them: by its take's words when they are the lines' own, else in proportion. */
+function saidAt(total: number, words: readonly TakeWord[] | null, frames: number, fps: FrameRate): (word: number) => number {
+  return (word) => Math.min(frames, Math.round(words?.length === total ? (words[word]?.startUs ?? 0) * (fps / MICROSECONDS_PER_SECOND) : (frames * word) / Math.max(1, total)));
+}
+
 /** When each of a scene's spoken lines is said: by its take's words when they are the lines' own, else in proportion to the lines' words. */
 export function lineTimes(lines: readonly string[], words: readonly TakeWord[] | null, frames: number, fps: FrameRate): LineTime[] {
   const counts = lines.map((text) => spokenWords(text).length);
-  const total = counts.reduce((sum, n) => sum + n, 0);
+  const at = saidAt(counts.reduce((sum, n) => sum + n, 0), words, frames, fps);
   const starts: number[] = [];
   let said = 0;
   for (const count of counts) {
-    const at = words?.length === total ? (words[said]?.startUs ?? 0) * (fps / MICROSECONDS_PER_SECOND) : (frames * said) / Math.max(1, total);
-    starts.push(Math.min(frames, Math.max(starts.at(-1) ?? 0, Math.round(at))));
+    starts.push(Math.max(starts.at(-1) ?? 0, at(said)));
     said += count;
   }
   return starts.map((from, i) => ({ from, to: starts[i + 1] ?? frames }));
+}
+
+/** The frame each word of each line is said at (#531), as `lineTimes` tells when a line is. */
+export function wordTimes(lines: readonly string[], words: readonly TakeWord[] | null, frames: number, fps: FrameRate): number[][] {
+  const counts = lines.map((text) => spokenWords(text).length);
+  const at = saidAt(counts.reduce((sum, n) => sum + n, 0), words, frames, fps);
+  let said = 0;
+  return counts.map((count) => Array.from({ length: count }, () => at(said++)));
 }
 
 export type ShownPicture =

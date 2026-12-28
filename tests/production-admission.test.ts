@@ -197,6 +197,18 @@ describe("schema versions and migrations", () => {
     expectRejected(admitFrozen(shared({ ...shares, other: 14 })), "invalid_value", "brief.playbook");
   });
 
+  it("migrates a version 14 document to the current version unchanged, its playbook without motion graphics preferences (#531)", () => {
+    const base = scriptProduction();
+    const v14 = { ...base, schemaVersion: 14, brief: { ...base.brief, playbook: { tone: "Dry", music: { mediaId: "0".repeat(64), name: "Slow.wav", level: "quiet" } } } };
+    const result = admitFrozen(v14);
+    if (!result.ok) throw new Error(JSON.stringify(result.issues));
+    expect(result.migratedFrom).toBe(14);
+    expect(JSON.stringify(result.production)).toBe(JSON.stringify({ ...v14, schemaVersion: PRODUCTION_SCHEMA_VERSION }));
+    const liked = (graphics: unknown) => ({ ...base, brief: { ...base.brief, playbook: { graphics } } });
+    expect(admitFrozen(liked({ energy: "calm", pace: "slower", size: "larger", kinds: { quote: "never" } })).ok).toBe(true);
+    expectRejected(admitFrozen(liked({ pace: "fast" })), "invalid_value", "brief.playbook");
+  });
+
   it("admits a storyboard's story plan and refuses a malformed one (#515)", () => {
     const doc = scriptProduction();
     const plan = { question: "Why?", angle: "Because of the warning.", beats: [{ beat: "One.", link: "opening" }, { beat: "Two.", link: "cause" }], ending: "So." };

@@ -36,7 +36,7 @@ export interface StartChoices extends LengthChoice {
   /** Advanced settings, as typed; empty means the default. */
   budgetUsd: string;
   narrationCharacters: string;
-  /** False leaves the brand's Video Playbook out of this video (#512). */
+  /** False leaves the brand's Video Playbook (#512), and what its videos taught (#531), out of this video. */
   playbook?: boolean;
   /** The balance shown for a video from footage (`balanceFor`, #514), or why its typed numbers are not one. */
   balance?: { ok: true; mix: PlaybookMix | null } | { ok: false; error: string };

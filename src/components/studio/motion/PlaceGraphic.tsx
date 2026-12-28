@@ -5,11 +5,12 @@ import { useEffect, useMemo, useState } from "react";
 import { Loader2, Plus, Search, Sparkles, X } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
+import { inBrandOf } from "@/lib/video/motion/brand";
 import { layoutFor } from "@/lib/video/motion/layout";
 import type { GraphicSummary } from "@/lib/video/motion/library-types";
 import { freshClipId } from "@/lib/video/studio/clip-placement";
 import { formatTimecode } from "@/lib/video/studio/frames";
-import { inBrandOf, matching, NO_FILTER, placeGraphic } from "@/lib/video/studio/motion-library";
+import { matching, NO_FILTER, placeGraphic } from "@/lib/video/studio/motion-library";
 import { Modal } from "../library/Modal";
 import { useWorkspace } from "../workspace";
 import { GraphicCard } from "./GraphicCard";

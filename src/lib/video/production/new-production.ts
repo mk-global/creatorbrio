@@ -24,6 +24,8 @@ export const STUDIO_TRACKS = {
   fade: "t-fade",
   /** Added when a person first places a sound that is not music, so that it never counts as the video's music (#559). */
   sounds: "t-sounds",
+  /** Added by automatic production above the captions, for the motion graphics it chose (#531). */
+  motion: "t-motion",
 } as const;
 
 /**

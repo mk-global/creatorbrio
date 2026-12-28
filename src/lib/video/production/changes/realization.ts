@@ -13,7 +13,9 @@
  * theirs, so a scene whose caption a person made their own, even with the
  * words it already held, is never one automatic production may realize over
  * (#357). Automatic production only realizes clips stamped `system`, so every
- * fingerprint it records is unchanged by this.
+ * fingerprint it records is unchanged by this. A motion graphic from the plan
+ * (`isPlanned`, #531) is left out: what a person does to it is kept in the plan,
+ * so it never makes the scene theirs.
  *
  * The engine owns these fields: it stamps the fingerprint when a realization
  * is recorded and recomputes `diverged` for every scene at every commit, so
@@ -24,6 +26,7 @@ import { createHash } from "node:crypto";
 
 import type { Clip, Production } from "@/types/production";
 import { captionIsTheirs } from "../caption-source";
+import { isPlanned } from "../scene-span";
 
 /** JSON with object keys sorted, so equal content always has one spelling. */
 export function canonicalJson(value: unknown): string {
@@ -35,11 +38,11 @@ export function canonicalJson(value: unknown): string {
   return `{${entries.map(([k, v]) => `${JSON.stringify(k)}:${canonicalJson(v)}`).join(",")}}`;
 }
 
-/** The scene-relative digest of the clips `sceneId` owns, as lower-case SHA-256 hex. */
+/** The scene-relative digest of the clips `sceneId` owns, but for the plan's motion graphics, as lower-case SHA-256 hex. */
 export function realizationDigest(doc: Production, sceneId: string): string {
   const owned: Array<{ track: string; clip: Clip }> = [];
   for (const track of doc.timeline.tracks) {
-    for (const clip of track.clips as Clip[]) if (clip.sceneId === sceneId) owned.push({ track: track.id, clip });
+    for (const clip of track.clips as Clip[]) if (clip.sceneId === sceneId && !isPlanned(clip)) owned.push({ track: track.id, clip });
   }
   const origin = owned.length === 0 ? 0 : Math.min(...owned.map((o) => o.clip.start));
   const relative = owned

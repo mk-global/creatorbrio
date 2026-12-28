@@ -69,6 +69,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     throw new Error(`"${text}" was not shown; the page says: ${await page.evaluate(() => document.body.innerText)}`);
   });
   const value = (id: string) => page.$eval(`#${id}`, (e) => (e as HTMLInputElement).value);
+  const checked = (kind: string) => page.$eval(`#playbook-graphics-kind-${kind}`, (e) => (e as HTMLInputElement).checked);
   const type = async (id: string, text: string) => page.locator(`#${id}`).fill(text);
   const shot = async (name: string, selector?: string) => {
     if (!SHOTS) return;
@@ -108,6 +109,12 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await shows("100% in all");
     await type("playbook-humor", "Bone dry, once a minute.");
     await type("playbook-channel", "Second Look TV");
+    // How its motion graphics are (#531): as designed and of every kind until something is chosen, and again once it is put back.
+    expect([await value("playbook-graphics-energy"), await value("playbook-graphics-pace"), await value("playbook-graphics-size"), await checked("quote")]).toEqual(["any", "as-designed", "as-designed", true]);
+    await page.select("#playbook-graphics-energy", "calm");
+    await page.select("#playbook-graphics-pace", "faster");
+    for (const kind of ["quote", "list"]) await page.locator(`label:has(#playbook-graphics-kind-${kind})`).click();
+    await page.locator("label:has(#playbook-graphics-kind-list)").click();
 
     // Two of the person's own voices, listed only when asked.
     expect(listed).toBe(0);
@@ -146,7 +153,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     const stored = async () => (JSON.parse(await readFile(path.join(app.dataDir, "brands.json"), "utf-8")) as { brands: Array<{ id: string; name: string; narration?: unknown; playbook?: Record<string, unknown> }> }).brands.find((b) => b.name === "Second Look")!;
     const brand = await stored();
     expect(brand.narration).toEqual({ engine: "elevenlabs", voiceId: "voice-june", voiceName: "June Hale", model: "eleven_v4" });
-    expect(brand.playbook).toMatchObject({ humor: "Bone dry, once a minute.", channelName: "Second Look TV", mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 15, stills: 40, graphics: 20, other: 15 } } });
+    expect(brand.playbook).toMatchObject({ humor: "Bone dry, once a minute.", channelName: "Second Look TV", graphics: { energy: "calm", pace: "faster", kinds: { quote: "never" } }, mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 15, stills: 40, graphics: 20, other: 15 } } });
 
     // The next day: a new server, a fresh page. Everything is there and nothing was asked for again.
     await app.restart();
@@ -156,9 +163,13 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await shows("Name the person before the clip.");
     expect(await value("playbook-humor")).toBe("Bone dry, once a minute.");
     expect(await value("voice-name")).toBe("June Hale");
+    expect([await value("playbook-graphics-energy"), await value("playbook-graphics-pace"), await checked("quote"), await checked("list")]).toEqual(["calm", "faster", false, true]);
+    await page.select("#playbook-graphics-energy", "any");
+    await shot("brand-graphics", "fieldset:has(> #playbook-graphics-hint)");
     await press("Save brand");
     await page.waitForFunction(() => location.pathname === "/brands", { timeout: 20_000 });
     expect((await stored()).playbook).toMatchObject({ humor: "Bone dry, once a minute.", lessons: [{ text: "Name the person before the clip." }] });
+    expect((await stored()).playbook!.graphics).toEqual({ energy: "any", pace: "faster", kinds: { quote: "never" } });
     expect(paid).toHaveLength(2);
 
     // The voices compared went with the brand, and the next new brand starts with none (#515).
@@ -182,6 +193,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await page.evaluate(() => [...document.querySelectorAll("summary")].find((s) => s.innerText.includes("See what it says"))!.click());
     await shows("Bone dry, once a minute.");
     await shows("Name the person before the clip.");
+    await shows("Faster than designed. Never: quotes.");
     await shot("studio-direction-with-playbook");
     // A video from footage starts from the brand's own mix, whatever dialogue this browser remembered.
     await open("/studio?create=library&step=direction");
@@ -199,6 +211,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
       await page.setViewport({ width, height: 900 });
       for (const at of [`/brands/${brand.id}`, "/studio?create=library&step=direction"]) {
         await open(at);
+        if (at.startsWith("/brands")) await shot(`brand-graphics-${width}`, "fieldset:has(> #playbook-graphics-hint)");
         expect(await page.evaluate(() => document.documentElement.scrollWidth), `${at} at ${width}px`).toBeLessThanOrEqual(width);
       }
     }
