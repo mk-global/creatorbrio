@@ -20,7 +20,10 @@ import { onlyTitles, speakersNote, TOLD_AS, toWhom, wordsOver } from "@/lib/vide
 import { LIMITS } from "@/lib/video/production/limits";
 import { fit } from "./research";
 
-/** Raised when a note's words, or what any model is told about one, change. */
+/**
+ * Raised when a note's words, or what any model is told about one, change. Which notes research is given is not part of it:
+ * reading a choice moment by moment (#579) left every note as it was, and raising this would buy verdicts and reviews again.
+ */
 export const SEEN_LAYOUT_VERSION = 3;
 
 /**

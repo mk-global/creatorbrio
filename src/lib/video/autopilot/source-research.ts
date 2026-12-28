@@ -27,12 +27,18 @@ import type { MediaAnalysis, SceneSummary, SourceCollection, SourceLibrary, Tran
 import type { MediaUnderstanding, Moment } from "@/types/understanding";
 import { analyserKey } from "@/lib/video/library/analysers";
 import { partKind, partNote } from "@/lib/video/library/understanding/moment-index";
+import { runningTime } from "@/lib/video/studio/media-labels";
 
-import type { FoundScene } from "./find-footage";
+import { READS_MOMENTS, type FoundScene } from "./find-footage";
 import { hasNote, noteNumber, noteText, sayer, SEEN_LAYOUT_VERSION, SEEN_RESEARCH_ADDENDUM, SeenNotes, seenTitle } from "./seen";
 import { fit, MAX_RESEARCH_CLAIMS, proposalFrom, type Readable, type ResearchProposal } from "./research";
+import type { StepRecord } from "./types";
 
-/** Raised when the prompt, the schema or the input's layout changes, so research made for an older one is not mistaken for current. */
+/**
+ * Raised when the prompt, the schema or the input's layout changes, so research made for an older one is not mistaken for current.
+ * Reading a choice moment by moment (#579) did not raise it: it is an input of all research from a collection, also of a
+ * whole one and of a choice made before, whose words did not change. What says how a choice is read is `READS_MOMENTS`.
+ */
 export const SOURCE_RESEARCH_PROMPT_VERSION = 2;
 import { MAX_SOURCE_RESEARCH_CHARS } from "./research-limits";
 
@@ -40,6 +46,10 @@ export { MAX_SOURCE_RESEARCH_CHARS };
 const MAX_QUOTES = LIMITS.count.evidencePerClaim;
 /** The most the stories of the films read may take of a call, shared by them (#537): the rest is for the scenes. */
 const STORY_CHARS = 24_000;
+/** How many sentences are read before and after each moment chosen (#579), from the most to the fewest: the first number at which all of them fit. A part of the layout `READS_MOMENTS` names. */
+const SENTENCES_AROUND = [3, 2, 1] as const;
+/** The most moments a finding names: the step's record names all of them. */
+const MAX_NAMED = 40;
 /** The shortest passage the quote check keeps, on the stored text and on the passage as normalized. */
 const MIN_PASSAGE_CHARS = Math.max(MIN_QUOTE_CHARS, LIMITS.text.quoteMin);
 
@@ -59,9 +69,21 @@ Rules:
 /** What the researcher is told when it reads only the scenes found for the instruction (#537). */
 const FOUND_ADDENDUM = `The collection is longer than you can read at once, so these documents hold only the scenes found for the instruction, whole, from different films or episodes. A document may go from one scene to a much later one: never assume what happens in between, and say nothing about the collection as a whole. Look for what connects the scenes of different films or episodes, and keep both sides of such a connection as claims of their own.`;
 
+/** What the line that puts the notes chosen in their order begins with; the researcher's instructions name it. */
+const NOTES_IN_ORDER = "Notes chosen for this video, the most important first";
+
+/** What the researcher is told when it reads the moments chosen and not their scenes (#579). It takes back what the instructions above it say of whole scenes. */
+const MOMENTS_ADDENDUM = `The collection is longer than you can read at once, so these documents hold only the moments chosen for the instruction, from different films or episodes, with a few of the sentences said just before and after each. This changes the rules above:
+- A transcript document does not hold whole scenes and gives no scene summaries. It holds stretches of the transcript, each under a line of its own. What happens and who is there is in the note of the moment, where you have it. A stretch can run on from one scene into the next.
+- Words are missing between one stretch and the next, often many minutes of them. Never assume what they are, and never join two stretches in one passage. A line too short to be quoted alone is quoted with the sentence beside it in the same stretch.
+- The sentences around a moment are there to read it by, and the notes of the moments they are said in are often not given to you. Where a bracket gives the number of a note you do not have, never name who says that line or to whom: write "someone", or leave the claim out.
+- "${NOTES_IN_ORDER}", before the documents, lists the notes in the order they matter to this video. It is not a document and is never cited. Where more observations are worth a claim than you may return, or two show the same thing, prefer the one from the earlier note.
+- Say nothing about the collection as a whole. Look for what connects the moments of different films or episodes, and keep both sides of such a connection as claims of their own.`;
+
 /** The researcher's instructions for what it reads: a reading of transcripts alone is given exactly the instructions it always was. */
 export function sourceResearcherPrompt(reading: Pick<Extract<SourceReading, { ok: true }>, "seen" | "found">): string {
-  return [SOURCE_RESEARCHER_SYSTEM_PROMPT, ...(reading.seen.length > 0 ? [SEEN_RESEARCH_ADDENDUM] : []), ...(reading.found ? [FOUND_ADDENDUM] : [])].join("\n\n");
+  const found = reading.found === "moments" ? [MOMENTS_ADDENDUM] : reading.found === "scenes" ? [FOUND_ADDENDUM] : [];
+  return [SOURCE_RESEARCHER_SYSTEM_PROMPT, ...(reading.seen.length > 0 ? [SEEN_RESEARCH_ADDENDUM] : []), ...found].join("\n\n");
 }
 
 export const SOURCE_RESEARCH_SCHEMA = {
@@ -129,6 +151,8 @@ export interface Watched {
 export interface ScenePart {
   /** The scene its sentences belong to; null for sentences outside every summarised scene. */
   scene: SceneSummary | null;
+  /** Of a reading moment by moment (#579): sentences said in and around moments chosen, and no scene's. */
+  near?: true;
   start: number;
   end: number;
 }
@@ -178,13 +202,33 @@ export function sceneParts(chunk: TranscriptChunk, analysis: MediaAnalysis, inde
   return same ? parts : null;
 }
 
+/** The moments chosen for a video that its research does not read (#579), in the order of the choice, of how many chosen. */
+export interface UnreadMoments {
+  /** Those there was no room for. */
+  left: FoundScene[];
+  /** Those the library no longer holds. */
+  gone: FoundScene[];
+  chosen: number;
+}
+
 /**
  * What one source research call reads, or why it cannot be made. The reasons
  * are in words a person can act on; none is a failure Resume can get past.
  */
 /** `tooLarge` marks the one failure a person fixes by choosing less footage, so a start can refuse it before anything is created (#498). */
 export type SourceReading =
-  | { ok: true; collection: SourceCollection; chunks: LabelledChunk[]; seen: SeenDocument[]; /** Whether it holds only the scenes found for the instruction. */ found: boolean; documents: string; input: string }
+  | {
+      ok: true;
+      collection: SourceCollection;
+      chunks: LabelledChunk[];
+      seen: SeenDocument[];
+      /** Whether it holds only what was found for the instruction: its whole scenes, or the moments with a little around them (#579). */
+      found: false | "scenes" | "moments";
+      /** The moments chosen that it does not hold (#579); absent when it holds them all, or is of the whole collection. */
+      unread?: UnreadMoments;
+      documents: string;
+      input: string;
+    }
   | { ok: false; reason: string; tooLarge?: true };
 
 /** The transcripts in the order of the watched films, where all of them are watched (#537); else as the collection has them. */
@@ -325,67 +369,205 @@ interface ReadUnit {
   found: Set<string>;
 }
 
+/** A moment chosen that the library holds, and the scene of it. */
+interface HeldMoment {
+  chosen: FoundScene;
+  moment: Moment;
+  unit: ReadUnit;
+}
+
+/** A moment to be read by itself (#579), with the sentences read of it, by their place in the transcript. */
+interface NearMoment extends HeldMoment {
+  sentences: number[];
+}
+
+/** When each sentence of a transcript is said, in order; one that holds only a breath is none. */
+function spokenSentences({ transcript }: MediaAnalysis, { words }: SceneIndex): Array<{ k: number; startUs: number; endUs: number }> {
+  return transcript.utterances.flatMap((u, k) => {
+    const its = u.wordIds.flatMap((id) => words.get(id) ?? []).filter((w) => w.kind !== "breath");
+    return its.length > 0 ? [{ k, startUs: its[0].startUs, endUs: its[its.length - 1].endUs }] : [];
+  });
+}
+
+/** The sentences said in a moment, and so many before and after it; for one in which nobody speaks, those nearest to it. */
+function sentencesNear(moment: Moment, spoken: ReturnType<typeof spokenSentences>, around: number): number[] {
+  const before = spoken.filter((s) => s.endUs <= moment.startUs).length;
+  const until = spoken.filter((s) => s.startUs < moment.endUs).length;
+  return spoken.slice(Math.max(0, before - around), until + around).map((s) => s.k);
+}
+
 /**
- * What research reads of a collection longer than one call reads (#537): the whole scene each found moment is in,
- * what is said there and by whom, what is seen and what it means together, the most important first until the call is
- * full, then laid out in the order of the episodes. The documents are the same chunks the whole collection has,
- * showing only those scenes, so a passage quoted from one is resolved as any other. Where no scene found fits, the
- * transcripts alone, when those do.
+ * The sentences wanted of a document, as stretches of its text: sentences that follow one another are one stretch, and a
+ * missing one ends it. Words that `shown` holds are left out, because two overlapping documents would both show them.
  */
-export function readFound(doc: Production, library: SourceLibrary, collectionId: string, known: Watched, found: readonly FoundScene[]): SourceReading {
+function stretchesOf(chunk: TranscriptChunk, { sentenceOf }: SceneIndex, wanted: ReadonlySet<number>, shown: Set<string>): ScenePart[] {
+  const parts: ScenePart[] = [];
+  let open = false;
+  for (const w of chunk.words) {
+    const k = sentenceOf.get(w.wordId);
+    const its = k !== undefined && wanted.has(k) && !shown.has(w.wordId);
+    if (its && open) parts[parts.length - 1].end = w.end;
+    else if (its) parts.push({ near: true, scene: null, start: w.start, end: w.end });
+    if (its) shown.add(w.wordId);
+    open = its;
+  }
+  return parts;
+}
+
+/** What one call is given to read. */
+type Laid = Pick<Extract<SourceReading, { ok: true }>, "chunks" | "seen" | "documents" | "input">;
+const fits = (laid: Laid): boolean => laid.input.length <= MAX_SOURCE_RESEARCH_CHARS;
+
+/** As many of the items as fit in one call, the first first; one too long to fit gives its place to the next. */
+function asManyAsFit<T>(items: Iterable<T>, layOut: (chosen: readonly T[]) => Laid): { read: T[]; laid: Laid | null } {
+  let read: T[] = [];
+  let laid: Laid | null = null;
+  for (const item of items) {
+    const next = layOut([...read, item]);
+    if (!fits(next)) continue;
+    read = [...read, item];
+    laid = next;
+  }
+  return { read, laid };
+}
+
+/**
+ * What research reads of a collection longer than one call reads (#537): what is said in the moments chosen and by whom,
+ * what is seen and what it means together, laid out in the order of the episodes. The documents are the same chunks the
+ * whole collection has, showing only that, so a passage quoted from one is resolved as any other.
+ *
+ * With `reads` as `READS_MOMENTS` (#579), the whole scene of every moment where all of them fit. Where they do not, every
+ * moment itself with its own note and the same number of sentences around each, the largest at which all fit. Where the
+ * fewest are too many, as many moments as fit, the most important first. Before #579 it was always whole scenes, the most
+ * important first until the call was full, and a choice made then is still read so, character for character: research
+ * bought for it is compared with this text.
+ *
+ * Where nothing chosen fits, the transcripts alone, when those do. What was chosen and is not read is in `unread`.
+ */
+export function readFound(doc: Production, library: SourceLibrary, collectionId: string, known: Watched, found: readonly FoundScene[], reads?: string): SourceReading {
   const collection = library.collection(collectionId);
   if (!collection) return { ok: false, reason: "the source collection this run researches is not in the source library; start a new production from a collection the library holds" };
   const byMedia = new Map(known.watched.map((u) => [u.mediaId, u]));
   const units = new Map<string, ReadUnit>();
-  for (const { mediaId, momentId } of found) {
+  const held: HeldMoment[] = [];
+  const gone: FoundScene[] = [];
+  for (const chosen of found) {
+    const { mediaId, momentId } = chosen;
     const moment = byMedia.get(mediaId)?.moments.find((m) => m.id === momentId);
     const analysis = library.analysis(mediaId);
-    if (!moment || !analysis) continue;
+    if (!moment || !analysis) {
+      gone.push(chosen);
+      continue;
+    }
     const shared = (s: { startUs: number; endUs: number }) => Math.min(s.endUs, moment.endUs) - Math.max(s.startUs, moment.startUs);
     const scene = analysis.scenes.filter((s) => shared(s) > 0).sort((a, b) => shared(b) - shared(a))[0] ?? null;
     const key = `${mediaId}/${scene?.id ?? momentId}`;
     const unit = units.get(key) ?? { mediaId, scene, from: scene?.startUs ?? moment.startUs, to: scene?.endUs ?? moment.endUs, found: new Set<string>() };
     unit.found.add(momentId);
     units.set(key, unit);
+    held.push({ chosen, moment, unit });
   }
   const wanted = new Set([...units.values()].map((u) => u.mediaId));
   const all = labelChunks(inEpisodes(library.researchDocuments(collectionId).filter((c) => wanted.has(c.mediaId)), known), library, known);
-  const layOut = (chosen: readonly ReadUnit[]) => {
-    const of = (mediaId: string) => chosen.filter((u) => u.mediaId === mediaId);
-    const chunks = all
-      .flatMap((c): LabelledChunk[] => {
-        const mine = of(c.chunk.mediaId);
-        if (c.parts === null) return mine.some((u) => u.from < c.chunk.range.outUs && c.chunk.range.inUs < u.to) ? [c] : [];
-        const ids = new Set(mine.map((u) => u.scene?.id));
-        const parts = c.parts.filter((p) => p.scene !== null && ids.has(p.scene.id));
-        return parts.length > 0 ? [{ ...c, parts, scenes: c.scenes.filter((s) => ids.has(s.id)) }] : [];
-      })
-      .map((c, i) => ({ ...c, label: `D${i + 1}` }));
-    const videos = known.watched.flatMap(({ mediaId, moments }) => {
-      const mine = of(mediaId);
-      const middle = (m: Moment) => (m.startUs + m.endUs) / 2;
-      return mine.length > 0 ? [{ mediaId, moments: moments.filter((m) => mine.some((u) => u.found.has(m.id) || (u.from <= middle(m) && middle(m) < u.to))) }] : [];
-    });
-    const seen = seenDocuments(videos, known.nameOf);
-    const documents = documentsPart(chunks, seen, known);
+  const layOut = (shown: readonly LabelledChunk[], notesOf: (video: MediaUnderstanding) => readonly Moment[], inOrder: readonly NearMoment[] = []): Laid => {
+    const chunks = shown.map((c, i) => ({ ...c, label: `D${i + 1}` }));
+    const seen = seenDocuments(known.watched.map((video) => ({ mediaId: video.mediaId, moments: notesOf(video) })), known.nameOf);
+    const documents = documentsPart(chunks, seen, known, notesInOrder(inOrder, seen));
     return { chunks, seen, documents, input: `${briefPart(doc)}\n\n${documents}` };
   };
-  // As many scenes as fit, the first found first; one too long to fit gives its place to the next.
-  let chosen: ReadUnit[] = [];
-  let laid: ReturnType<typeof layOut> | null = null;
-  for (const unit of units.values()) {
-    const next = layOut([...chosen, unit]);
-    if (next.input.length > MAX_SOURCE_RESEARCH_CHARS) continue;
-    chosen = [...chosen, unit];
-    laid = next;
+  const wholeScenes = (chosen: readonly ReadUnit[]): Laid => {
+    const of = (mediaId: string) => chosen.filter((u) => u.mediaId === mediaId);
+    const shown = all.flatMap((c): LabelledChunk[] => {
+      const mine = of(c.chunk.mediaId);
+      if (c.parts === null) return mine.some((u) => u.from < c.chunk.range.outUs && c.chunk.range.inUs < u.to) ? [c] : [];
+      const ids = new Set(mine.map((u) => u.scene?.id));
+      const parts = c.parts.filter((p) => p.scene !== null && ids.has(p.scene.id));
+      return parts.length > 0 ? [{ ...c, parts, scenes: c.scenes.filter((s) => ids.has(s.id)) }] : [];
+    });
+    const middle = (m: Moment) => (m.startUs + m.endUs) / 2;
+    return layOut(shown, ({ mediaId, moments }) => {
+      const mine = of(mediaId);
+      return moments.filter((m) => mine.some((u) => u.found.has(m.id) || (u.from <= middle(m) && middle(m) < u.to)));
+    });
+  };
+  const result = (as: "scenes" | "moments", laid: Laid, left: readonly HeldMoment[] = []): SourceReading => ({ ok: true, collection, found: as, ...unreadOf(left, gone, found.length), ...laid });
+  if (held.length > 0 && reads === READS_MOMENTS) {
+    const whole = wholeScenes([...units.values()]);
+    if (fits(whole)) return result("scenes", whole);
+    const media = new Map(
+      [...wanted].map((id) => {
+        const analysis = library.analysis(id)!;
+        const index = sceneIndex(analysis);
+        return [id, { index, spoken: spokenSentences(analysis, index) }] as const;
+      })
+    );
+    const near = (around: number) => held.map((h): NearMoment => ({ ...h, sentences: sentencesNear(h.moment, media.get(h.unit.mediaId)!.spoken, around) }));
+    const momentsOnly = (chosen: readonly NearMoment[]): Laid => {
+      const ids = new Set(chosen.map((h) => `${h.unit.mediaId}/${h.moment.id}`));
+      const sentences = new Map([...wanted].map((id) => [id, { wanted: new Set(chosen.filter((h) => h.unit.mediaId === id).flatMap((h) => h.sentences)), shown: new Set<string>() }]));
+      const shown = all.flatMap((c): LabelledChunk[] => {
+        const its = sentences.get(c.chunk.mediaId)!;
+        const parts = stretchesOf(c.chunk, media.get(c.chunk.mediaId)!.index, its.wanted, its.shown);
+        return parts.length > 0 ? [{ ...c, parts, scenes: [] }] : [];
+      });
+      return layOut(shown, ({ mediaId, moments }) => moments.filter((m) => ids.has(`${mediaId}/${m.id}`)), chosen);
+    };
+    for (const around of SENTENCES_AROUND) {
+      const laid = momentsOnly(near(around));
+      if (fits(laid)) return result("moments", laid);
+    }
+    const fewest = near(SENTENCES_AROUND[SENTENCES_AROUND.length - 1]);
+    const { read, laid } = asManyAsFit(fewest, momentsOnly);
+    if (laid) return result("moments", laid, fewest.filter((h) => !read.includes(h)));
+  } else {
+    const { read, laid } = asManyAsFit(units.values(), wholeScenes);
+    // A moment that reaches into a scene read beside its own can have its note there.
+    const noted = (h: HeldMoment) => laid?.seen.some((v) => v.mediaId === h.unit.mediaId && v.momentIds.includes(h.moment.id));
+    if (laid) return result("scenes", laid, held.filter((h) => !read.includes(h.unit) && !noted(h)));
   }
-  if (!laid && units.size > 0) {
-    // Each scene found is longer than one call reads, as in a talk filmed in one take: the transcripts alone may still fit, as before there were notes.
+  if (held.length > 0) {
+    // Nothing chosen fits, as of a choice made before #579 in a talk filmed in one take: the transcripts alone may still fit,
+    // as before there were notes. They hold every word, and nothing of a moment in which nobody speaks.
     const said = readCollection(doc, library, collectionId);
-    return said.ok ? said : { ok: false, reason: `every scene found in the source collection "${collection.title}" for this instruction is longer than one research call reads; start a new production from a smaller collection, or from videos cut into shorter scenes` };
+    return said.ok ? { ...said, ...unreadOf(held.filter((h) => h.moment.said.length === 0), gone, found.length) } : { ok: false, reason: `every scene found in the source collection "${collection.title}" for this instruction is longer than one research call reads; start a new production from a smaller collection, or from videos cut into shorter scenes` };
   }
-  if (!laid) return { ok: false, reason: `nothing was found in the source collection "${collection.title}" for this instruction; start a new production with an instruction its videos can answer` };
-  return { ok: true, collection, found: true, ...laid };
+  return { ok: false, reason: `nothing was found in the source collection "${collection.title}" for this instruction; start a new production with an instruction its videos can answer` };
+}
+
+const unreadOf = (left: readonly HeldMoment[], gone: FoundScene[], chosen: number): { unread?: UnreadMoments } => (left.length + gone.length > 0 ? { unread: { left: left.map((h) => h.chosen), gone, chosen } } : {});
+
+/** The notes of the moments read, in the order the choice gave them (#579): laid out by episode, nothing else says which matter most. */
+function notesInOrder(chosen: readonly NearMoment[], seen: readonly SeenDocument[]): string[] {
+  const label = new Map(seen.flatMap((v) => v.momentIds.map((id) => [`${v.mediaId}/${id}`, v.label] as const)));
+  const notes = chosen.flatMap((h) => {
+    const its = label.get(`${h.unit.mediaId}/${h.moment.id}`);
+    return its ? [`${its} note ${noteNumber(h.moment.id)}`] : [];
+  });
+  return notes.length > 0 ? [`${NOTES_IN_ORDER}: ${notes.join(", ")}.`, ""] : [];
+}
+
+/**
+ * What the research step's record keeps of the moments chosen that were not read (#579), and what the person is told: how
+ * many, and which, film by film. Only what is known is said. Such a moment can still be shown, or be told through another.
+ */
+export function unreadRecord({ left, gone, chosen }: UnreadMoments, { watched, nameOf }: Watched): Pick<StepRecord, "outputs" | "findings"> {
+  const ids = (moments: readonly FoundScene[]) => moments.map((f) => `${f.mediaId}/${f.momentId}`).join(",");
+  const count = (n: number) => `${n} of the ${chosen} moments chosen for this video ${n === 1 ? "was" : "were"}`;
+  const note = (message: string) => ({ code: "moments_not_read", severity: "info" as const, message });
+  const at = new Map<string, string[]>();
+  for (const { mediaId, momentId } of left.slice(0, MAX_NAMED)) {
+    const moment = watched.find((u) => u.mediaId === mediaId)?.moments.find((m) => m.id === momentId);
+    if (moment) at.set(mediaId, [...(at.get(mediaId) ?? []), runningTime(moment.startUs)]);
+  }
+  const named = [...at].map(([mediaId, times]) => `${nameOf(mediaId) || "a video"} at ${times.join(", ")}`).join("; ");
+  const more = left.length > MAX_NAMED ? `; and ${left.length - MAX_NAMED} more` : "";
+  return {
+    outputs: { ...(left.length > 0 ? { left: ids(left) } : {}), ...(gone.length > 0 ? { gone: ids(gone) } : {}) },
+    findings: [
+      ...(left.length > 0 ? [note(`${count(left.length)} not read by its research, because it reads a limited amount at once: ${named}${more}`)] : []),
+      ...(gone.length > 0 ? [note(`${count(gone.length)} not in the source library when its research read it`)] : []),
+    ],
+  };
 }
 
 const sceneLine = (scene: SceneSummary, n: number) => `Scene ${n}${scene.characters.length > 0 ? ` (characters: ${scene.characters.join(", ")})` : ""}: ${scene.summary}`;
@@ -416,7 +598,7 @@ function documentText(labelled: LabelledChunk): string {
   if (parts) {
     const numbered = new Map(scenes.map((s, i) => [s.id, i + 1]));
     return parts
-      .map((p) => `${p.scene ? sceneLine(p.scene, numbered.get(p.scene.id) ?? 0) : "Outside the summarised scenes:"}\nTranscript:\n${spokenText(labelled, p.start, p.end)}`)
+      .map((p) => `${p.near ? "Said in and around a moment chosen:" : p.scene ? sceneLine(p.scene, numbered.get(p.scene.id) ?? 0) : "Outside the summarised scenes:"}\nTranscript:\n${spokenText(labelled, p.start, p.end)}`)
       .join("\n\n");
   }
   if (scenes.length === 0) return `No scene summaries were written for this document.\n\nTranscript:\n${spokenText(labelled)}`;
@@ -440,10 +622,11 @@ export function briefPart(doc: Production): string {
  * Each document under its label, with its title, scenes and transcript in one
  * untrusted block: the titles come from the collection a person named and,
  * later, from the files it was made from, so none is put outside it. Before
- * them, what the moments of the watched films mean together (#537).
+ * them, what the moments of the watched films mean together (#537), then
+ * `before`, lines of labels and numbers only.
  */
-function documentsPart(chunks: readonly LabelledChunk[], seen: readonly SeenDocument[], known?: Watched): string {
-  const lines = [...(known ? storiesPart(known, seen) : []), `Documents (${chunks.length + seen.length}):`];
+function documentsPart(chunks: readonly LabelledChunk[], seen: readonly SeenDocument[], known?: Watched, before: readonly string[] = []): string {
+  const lines = [...(known ? storiesPart(known, seen) : []), ...before, `Documents (${chunks.length + seen.length}):`];
   // A film's notes come right after its transcripts, so its scenes are read together.
   const notes = new Map(seen.map((v) => [v.mediaId, v]));
   const show = (label: string, title: string, text: string) => lines.push("", `[${label}]`, untrustedPageContent({ title, text, truncated: false }));

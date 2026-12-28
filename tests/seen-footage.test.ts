@@ -5,9 +5,9 @@ import { describe, expect, it } from "vitest";
 // the footage screen says of such a choice. No model and no file.
 import { textHash } from "@/lib/research/synthesis";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import { FIND_FOOTAGE_SCHEMA, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, MAX_FOUND, parseFootagePlan, parseFoundFootage, planFootageInput } from "@/lib/video/autopilot/find-footage";
+import { FIND_FOOTAGE_SCHEMA, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, MAX_FOUND, parseFootagePlan, parseFoundFootage, planFootageInput, READS_MOMENTS } from "@/lib/video/autopilot/find-footage";
 import { hasNote, isSeenSource, noteText, sayer, sayersIn, SEEN_EDITOR_ADDENDUM, SEEN_RESEARCH_ADDENDUM, SEEN_SCRIPT_ADDENDUM, SEEN_VERIFIER_ADDENDUM, SeenNotes, seenRange, seenTitle } from "@/lib/video/autopilot/seen";
-import { MAX_SOURCE_RESEARCH_CHARS, parseSourceResearch, readCollection, readFound, readWhole, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearcherPrompt, sourceResearchInputs, type SourceReading, type Watched } from "@/lib/video/autopilot/source-research";
+import { MAX_SOURCE_RESEARCH_CHARS, parseSourceResearch, readCollection, readFound, readWhole, SOURCE_RESEARCHER_SYSTEM_PROMPT, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SourceReading, type Watched } from "@/lib/video/autopilot/source-research";
 import { pictureFrom, SOURCE_SCRIPT_SYSTEM_PROMPT, sourceOffer, sourceScriptInputs, sourceScriptPrompt } from "@/lib/video/autopilot/source-script";
 import { isTranscriptSource, observationPassages, TRANSCRIPT_VERIFIER_SYSTEM_PROMPT, unsupportedWithoutPassages, verificationOf, VERIFIER_SYSTEM_PROMPT, verifierPrompt, verifyInput, type LocatedPassage } from "@/lib/video/autopilot/verification";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
@@ -162,7 +162,7 @@ describe("a collection longer than one call reads", () => {
   it("reads the whole scenes found, what is said and what is seen, and nothing else", () => {
     expect(readCollection(doc, large, COLLECTION, watched)).toMatchObject({ ok: false, tooLarge: true });
     const reading = okay(readFound(doc, large, COLLECTION, watched, [{ mediaId: CLIP, momentId: "m0001", why: "" }, { mediaId: CLIP, momentId: "gone", why: "" }]));
-    expect(reading.found).toBe(true);
+    expect(reading.found).toBe("scenes");
     expect(reading.input.length).toBeLessThan(MAX_SOURCE_RESEARCH_CHARS);
     const [scene] = large.analysis(CLIP)!.scenes;
     expect(reading.input).toContain(scene.summary);
@@ -229,6 +229,146 @@ describe("a choice of moments whose scenes are more than one call reads (#579)",
     // Fixed at the commit before #579: a production made then is compared with exactly this text, and its research is asked for with exactly these words.
     expect([reading.input.length, reading.chunks.length, reading.seen[0].momentIds.length]).toEqual([106_724, 18, 60]);
     expect([textHash(reading.documents), textHash(sourceResearcherPrompt(reading))]).toEqual(["3e81f06700af9b8e552d9b04e96a66d5bfb283052de42dd20769c9895a3a0505", "01604827e0fe8265e20912d9c7a92b6960fad19a6b19b5292de05901841ac943"]);
+    expect(reading.unread).toEqual({ left: choice(65, 35, 55, 45), gone: [], chosen: 10 });
+  });
+
+  /** What a reading shows of the crowd's words, as the numbers of the first and last sentence of each run; one that goes on in the next document is one run. */
+  const runs = (reading: ReturnType<typeof okay>) => {
+    const found: Array<[number, number]> = [];
+    for (const c of reading.chunks) {
+      for (const p of c.parts!) {
+        expect(p.near).toBe(true);
+        for (const [, n] of c.chunk.text.slice(p.start, p.end).matchAll(/Line(\d+)/g)) {
+          if (found.length > 0 && found[found.length - 1][1] === Number(n) - 1) found[found.length - 1][1]++;
+          else found.push([Number(n), Number(n)]);
+        }
+      }
+    }
+    return found;
+  };
+  /** Moment n is the sentences 16(n - 1) to 16n - 1. */
+  const around = (n: number, more: number) => [16 * (n - 1) - more, 16 * n - 1 + more];
+  const notes = (reading: ReturnType<typeof okay>) => reading.seen.flatMap((v) => v.momentIds.map((id) => Number(id.slice(1))));
+
+  it("is read whole, moment by moment with three sentences either side, and says which matter most", () => {
+    const reading = okay(readFound(doc, crowd, COLLECTION, film(crowd), TEN, READS_MOMENTS));
+    expect([reading.found, reading.unread]).toEqual(["moments", undefined]);
+    expect(notes(reading)).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 85, 95]);
+    expect(runs(reading)).toEqual(notes(reading).map((n) => around(n, 3)));
+    expect(reading.documents).toContain("Notes chosen for this video, the most important first: V1 note 95, V1 note 5, V1 note 85, V1 note 15, V1 note 75, V1 note 25, V1 note 65, V1 note 35, V1 note 55, V1 note 45.\n\nDocuments (");
+    expect(reading.documents).toContain("Said in and around a moment chosen:\nTranscript:\n[speaker not known] Line61 ");
+    // A production made with this layout is compared with exactly this text: another layout needs another value of READS_MOMENTS.
+    expect(textHash(reading.documents)).toBe("835a02f03ead0e7c82a27fcdd57f3e0c4dd093572fb3262cb8a64511f436d97d");
+    // No scene is whole, so none is summed up, and the researcher is told so.
+    expect(reading.documents).not.toContain("A crowd murmurs, from shot");
+    const prompt = sourceResearcherPrompt(reading);
+    expect(prompt).toContain("does not hold whole scenes and gives no scene summaries");
+    expect(prompt).toContain('"Notes chosen for this video, the most important first", before the documents');
+    expect(prompt).not.toContain("only the scenes found for the instruction, whole");
+  });
+
+  it("is read by whole scenes, word for word as before, where all of them fit", () => {
+    const few = TEN.slice(0, 5);
+    const before = okay(readFound(doc, crowd, COLLECTION, film(crowd), few));
+    const now = okay(readFound(doc, crowd, COLLECTION, film(crowd), few, READS_MOMENTS));
+    expect(now).toEqual(before);
+    expect([now.found, now.unread, sourceResearcherPrompt(now)]).toEqual(["scenes", undefined, sourceResearcherPrompt(before)]);
+  });
+
+  it("is read when every moment is in one scene no call reads", () => {
+    const one = createSourceLibrary(crowdSnapshot(100));
+    expect(readFound(doc, one, COLLECTION, film(one), TEN)).toMatchObject({ ok: false, reason: expect.stringContaining("is longer than one research call reads") });
+    const reading = okay(readFound(doc, one, COLLECTION, film(one), TEN, READS_MOMENTS));
+    expect([notes(reading).length, reading.unread]).toEqual([10, undefined]);
+  });
+
+  it("steps down evenly: the same number of sentences around every moment, the most at which all fit", () => {
+    const at = (chars: number) => {
+      // The notes take so many characters more of the call.
+      const reading = okay(readFound(doc, crowd, COLLECTION, film(crowd, "x".repeat(chars)), TEN, READS_MOMENTS));
+      expect(reading.unread).toBeUndefined();
+      const read = notes(reading);
+      const more = runs(reading)[0][1] - around(read[0], 0)[1];
+      expect(runs(reading)).toEqual(read.map((n) => around(n, more)));
+      return [more, reading.input.length] as const;
+    };
+    const base = at(0)[1];
+    // A sentence of the crowd is some 100 characters, so ten moments with one fewer on each side are some 2,000 fewer.
+    const room = Math.floor((MAX_SOURCE_RESEARCH_CHARS - base) / 10);
+    expect([at(room - 10)[0], at(room + 100)[0], at(room + 300)[0]]).toEqual([3, 2, 1]);
+  });
+
+  it("leaves out the least important where not even one sentence around each fits, one too long giving its place to the next", () => {
+    const watched = film(crowd, "It turns again. ".repeat(500));
+    const wordy = watched.watched[0].moments.find((m) => m.id === "m0085")!;
+    const reading = okay(readFound(doc, crowd, COLLECTION, watched, choice(...Array.from({ length: 20 }, (_, i) => 100 - i * 5)), READS_MOMENTS));
+    const read = notes(reading).length;
+    expect(read).toBeGreaterThan(8);
+    expect(reading.unread).toEqual({ left: choice(...Array.from({ length: 20 }, (_, i) => 100 - i * 5).slice(read)), gone: [], chosen: 20 });
+    expect(runs(reading)[0]).toEqual(around(notes(reading)[0], 1));
+    wordy.seen = "It turns once more. ".repeat(6_000);
+    const passed = okay(readFound(doc, crowd, COLLECTION, watched, choice(95, 85, 75), READS_MOMENTS));
+    expect([notes(passed), passed.unread]).toEqual([[75, 95], { left: choice(85), gone: [], chosen: 3 }]);
+  });
+
+  it("quotes the transcript's own words from a stretch, and nothing that joins two of them", () => {
+    const watched = film(crowd);
+    const reading = okay(readFound(doc, crowd, COLLECTION, watched, TEN, READS_MOMENTS));
+    const holding = (line: number) => reading.chunks.find((c) => c.parts!.some((p) => c.chunk.text.slice(p.start, p.end).includes(`Line${line} `)))!.label;
+    const claim = (line: number, quote: string) => ({ text: `The crowd murmurs from ${line}.`, sensitive: false, evidence: [{ document: holding(line), quote }] });
+    const rest = "murmuring murmuring murmuring murmuring murmuring murmuring murmuring murmuring murmuring.";
+    // Moment 5 is sentences 64 to 79: the first quote runs on from its last to a neighbour, the second over a gap to the next moment read.
+    const parsed = parseSourceResearch({ claims: [claim(79, `Line79 ${rest} Line80 ${rest}`), claim(82, `Line82 ${rest} Line221 ${rest}`)] }, reading.chunks, crowd, "2026-12-24T00:00:00.000Z", reading.seen, new SeenNotes(watched.watched, watched.nameOf));
+    if (!parsed.ok) throw new Error(parsed.message);
+    expect(parsed.proposal.claims.map((c) => c.status)).toEqual(["supported", "unsupported"]);
+  });
+
+  it("shows a sentence once where two documents hold it, joins moments that touch, and reads a film without scene summaries too", () => {
+    const bare = crowdSnapshot(10);
+    bare.analyses.find((a) => a.mediaId === CLIP)!.scenes = [];
+    for (const library of [crowd, createSourceLibrary(bare)]) {
+      // Two moments that follow one another in each scene: 32 sentences and three on each side, most runs over the border of two documents.
+      const reading = okay(readFound(doc, library, COLLECTION, film(library, "x".repeat(2_000)), TEN.flatMap((f) => [f, ...choice(Number(f.momentId.slice(1)) - 1)]), READS_MOMENTS));
+      expect([reading.found, reading.unread]).toEqual(["moments", undefined]);
+      expect(runs(reading)).toEqual([5, 15, 25, 35, 45, 55, 65, 75, 85, 95].map((n) => [around(n - 1, 3)[0], around(n, 3)[1]]));
+      expect(reading.chunks.length).toBeGreaterThan(10);
+    }
+  });
+
+  it("reads a moment in which nobody speaks with the sentences nearest to it", () => {
+    const snapshot = crowdSnapshot(10);
+    const analysis = snapshot.analyses.find((a) => a.mediaId === CLIP)!;
+    // Nobody speaks in the shot of moment 45, sentences 704 to 719.
+    const silent = new Set(Array.from({ length: 16 }, (_, i) => `sx${704 + i}`));
+    const words = new Set(analysis.transcript.utterances.filter((u) => silent.has(u.id)).flatMap((u) => u.wordIds));
+    analysis.transcript.utterances = analysis.transcript.utterances.filter((u) => !silent.has(u.id));
+    analysis.transcript.words = analysis.transcript.words.filter((w) => !words.has(w.id));
+    const library = createSourceLibrary(snapshot);
+    const reading = okay(readFound(doc, library, COLLECTION, film(library, "x".repeat(20_000)), choice(45, 10, 20, 30, 70), READS_MOMENTS));
+    expect(notes(reading)).toContain(45);
+    expect(reading.documents).toMatch(/Line701 [^\n]* Line703 [^\n]* Line720 [^\n]* Line722 /);
+  });
+
+  it("says of moments not read only what is known: how many, which of them, and why", () => {
+    const watched = film(crowd);
+    const of = (left: number[], gone: number[] = []) => unreadRecord({ left: choice(...left), gone: choice(...gone), chosen: 63 }, watched);
+    expect(of([95, 5])).toEqual({
+      outputs: { left: `${CLIP}/m0095,${CLIP}/m0005` },
+      findings: [{ code: "moments_not_read", severity: "info", message: "2 of the 63 moments chosen for this video were not read by its research, because it reads a limited amount at once: S1E1 Signal at 0:39, 0:25" }],
+    });
+    expect(of([], [7])).toEqual({ outputs: { gone: `${CLIP}/m0007` }, findings: [{ code: "moments_not_read", severity: "info", message: "1 of the 63 moments chosen for this video was not in the source library when its research read it" }] });
+    const many = of(Array.from({ length: 43 }, (_, i) => i + 1));
+    expect(many.findings[0].message.match(/0:\d\d/g)).toHaveLength(40);
+    expect(many.findings[0].message).toMatch(/; and 3 more$/);
+    expect(many.outputs.left.split(",")).toHaveLength(43);
+  });
+
+  it("counts a moment the library no longer holds apart from those left out, and one only seen where the transcripts are read alone", () => {
+    const reading = okay(readFound(doc, crowd, COLLECTION, film(crowd), [...TEN, { mediaId: CLIP, momentId: "m9999", why: "" }], READS_MOMENTS));
+    expect(reading.unread).toEqual({ left: [], gone: [{ mediaId: CLIP, momentId: "m9999", why: "" }], chosen: 11 });
+    const wordy = { ...moments[0], seen: `${LETTER} ${"And again. ".repeat(12_000)}` };
+    const alone = okay(readFound(doc, library, COLLECTION, known(understood(CLIP, { moments: [wordy, { ...wordy, id: "m0002", said: [] }] })), choice(1, 2), READS_MOMENTS));
+    expect([alone.found, alone.unread]).toEqual([false, { left: choice(2), gone: [], chosen: 2 }]);
   });
 });
 

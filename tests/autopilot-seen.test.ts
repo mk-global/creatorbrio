@@ -319,6 +319,47 @@ describe("a video researched from what is seen", { timeout: 120_000 }, () => {
     }
   }
 
+  const unread = (findings: ReadonlyArray<{ code: string; severity: string; message: string }>) => findings.filter((f) => f.code === "moments_not_read").map((f) => [f.severity, f.message]);
+  const researched = async () => (await ledger().listSteps()).find((s) => s.kind === "research")!;
+  const id = (n: number) => `${CLIP}/m${String(n).padStart(4, "0")}`;
+
+  it("reads every moment chosen where their scenes are more than one call reads, and has nothing to say of it", async () => {
+    const watched = crowded();
+    await chooses(watched, TEN);
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const read = await stdin("researcher");
+    for (const n of TEN) expect(read).toContain(`The crowd turns for the time numbered ${n}.`);
+    expect([unread(report.findings), Object.keys((await researched()).outputs)]).toEqual([[], ["sources"]]);
+    expect((await doc()).research!.claims[0]).toMatchObject({ status: "supported" });
+    const asked = calls.length;
+    const again = await pass(crowd, { seen: moments(watched) });
+    expect([calls.length, again.report.findings.some((f) => f.code === "source_collection_changed")]).toEqual([asked, false]);
+  });
+
+  it("names the moments chosen that did not fit, on every pass, and goes on without asking anyone", async () => {
+    const watched = crowded("It turns again. ".repeat(500));
+    const many = [...TEN, ...TEN.map((n) => n + 1)];
+    await chooses(watched, many);
+    // The server stops once research is paid for, and before it is committed.
+    vi.spyOn(service, "apply").mockRejectedValueOnce(new Error("the server stopped"));
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
+    const left = (await researched()).outputs.left.split(",");
+    expect(left.length).toBeGreaterThan(3);
+    // The least important, as the choice has them.
+    expect(left).toEqual(many.slice(-left.length).map(id));
+    await resumed();
+    const said = [["info", expect.stringMatching(new RegExp(`^${left.length} of the 20 moments chosen for this video were not read by its research, because it reads a limited amount at once: Signal at 0:`))]];
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(unread(report.findings)).toEqual(said);
+    expect((await researched()).outputs).toEqual({ left: left.join(","), sources: expect.any(String) });
+    const asked = calls.length;
+    const again = await pass(crowd, { seen: moments(watched) });
+    expect([unread(again.report.findings), calls.length, again.report.committedChangeSets]).toEqual([said, asked, 0]);
+    expect(calls.filter((c) => c.role === "researcher")).toHaveLength(1);
+  });
+
   it("reads a choice made before #579 as it was read then, and buys neither the plan nor the choice again", async () => {
     const watched = crowded();
     await chooses(watched, TEN);
@@ -326,15 +367,22 @@ describe("a video researched from what is seen", { timeout: 120_000 }, () => {
     expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
     await asBefore();
     await resumed();
-    const { run } = await pass(crowd, { seen: moments(watched) });
+    const { run, report } = await pass(crowd, { seen: moments(watched) });
     expect(run.state, run.reason ?? "").toBe("idle");
     // Both fixed at the commit before #579.
     expect([textHash(await stdin("researcher")), textHash(promptOf("researcher").at(-1)!), found()]).toEqual(["1f77a92ec1a804c2d5f96161db0bf9f877fbb9a666923d811e14757b1b1119da", "01604827e0fe8265e20912d9c7a92b6960fad19a6b19b5292de05901841ac943", 2]);
+    // It left out as many as ever, and now says so.
+    expect([unread(report.findings), (await researched()).outputs.left]).toEqual([[["info", expect.stringMatching(/^4 of the 10 moments chosen/)]], [65, 35, 55, 45].map(id).join(",")]);
   });
 
   it("changes nothing of a production researched before #579, and buys nothing for it", async () => {
     const watched = crowded();
     await chooses(watched, TEN);
+    // Chosen, and then researched, as it was before.
+    await writeFile(path.join(ws.fakeDir, "output-researcher.1.json"), JSON.stringify({ claims: "none" }));
+    expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("failed");
+    await asBefore();
+    await resumed();
     expect((await pass(crowd, { seen: moments(watched) })).run.state).toBe("idle");
     await asBefore();
     const [before, records, asked] = [await doc(), await ledger().listSteps(), calls.length];
