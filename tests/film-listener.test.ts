@@ -41,6 +41,11 @@ describe("the film's own subtitles (#600)", () => {
     expect(cueText("\u266a Row the boat \u266a")).toEqual({ text: "Row the boat", kind: "sung" });
     expect(cueText("# Row the boat #")).toEqual({ text: "Row the boat", kind: "sung" });
     expect(cueText(" \n")).toEqual({ text: null });
+    // A mark at one end only is part of what is said, and a long run of them is read at once.
+    expect(cueText("#1 is the boat")).not.toHaveProperty("kind");
+    const at = Date.now();
+    cueText(`${"#".repeat(1_999)}x`);
+    expect(Date.now() - at).toBeLessThan(500);
   });
 });
 

@@ -41,14 +41,14 @@ describe("a pause made in a take", () => {
 
   it("does not take the silence of the sentence before, over when the last word is timed", () => {
     const words = [word("Stay.", 0, 900), word("Why", 900, 1_300), word("not.", 1_300, 1_700), word("So", 1_700, 2_000), word("stay.", 2_000, 2_400)];
-    expect([...silencesBefore(words, [quiet(800, 1_100)]).keys()]).toEqual([1]);
+    expect([...silencesBefore({ durationUs: 9_000 * MS, words }, [quiet(800, 1_100)]).keys()]).toEqual([1]);
   });
 
   it("gives each sentence its own silence, in order", () => {
     const words = [word("One.", 0, 500), word("Two.", 500, 900), word("Three.", 900, 1_500)];
     // Both sentences are timed nearest the second silence; the first cannot have it as well.
     const silences = [quiet(400, 560), quiet(860, 1_060)];
-    expect([...silencesBefore(words, silences)].sort(([a], [b]) => a - b)).toEqual([[1, silences[0]], [2, silences[1]]]);
+    expect([...silencesBefore({ durationUs: 9_000 * MS, words }, silences)].sort(([a], [b]) => a - b)).toEqual([[1, silences[0]], [2, silences[1]]]);
   });
 });
 
@@ -59,7 +59,7 @@ describe("a line removed from a take", () => {
   it("leaves no scrap of itself and clips no word beside it, once the take is timed by its silences", () => {
     const silences = [quiet(700, 900), quiet(1_600, 1_800)];
     const timed = heardTimes(words, silences, 2_200 * MS);
-    expect(cutsCleanly(timed, silences, spans)).toBe(true);
+    expect(cutsCleanly({ durationUs: 2_200 * MS, words: timed }, silences, spans)).toBe(true);
     const pieces = takePieces({ durationUs: 2_200 * MS, words: timed }, [], new Map(), silences, spans)!;
     expect(pieces[0].outUs).toBeGreaterThanOrEqual(700 * MS);
     expect(pieces[0].outUs).toBeLessThanOrEqual(900 * MS);
@@ -69,13 +69,63 @@ describe("a line removed from a take", () => {
   });
 
   it("is not cut out of a take without a silence on both sides, or whose words are timed on the wrong side of one", () => {
-    expect(cutsCleanly(words, [quiet(700, 900)], spans)).toBe(false);
-    expect(cutsCleanly(words, [quiet(700, 900), quiet(1_600, 1_800)], spans)).toBe(false);
-    expect(cutsCleanly(words, [], [[0, 3]])).toBe(true);
+    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [quiet(700, 900)], spans)).toBe(false);
+    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [quiet(700, 900), quiet(1_600, 1_800)], spans)).toBe(false);
+    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [], [[0, 3]])).toBe(true);
   });
 });
 
 describe("the times a take's words are kept with", () => {
+  it("never take the silence a take opens or closes on for one between two sentences", () => {
+    // Timed exactly, with a short last line: the closing silence is longer and nearly as near as its own.
+    const words = [word("They", 0, 700), word("waited.", 700, 1_900), word("Nobody", 2_110, 2_400), word("came.", 2_400, 2_680)];
+    const silences = [quiet(1_900, 2_110), quiet(2_680, 3_200)];
+    const take = { durationUs: 3_200 * MS, words };
+    expect(heardTimes(words, silences, take.durationUs)).toEqual(words);
+    // Taken out, nothing of it is heard; with a pause before it, the pause is before it.
+    expect(cutsCleanly(take, silences, [[0, 2]])).toBe(true);
+    expect(takePieces(take, [], new Map(), silences, [[0, 2]])!.at(-1)!.outUs).toBeLessThanOrEqual(2_110 * MS);
+    expect(takePieces(take, ["They waited.", "Nobody came."], new Map([[0, 1_000]]), silences)![0].outUs).toBeLessThanOrEqual(2_110 * MS);
+    // Without a silence of its own it is not cut out at all.
+    expect(cutsCleanly(take, silences.slice(1), [[0, 2]])).toBe(false);
+    // And a short first line does not have its second begin where the take does.
+    const first = [word("No.", 400, 600), word("Go", 800, 1_200), word("on.", 1_200, 1_700)];
+    expect(heardTimes(first, [quiet(0, 400), quiet(600, 800)], 1_700 * MS)).toEqual(first);
+  });
+
+  it("are the exact ones of a take that was timed exactly, and in order for one that was not", () => {
+    let seed = 7;
+    const some = (from: number, to: number) => from + ((seed = (seed * 48_271) % 2_147_483_647) % (to - from));
+    for (let n = 0; n < 3_000; n++) {
+      const words: ReturnType<typeof word>[] = [];
+      const silences = some(0, 2) ? [quiet(0, some(60, 500))] : [];
+      let at = silences.length > 0 ? silences[0].endUs / MS : 0;
+      const count = some(1, 6);
+      for (let s = 0; s < count; s++) {
+        const size = some(1, 7);
+        for (let w = 0; w < size; w++) words.push(word(w === size - 1 ? "end." : "word", at, (at += some(120, 600))));
+        const rest = some(130, 700);
+        if (s < count - 1) silences.push(quiet(at, (at += rest)));
+      }
+      const closing = some(0, 800);
+      if (closing >= 60) silences.push(quiet(at, at + closing));
+      const durationUs = (closing >= 60 ? at + closing : at) * MS;
+      expect(heardTimes(words, silences, durationUs)).toEqual(words);
+      const guessed = words.map((w) => word(w.text, w.startUs / MS + some(0, 450), w.endUs / MS + 450));
+      heardTimes(guessed, silences, durationUs).forEach((w, i, all) => {
+        expect(w.endUs).toBeGreaterThanOrEqual(w.startUs);
+        expect(w.startUs).toBeGreaterThanOrEqual(i > 0 ? all[i - 1].startUs : 0);
+      });
+    }
+  });
+
+  it("leave a first word timed late its place before the words after it", () => {
+    const [first, second] = heardTimes([word("Row", 480, 700), word("home.", 700, 900), word("Now.", 900, 1_400)], [quiet(500, 800)], 1_400 * MS);
+    expect(first.endUs).toBeGreaterThan(first.startUs);
+    expect(second.startUs).toBeGreaterThanOrEqual(first.endUs);
+    expect(second.endUs).toBe(500 * MS);
+  });
+
   it("begin and end every sentence at the edges of its silences, in order and in whole microseconds", () => {
     const words = [word("She", 0, 100), word("waits.", 100, 300), word("Then", 300, 350), word("nobody", 350, 400), word("comes.", 400, 3_000)];
     const timed = heardTimes(words, [quiet(0, 200), quiet(600, 1_000), quiet(2_000, 2_500)], 2_500 * MS);

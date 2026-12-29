@@ -26,6 +26,12 @@ const DISTANCE_WORTH_US = 250_000;
 const SAME_GAP_US = 20_000;
 /** The least a word is given when others are moved up against it, in microseconds. */
 const LEAST_WORD_US = 60_000;
+/** A take's sound can end a step or two of the measurement before its file does, in microseconds. */
+const END_SLACK_US = 20_000;
+
+/** The silence a take opens on, and the one it closes on. */
+const opensOn = (q: Quiet) => q.startUs === 0;
+const closesOn = (q: Quiet, durationUs: number) => q.endUs >= durationUs - END_SLACK_US;
 
 const SENTENCE_END = /[.?!…]["'”’)\]]*$/u;
 const TITLE = /^(?:Dr|Mr|Mrs|Ms|St|Prof)\.$/;
@@ -35,10 +41,12 @@ const endsSentence = (text: string) => SENTENCE_END.test(text) && !TITLE.test(te
 /**
  * The silence before each word that begins a sentence, or one of `also`, by the word's index; a word whose sentence end
  * has none that can be told is absent. In order: no two share one, and none is given to an earlier word than another's.
+ * The silences a take opens and closes on are between no two words, however near a short sentence is timed to them.
  */
-export function silencesBefore(words: readonly TakeWord[], quiet: readonly Quiet[], also: readonly number[] = []): Map<number, Quiet> {
+export function silencesBefore({ words, durationUs }: { words: readonly TakeWord[]; durationUs: number }, quiet: readonly Quiet[], also: readonly number[] = []): Map<number, Quiet> {
   const begins = [...new Set([...words.flatMap((w, i) => (i > 0 && endsSentence(words[i - 1].text) ? [i] : [])), ...also])].filter((i) => i > 0 && i < words.length).sort((a, b) => a - b);
-  const silences = quiet.filter((q) => q.endUs - q.startUs >= LEAST_SILENCE_US);
+  const inside = quiet.filter((q) => !opensOn(q) && !closesOn(q, durationUs));
+  const silences = inside.filter((q) => q.endUs - q.startUs >= LEAST_SILENCE_US);
   const worth = (index: number, q: Quiet): number => {
     const { startUs } = words[index];
     // A silence over before the last word of the sentence is even timed is an earlier one's.
@@ -61,7 +69,7 @@ export function silencesBefore(words: readonly TakeWord[], quiet: readonly Quiet
   // Where none is that long, a shorter one counts only where the voice's own times name the very same gap: then it is no closure inside a word.
   for (const i of also) {
     if (i <= 0 || i >= words.length || found.has(i)) continue;
-    const same = quiet.find((q) => Math.abs(q.startUs - words[i - 1].endUs) <= SAME_GAP_US && Math.abs(q.endUs - words[i].startUs) <= SAME_GAP_US);
+    const same = inside.find((q) => Math.abs(q.startUs - words[i - 1].endUs) <= SAME_GAP_US && Math.abs(q.endUs - words[i].startUs) <= SAME_GAP_US);
     if (same) found.set(i, same);
   }
   return found;
@@ -71,8 +79,8 @@ export function silencesBefore(words: readonly TakeWord[], quiet: readonly Quiet
 export function heardTimes(words: readonly TakeWord[], quiet: readonly Quiet[], durationUs: number): TakeWord[] {
   if (words.length === 0) return [];
   const out = words.map((w) => ({ ...w }));
-  const silences = silencesBefore(words, quiet);
-  const [opening, closing] = [quiet.find((q) => q.startUs === 0), quiet.findLast((q) => q.endUs >= durationUs - 20_000)];
+  const silences = silencesBefore({ words, durationUs }, quiet);
+  const [opening, closing] = [quiet.find(opensOn), quiet.findLast((q) => closesOn(q, durationUs))];
   const starts = [0, ...[...silences.keys()].sort((a, b) => a - b)];
   starts.forEach((first, n) => {
     const last = (starts[n + 1] ?? words.length) - 1;
@@ -80,8 +88,8 @@ export function heardTimes(words: readonly TakeWord[], quiet: readonly Quiet[], 
     const measured = last === words.length - 1 ? (closing && closing.startUs > 0 ? closing.startUs : null) : silences.get(last + 1)!.startUs;
     const to = Math.max(measured ?? Math.min(durationUs, words[last].endUs), from);
     const least = Math.min(LEAST_WORD_US, Math.floor((to - from) / (last - first + 1)));
-    // A sentence begins where its silence ends; the first one no earlier than it was timed, when nothing shows it did.
-    out[first].startUs = first === 0 && !opening ? Math.min(words[0].startUs, to) : from;
+    // A sentence begins where its silence ends; the first one no earlier than it was timed, when nothing shows it did, with room for all its words.
+    out[first].startUs = first === 0 && !opening ? Math.min(words[0].startUs, to - least * (last - first + 1)) : from;
     for (let i = first + 1; i <= last; i++) out[i].startUs = Math.max(out[i].startUs, out[i - 1].startUs + least);
     for (let i = last; i > first; i--) out[i].startUs = Math.min(out[i].startUs, to - least * (last - i + 1));
     for (let i = last - 1; i > first; i--) out[i].startUs = Math.min(out[i].startUs, out[i + 1].startUs);

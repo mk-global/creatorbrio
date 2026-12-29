@@ -3704,7 +3704,7 @@ export class Pass {
         // A take shortened before is made of a longer one still in the history, whose own words the spans name.
         const longer = record && record.status === "succeeded" && !record.outputs.words ? await this.recordedTake(record) : null;
         // Cut where it is not silent, a scrap of the removed line would be heard, or a word beside it lost: narrated again instead (#600); a video started before that is cut as it was.
-        if (!record || !longer || (this.craft && !cutsCleanly(longer.words, await this.quietOf(longer.mediaId), spans))) continue;
+        if (!record || !longer || (this.craft && !cutsCleanly(longer, await this.quietOf(longer.mediaId), spans))) continue;
         const kept = this.record("narrate", scene.id, fp, { outputs: { mediaId: record.outputs.mediaId, durationUs: record.outputs.durationUs, words: spansText(spans) }, ...(record.proposal !== undefined ? { proposal: record.proposal } : {}), model: record.model });
         await this.deps.ledger.writeStep(kept);
         return kept;

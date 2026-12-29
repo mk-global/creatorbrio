@@ -97,7 +97,7 @@ const DASH = /^[\s"']*[-\u2010-\u2015~=_]+\s*/;
 const BRACKETED = /\([^()]*\)|\[[^[\]]*\]/g;
 const NOTE = /[\u2669-\u266f]/;
 /** How text recognition sees a note at the start and the end of a line: never how a sentence begins and ends. */
-const READ_NOTE = /^\s*[#$&*£]+\s*\S.*?\s*[#$&*£]+\s*$/;
+const readAsNotes = (text: string) => /^\s*[#$&*£]/.test(text) && /[#$&*£]$/.test(text.trimEnd()) && text.replace(/\s+/g, "").length > 2;
 /** A speaker's name before what they say, as "ANNA:" or "MAN 2:". */
 const SPEAKER = /^\s*[A-Z][A-Z .'\d-]{1,24}:\s+/;
 
@@ -106,7 +106,7 @@ export function cueText(raw: string): Pick<FilmCue, "text" | "kind"> {
   const lines = raw.slice(0, 2_000).split(/\r?\n/).map((l) => l.replace(/<[^>]{0,64}>|\{\\[^}]{0,64}\}/g, "").trim()).filter(Boolean);
   const whole = lines.join(" ");
   if (!whole) return { text: null };
-  const sung = NOTE.test(whole) || READ_NOTE.test(whole);
+  const sung = NOTE.test(whole) || readAsNotes(whole);
   const spoken = lines
     // Brackets can open on one line and close on the next.
     .join("\n").replace(BRACKETED, " ").split("\n")

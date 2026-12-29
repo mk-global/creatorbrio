@@ -81,10 +81,11 @@ function spansOf(words: readonly TakeWord[], lines: readonly string[]): WordSpan
  * Whether every place a take is cut to leave lines out is in a silence, with the words on both sides timed on their own
  * side of it (#600). Where one is not, no cut is clean: a scrap of the line is heard, or a word beside it is not.
  */
-export function cutsCleanly(words: readonly TakeWord[], quiet: readonly Quiet[], spans: readonly WordSpan[]): boolean {
+export function cutsCleanly(take: { durationUs: number; words: readonly TakeWord[] }, quiet: readonly Quiet[], spans: readonly WordSpan[]): boolean {
+  const { words } = take;
   const said = spans.filter(([a, b]) => b > a);
   const edges = said.flatMap(([a, b], i) => (said[i - 1]?.[1] === a ? [] : [a]).concat(said[i + 1]?.[0] === b ? [] : [b])).filter((at) => at > 0 && at < words.length);
-  const silences = silencesBefore(words, quiet, edges);
+  const silences = silencesBefore(take, quiet, edges);
   return edges.every((at) => {
     const q = silences.get(at);
     return q !== undefined && words[at - 1].startUs < q.startUs && words[at].startUs >= q.startUs;
@@ -115,7 +116,7 @@ export function takePieces(take: { durationUs: number; words: readonly TakeWord[
   const said = spans?.filter(([a, b]) => b > a) ?? [];
   if (!spans || said.length === 0) return null;
   const { words } = take;
-  const silences = measured ? silencesBefore(words, quiet, spans.flat()) : new Map(spans.flat().flatMap((at) => (at > 0 && at < words.length ? [[at, quietNear(words, at, quiet)] as const] : [])));
+  const silences = measured ? silencesBefore(take, quiet, spans.flat()) : new Map(spans.flat().flatMap((at) => (at > 0 && at < words.length ? [[at, quietNear(words, at, quiet)] as const] : [])));
   /** The silence before a word a cut is made at, or no time at all where it begins. */
   const before = (at: number): Quiet => silences.get(at) ?? { startUs: words[at].startUs, endUs: words[at].startUs };
   /** A time inside `q`, no later than a word timed inside it begins, so it is played with its own side. */

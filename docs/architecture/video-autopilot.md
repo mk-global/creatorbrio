@@ -819,6 +819,7 @@ A shorter one counts only where the voice's own times name the very same gap.
 Where the voice left no silence between two lines the pause is not made, and a line is not taken out of a take there: the scene is narrated again.
 All of this is for a run made by the rules of #600 (`source.craft`): in any other, a take is still cut where it was, so a video started before keeps every pause it has.
 When a new take's words are written down they are corrected the same way (`take-times.ts`): each sentence's end is matched, in order, to one of the take's silences, and its last word ends and the next begins at that silence's edges.
+The silence a take opens or closes on is between no two sentences, so it is never one of them.
 Takes made before keep the times they were written with.
 In a run made by the rules of #600 (`source.craft`) a pause is the silence heard: at a scene's end too, where the voice's own closing silence and the next take's opening one are part of it (`withHeardEnd`), so a slow local voice and the video's own leave the same silence (`JOIN_HEARD_MS`).
 The words keep their times inside the pieces, so captions follow, and no caption stands through a silence, also one in the middle of a sentence: what comes after it has a caption of its own.
