@@ -2506,15 +2506,16 @@ export class Pass {
    * The lines of a chapter the person brought back, which nothing changes again (#594): one a correction or a cut took
    * out that is here, and one that reads as one of them found it, unless the last of them to change it wrote just that.
    * They are in the order of the video's own revisions, which no undo and no clock turns back. A line automatic
-   * production wrote again after them is its own, not brought back, though it says the same: the script or the line's
-   * revision was stored after them, or another change decided it than the one that had when it was corrected (`decided`,
+   * production wrote again after them is its own, not brought back, though it says the same: the script or the
+   * revision that wrote it as it is was stored after them, or another change decided it than the one that had when it was corrected (`decided`,
    * by the line's authorship stamp, which an undo brings back with the words; a record without it is taken for theirs).
    */
   private async broughtBack(view: ChapterView): Promise<Set<string>> {
     const at = (r: StepRecord) => Number(r.outputs.revision) || 0;
     const steps = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
-    const written = (lineId: string) => Math.max(0, ...steps.filter((r) => r.kind === "script" || (r.kind === "revise-line" && r.unit === lineId)).map(at));
     const stamps = new Map(view.lines.map((l) => [l.id, l.author?.changeSetId]));
+    // Only what wrote the line as it is counts: a later script or revision the person has gone back past says nothing of it.
+    const written = (lineId: string) => Math.max(0, ...steps.filter((r) => (r.kind === "script" || r.kind === "revise-line") && r.changeSetId === stamps.get(lineId)).map(at));
     const changes = steps
       .filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && isChapterRepair(r.proposal, null))
       .sort((a, b) => at(a) - at(b) || (Number(a.outputs.round) || 0) - (Number(b.outputs.round) || 0))

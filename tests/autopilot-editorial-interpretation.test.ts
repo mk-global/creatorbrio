@@ -408,6 +408,31 @@ describe("the critic of a run made from a source collection", () => {
       expect(said.some((t) => t === FIRST || t === settled)).toBe(true);
     });
 
+    it("is not changed again when the person goes back past a later revision of it (#594)", { timeout: 120_000 }, async () => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      await answer("critic", interpretation("L2", "material"), 1);
+      await answer("critic", { findings: [] });
+      await answer("corrector", { corrections: [{ line: "L2", text: FIRST, claims: ["C1"] }] });
+      await pass(true, true, true);
+      expect(await lineTexts()).toContain(FIRST);
+      // A claim it cites is corrected, so the line is revised.
+      const at = await doc();
+      const { verification: _verdict, ...claim } = at.research!.claims.find((c) => c.text === OBSERVATION)!;
+      void _verdict;
+      expect((await ws.store.apply(ID, { id: "mine", baseRevision: at.revision, by: "user", at: AT, summary: "Mine", ops: [{ op: "upsertClaim", claim: { ...claim, text: "The signal came back at dawn, as somebody says." } }] } as never)).status).toBe("applied");
+      const revised = "At dawn somebody says that the signal came back.";
+      await answer("reviser", { text: revised, claims: ["C1"] });
+      await pass(true, true, true);
+      expect(await lineTexts()).toContain(revised);
+      await backTo(READING);
+      await goOn();
+      const asked = await roles();
+      const { run } = await pass(true, true, true);
+      expect(run.state, run.reason ?? "").toBe("idle");
+      expect(await lineTexts()).toContain(READING);
+      expect((await roles()).slice(asked.length)).not.toContain("corrector");
+    });
+
     it("is known whatever the clock said when it was corrected (#594)", { timeout: 120_000 }, async () => {
       await ws.create("Make a short film essay about waiting for a signal");
       for (const nth of [1, 2]) await answer("critic", interpretation("L2"), nth);
