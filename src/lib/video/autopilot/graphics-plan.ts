@@ -14,10 +14,12 @@ import { createHash } from "node:crypto";
 
 import { readMotionGraphic } from "@/lib/video/motion/design";
 import { CATEGORIES } from "@/lib/video/motion/library-types";
+import { heldBy } from "@/lib/video/production/changes";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { LIMITS } from "@/lib/video/production/limits";
 import { graphicBasis, sameWords } from "@/lib/video/production/planned-graphics";
-import type { PlannedGraphic, Production } from "@/types/production";
+import { isPlanned } from "@/lib/video/production/scene-span";
+import type { Clip, PlannedGraphic, Production } from "@/types/production";
 import { sameSubject } from "./earlier-work";
 import type { Finding } from "./types";
 
@@ -162,6 +164,23 @@ function inheriting(entry: PlannedGraphic, before: PlannedGraphic): PlannedGraph
   return { ...entry, changed: { ...changed, ...(theirs.length > 0 ? { graphic } : {}) } };
 }
 
+/** The chosen graphics, by scene, each with what the person had changed of the one of its design that it takes the place of: that is also where it is shown, so what it lies over is read after this. */
+export function withTheirChanges({ asks }: Pick<GraphicsPlan, "asks">, chosen: ReadonlyMap<string, readonly PlannedGraphic[]>): Map<string, PlannedGraphic[]> {
+  return new Map(
+    asks.map(({ sceneId, lapsed, anew }) => {
+      const before = anew ? [] : [...lapsed];
+      const entries = (chosen.get(sceneId) ?? []).map((entry) => {
+        const same = before.filter((g) => g.graphic.from !== undefined && g.graphic.from.id === entry.graphic.from?.id);
+        const was = same.find((g) => g.fromLineId === entry.fromLineId || g.toLineId === entry.toLineId) ?? same[0];
+        if (!was) return entry;
+        before.splice(before.indexOf(was), 1);
+        return inheriting(entry, was);
+      });
+      return [sceneId, entries];
+    })
+  );
+}
+
 /**
  * The plan's graphics and each asked scene's record once `chosen`, by scene, has passed every check. A scene with none
  * was answered too: its record says so, and it is not asked again.
@@ -169,16 +188,9 @@ function inheriting(entry: PlannedGraphic, before: PlannedGraphic): PlannedGraph
 export function withChosen({ graphics, asks }: Pick<GraphicsPlan, "graphics" | "asks">, chosen: ReadonlyMap<string, readonly PlannedGraphic[]>): { graphics: PlannedGraphic[]; records: Map<string, GraphicsRecord> } {
   const records = new Map<string, GraphicsRecord>();
   let plan = graphics;
-  for (const { sceneId, lines, lapsed, anew, record } of asks) {
-    const own = (chosen.get(sceneId) ?? []).map((g) => g.id);
-    const before = anew ? [] : [...lapsed];
-    const added = (chosen.get(sceneId) ?? []).map((entry) => {
-      const same = before.filter((g) => g.graphic.from !== undefined && g.graphic.from.id === entry.graphic.from?.id);
-      const was = same.find((g) => g.fromLineId === entry.fromLineId || g.toLineId === entry.toLineId) ?? same[0];
-      if (!was) return entry;
-      before.splice(before.indexOf(was), 1);
-      return inheriting(entry, was);
-    });
+  for (const { sceneId, lines, lapsed, record } of asks) {
+    const added = chosen.get(sceneId) ?? [];
+    const own = added.map((g) => g.id);
     const replaced = new Set([...lapsed, ...added].map((g) => g.id));
     plan = [...plan.filter((g) => !replaced.has(g.id)), ...added];
     records.set(sceneId, {
@@ -209,3 +221,25 @@ export const wordsKeptFinding = (doc: Production, { fromLineId, toLineId, graphi
   lineIds: [...new Set([fromLineId, toLineId])],
   message: `the motion graphic "${graphic.from?.name ?? "without a name"}" keeps the words you gave it, and what the narrator says there has changed since: check that it still fits`,
 });
+
+/** Why a graphic read again over other film is left out: what the reader said was wrong, which need not be the film. A verdict kept before reasons were has none. */
+export const notPassed = (problem: unknown): string =>
+  `the film under it changed, and it was not passed when it was read again${typeof problem === "string" && problem ? ` (${problem.replace(/[.\s]+$/, "")})` : ""}`;
+
+/** What is said of a graphic a person changed when the film under it did: what they changed is never taken away. */
+export const filmChangedFinding = ({ fromLineId, toLineId, graphic }: PlannedGraphic): Finding => ({
+  code: "graphic_film_changed",
+  severity: "info",
+  lineIds: [...new Set([fromLineId, toLineId])],
+  message: `the film under the motion graphic "${graphic.from?.name ?? "without a name"}", which you changed, is not the film it was checked over: check that it still fits what is seen`,
+});
+
+/** The graphics whose clip stayed in a scene the person edited by hand when their lines moved to another: they are not drawn there, and nothing but the person takes them out. */
+export const leftBehind = (doc: Production): Finding[] =>
+  doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).flatMap((clip): Finding[] => {
+    const entry = isPlanned(clip) ? doc.storyboard?.structure?.graphics?.find((g) => g.id === clip.id) : undefined;
+    const scene = entry && doc.storyboard!.scenes.find((s) => s.scriptLineIds.includes(entry.fromLineId));
+    const held = doc.storyboard?.scenes.find((s) => s.id === clip.sceneId);
+    if (!entry || !scene || !held || scene === held || heldBy(doc, held) === null) return [];
+    return [{ code: "graphic_not_shown", severity: "info", sceneId: held.id, lineIds: [...new Set([entry.fromLineId, entry.toLineId])], message: `the motion graphic "${entry.graphic.from?.name ?? "without a name"}" is not shown: its lines moved to another scene, and it stayed in one you edited by hand; delete it there, or move its lines back` }];
+  });

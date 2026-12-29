@@ -97,7 +97,7 @@ async function readAll(): Promise<{ graphics: LibraryGraphic[]; unreadable: numb
     (await listData(FOLDER)).map(async (file) => {
       try {
         const graphic = await readDataSafe<LibraryGraphic | null>(file, null);
-        if (graphic && !graphic.content?.design) throw new Error("it holds no graphic");
+        if (graphic && !(graphic.content?.design && [graphic.id, graphic.name, graphic.updatedAt].every((v) => typeof v === "string"))) throw new Error("it holds no graphic");
         return graphic;
       } catch {
         // One damaged file hides one graphic; the person is told there is one.

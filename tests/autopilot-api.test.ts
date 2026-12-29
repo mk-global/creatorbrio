@@ -246,7 +246,7 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A video", format: "tiktok" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", brandId: "no-such-brand" })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", budgetUsd: 0 })).toBe("invalid_field");
-    expect(await refused({ instruction: "A video", format: "youtube", budgetUsd: 51 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", budgetUsd: 101 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", by: "system" })).toBeTruthy();
     expect(await refused({ instruction: "A video", format: "youtube", extra: 1 })).toBe("unknown_field");
     expect(await refused({ instruction: "A\u0007video", format: "youtube" })).toBe("invalid_field");
@@ -257,9 +257,9 @@ describe("starting from one instruction", () => {
     expect(await refused({ instruction: "A video", format: "instagram-reel", durationSeconds: 14 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 60.5 })).toBe("invalid_field");
     expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: "180" })).toBe("invalid_field");
-    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 601 })).toBe("invalid_field");
+    expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 1_801 })).toBe("invalid_field");
     // The shortest and longest it may run (#558): exactly two whole numbers, inside the format, around the length, not too close.
-    for (const durationRange of [null, [240, 420], {}, { min: 240 }, { min: 240, max: 420, aim: 300 }, { min: "240", max: 420 }, { min: 240.5, max: 420 }, { min: 29, max: 420 }, { min: 240, max: 601 }, { min: 301, max: 420 }, { min: 240, max: 299 }, { min: 280, max: 324 }]) {
+    for (const durationRange of [null, [240, 420], {}, { min: 240 }, { min: 240, max: 420, aim: 300 }, { min: "240", max: 420 }, { min: 240.5, max: 420 }, { min: 29, max: 420 }, { min: 240, max: 1_801 }, { min: 301, max: 420 }, { min: 240, max: 299 }, { min: 280, max: 324 }]) {
       expect(await refused({ instruction: "A video", format: "youtube", durationSeconds: 300, durationRange }), JSON.stringify(durationRange)).toBe("invalid_field");
     }
     expect(await refused({ instruction: "A video", format: "youtube", durationRange: { min: 240, max: 420 } })).toBe("invalid_field");
@@ -281,7 +281,7 @@ describe("starting from one instruction", () => {
     expect(await target({ format: "instagram-reel", durationSeconds: 90 })).toEqual({ min: 77_000, max: 90_000 });
     expect(await target({ format: "instagram-reel" })).toEqual({ min: 15_000, max: 90_000 });
     expect(await target({ format: "youtube" })).toEqual({ min: 30_000, max: 600_000 });
-    expect(await target({ format: "youtube", durationSeconds: 600 })).toEqual({ min: 510_000, max: 600_000 });
+    expect(await target({ format: "youtube", durationSeconds: 600 })).toEqual({ min: 510_000, max: 690_000 });
     // Any whole second, and the person's own range in place of the 15% (#558).
     expect(await target({ format: "youtube", durationSeconds: 450 })).toEqual({ min: 383_000, max: 518_000 });
     expect(await target({ format: "youtube", durationSeconds: 300, durationRange: { min: 240, max: 420 } })).toEqual({ min: 240_000, max: 420_000 });
@@ -299,7 +299,7 @@ describe("starting from one instruction", () => {
     const read = await human("read", of(id));
     expect(read.status).toBe(200);
     // The view is a fixed set of fields: nothing else from the run record reaches a client.
-    expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "passes", "progress", "reason", "report", "source", "state"]);
+    expect(Object.keys(read.body.run).sort()).toEqual(["active", "budget", "draft", "passes", "progress", "reason", "report", "source", "state"]);
     // A web run reads no collection. Once its pass begins (held at its first call) it reports its progress: under way, no step finished yet (#498).
     expect(read.body.run.source).toBeNull();
     let progress = read.body.run.progress;
@@ -552,7 +552,7 @@ describe("starting from a source collection (#471)", () => {
       await controller().idle(id);
       const production = (await human("production", of(id))).body.production;
       expect(production).toMatchObject({ workflow: "hybrid", brandId: "default" });
-      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
+      expect((await runOf(id))!.source).toEqual({ collectionId: COLLECTION, choosesFootage: true, readsSeen: true, treats: true, correctsOnly: true, steadySound: true });
       // Set when the run starts, and never on one there is already.
       expect(await controller().start(id, 5, { pipeline: "narrated" })).toMatchObject({ ok: false, code: "already_started" });
       // The researcher was given the collection's transcript, never a web page.
@@ -625,7 +625,7 @@ describe("starting from a source collection (#471)", () => {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [media(7)] });
       await controller().idle(one);
       expect(await documents()).toBe(both / 2);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)], choosesFootage: true, readsSeen: true, treats: true, correctsOnly: true, steadySound: true });
       expect((await human("read", of(one))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: [media(7)] });
       expect((await human("read", of(all))).body.run.source).toEqual({ collectionId: COLLECTION, mediaIds: null });
     } finally {
@@ -648,7 +648,7 @@ describe("starting from a source collection (#471)", () => {
     try {
       const one = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION, mediaIds: [first] });
       await controller().idle(one);
-      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true, correctsOnly: true, steadySound: true });
+      expect((await runOf(one))!.source).toEqual({ collectionId: COLLECTION, mediaIds: [first], choosesFootage: true, readsSeen: true, treats: true, correctsOnly: true, steadySound: true });
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }
@@ -660,13 +660,16 @@ describe("starting from a source collection (#471)", () => {
     await collection([first, second], [first, second], [first, second]);
     const { shots } = longFilm(first);
     await understoodFilm(dataDir(), first, shots, [storedMoment(shots, 1, 0, shots.length - 1, { seen: "A boat leaves without its crew." })]);
-    await writeFile(path.join(fakeDir, "output-find-plan.json"), JSON.stringify({ searches: [{ for: "Who is left behind", notes: ["A boat leaves."], words: ["boat"] }] }));
-    await writeFile(path.join(fakeDir, "output-find-scenes.json"), JSON.stringify({ scenes: [{ n: 1, why: "They are left." }] }));
+    // What is watched is searched for an idea, which is then tested against what was found (#585).
+    const idea = { question: "Who is left?", thesis: "Leaving is the kind thing.", obvious: "They were forgotten.", proof: [{ video: "Film", event: "A boat leaves.", changes: "It is chosen." }], against: "Nobody waves.", ending: "The empty quay." };
+    await writeFile(path.join(fakeDir, "output-idea.json"), JSON.stringify({ everybody: "A tour of the harbour.", ideas: [idea], best: 1, why: "It can be seen.", searches: [{ for: "Who is left behind", notes: ["A boat leaves."], words: ["boat"] }] }));
+    const event = { event: "The boat leaves", link: "cause", entries: [1], insight: "It is chosen.", believes: "It was planned.", newcomer: null, heard: null, whyHeard: null };
+    await writeFile(path.join(fakeDir, "output-treatment.json"), JSON.stringify({ tested: "It held.", title: "The boat", question: "Who is left?", thesis: "Leaving is the kind thing.", events: [event], withheld: "Why.", opening: { entry: 1, thought: "It goes." }, ending: { entry: 1, unsaid: "Why." }, echo: "The boat.", spare: [], seconds: 45 }));
     await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify({ claims: [] }));
     try {
       const id = await start({ instruction: "A film essay about waiting", format: "youtube", collectionId: COLLECTION });
       await controller().idle(id);
-      expect(await readFile(path.join(fakeDir, "stdin-find-scenes"), "utf-8")).toContain("A boat leaves without its crew.");
+      expect(await readFile(path.join(fakeDir, "stdin-treatment"), "utf-8")).toContain("A boat leaves without its crew.");
     } finally {
       await writeFile(path.join(fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
     }

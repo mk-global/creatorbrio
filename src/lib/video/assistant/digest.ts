@@ -6,12 +6,14 @@
  */
 import { playbookFacts } from "@/lib/video-playbook";
 import type { Finding } from "@/lib/video/autopilot/types";
+import { readMotionGraphic } from "@/lib/video/motion/design";
+import { drawnWords } from "@/lib/video/motion/measure";
 import { heldBy } from "@/lib/video/production/changes";
 import { heldLineIds } from "@/lib/video/production/claims";
 import { defaultParams } from "@/lib/video/studio/capability-forms";
 import { runningTime } from "@/lib/video/studio/media-labels";
 import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
-import type { Clip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
+import type { Clip, GraphicsClip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
 import type { MusicFile, Refs } from "./changes";
@@ -78,6 +80,15 @@ function writtenOn(params: unknown): string[] {
   return [p?.title, p?.subtitle, ...(Array.isArray(p?.cues) ? p.cues.map((c: { text?: unknown }) => c?.text) : [])].filter((t): t is string => typeof t === "string" && t !== "");
 }
 
+/** What a title, a name or a motion graphic of a scene says on screen; nothing for captions, which are the script's. */
+function wordsShown(clip: GraphicsClip, doc: Production): string {
+  const { id, params } = clip.capability;
+  if (id === "graphics.title-card" || id === "graphics.lower-third") return writtenOn({ ...(params as object), cues: undefined }).join(", ");
+  if (id !== "graphics.motion") return "";
+  const graphic = readMotionGraphic(params);
+  return graphic.ok ? drawnWords(graphic.value, doc.format).map((w) => w.lines.join(" ")).join(" / ") : "";
+}
+
 /** Whether a graphic shows only the words a new one starts with, so taking it away loses nothing anyone made. */
 export const neverWrittenOver = (clip: Clip): boolean => {
   const words = clip.kind === "graphics" ? writtenOn(clip.capability.params) : [];
@@ -114,7 +125,10 @@ function lineTimes(doc: Production, scene: Scene, range: { start: number; end: n
 }
 
 export interface DigestInput {
+  /** The production as its words are judged: with the shorter length its footage bears, where it bears no more (`madeTo`). */
   doc: Production;
+  /** The length the person asked for, whatever the footage bears. */
+  askedMs: Production["brief"]["targetDurationMs"];
   context: AssistantContext;
   refs: Refs;
   watched: readonly MediaUnderstanding[];
@@ -140,7 +154,7 @@ export function aboutOf(doc: Production, context: AssistantContext): string | nu
   return `${runningTime(Math.floor(context.frame / doc.format.fps) * 1_000_000)}${scene ? `, ${scene.title}` : ""}`;
 }
 
-export function digest({ doc, context, refs, watched, turns, findings, asked, footage, tones, typed, last, measured }: DigestInput): string {
+export function digest({ doc, askedMs, context, refs, watched, turns, findings, asked, footage, tones, typed, last, measured }: DigestInput): string {
   const scenes = doc.storyboard?.scenes ?? [];
   const ranges = sceneRanges(doc);
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((x) => [x.id, x])));
@@ -152,13 +166,13 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
   const out: string[] = [];
   const seconds = (ms: number) => `${Math.round(ms / 100) / 10} s`;
 
-  out.push(`THE VIDEO: "${flat(doc.name)}", ${clock(end, doc)} long; it was asked to be ${seconds(target.min)} to ${seconds(target.max)}.`);
+  out.push(`THE VIDEO: "${flat(doc.name)}", ${clock(end, doc)} long; it was asked to be ${seconds(askedMs.min)} to ${seconds(askedMs.max)}.${target.min === askedMs.min ? "" : ` Its footage was judged to bear about ${seconds(target.min)} to ${seconds(target.max)}, so it is made to that; longer is fine, up to the ${seconds(askedMs.max)} asked for, where there is something to say.`}`);
   if (doc.brief.objective) out.push(`WHAT IT WAS ASKED TO BE:\n${inset(cutAt(doc.brief.objective.value, 2_500))}`);
   const rules = playbookFacts(doc.brief.playbook, target, footage);
   if (rules) out.push(`HOW THIS CREATOR'S VIDEOS ARE MADE:\n${cutAt(JSON.stringify(rules), 6_000)}`);
   if (structure?.plan) out.push(`THE STORY AS PLANNED:\n${cutAt(JSON.stringify({ question: structure.plan.question, angle: structure.plan.angle, beats: structure.plan.beats.map((b) => b.beat), ending: structure.plan.ending }), 2_500)}`);
   const direction = structure?.direction;
-  out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}${tones ? "" : " The narrator's voice says nothing in a tone, so leave tones out."}`);
+  out.push(`THE WHOLE CUT: ${direction ? `film sound under the narrator ${direction.filmSound}; the film's words ${direction.dialogueCaptions ? "captioned" : "not captioned"}; ${direction.ending ? `the last picture holds ${seconds(direction.ending.holdMs)} and fades over ${seconds(direction.ending.fadeMs)}` : "it ends on the last word"}${direction.episodes ? "; the season and episode are named on screen when the story moves to another one" : ""}` : "made before film sound, dialogue captions and endings could be directed, so it has none of them"}.${footage ? "" : " It has no source footage to search."}${tones ? "" : " The narrator's voice says nothing in a tone, so leave tones out."}`);
 
   const pieces = [...refs.music].map(([label, m]) => `${label} "${cutAt(flat(m.name), 120)}" (${runningTime(Math.round(m.seconds) * 1_000_000)})`);
   const playing = structure?.music;
@@ -204,9 +218,8 @@ export function digest({ doc, context, refs, watched, turns, findings, asked, fo
       .map((c) => ({ at: clock(c.start, doc), seen: seenIn(notes, c.source) }))
       .filter((s) => s.seen !== "");
     const written = clipsOf(doc).filter((c) => c.sceneId === scene.id && c.kind === "graphics").sort((a, b) => a.start - b.start).flatMap((c) => {
-      const params = c.kind === "graphics" && (c.capability.id === "graphics.title-card" || c.capability.id === "graphics.lower-third") ? (c.capability.params as { title?: unknown; subtitle?: unknown } | null) : null;
-      const text = [params?.title, params?.subtitle].filter((t) => typeof t === "string" && t !== "").join(", ");
-      return text ? [`${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} "${cutAt(text, 160)}"`] : [];
+      const text = c.kind === "graphics" ? wordsShown(c, doc) : "";
+      return text ? [`${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${c.kind === "graphics" && c.capability.id === "graphics.motion" ? "a motion graphic: " : ""}"${cutAt(flat(text), 160)}"`] : [];
     });
     if (written.length > 0) script.push(`  written on screen: ${written.join(" | ")}`);
     if (shown.length > 0) script.push(`  on screen: ${shown.map((s) => `${s.at} ${s.seen}`).join(" | ")}`);

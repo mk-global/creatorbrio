@@ -46,7 +46,7 @@ export const ReviewView = memo(function ReviewView({ review, disabled, onApply }
       if (!next.delete(id)) next.add(id);
       return next;
     });
-  if (review.ideas.length === 0) return null;
+  if (review.ideas.length === 0 && !review.open) return null;
   return (
     <div className="mt-3">
       <ul className="space-y-2.5">
@@ -79,12 +79,22 @@ export const ReviewView = memo(function ReviewView({ review, disabled, onApply }
           </li>
         ))}
       </ul>
+      {review.open && (
+        <div className="mt-3 text-muted-foreground">
+          <p className="font-medium text-foreground">Still there, and nothing I can change here puts it right:</p>
+          <ul className="mt-1 list-disc space-y-1 pl-4">
+            {review.open.map((problem, i) => (
+              <li key={i}>{problem}</li>
+            ))}
+          </ul>
+        </div>
+      )}
       {open.length > 0 && (
         <button type="button" className="btn btn-primary btn-sm mt-3" disabled={disabled || chosen.length === 0} onClick={() => onApply(chosen.map((i) => i.id))}>
           {chosen.length === 0 ? "Tick what should be made" : chosen.length === open.length && open.length > 1 ? `Make all ${open.length} improvements` : `Make ${chosen.length} ${chosen.length === 1 ? "improvement" : "improvements"}`}
         </button>
       )}
-      <p className="mt-2 text-xs text-muted-foreground">From the script, the timing and notes on the footage. It cannot hear the voice or watch the film move.</p>
+      <p className="mt-2 text-xs text-muted-foreground">{review.watched ? "From the finished video, a picture every moment and how loud it is, with its script. It cannot hear how the voice sounds." : "From the script, the timing and notes on the footage. It cannot hear the voice or watch the film move."}</p>
     </div>
   );
 });

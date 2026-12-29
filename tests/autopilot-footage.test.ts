@@ -28,6 +28,7 @@ import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import type { Clip, Production, StillClip, VideoClip } from "@/types/production";
 import type { Finding } from "@/lib/video/autopilot/types";
 import type { LibrarySnapshot } from "@/types/source-library";
+import type { VideoPlaybook } from "@/types/playbook";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { AT, autopilotWorkspace, BRAND, PRODUCTION_ID as ID, type AutopilotWorkspace } from "./helpers/autopilot-fixtures";
 import { registerMedia } from "./helpers/media-fixtures";
@@ -37,14 +38,15 @@ import { STORY, storedMoment } from "./helpers/understanding-fixtures";
 const COLLECTION = FIXTURE_COLLECTIONS.shorts;
 const CLIP = FIXTURE_MEDIA.clip;
 const S = 1_000_000;
-/** The fixture's film with ten more shots of 4 s, inside the stretch where anyone speaks: enough to show under a minute of narration. */
+/** The fixture's film with more shots of 4 s, inside the stretch where anyone speaks: by default ten, enough to show under a minute of narration. */
 const library = createSourceLibrary(longer(fixtureSnapshot()));
-function longer(snapshot: LibrarySnapshot): LibrarySnapshot {
+function longer(snapshot: LibrarySnapshot, shots = 16): LibrarySnapshot {
   const film = snapshot.analyses.find((a) => a.mediaId === CLIP)!;
-  for (let i = film.shots.length; i < 16; i++) film.shots.push({ id: `shot${String(i + 1).padStart(3, "0")}`, startUs: i * 4 * S, endUs: (i + 1) * 4 * S });
-  film.scenes.push({ id: "scene004", startUs: 24 * S, endUs: 64 * S, shotIds: film.shots.slice(6).map((s) => s.id), characters: [], summary: "They wait on the quay." });
-  film.durationUs = 64 * S;
-  film.transcript.words.push({ id: "w-last", text: "Goodbye.", startUs: 62 * S, endUs: 63 * S, kind: "word" });
+  const endS = shots * 4;
+  for (let i = film.shots.length; i < shots; i++) film.shots.push({ id: `shot${String(i + 1).padStart(3, "0")}`, startUs: i * 4 * S, endUs: (i + 1) * 4 * S });
+  film.scenes.push({ id: "scene004", startUs: 24 * S, endUs: endS * S, shotIds: film.shots.slice(6).map((s) => s.id), characters: [], summary: "They wait on the quay." });
+  film.durationUs = endS * S;
+  film.transcript.words.push({ id: "w-last", text: "Goodbye.", startUs: (endS - 2) * S, endUs: (endS - 1) * S, kind: "word" });
   film.transcript.utterances.push({ id: "s-last", wordIds: ["w-last"] });
   return snapshot;
 }
@@ -95,7 +97,7 @@ let service: ProductionService;
 let calls: ModelCall[];
 const answer = (role: string, value: unknown) => writeFile(path.join(ws.fakeDir, `output-${role}.json`), JSON.stringify(value));
 
-beforeEach(async () => {
+async function fresh(playbook?: VideoPlaybook) {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
@@ -107,9 +109,10 @@ beforeEach(async () => {
   await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S }]);
   // The preview file film is measured on; what is in it is each test's to say.
   await writeFile(path.join(ws.media.objectDir(CLIP), "proxy.mp4"), "a preview");
-  const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Why they open the door", fromCollection: true }));
+  const created = await ws.store.create(newAutopilotProduction({ id: ID, name: "Signal", at: AT, format: "youtube", instruction: "Why they open the door", fromCollection: true, playbook }));
   if (created.status !== "applied") throw new Error(created.status);
-});
+}
+beforeEach(() => fresh());
 afterEach(async () => {
   vi.restoreAllMocks();
   await ws.dispose();
@@ -119,7 +122,7 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 const notChosen = (report: { findings: Finding[] }) => report.findings.find((f) => f.code === "footage_not_chosen");
 /** Measures the film as having a picture throughout, unless a test says otherwise (#581). */
 const clear = async () => [];
-async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics, measureFilm = clear }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"]; measureFilm?: PassDeps["measureFilm"] } = {}) {
+async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics, measureFilm = clear, from = library }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"]; measureFilm?: PassDeps["measureFilm"]; from?: PassDeps["library"] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
@@ -130,7 +133,7 @@ async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
-    service, ledger: l, library, moments, ...(graphics ? { graphics } : {}),
+    service, ledger: l, library: from, moments, ...(graphics ? { graphics } : {}),
     runtime: Object.assign(Object.create(null), { route: real.route.bind(real), call: (call: ModelCall) => (calls.push(call), real.call(call)) }) as ModelRuntime,
     brand: { ...BRAND, narration: { engine: "elevenlabs", voiceId: "voice-1" } },
     signal: new AbortController().signal, now: () => new Date().toISOString(), log: () => undefined, pollMs: 10,
@@ -196,6 +199,114 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(again.report.footage).toEqual(report.footage);
   });
 
+  it("tells the editor how much its creator likes held still, once no frame is held by the writer (#585)", async () => {
+    const read = () => readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8");
+    await ws.dispose();
+    await fresh({ mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures: { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 15 } } });
+    await pass();
+    expect(await read()).not.toContain("held still:");
+    await ledger().updateRun((r) => ({ ...r!, source: { ...r!.source!, treats: true } }));
+    await edit([{ op: "editScriptLine", lineId: (await doc()).storyboard!.scenes[2].scriptLineIds[0], text: "So the door was only ever a door, and the letter is what they were all of them talking about, right from the very first word anyone said." }]);
+    await pass();
+    expect(await read()).toContain("about 30% of a video's pictures to be frames held still:");
+  });
+
+  it("names the season and episode once where the video asks for it, keeps it, and takes it away as one step (#587)", async () => {
+    await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S, originalName: "Harbour - S02E05 - Low Water.mkv" }]);
+    const labels = async () => (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).flatMap((c) => (c.kind === "graphics" && c.capability.id === "graphics.episode-label" ? [[c.sceneId, (c.capability.params as { text: string }).text]] : []));
+    await pass();
+    // A video that does not ask for it, as every one made before, has none.
+    expect(await labels()).toEqual([]);
+    const { structure, scenes } = (await doc()).storyboard!;
+    await edit([{ op: "setStoryStructure", structure: { ...structure!, direction: { ...structure!.direction!, episodes: true } } }]);
+    await pass();
+    // The whole film is one episode: it is named once, on the first scene long enough to read it.
+    const named = await labels();
+    expect(named).toHaveLength(1);
+    expect(named[0][1]).toBe("Season 2, Episode 5");
+    expect(scenes.map((x) => x.id)).toContain(named[0][0]);
+    expect((await pass()).report.committedChangeSets).toBe(0);
+    expect(await labels()).toEqual(named);
+    await edit([{ op: "setStoryStructure", structure: structure! }]);
+    await pass();
+    expect(await labels()).toEqual([]);
+  });
+
+  /** The scenes with an episode label, and what each says. */
+  const labelled = async () => (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).flatMap((c) => (c.kind === "graphics" && c.capability.id === "graphics.episode-label" ? [[c.sceneId, (c.capability.params as { text: string }).text]] : []));
+  const spanOf = (d: Production, sceneId: string) => film(d, sceneId).reduce((span, c) => ({ start: Math.min(span.start, c.start), end: Math.max(span.end, c.start + c.duration) }), { start: Infinity, end: 0 });
+  /** A video of one episode, made without labels; `show` turns them on or off as the person's change. */
+  async function episode() {
+    await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S, originalName: "Harbour - S02E05 - Low Water.mkv" }]);
+    await pass();
+    const structure = (await doc()).storyboard!.structure!;
+    return (show: boolean) => edit([{ op: "setStoryStructure", structure: { ...structure, direction: { ...structure.direction!, ...(show ? { episodes: true } : {}) } } }]);
+  }
+  const mine = (start: number, duration: number) => ({ op: "insertClip", trackId: "t-titles", clip: { kind: "graphics", id: "clip-mine", start, duration, capability: { id: "graphics.lower-third", version: "1.0.0", params: { title: "Low water" } }, layer: "front" } });
+
+  it("gives the label up where the person placed a title, to the next scene of the episode, and never holds the video for it (#587)", async () => {
+    const show = await episode();
+    await edit([mine(spanOf(await doc(), "scene-2").start + 20, 60)]);
+    await show(true);
+    const { run, report } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(codes(report)).not.toContain("clip_in_the_way");
+    expect(await labelled()).toEqual([["scene-3", "Season 2, Episode 5"]]);
+    expect((await pass()).report.committedChangeSets).toBe(0);
+    // Taken away again, the label is where it would have been.
+    await edit([{ op: "removeClip", clipId: "clip-mine", ripple: false }]);
+    await pass();
+    expect(await labelled()).toEqual([["scene-2", "Season 2, Episode 5"]]);
+  });
+
+  it("gives a label up to a title that lies over its scene once the one before is shorter (#587)", async () => {
+    const show = await episode();
+    await show(true);
+    // The first narrator scene shows nothing of the episode's name while a title is over its start, so the last one does.
+    const [second, third] = [spanOf(await doc(), "scene-2"), spanOf(await doc(), "scene-3")];
+    await edit([{ ...mine(second.start, 60), clip: { ...mine(second.start, 60).clip, id: "clip-first" } }, mine(third.start - 70, 60)]);
+    await pass();
+    expect(await labelled()).toEqual([["scene-3", "Season 2, Episode 5"]]);
+    await answer("footage-editor", { lines: [{ line: "L1", shots: [shot(1)], why: "Another." }, { line: "L2", shots: [shot(2)], why: "And another." }] });
+    await edit([{ op: "editScriptLine", lineId: (await doc()).storyboard!.scenes[1].scriptLineIds[1], text: "And yet nobody in the room moves at all." }]);
+    const { run, report } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(codes(report)).not.toContain("clip_in_the_way");
+    const now = await doc();
+    const title = now.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === "clip-mine")!;
+    expect(title.start + title.duration).toBeGreaterThan(spanOf(now, "scene-3").start);
+    expect(await labelled()).toEqual([]);
+  });
+
+  it("asks the person nothing about the label of a scene they edited, and leaves it there (#587)", async () => {
+    const show = await episode();
+    await show(true);
+    await pass();
+    const [[sceneId]] = await labelled();
+    const [clip] = film(await doc(), sceneId!);
+    await edit([{ op: "trimClip", clipId: clip.id, edge: "out", toFrame: clip.start + 45 }]);
+    // What it shows is named, so no other scene names it again.
+    expect(codes((await pass()).report)).not.toContain("hand_edit_kept");
+    expect(await labelled()).toEqual([[sceneId, "Season 2, Episode 5"]]);
+    await show(false);
+    expect(codes((await pass()).report)).not.toContain("hand_edit_kept");
+    expect(await labelled()).toEqual([[sceneId, "Season 2, Episode 5"]]);
+  });
+
+  it("does not name an episode again whose label the person took off (#587)", async () => {
+    const show = await episode();
+    await show(true);
+    await pass();
+    const [[sceneId]] = await labelled();
+    const label = (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.kind === "graphics" && c.capability.id === "graphics.episode-label")!;
+    expect(label.sceneId).toBe(sceneId);
+    // What it said is kept with the scene, so it need not be guessed once it is gone.
+    expect((await ledger().listSteps()).find((r) => r.kind === "realize" && r.unit === sceneId && "episode" in r.inputs)!.outputs.episode).toBe("Season 2, Episode 5");
+    await edit([{ op: "removeClip", clipId: label.id, ripple: false }]);
+    await pass();
+    expect(await labelled()).toEqual([]);
+  });
+
   it("chooses again only for the scene whose line changed, and passes over what the others show", async () => {
     await pass();
     const d = await doc();
@@ -210,6 +321,23 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     // The boat and the lantern are shown by the scene that stands, so the letter is the first of what is left.
     expect(report.footage!.find((f) => f.sceneId === third.id)!.lines[0].moments[0].momentId).toBe("m0004");
     expect(await readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8")).toContain("Moments (2)");
+  });
+
+  it("shows a picture placed on a line although another scene shows it, held or moving, and leaves that scene alone (#584)", async () => {
+    await pass();
+    const d = await doc();
+    const [, second, third] = d.storyboard!.scenes;
+    const at = 46 * S;
+    const shows = (doc: Production, sceneId: string) => doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).some((c) => c.sceneId === sceneId && ((c.kind === "video" && c.source.inUs <= at && at < c.source.outUs) || (c.kind === "still" && c.frameUs === at)));
+    expect([shows(d, second.id), shows(d, third.id)]).toEqual([true, false]);
+    for (const hold of [false, true]) {
+      await edit([{ op: "editScene", sceneId: third.id, patch: { cut: { footage: [{ lineId: third.scriptLineIds[0], source: { mediaId: CLIP, inUs: 44 * S, outUs: 48 * S }, atUs: at, ...(hold ? { hold } : {}) }] } } }]);
+      await pass();
+      const after = await doc();
+      expect(shows(after, third.id)).toBe(true);
+      expect(film(after, second.id).map((c) => c.source)).toEqual(film(d, second.id).map((c) => c.source));
+    }
+    expect((await pass()).report.committedChangeSets).toBe(0);
   });
 
   it("makes the video all the same when the choice fails, says so, and gives up after three tries, for one search", async () => {
@@ -357,6 +485,55 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(read).toContain("L3 [find");
     expect(read).not.toContain("L1 [find");
     expect((await doc()).revision).toBe(first.revision);
+  });
+
+  it("chooses for a long script a stretch at a time, each told what the others chose, and keeps what they bought when one fails (#586)", async () => {
+    const kinds = ["quiet", "narrow", "broken", "distant", "painted", "crowded", "empty", "sunken", "silver", "wooden", "hollow", "frozen", "crooked", "faded", "heavy", "shallow", "patient", "northern"];
+    const things = ["harbour", "ladder", "window", "signal", "engine", "stairway", "garden", "market", "tunnel", "tower", "bridge", "lantern", "kitchen", "island"];
+    // As many lines as eight chapters hold after the film's own first section: a video of nearly nine minutes, in short lines.
+    const said = kinds.flatMap((kind) => things.map((thing) => `The ${kind} ${thing} still waits.`)).slice(0, 248);
+    const sections = [SCRIPT.chapters[0].sections[0], ...Array.from({ length: 31 }, (_, i) => says("context", ...said.slice(i * 8, i * 8 + 8)))];
+    await answer("director", { ...SCRIPT, chapters: Array.from({ length: 8 }, (_, i) => ({ title: `Part ${"ABCDEFGH"[i]}`, sections: sections.slice(i * 4, i * 4 + 4) })) });
+    const choosing = (at: number, why: string) => ({ lines: said.map((_, i) => ({ line: `L${i + 1}`, shots: i + 1 === at ? [shot(1)] : [], why: i + 1 === at ? why : "" })) });
+    await answer("footage-editor.1", choosing(1, "They wait."));
+    await answer("footage-editor.2", { nothing: true });
+    await answer("footage-editor.3", choosing(248, "The light swings."));
+    await answer("footage-editor.4", choosing(124, "It is opened."));
+    // A film long enough that no scene shows its end by nearness, where the moments are, well apart.
+    const film = createSourceLibrary(longer(fixtureSnapshot(), 250));
+    const { shots } = film.analysis(CLIP)!;
+    await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 1_000 * S }]);
+    const long = { from: film, ...seeing(["A lantern swings", "Someone lifts a letter", "A boat leaves", "A door stays shut"].map((seen, i) => storedMoment(shots, i + 1, 160 + i * 20, 160 + i * 20, { seen, kinds: ["action"] })), shots) };
+    const find = ({ input }: ModelCall) => [...input.matchAll(/L(\d+) \[find/g)].map((m) => Number(m[1]));
+
+    const { run, report } = await pass(long);
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const editors = calls.filter((c) => c.role === "footage.editor");
+    // Three calls of about as many lines, each with the whole script, that may spend and take more than a short script's.
+    expect(editors.map(find).flat()).toEqual(said.map((_, i) => i + 1));
+    expect(calls.filter((c) => c.role === "footage.search").map(find)).toEqual(editors.map(find));
+    expect(editors).toHaveLength(3);
+    for (const c of editors) {
+      expect(find(c).length).toBeLessThanOrEqual(100);
+      expect(said.every((line) => c.input.includes(line))).toBe(true);
+      expect(c.capUsd).toBeCloseTo(DEFAULT_ROUTES["footage.editor"].capUsd + (find(c).length - 60) * 0.01);
+      expect(c.timeoutMs).toBeGreaterThan(DEFAULT_ROUTES["footage.editor"].timeoutMs);
+    }
+    // The third knows what the first chose, and is not offered it again; the second's answer was unusable, and costs no other scene.
+    expect(editors.map((c) => c.input.match(/Moments \(\d+\)/)![0])).toEqual(["Moments (4)", "Moments (3)", "Moments (3)"]);
+    expect(editors[2].input).toContain(`${said[0]} [already shows: They wait.]`);
+    const scenes = (await doc()).storyboard!.scenes.filter((s) => s.id !== "scene-1");
+    const failed = scenes.filter((s) => !report.footage!.some((f) => f.sceneId === s.id));
+    expect(failed.flatMap((s) => s.scriptLineIds)).toHaveLength(find(editors[1]).length);
+    expect(notChosen(report)).toMatchObject({ resumable: true, message: expect.stringContaining(`the narration of ${failed.length} scenes`) });
+
+    // Resume buys only what failed.
+    const next = await pass(long);
+    expect([bought("footage.search"), bought("footage.editor"), notChosen(next.report)]).toEqual([3, 4, undefined]);
+    expect(find(calls.at(-1)!)).toEqual(find(editors[1]));
+    expect(calls.at(-1)!.input).toContain(`${said[247]} [already shows: The light swings.]`);
+    expect(next.report.footage!.map((f) => f.sceneId)).toEqual(scenes.map((s) => s.id));
+    expect(next.report.footage!.filter((f) => !failed.some((s) => s.id === f.sceneId))).toEqual(report.footage);
   });
 
   it("goes on when the budget does not cover the search and the choice together, and buys neither until it does", async () => {
@@ -711,6 +888,144 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       expect(who).toContain("Cleo");
       expect(told).toContain("Cleo: A door stays shut");
       for (const name of who) expect(told).toContain(`${name}: `);
+    });
+
+    it("shows a picture of the person its line names, of the film the library holds, and tells both readers who is in it (#589)", async () => {
+      const { design: intro, category: kind, ...rest } = structuredClone(STARTERS.find((s) => s.id === "starter-character-intro")!);
+      const introduces = async (): Promise<LibraryGraphic[]> => [{ ...rest, category: kind as LibraryGraphic["category"], format: 1, collection: null, favourite: false, brandId: null, parentId: null, origin: "starter", revision: 1, content: { design: intro, values: {}, style: {}, speed: 1 }, versions: [], createdAt: AT, updatedAt: AT }];
+      // Ada is alone in the moment of the letter, and its note names her.
+      const seen = seeing(SEEN.moments.map((m) => (m.id === "m0004" ? { ...m, people: [{ who: "Ada", basis: "named" as const }], pictures: [{ ...m.pictures[0], use: ["reaction" as const], shows: "Ada, close, reads a letter" }] } : m)));
+      await pass(seen);
+      const line = (await doc()).storyboard!.scenes[1].scriptLineIds[0];
+      await edit([{ op: "editScriptLine", lineId: line, text: "Ada is the one who says it as clearly as a warning is ever said, and still it does not do what a warning is supposed to do." }]);
+      await answer("graphics-editor", { graphics: [{ graphic: 1, from: "L1", to: "L1", lands: "", values: { photo: "P1", name: "Ada" }, why: "It is about her." }] });
+      await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
+      await ledger().updateRun((r) => ({ ...r!, choosesGraphics: true }));
+      const { run } = await pass({ ...seen, graphics: introduces });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const [entry] = (await doc()).storyboard!.structure!.graphics!;
+      expect(entry.graphic.values).toMatchObject({ name: "Ada", photo: { mediaId: CLIP, frameUs: 34 * S } });
+      expect((await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).filter((c) => "plannedAt" in c)).toHaveLength(1);
+      expect(calls.find((c) => c.systemPrompt.includes(CHOOSING))!.input).toMatch(/P1: Ada, alone\. Ada, close, reads a letter/);
+      expect(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input).toMatch(/- a picture \(Photograph\): Ada, alone\. Ada, close, reads a letter/);
+    });
+
+    describe("when the film under one that was passed changes (#585)", () => {
+      const labels = async () => (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).filter((c) => "plannedAt" in c);
+      const checks = () => calls.filter((c) => c.systemPrompt.includes(CHECKING));
+      const left = (report: { findings: Finding[] }) => report.findings.filter((f) => f.code === "graphic_not_shown").map((f) => f.message);
+      /** What a look at the draft does: the line keeps its words and gets other footage, or its own back. */
+      const otherFilm = async (on: boolean) => {
+        const line = (await doc()).storyboard!.scenes[1].scriptLineIds[0];
+        await edit([{ op: "editScene", sceneId: "scene-2", patch: { cut: on ? { footage: [{ lineId: line, source: { mediaId: CLIP, inUs: 56 * S, outUs: 60 * S }, atUs: 58 * S }] } : null } }]);
+      };
+      const verdict = (ok: boolean) => answer("graphics-check", { checks: [{ graphic: 1, ok, problem: ok ? "" : "Somebody else is seen." }] });
+
+      it("leaves it out when it does not fit who is seen now, says so, and shows it again with its own film", async () => {
+        await labelled({});
+        const [before] = await labels();
+        await otherFilm(true);
+        await verdict(false);
+        const { run, report } = await pass({ ...named(), graphics });
+        expect([run.state, await labels()]).toEqual(["idle", []]);
+        expect(checks()).toHaveLength(2);
+        expect(checks()[1].input).toMatch(/On screen while it is there: Cleo: /);
+        expect(left(report)).toEqual([expect.stringContaining("not passed when it was read again (Somebody else is seen)")]);
+        const again = await pass({ ...named(), graphics });
+        // The reason is kept with the verdict, so a pass that asks nothing says the same.
+        expect([again.report.committedChangeSets, checks().length, left(again.report)]).toEqual([0, 2, left(report)]);
+        await otherFilm(false);
+        expect(left((await pass({ ...named(), graphics })).report)).toEqual([]);
+        expect((await labels()).map((c) => c.id)).toEqual([before.id]);
+        expect([checks().length, calls.filter((c) => c.systemPrompt.includes(CHOOSING)).length]).toEqual([2, 1]);
+      });
+
+      it("keeps it when it still fits, checked once", async () => {
+        await labelled({});
+        await otherFilm(true);
+        await verdict(true);
+        await pass({ ...named(), graphics });
+        await pass({ ...named(), graphics });
+        expect([(await labels()).length, checks().length]).toEqual([1, 2]);
+      });
+
+      it("shows none that could not be checked again, and finishes the video", async () => {
+        await labelled({});
+        await otherFilm(true);
+        await writeFile(path.join(ws.fakeDir, "output-graphics-check.json"), "not json");
+        const { run, report } = await pass({ ...named(), graphics });
+        expect([run.state, await labels(), left(report)]).toEqual(["idle", [], [expect.stringContaining("could not be checked again")]]);
+      });
+
+      it("leaves one the person moved where they put it, reads it again only when the film changes, and then tells them", async () => {
+        await labelled({});
+        const [clip] = await labels();
+        await edit([{ op: "moveClip", clipId: clip.id, start: clip.start + 6 }]);
+        await verdict(false);
+        const changed = (report: { findings: Finding[] }) => report.findings.filter((f) => f.code === "graphic_film_changed").length;
+        const moved = await pass({ ...named(), graphics });
+        expect([checks().length, changed(moved.report)]).toEqual([1, 0]);
+        await otherFilm(true);
+        const { report } = await pass({ ...named(), graphics });
+        expect([(await labels()).map((c) => c.id), checks().length, changed(report), left(report)]).toEqual([[clip.id], 2, 1, []]);
+        expect([changed((await pass({ ...named(), graphics })).report), checks().length]).toEqual([1, 2]);
+      });
+
+      it("does not read one again whose line changed and got no other, and shows it once the line is back (#589)", async () => {
+        await labelled({});
+        const [before] = await labels();
+        const line = (await doc()).storyboard!.scenes[1].scriptLineIds[0];
+        const said = (await doc()).script!.sections.flatMap((s) => s.lines).find((l) => l.id === line)!.text;
+        const say = (text: string) => edit([{ op: "editScriptLine", lineId: line, text }]);
+        await say(said.replace("warning", "promise"));
+        await otherFilm(true);
+        await writeFile(path.join(ws.fakeDir, "output-graphics-editor.json"), "not json");
+        await verdict(false);
+        await pass({ ...named(), graphics });
+        expect([checks().length, await labels()]).toEqual([1, []]);
+        await say(said);
+        await verdict(true);
+        const { report } = await pass({ ...named(), graphics });
+        expect([(await labels()).map((c) => c.id), checks().length, left(report)]).toEqual([[before.id], 2, []]);
+      });
+
+      it("reads one the person moved again when the film changes where they put it, though not where it was (#589)", async () => {
+        await answer("footage-editor", { lines: [{ ...CHOICE.lines[0], shots: [shot(BOAT)] }, { ...CHOICE.lines[1], shots: [shot(LETTER)] }, { ...CHOICE.lines[2], shots: [shot(4)] }] });
+        await labelled({});
+        const d = await doc();
+        const [clip] = await labels();
+        const letter = film(d, "scene-2").find((c) => shows(c, 34))!;
+        await edit([{ op: "moveClip", clipId: clip.id, start: letter.start + 10 }]);
+        await verdict(false);
+        await pass({ ...named(), graphics });
+        // Moved again, it is still a move.
+        await edit([{ op: "moveClip", clipId: clip.id, start: letter.start + 12 }]);
+        const moved = await pass({ ...named(), graphics });
+        const told = (report: { findings: Finding[] }) => report.findings.filter((f) => f.code === "graphic_film_changed").length;
+        expect([checks().length, told(moved.report)]).toEqual([1, 0]);
+        const line = d.storyboard!.scenes[1].scriptLineIds[1];
+        await edit([{ op: "editScene", sceneId: "scene-2", patch: { cut: { footage: [{ lineId: line, source: { mediaId: CLIP, inUs: 56 * S, outUs: 60 * S }, atUs: 58 * S }] } } }]);
+        const { report } = await pass({ ...named(), graphics });
+        expect([checks().length, told(report), (await labels()).length]).toEqual([2, 1, 1]);
+      });
+
+      it("reads the film where the person had put the one it takes the place of", async () => {
+        await answer("footage-editor", { lines: [{ ...CHOICE.lines[0], shots: [shot(BOAT)] }, { ...CHOICE.lines[1], shots: [shot(LETTER)] }, { ...CHOICE.lines[2], shots: [shot(4)] }] });
+        await labelled({});
+        const d = await doc();
+        const [clip] = await labels();
+        const letter = film(d, "scene-2").find((c) => shows(c, 34))!;
+        // They put it over the letter, which Ada holds, and then its line is said another way.
+        await edit([{ op: "moveClip", clipId: clip.id, start: letter.start + 85 }, { op: "trimClip", clipId: clip.id, edge: "out", toFrame: letter.start + 103 }]);
+        const line = d.storyboard!.scenes[1].scriptLineIds[0];
+        const said = d.script!.sections.flatMap((s) => s.lines).find((l) => l.id === line)!.text;
+        await edit([{ op: "editScriptLine", lineId: line, text: `${said.replace(/[.]$/, "")}, a warning all the same.` }]);
+        await pass({ ...named(), graphics });
+        expect(checks()).toHaveLength(2);
+        const told = /On screen while it is there: (.*)/.exec(checks()[1].input)![1];
+        expect(told).toContain("Ada: ");
+        expect(told).not.toContain("Ben: ");
+      });
     });
 
     it("reads the same after the video is laid out, so a check that failed is made again without choosing again", async () => {

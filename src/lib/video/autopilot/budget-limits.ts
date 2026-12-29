@@ -7,7 +7,7 @@
 // searches, a verification per claim, the script and its line revisions. Spend is
 // usually far below this; the cap is what lets those reservations fit.
 export const DEFAULT_BUDGET_USD = 8;
-export const MAX_BUDGET_USD = 50;
+export const MAX_BUDGET_USD = 100;
 
 /**
  * The largest narration cap a person may set, in characters (#348). Through

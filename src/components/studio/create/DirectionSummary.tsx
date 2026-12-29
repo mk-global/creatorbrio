@@ -17,7 +17,7 @@ import type { DialoguePreference } from "@/lib/video/studio/creative-presets";
 import type { VideoFormat } from "@/lib/video/studio/creation-prefs";
 import type { VoiceChoice } from "@/lib/video/studio/narration-choice";
 import { chosenLength, type LengthChoice } from "@/lib/video/studio/video-length";
-import { PLATFORMS, STUDIO_BUDGET_USD } from "@/lib/video/studio/video-start";
+import { PLATFORMS, studioBudgetUsd } from "@/lib/video/studio/video-start";
 import type { Brand } from "@/types/brand";
 import { cn } from "@/lib/utils";
 import { BalanceRow } from "./BalanceRow";
@@ -44,10 +44,10 @@ export interface SummaryValues extends LengthChoice {
 /** What a video from footage is made from: read, still being read, or not found (`null` for a video from a topic). */
 export type Footage = { status: "ready"; title: string; films: number; minutes: number | null } | { status: "loading" } | { status: "missing" } | null;
 
-/** The model spending limit the video starts with: the one typed under Advanced settings when it is a valid amount, else the Studio's. */
-function spendingLimit(typed: string): string {
+/** The model spending limit the video starts with: the one typed under Advanced settings when it is a valid amount, else the Studio's for its length. */
+function spendingLimit(typed: string, usual: number): string {
   const n = Number(typed.trim());
-  return `$${(typed.trim() !== "" && Number.isFinite(n) && n > 0 && n <= MAX_BUDGET_USD ? n : STUDIO_BUDGET_USD).toFixed(2)}`;
+  return `$${(typed.trim() !== "" && Number.isFinite(n) && n > 0 && n <= MAX_BUDGET_USD ? n : usual).toFixed(2)}`;
 }
 
 export function DirectionSummary({
@@ -75,6 +75,7 @@ export function DirectionSummary({
   onGenerate: () => void;
 }) {
   const length = chosenLength(values.format, values);
+  const usualBudget = studioBudgetUsd(length.seconds);
   // The length the script is written to; null while what was typed cannot be used, and then nothing is worked out from it.
   const seconds = length.aim;
   const narrated = values.narration && voice.available;
@@ -174,7 +175,7 @@ export function DirectionSummary({
             <label htmlFor="video-budget" className="block text-[13px] font-semibold text-ink">
               Model spending limit (USD)
             </label>
-            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={STUDIO_BUDGET_USD.toFixed(2)} className={cn(controlClass, "mt-1.5 tabular-nums")} />
+            <input id="video-budget" inputMode="decimal" value={values.budgetUsd} onChange={(e) => onChange({ budgetUsd: e.target.value })} placeholder={usualBudget.toFixed(2)} className={cn(controlClass, "mt-1.5 tabular-nums")} />
             <p className="mt-1 text-[12.5px] text-graphite">A ceiling, not a charge: the run stops before passing it, and most videos use far less.</p>
           </div>
           <div>
@@ -196,7 +197,7 @@ export function DirectionSummary({
             {error}
           </p>
         )}
-        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd)} of model spending. You can edit everything after.</p>
+        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd, usualBudget)} of model spending. CreatorBrio looks over its own draft first, so small still pictures of it go to Claude. You can edit everything after.</p>
       </div>
     </aside>
   );

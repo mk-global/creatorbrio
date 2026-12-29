@@ -70,7 +70,11 @@ export function entryShown(doc: Pick<Production, "script" | "storyboard" | "rese
 /** Whether the clip of a graphic from the plan may be shown now: the one rule for it, which preview, render and export follow. */
 export function graphicShown(doc: Pick<Production, "script" | "storyboard" | "research">, clip: GraphicsClip, ok: ReadonlySet<string>): GraphicShown {
   const entry = doc.storyboard?.structure?.graphics?.find((g) => g.id === clip.id);
-  return entry ? entryShown(doc, entry, clip.capability.params as unknown as MotionGraphic, ok) : { shown: false, why: "it is no longer in the video's plan" };
+  if (!entry) return { shown: false, why: "it is no longer in the video's plan" };
+  // A scene edited by hand keeps its clips when its lines move to another.
+  const scene = doc.storyboard!.scenes.find((s) => s.scriptLineIds.includes(entry.fromLineId));
+  if (scene && scene.id !== clip.sceneId) return { shown: false, why: "the lines it is about are in another scene now" };
+  return entryShown(doc, entry, clip.capability.params as unknown as MotionGraphic, ok);
 }
 
 const plannedClips = (doc: Production): Map<string, GraphicsClip> => new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c): c is GraphicsClip => isPlanned(c)).map((c) => [c.id, c])));

@@ -38,6 +38,7 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     return clip ? JSON.stringify({ ...clip, start: undefined, provenance: undefined }) : null;
   }
   if (change.do === "ending") return JSON.stringify(direction?.ending ?? null);
+  if (change.do === "episode_labels") return JSON.stringify(direction?.episodes ?? false);
   if (change.do === "music") return JSON.stringify([doc.storyboard?.structure?.music ?? null, handMusic(doc).map((c) => ({ ...c, start: undefined, provenance: undefined }))]);
   if ("line" in change) {
     const line = linesOf(doc.script?.sections ?? []).get(refs.lines.get(change.line) ?? "");

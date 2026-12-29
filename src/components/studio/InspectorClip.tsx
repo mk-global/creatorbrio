@@ -38,6 +38,7 @@ export function InspectorClip({ facts, draft, updateDraft, motionDraft, setMotio
   const { clip } = facts;
   const tc = (frame: number) => formatTimecode(frame, fps);
   const isFade = clip.kind === "graphics" && clip.capability.id === "graphics.fade";
+  const isLabel = clip.kind === "graphics" && clip.capability.id === "graphics.episode-label";
   const kind = clip.kind === "graphics" ? graphicKindOf(clip.capability.id, clip.capability.version) : null;
 
   return (
@@ -46,7 +47,7 @@ export function InspectorClip({ facts, draft, updateDraft, motionDraft, setMotio
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-sm font-semibold">{facts.kindLabel}</h2>
           <p className="truncate text-[11px] text-muted-foreground">
-            {facts.mediaLabel ?? (clip.kind === "graphics" ? (kind || isFade || isMotionClip(clip) ? null : `${clip.capability.id} ${clip.capability.version}`) : clip.id)}
+            {facts.mediaLabel ?? (clip.kind === "graphics" ? (kind || isFade || isLabel || isMotionClip(clip) ? null : `${clip.capability.id} ${clip.capability.version}`) : clip.id)}
           </p>
         </div>
         <Button variant="ghost" size="icon" className="-mr-1 h-7 w-7 shrink-0" onClick={() => select(null)} aria-label="Deselect clip">
@@ -79,7 +80,8 @@ export function InspectorClip({ facts, draft, updateDraft, motionDraft, setMotio
       )}
       {clip.kind === "graphics" && isMotionClip(clip) && <InspectorMotion key={clip.id} clip={clip} draft={motionDraft} onDraft={(next) => setMotionDraft(clip.id, next)} />}
       {isFade && <p className="px-4 py-3 text-xs text-muted-foreground">The picture fades to black over this clip. Trim it on the timeline to make the fade longer or shorter.</p>}
-      {clip.kind === "graphics" && !kind && !isFade && !isMotionClip(clip) && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
+      {isLabel && <p className="px-4 py-3 text-xs text-muted-foreground">Names the season and episode when the story moves to another one. To leave these labels out of the whole video, ask the assistant.</p>}
+      {clip.kind === "graphics" && !kind && !isFade && !isLabel && !isMotionClip(clip) && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
       {clip.kind === "video" && <FreezeFrame clipId={clip.id} />}
       {clip.kind === "still" && <HoldControls clip={clip} />}
       {(clip.kind === "video" || clip.kind === "audio") && (

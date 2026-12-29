@@ -17,7 +17,27 @@ export interface AssistantContext {
 export const ASSISTANT_LIMITS = { text: 2_000, words: 400, turns: 60 } as const;
 
 /** What a review may hold (#557). */
-export const REVIEW_LIMITS = { ideas: 7, changes: 10 } as const;
+export const ASSISTANT_MODEL = "claude-opus-5-6";
+/** The most one watching of a draft may cost, with the pictures it chooses and one repair (#584). */
+export const WATCH_CAP_USD = 4;
+
+/** What came of watching a finished draft for automatic production (#584). */
+export interface DraftReview {
+  /** Why it could not be watched, in words for the creator; null when it was. */
+  failed: string | null;
+  /** The creator stopped it. */
+  stopped: boolean;
+  /** What was changed, written from the changes themselves; empty when nothing was. */
+  changed: string[];
+  /** What would still lose a viewer. */
+  open: string[];
+  /** What its calls cost; null when one of them did not say. */
+  costUsd: number | null;
+  /** Why it counts for nothing: Claude could not be started or the person's plan did not carry it (`refused`), or the video was changed since the file was made (`outdated`). */
+  uncounted?: "refused" | "outdated";
+}
+
+export const REVIEW_LIMITS = { ideas: 7, changes: 10, watched: 14 } as const;
 
 /** One improvement a review proposes, ready to be made. */
 export interface ReviewIdea {
@@ -30,6 +50,8 @@ export interface ReviewIdea {
   /** What would change, written by the server from the change itself. */
   changes: string[];
   narration: AssistantTurn["narration"];
+  /** It would lose a viewer, as one who watched the finished video saw it (#584). */
+  serious?: true;
   /** It was made, and not taken back. */
   made: boolean;
 }
@@ -38,6 +60,10 @@ export interface Review {
   /** What the video does well and keeps. */
   works: string;
   ideas: ReviewIdea[];
+  /** The finished video was watched for it (#584), not only its cut read. */
+  watched?: true;
+  /** What is wrong that no change the assistant can make would put right. */
+  open?: string[];
 }
 
 /** What an answer came to. */
@@ -53,7 +79,7 @@ export type TurnState =
   | "declined"
   | "failed";
 
-export type WorkStage = "reading" | "reviewing" | "finding" | "changing";
+export type WorkStage = "reading" | "watching" | "reviewing" | "finding" | "changing";
 
 export interface AssistantTurn {
   id: string;
@@ -69,8 +95,8 @@ export interface AssistantTurn {
   changes: string[];
   /** What was asked for and could not be done, and why. */
   missed: string[];
-  /** What it needs from the narrator's voice; null when nothing is narrated again. */
-  narration: { characters: number; scenes: number; paid: boolean } | null;
+  /** What it needs from the narrator's voice; null when nothing is narrated again. `standIn`: another voice, which costs nothing, speaks a draft for now (#584). */
+  narration: { characters: number; scenes: number; paid: boolean; standIn?: true } | null;
   /** Why it asks before it changes anything. */
   asks: string | null;
   /** Something worth keeping for the brand's next videos, offered and never kept by itself. */
@@ -81,6 +107,8 @@ export interface AssistantTurn {
   changeSetId: string | null;
   /** The creator took it back. */
   undone?: true;
+  /** Automatic production asked for it, not the creator (#584). */
+  automatic?: true;
   /** A creative director's look at the whole video (#557). */
   review?: Review;
   /** The video as it was before this change is kept by name and can be gone back to, also after later changes (#557). */

@@ -17,7 +17,7 @@ import { NO_PLACEMENT } from "@/lib/video/motion/design";
 import { naturalFrames } from "@/lib/video/motion/document";
 import { layOut } from "@/lib/video/motion/layout";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
-import { dimWords, drawnBox, drawnWords, keepsTo, LEAST_CONTRAST, wordArea } from "@/lib/video/motion/measure";
+import { captionsThrough, dimWords, drawnBox, drawnWords, keepsTo, LEAST_CONTRAST, wordArea } from "@/lib/video/motion/measure";
 import { readable } from "@/lib/video/motion/readable";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { REFERENCE, type Layer, type MotionDesign, type MotionGraphic, type StyleOverride } from "@/lib/video/motion/types";
@@ -52,10 +52,12 @@ describe("the starters in a video nobody has looked at", () => {
     expect(words.filter((w) => w.bare)).toEqual([]);
     // What lies over the film can stand above captions of three lines.
     if (!over) return;
-    expect(d.layers.some((l) => l.bleed)).toBe(false);
     const three = { preset: "sentence" as const, position: "lower" as const, cues: [{ text: "harbour ".repeat(15).trim() }] };
+    const captions = captionBox(canvas, three, three.cues)!;
+    // One that dims the film leaves the captions readable through it, and its own words over any film.
+    if (d.layers.some((l) => l.bleed)) expect([captionsThrough(g, canvas, captions), words.every((w) => w.overAnyFilm)]).toEqual([true, true]);
     const drawn = drawnBox(g, canvas)!;
-    expect(captionBox(canvas, three, three.cues)!.top - 24 - wordArea(canvas, false).top).toBeGreaterThan(drawn.bottom - drawn.top);
+    expect(captions.top - 24 - wordArea(canvas, false).top).toBeGreaterThan(drawn.bottom - drawn.top);
   });
 
   it("holds long content in a tall video too, and says when a list has no room for its words", () => {
@@ -93,13 +95,39 @@ describe("measuring words", () => {
 
   it("knows a plate that is too thin, too short or gone before the words can be read, and takes a shadow for one", () => {
     expect(only(label()).bare).toBe(false);
-    expect(only(label({}, { fill: "$surface/80" })).bare).toBe(false);
-    expect(only(label({}, { fill: "$surface/79" })).bare).toBe(true);
+    // By what is left of the brightest film under it, not by a share: a pale plate under dark words lets black film through.
+    expect(only(label({}, { fill: "$surface/60" })).bare).toBe(false);
+    expect(only(label({}, { fill: "$surface/40" })).bare).toBe(true);
+    expect(only(label({ color: "#111111" }, { fill: "#ffffff/60" })).bare).toBe(false);
+    expect(only(label({ color: "#111111" }, { fill: "#ffffff/30" })).bare).toBe(true);
     expect(only(label({}, { box: { x: 100, y: 500, w: 200, h: 200 } })).bare).toBe(true);
     expect(only(label({}, { fill: { type: "linear", angle: 90, stops: [{ color: "$surface/92", at: 0 }, { color: "$surface/0", at: 60 }] } })).bare).toBe(true);
     expect(only(label({}, { tracks: [{ prop: "opacity", keys: [[0, 0], [0.4, 1], [0.8, 1], [1.2, 0]] }] })).bare).toBe(true);
     expect(only(label({}, { tracks: [{ prop: "x", keys: [[0, 0], [1, 900]] }] })).bare).toBe(true);
     expect(only(label({ shadow: { x: 0, y: 2, blur: 12, color: "#000000/80" } }, { fill: "$surface/20" })).bare).toBe(false);
+  });
+
+  it("counts a soft shadow for the little it lays round letters, a held step as it is held, and a dark copy under the words as their edge", () => {
+    const veil = (opacity: number, change: Record<string, unknown> = {}) => only(label(change, { fill: `#000000/${opacity}`, box: undefined, bleed: true })).overAnyFilm;
+    const shadow = { x: 0, y: 0, blur: 24, color: "#000000/90" };
+    expect([veil(60), veil(35), veil(35, { shadow }), veil(5, { shadow })]).toEqual([true, false, true, false]);
+    // The plate is whole until it goes in one step, where the same keys without that are a fade.
+    const until = (...ease: string[]) => only(label({}, { tracks: [{ prop: "opacity", keys: [[0, 1], [design("lower-third").poster + 0.3, 0, ...ease]] }] })).bare;
+    expect([until("hold"), until()]).toEqual([false, true]);
+    const twice = (x: number) => {
+      const d = label();
+      d.layers.splice(1, 0, { ...d.layers[1], name: "Edge", color: "#000000", box: { x, y: 542, w: 700, h: 100 } } as Layer);
+      return drawnWords(graphic(d), REFERENCE.wide).map((w) => w.layer);
+    };
+    expect([twice(122), twice(400)]).toEqual([["Name"], ["Edge", "Name"]]);
+  });
+
+  it("reads captions through what dims the film, and not through what washes it out or cannot be worked out", () => {
+    const captions = { left: 60, top: 788, right: 1860, bottom: 960 };
+    const through = (layer: Record<string, unknown>) => captionsThrough(graphic(label({}, { bleed: true, box: undefined, ...layer })), REFERENCE.wide, captions);
+    expect([through({ fill: "#000000/50" }), through({ fill: "#ffffff/80" }), through({ fill: "#000000/95" }), through({ fill: "#000000/50", blend: "screen" })]).toEqual([true, false, false, false]);
+    // Only what lies where the captions are takes anything from them.
+    expect(through({ fill: { type: "linear", angle: 180, stops: [{ color: "#000000/95", at: 0 }, { color: "#000000/95", at: 50 }, { color: "#000000/0", at: 70 }] } })).toBe(true);
   });
 
   it("sees the colour that is really under them, and never takes a picture for a ground", () => {

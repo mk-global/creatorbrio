@@ -10,7 +10,7 @@ import path from "node:path";
 // review is unchanged (autopilot-editorial-repair.test.ts pins it). The library
 // is the synthetic fixture; the model is the stand-in CLI.
 const cli = vi.hoisted(() => ({ path: "" }));
-const versions = vi.hoisted(() => ({ interpretation: 1 }));
+const versions = vi.hoisted(() => ({ interpretation: 1, verify: 0 }));
 vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePath: () => cli.path }));
 
 // Where FFmpeg is missing, ffprobe is stood in for on the generated PNG stills only.
@@ -20,6 +20,16 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   if (toolPath("ffprobe")) return actual;
   const { probePngStill } = await import("./helpers/probe-stand-in");
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
+});
+
+vi.mock("@/lib/video/autopilot/verification", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/lib/video/autopilot/verification")>();
+  return {
+    ...actual,
+    get VERIFY_PROMPT_VERSION() {
+      return actual.VERIFY_PROMPT_VERSION + versions.verify;
+    },
+  };
 });
 
 vi.mock("@/lib/video/autopilot/editorial", async (importOriginal) => {
@@ -81,6 +91,7 @@ let critic: Array<{ systemPrompt: string; schema: unknown }>;
 
 beforeEach(async () => {
   versions.interpretation = 1;
+  versions.verify = 0;
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   service = new ProductionService(ws.store, ws.media, ws.renders);
@@ -115,13 +126,14 @@ function recordingRuntime(): ModelRuntime {
   }) as ModelRuntime;
 }
 
-async function pass(fromCollection = true) {
+async function pass(fromCollection = true, watches = false) {
   const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
   let run: RunRecord | null = await l.readRun();
   if (!run) {
     run = l.newRun(5, AT);
     run.pipeline = "narrated";
     if (fromCollection) run.source = { collectionId: FIXTURE_COLLECTIONS.shorts };
+    if (watches) run.watches = true;
   }
   const deps = {
     service,
@@ -192,6 +204,155 @@ describe("the critic of a run made from a source collection", () => {
     expect(open).toEqual([expect.objectContaining({ severity: "material" })]);
     expect(open[0].message).toContain("still open after 2 repair rounds");
     expect((await doc()).stage).not.toBe("review");
+  });
+
+  it("takes out a line two repairs did not settle in a run that finishes its video by itself, says so, and reviews nothing again (#584)", { timeout: 120_000 }, async () => {
+    await ws.create("Make a short film essay about waiting for a signal");
+    for (const nth of [1, 2, 3]) await answer("critic", interpretation("L2"), nth);
+    await answer("repairer", { lines: [{ line: "L2", text: "The dawn signal means they were not alone after all.", claims: ["C1"] }] }, 1);
+    await answer("repairer", { lines: [{ line: "L2", text: "The dawn signal shows they had never been alone.", claims: ["C1"] }] }, 2);
+    const { run, report } = await pass(true, true);
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(report.findings.filter((f) => f.code === "editorial_open")).toEqual([]);
+    const said = [expect.objectContaining({ severity: "info", message: expect.stringMatching(/^The signal, interpretation: .*"The dawn signal shows they had never been alone\.", taken out of the script because it was still open after the last correction\)$/) })];
+    const cuts = (r: ReconcileReport) => r.findings.filter((f) => f.message.includes("taken out of the script"));
+    expect(cuts(report)).toEqual(said);
+    const left = await lineTexts();
+    expect(left.join("\n")).not.toContain("alone.");
+    expect(left).toContain("That is where the waiting turns, and where the long silence in the room finally starts to mean something to both of them.");
+    const [asked, before] = [await roles(), await doc()];
+    // The first chapter is reviewed three times and not after the cut; the second once.
+    expect([asked.filter((r) => r === "repairer").length, asked.filter((r) => r === "critic").length]).toEqual([2, 4]);
+    const again = await pass(true, true);
+    expect(await roles()).toEqual(asked);
+    expect([await doc(), cuts(again.report)]).toEqual([before, said]);
+  });
+
+  describe("a line taken out (#584)", () => {
+    const LAST = "The dawn signal shows they had never been alone.";
+    const FIRST = "The dawn signal means they were not alone after all.";
+    const taken = (r: ReconcileReport) => r.findings.filter((f) => f.message.includes("taken out of the script"));
+    async function takenOut() {
+      await ws.create("Make a short film essay about waiting for a signal");
+      for (const nth of [1, 2, 3]) await answer("critic", interpretation("L2"), nth);
+      await answer("repairer", { lines: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await answer("repairer", { lines: [{ line: "L2", text: LAST, claims: ["C1"] }] }, 2);
+      await pass(true, true);
+      expect(await lineTexts()).not.toContain(LAST);
+    }
+    /** Undoes until the line says this again, and goes on with the run. */
+    async function backTo(text: string) {
+      for (let n = 1; n <= 20 && !(await lineTexts()).includes(text); n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+      expect(await lineTexts()).toContain(text);
+    }
+    async function goOn() {
+      const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+      const { state } = (await ws.store.load(ID)) as Extract<Awaited<ReturnType<typeof ws.store.load>>, { status: "ok" }>;
+      await l.updateRun((r) => ({ ...r!, state: "running", reason: null, continuedAtGeneration: state.generation, historyHold: null }) as RunRecord);
+    }
+
+    it("stays when the person brings it back", { timeout: 120_000 }, async () => {
+      await takenOut();
+      await backTo(LAST);
+      await goOn();
+      const { report } = await pass(true, true);
+      expect(await lineTexts()).toContain(LAST);
+      expect(report.findings.filter((f) => f.code === "editorial_open")).toHaveLength(1);
+      expect(taken(report)).toEqual([]);
+    });
+
+    it("stays when the person also changed another line of its chapter", { timeout: 120_000 }, async () => {
+      await takenOut();
+      await backTo(LAST);
+      const at = await doc();
+      const line = at.script!.sections[0].lines[0];
+      expect((await ws.store.apply(ID, { id: "mine", baseRevision: at.revision, by: "user", at: AT, summary: "Mine", ops: [{ op: "editScriptLine", lineId: line.id, text: "What does it mean when a signal returns to someone waiting?" }] } as never)).status).toBe("applied");
+      await goOn();
+      const { report } = await pass(true, true);
+      expect(await lineTexts()).toContain(LAST);
+      expect(taken(report)).toEqual([]);
+    });
+
+    it("stays when it was brought back as it was worded before its last correction", { timeout: 120_000 }, async () => {
+      await takenOut();
+      await backTo(FIRST);
+      await goOn();
+      const { report } = await pass(true, true);
+      expect(await lineTexts()).toContain(FIRST);
+      expect(taken(report)).toEqual([]);
+    });
+
+    it("is corrected first when nobody corrected it as it is worded now, and says again what a review passed when that does not settle it", { timeout: 120_000 }, async () => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      for (const nth of [1, 2]) await answer("critic", interpretation("L2"), nth);
+      for (const nth of [3, 4]) await answer("critic", { findings: [] }, nth);
+      await answer("repairer", { lines: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await answer("repairer", { lines: [{ line: "L2", text: "The signal came back at dawn.", claims: ["C1"] }] }, 2);
+      await pass(true, true);
+      // Both rounds are spent. A look at the draft rewrites another line, as automatic production.
+      const at = await doc();
+      const line = at.script!.sections[1].lines[1];
+      const [all, passed] = [await lineTexts(), line.text];
+      const scene = at.storyboard!.scenes.find((s) => s.scriptLineIds.includes(line.id))!;
+      const [runId, { state }] = [service.newRunId(), (await ws.store.load(ID)) as Extract<Awaited<ReturnType<typeof ws.store.load>>, { status: "ok" }>];
+      const begun = await service.beginRun(ID, runId, null, state.generation);
+      const opened = await service.apply(ID, { runId, changeSetId: "look-scenes", baseRevision: (begun as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScene", sceneId: scene.id, patch: { title: scene.title } }], scope: { sceneIds: [scene.id] } } as never);
+      const written = "Somebody was out there all along, and both of them knew it before the night was over and the room went quiet again.";
+      expect(await service.apply(ID, { runId, changeSetId: "look", baseRevision: (opened as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScriptLine", lineId: line.id, text: written }] } as never)).toMatchObject({ status: "applied" });
+      await service.keepRun(ID, runId, false);
+      const before = await roles();
+      const nth = before.filter((r) => r === "critic").length;
+      for (const n of [1, 2]) await answer("critic", interpretation("L3"), nth + n);
+      const corrected = "The room is quiet again, and both of them heard the signal come back before the night was over.";
+      await answer("repairer", { lines: [{ line: "L3", text: corrected, claims: ["C1"] }] }, 3);
+      const { run, report } = await pass(true, true);
+      expect((await roles()).slice(before.length)).toEqual(["critic", "repairer", "critic"]);
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const left = await lineTexts();
+      // Its neighbours may lean on it, so it is not taken out: it reads as it did when the review passed it, with its claims.
+      expect(left).toEqual(all);
+      expect((await doc()).script!.sections[1].lines[1]).toMatchObject({ id: line.id, text: passed, claimIds: line.claimIds });
+      expect(taken(report)).toEqual([]);
+      const back = (r: ReconcileReport) => r.findings.filter((f) => f.message.includes("put back as it was before"));
+      expect(back(report)).toEqual([expect.objectContaining({ severity: "info", lineIds: [line.id], message: expect.stringContaining("The room is quiet again") })]);
+      const [asked, made] = [await roles(), await doc()];
+      expect(back((await pass(true, true)).report)).toHaveLength(1);
+      expect([await roles(), await doc()]).toEqual([asked, made]);
+
+      // The person who wants the other words back keeps them.
+      await backTo(corrected);
+      await goOn();
+      const kept = await pass(true, true);
+      expect(await lineTexts()).toContain(corrected);
+      expect([back(kept.report), taken(kept.report)]).toEqual([[], []]);
+      expect(kept.report.findings.filter((f) => f.code === "editorial_open")).toHaveLength(1);
+
+      // So they do when they go back further, to what the look wrote, which was corrected before it was put back.
+      await backTo(written);
+      await goOn();
+      const further = await pass(true, true);
+      expect(await lineTexts()).toContain(written);
+      expect([back(further.report), taken(further.report)]).toEqual([[], []]);
+    });
+
+    it("never says again what rests on a claim that is not supported any more, though a review passed it", { timeout: 120_000 }, async () => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      await answer("critic", { findings: [] });
+      await pass(true, true);
+      expect(await lineTexts()).toContain(READING);
+      // The claim is assessed again and refused, the line is reworded without it, and no correction settles the new words.
+      versions.verify = 1;
+      await answer("verifier", { verdict: "unsupported", reason: "The passage does not show it." });
+      await answer("reviser", { text: "Somebody may have been waiting for that signal all along, and the room holds its breath with them.", claims: [] });
+      await answer("critic", interpretation("L2", "material"));
+      await answer("repairer", { lines: [{ line: "L2", text: "Somebody waits for that signal, and the room holds its breath with them tonight.", claims: [] }] });
+      const { report } = await pass(true, true);
+      const said = (await doc()).script!.sections.flatMap((s) => s.lines);
+      expect(said.map((l) => l.text)).not.toContain(READING);
+      expect(said.flatMap((l) => l.claimIds)).toEqual([]);
+      expect(taken(report).length).toBeGreaterThan(0);
+      expect(report.findings.filter((f) => f.code === "lines_held_from_narration")).toEqual([]);
+    });
   });
 
   it("says a whole-chapter interpretation still open is settled only by rewriting every line automatic production wrote", { timeout: 120_000 }, async () => {

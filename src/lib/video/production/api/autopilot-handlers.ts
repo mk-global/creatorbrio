@@ -36,7 +36,7 @@ import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 export function autopilotFor(ctx: ApiContext) {
-  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now, renderIdleMs: RENDER_IDLE_MS });
+  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now, renderIdleMs: RENDER_IDLE_MS, watchDraft: async (productionId, look, signal) => (await import("../../assistant/api")).assistantFor(ctx).improveDraft(productionId, look, signal) });
 }
 
 /** Called after a change set, history command or run end someone applied; a production without a run is left alone. */
@@ -77,6 +77,8 @@ export function runView(status: RunStatus) {
     },
     // The source the run reads (#498): its collection and, when the person chose some, its media; null for web research.
     source: r.source ? { collectionId: r.source.collectionId, mediaIds: r.source.mediaIds ?? null } : null,
+    // How often the draft was watched, and whether another voice speaks it until it is right (#584); null in a run that does not watch it.
+    draft: r.watches ? { looks: r.draft?.looks ?? 0, done: r.draft?.done === true, standIn: !!r.draft?.voice && !r.draft.closed } : null,
     // The finished video waits until the person stops editing (#556).
     ...(r.renderDue ? { renderDue: true } : {}),
     // While a pass runs, the steps it has run so far (#498), so the Studio shows real progress before the pass reports.
@@ -226,7 +228,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, correctsOnly: true as const, steadySound: true as const, ...(mediaIds ? { mediaIds } : {}) } }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, treats: true as const, correctsOnly: true as const, steadySound: true as const, ...(mediaIds ? { mediaIds } : {}) }, watches: true as const }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

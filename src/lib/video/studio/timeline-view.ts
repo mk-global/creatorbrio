@@ -19,6 +19,7 @@ const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.images]: "Images",
   [STUDIO_TRACKS.music]: "Music",
   [STUDIO_TRACKS.titles]: "Titles",
+  [STUDIO_TRACKS.labels]: "Episode labels",
   [STUDIO_TRACKS.captions]: "Captions",
   [STUDIO_TRACKS.motion]: "Motion graphics",
   [STUDIO_TRACKS.narration]: "Narration",
@@ -75,6 +76,8 @@ export function clipKindName(clip: Clip): string {
       return "Lower third";
     case "graphics.motion":
       return "Motion graphic";
+    case "graphics.episode-label":
+      return "Episode label";
     case "graphics.fade":
       return "Fade";
     default:
@@ -127,6 +130,7 @@ export function clipLabel(clip: Clip, production: Production, media: readonly Me
   const made = param(param(params, "from"), "name");
   if (clip.capability.id === "graphics.motion") return typeof made === "string" && made.trim() ? made.trim() : "Motion graphic";
   if (clip.capability.id === "graphics.fade") return "Fade to black";
+  if (clip.capability.id === "graphics.episode-label") return String(param(params, "text") ?? "Episode label");
   const title = param(params, "title");
   if (typeof title === "string" && title.trim()) return title.trim();
   return clip.capability.id;

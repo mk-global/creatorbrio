@@ -26,11 +26,16 @@ import { fit } from "./research";
 /** Words that stand as one line of what the model reads: a line break in them would start a line of their own. */
 const oneLine = (text: string): string => text.replace(/\s+/g, " ").trim();
 
-/** Raised when a prompt, a schema or how an answer is read changes. */
+/** Raised when a prompt, a schema or how an answer is read changes so that choices already kept no longer hold: it makes every video choose, and pay, again. */
 export const FOOTAGE_CHOICE_VERSION = 1;
 /** The most candidates the editor reads, and how many the lines share before each is down to its least. */
 const MAX_CANDIDATES = 600;
 const SHARED_CANDIDATES = 320;
+/**
+ * The most lines one call chooses for, those of a video of ten minutes (#586): an answer of some 200 tokens a line, five
+ * shots at most, is then well inside what a model gives in one, and there is room for two or more moments a line.
+ */
+export const MAX_LINES_PER_CALL = 100;
 /** The most characters the editor reads, script and notes: about US$0.80 of its US$1.25 cap at most, at 2.5 characters a token and the dearest rate for reading them. */
 export const MAX_EDITOR_CHARS = 250_000;
 /** Candidates proposed for a line, at least and at most. */
@@ -38,7 +43,7 @@ const PER_LINE = [5, 14] as const;
 /** The most moments a line cites that it is offered first, and room for naming them beside the line. */
 const MAX_CITED = 4;
 const CITES_CHARS = 36;
-const MAX_MOMENTS_PER_LINE = 4;
+const MAX_MOMENTS_PER_LINE = 5;
 const WHY_CHARS = 200;
 /** The shortest time a chosen moment is on screen: a shorter line shares its picture with the next. */
 const LEAST_SECONDS = 2;
@@ -49,6 +54,23 @@ export interface FootageLine {
   text: string;
   /** About how long it is on screen. */
   seconds: number;
+  /** What an earlier call for this script chose for it, in words. */
+  shown?: string;
+}
+
+/**
+ * The scenes to choose for, in as many calls as their lines need: runs of the script of about the same number of lines,
+ * each at most about `MAX_LINES_PER_CALL`. One for a video of up to some ten minutes.
+ */
+export function footageCalls(scenes: ReadonlyArray<{ sceneId: string; lines: number }>): string[][] {
+  const total = scenes.reduce((sum, s) => sum + s.lines, 0);
+  const calls: string[][] = Array.from({ length: Math.max(1, Math.ceil(total / MAX_LINES_PER_CALL)) }, () => []);
+  let before = 0;
+  for (const { sceneId, lines } of scenes) {
+    calls[Math.min(calls.length - 1, Math.floor(((before + lines / 2) / total) * calls.length))].push(sceneId);
+    before += lines;
+  }
+  return calls.filter((call) => call.length > 0);
 }
 
 /** The script as the editor reads it, in order: narrator scenes to choose for, and what is on screen between them. */
@@ -113,7 +135,7 @@ export const FOOTAGE_EDITOR_SYSTEM_PROMPT = `You are the film editor of CreatorB
 - When a line speaks of a particular event, show that event if it is there. Never show footage that contradicts the line or gives away what the script reveals later.
 - An entry that says it is a dream, a memory, imagined, a recap, shown on a screen or performed is not something that happens in the story there and then. Choose it only when the line speaks of it as that, and say in why what it is.
 - The footage is silent here. A moment that lives by its dialogue shows only people talking: prefer action, reaction, a look, a gesture, a detail, a place, or a strong picture.
-- For each line name as many shots as its "shots" says, in the order they are shown, so that they build: a wide before a detail, an act before its reaction. Name fewer when one strong picture says it.
+- For each line name as many shots as its "shots" says, in the order they are shown, so that they build: a wide before a detail, an act before its reaction. Each shot plays for as long as it lasts, so together they should last as long as the line: name fewer when one strong shot is long enough, and one more when yours are short, because what is left is filled with whatever is beside them in the film, often somebody else.
 - Use a picture once in the whole video, and a moment again, with another of its pictures, only when staying in it tells the line better. Vary places, people and sizes from line to line, unless a run of moments of one scene, in their order, tells a passage about that scene.
 - hold: true shows the picture itself, stopped, in place of its moving shot. Do it when what the video is for asks for held or frozen frames, when one look or detail says everything (such pictures are often marked "freeze"), or when its shot is too short to read and what is beside it would say something else. Otherwise false.
 - When nothing truly fits a line, choose the least wrong picture of the person or place it is about. Leave a line empty only when nothing would do.
@@ -157,8 +179,8 @@ function labelled(scenes: readonly FootageScene[]): Array<{ label: string; scene
   return scenes.flatMap((scene) => (scene.kind === "narrator" ? scene.lines.map((line) => ({ label: `L${++n}`, sceneId: scene.sceneId, line, wanted: scene.wanted })) : [])).filter((l) => l.wanted);
 }
 
-/** How many moments a line is shown with: about one for every four seconds. */
-const shotsFor = (seconds: number): number => Math.max(1, Math.min(MAX_MOMENTS_PER_LINE, Math.round(seconds / 4)));
+/** How many moments a line is shown with: about one for every three seconds, which is as long as most shots of a film last (#584). */
+const shotsFor = (seconds: number): number => Math.max(1, Math.min(MAX_MOMENTS_PER_LINE, Math.round(seconds / 3)));
 
 /** The script in order. `cites` says, for a line to choose for, which numbered moments it cites. */
 function scriptPart(scenes: readonly FootageScene[], instruction: string, cites: (lineId: string) => readonly number[] = () => []): string {
@@ -169,9 +191,9 @@ function scriptPart(scenes: readonly FootageScene[], instruction: string, cites:
     for (const line of scene.lines) {
       if (scene.kind === "dialogue") lines.push(`  film: "${oneLine(line.text)}"`);
       else {
-        const { id, seconds } = line as FootageLine;
+        const { id, seconds, shown } = line as FootageLine;
         const cited = cites(id);
-        lines.push(`  L${++n}${scene.wanted ? ` [find, shots: ${shotsFor(seconds)}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(0)} s: ${oneLine(line.text)}`);
+        lines.push(`  L${++n}${scene.wanted ? ` [find, shots: ${shotsFor(seconds)}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(0)} s: ${oneLine(line.text)}${shown ? ` [already shows: ${oneLine(shown)}]` : ""}`);
       }
     }
   }
@@ -273,6 +295,9 @@ export function editorCandidates(offered: ReadonlyArray<readonly Findable[]>, le
   return [...out.values()].sort((a, b) => a.item.mediaId.localeCompare(b.item.mediaId) || a.item.moments[0].startUs - b.item.moments[0].startUs);
 }
 
+/** What the choice of footage is told of how much of a video its creator likes held still, in percent; nothing when they say nothing. */
+export const stillsWish = (percent: number | undefined): string => (percent === undefined ? "" : ` This creator likes about ${percent}% of a video's pictures to be frames held still: a preference between holding and playing where both serve the line, never a share to reach.`);
+
 /** What the editor reads. `cites` is what each line cites, by line id: those it can choose from are named beside the line. */
 export function footageEditorInput(scenes: readonly FootageScene[], instruction: string, candidates: readonly Candidate[], cites: ReadonlyMap<string, readonly Findable[]>, shotsOf: ShotsOf): string {
   const numbers = new Map(candidates.map((c, i) => [c.item, i + 1]));
@@ -369,6 +394,12 @@ export function aroundPicture(library: SourceLibrary, m: ChosenMoment, durationU
   return best ? { mediaId: m.mediaId, inUs: best.inUs, outUs: best.inUs + durationUs } : null;
 }
 
+/** How many frames the shot around a chosen picture lasts; one that is held lasts as long as it is wanted. */
+export const shotLasts = (m: ChosenMoment, shotsOf: ShotsOf, fps: FrameRate): number => {
+  const { startUs, endUs } = aroundUs(shotsOf(m.mediaId), m.atUs);
+  return m.hold ? Infinity : Math.floor(((endUs - startUs) * fps) / MICROSECONDS_PER_SECOND);
+};
+
 /** The instants of chosen pictures, to leave out of footage shown for anything else. */
 export const picturesOf = (moments: readonly ChosenMoment[]): SourceRange[] => moments.map((m) => ({ mediaId: m.mediaId, inUs: m.atUs, outUs: m.atUs + 1 }));
 
@@ -395,18 +426,21 @@ export interface FilmRules {
  * the shot around its picture (`aroundPicture`), or by the picture itself, held, where that was chosen or no stretch
  * around it is clear of what must not be shown; once it is on screen already, by the footage nearest it in its scene.
  * A moment of a video the library cannot read now, as when its drive is away, is passed over, never held as a picture.
+ * One placed there on purpose (`pinned`) is shown although another scene shows it too, once in its own: `here` is what
+ * this scene shows of `used`.
  */
-export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[], times: ReadonlyArray<LineTime & { lineId: string }>, fps: FrameRate, { never, asides = () => [], shotsOf, all = [], shorter = false }: FilmRules): (frames: number, used: readonly SourceRange[], at: number) => Exclude<SceneShot, { kind: "card" }> | null {
+export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[], times: ReadonlyArray<LineTime & { lineId: string }>, fps: FrameRate, { never, asides = () => [], shotsOf, all = [], shorter = false }: FilmRules): (frames: number, used: readonly SourceRange[], at: number, here?: readonly SourceRange[]) => Exclude<SceneShot, { kind: "card" }> | null {
   const byLine = new Map(chosen.map((l) => [l.lineId, l.moments]));
   const own = times.map((t) => byLine.get(t.lineId) ?? []);
   const pinned = new Set(chosen.filter((l) => l.pinned).map((l) => l.lineId));
   /** What a line shares with those without their own. */
   const lent = times.map((t, i) => (pinned.has(t.lineId) ? [] : own[i]));
+  const placed = new Set(chosen.flatMap((l) => (l.pinned ? l.moments : [])));
   const momentsAt = (frame: number): ChosenMoment[] => {
     const i = Math.max(0, times.findLastIndex((t) => t.from <= frame));
     return own[i]?.length ? own[i] : (lent.slice(0, i).findLast((m) => m.length > 0) ?? lent.slice(i).find((m) => m.length > 0) ?? []);
   };
-  return (frames, used, at) => {
+  return (frames, used, at, here = used) => {
     const durationUs = framesToSourceSpanUs(frames, fps);
     // Those whose picture was not shown first, so a line goes through its moments in order and then comes back to the least shown.
     const shows = (m: ChosenMoment) => (used.some((r) => holdsPicture(r, m)) ? used.filter((r) => r.mediaId === m.mediaId && r.inUs < m.outUs && m.inUs < r.outUs).length : 0);
@@ -415,9 +449,10 @@ export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[
     /** The others' whole moments, but of its own only their pictures. */
     const keep = (m: ChosenMoment): SourceRange[] => others(m).flatMap((o) => (o.mediaId === m.mediaId && o.momentId === m.momentId ? picturesOf([o]) : [o]));
     const aside = (m: ChosenMoment) => asides(m.mediaId).filter((r) => !holdsPicture(r, m));
-    for (const { m } of turns) {
+    for (const { m, shown } of [...turns, ...turns.filter(({ m }) => placed.has(m) && !here.some((r) => holdsPicture(r, m))).map((t) => ({ ...t, shown: null }))]) {
       const held = { kind: "hold" as const, frames, mediaId: m.mediaId, frameUs: m.atUs };
-      const exclude = [...used, ...never(m.mediaId)].filter((r) => r.mediaId === m.mediaId);
+      // The second time round, one placed on purpose is shown again rather than something else in its place.
+      const exclude = [...(shown === null ? here : used), ...never(m.mediaId)].filter((r) => r.mediaId === m.mediaId);
       if (m.hold) {
         if (!exclude.some((r) => holdsPicture(r, m))) return held;
         continue;
@@ -453,26 +488,54 @@ export function chosenFilm(library: SourceLibrary, chosen: readonly LineFootage[
   };
 }
 
-/** Where a scene of `frames` frames cuts: inside each line's own time, a cut for each of its moments or every `longest` frames, and no piece shorter than two seconds. */
-export function footageCuts(times: ReadonlyArray<LineTime & { lineId: string }>, chosen: readonly LineFootage[], frames: number, longest: number, fps: FrameRate): number[] {
+/**
+ * How long each of some shots plays when they fill `length` frames in order: none longer than it lasts (`lasts`, never
+ * less than `least`), as even as that allows. What they cannot fill is cut into pieces of its own at the end (#584).
+ */
+function byShot(length: number, lasts: readonly number[], least: number, longest: number): number[] {
+  const caps = lasts.slice(0, Math.max(1, Math.floor(length / least))).map((n) => Math.max(least, Math.min(longest, n)));
+  const plays = caps.map(() => 0);
+  let left = length;
+  // The shortest take all they have first, and the others share what is left.
+  const order = caps.map((_, i) => i).sort((a, b) => caps[a] - caps[b] || a - b);
+  order.forEach((i, n) => {
+    plays[i] = Math.min(caps[i], n === order.length - 1 ? left : Math.floor(left / (order.length - n)));
+    left -= plays[i];
+  });
+  if (left >= least) {
+    const pieces = Math.ceil(left / longest);
+    return [...plays, ...Array.from({ length: pieces }, (_, i) => Math.floor((left * (i + 1)) / pieces) - Math.floor((left * i) / pieces))];
+  }
+  // Too short to be a picture of its own: the longest shot goes on into what follows it.
+  if (left > 0) plays[order.at(-1)!] += left;
+  return plays;
+}
+
+/**
+ * Where a scene of `frames` frames cuts: inside each line's own time, a cut for each of its moments or every `longest`
+ * frames, and no piece shorter than two seconds. With `lasts`, how many frames the shot around a chosen picture has,
+ * each moment plays for as long as its own shot, so that nothing beside it is shown while the shots chosen last (#584).
+ */
+export function footageCuts(times: ReadonlyArray<LineTime & { lineId: string }>, chosen: readonly LineFootage[], frames: number, longest: number, fps: FrameRate, lasts?: (m: ChosenMoment) => number): number[] {
   const least = Math.min(frames, Math.ceil(LEAST_SECONDS * fps));
-  const count = new Map(chosen.map((l) => [l.lineId, l.moments.length]));
+  const own = new Map(chosen.map((l) => [l.lineId, l.moments]));
   const pinned = new Set(chosen.filter((l) => l.pinned).map((l) => l.lineId));
-  const windows: Array<{ from: number; to: number; moments: number; pinned: boolean }> = [];
+  const windows: Array<{ from: number; to: number; moments: readonly ChosenMoment[]; pinned: boolean }> = [];
   times.forEach((t, i) => {
     const from = i === 0 ? 0 : t.from;
     const to = i === times.length - 1 ? frames : t.to;
     const last = windows.at(-1);
-    const moments = count.get(t.lineId) ?? 0;
+    const moments = own.get(t.lineId) ?? [];
     // A line without its own moments goes on with the pictures before it, and one too short to be seen shares them.
-    if (last && ((moments === 0 && !last.pinned) || to - from < least || last.to - last.from < least)) {
+    if (last && ((moments.length === 0 && !last.pinned) || to - from < least || last.to - last.from < least)) {
       last.to = to;
-      last.moments = Math.max(last.moments, moments);
+      if (moments.length > last.moments.length) last.moments = moments;
     } else windows.push({ from, to, moments, pinned: pinned.has(t.lineId) });
   });
   return windows.flatMap(({ from, to, moments }) => {
     const length = to - from;
-    const pieces = Math.max(1, Math.ceil(length / longest), Math.min(moments, Math.floor(length / least)));
+    if (lasts && moments.length > 0) return byShot(length, moments.map(lasts), least, longest);
+    const pieces = Math.max(1, Math.ceil(length / longest), Math.min(moments.length, Math.floor(length / least)));
     return Array.from({ length: pieces }, (_, i) => Math.floor((length * (i + 1)) / pieces) - Math.floor((length * i) / pieces));
   });
 }

@@ -32,6 +32,7 @@ describe("the catalog", () => {
       ["graphics.lower-third", "1.0.0", "graphic"],
       ["graphics.title-card", "1.0.0", "graphic"],
       ["graphics.fade", "1.0.0", "graphic"],
+      ["graphics.episode-label", "1.0.0", "graphic"],
       ["graphics.motion", "1.0.0", "graphic"],
     ]);
     expect(DEFAULT_CATALOG.get("captions.timed", "1.0.1")).toBeUndefined();

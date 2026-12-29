@@ -16,6 +16,9 @@ export const LENGTHS: Record<VideoFormat, ReadonlyArray<{ seconds: number; label
     { seconds: 180, label: "About 3 minutes" },
     { seconds: 300, label: "About 5 minutes" },
     { seconds: 600, label: "About 10 minutes" },
+    { seconds: 900, label: "About 15 minutes" },
+    { seconds: 1_200, label: "About 20 minutes" },
+    { seconds: 1_800, label: "About 30 minutes" },
   ],
   "instagram-reel": [
     { seconds: 30, label: "About 30 seconds" },
@@ -25,7 +28,7 @@ export const LENGTHS: Record<VideoFormat, ReadonlyArray<{ seconds: number; label
 };
 
 /** The length each format starts on. */
-export const DEFAULT_LENGTH: Record<VideoFormat, number> = { youtube: 180, "instagram-reel": 60 };
+export const DEFAULT_LENGTH: Record<VideoFormat, number> = { youtube: 600, "instagram-reel": 60 };
 
 /** Minutes and seconds as typed; an empty one counts as none. */
 export interface TypedTime {
@@ -61,7 +64,7 @@ export function durationWords(total: number): string {
   return seconds === 0 ? words : `${words} ${seconds} ${seconds === 1 ? "second" : "seconds"}`;
 }
 
-/** Two lengths in words: "15 to 90 seconds", "30 seconds to 10 minutes". */
+/** Two lengths in words: "15 to 90 seconds", "30 seconds to 30 minutes". */
 export function rangeWords({ min, max }: SecondsRange): string {
   return max < 120 && max !== 60 ? `${min} to ${max} seconds` : `${durationWords(min)} to ${durationWords(max)}`;
 }

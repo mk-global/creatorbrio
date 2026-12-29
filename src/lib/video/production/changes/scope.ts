@@ -60,6 +60,9 @@ function footprint(doc: Production, sceneId: string): string | null {
   return JSON.stringify({ scene: sceneContent, clips, lines });
 }
 
+/** The scenes there were before whose content is another after. */
+export const changedSceneIds = (before: Production, after: Production): string[] => (before.storyboard?.scenes ?? []).filter((s) => footprint(before, s.id) !== footprint(after, s.id)).map((s) => s.id);
+
 /**
  * `named` is the set of scenes the change's scope names (scene targets, and the
  * scene of an asset slot or music cue), or null when the change has no scope.

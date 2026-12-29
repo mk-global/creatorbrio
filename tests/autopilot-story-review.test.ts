@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 // The story of a video made from footage (#515): the writer plans a question, beats and an ending and may open on the
@@ -16,12 +16,12 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 });
 
 import { storyPlanFrom, storyPlanProblem } from "@/lib/story-plan";
-import { digest } from "@/lib/video/autopilot/fingerprint";
+import { digest, fingerprint, sha256 } from "@/lib/video/autopilot/fingerprint";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime, type ModelCall } from "@/lib/video/autopilot/runtime";
 import { ProductionService } from "@/lib/video/autopilot/service";
-import { STORY_EDITOR_SYSTEM_PROMPT, STORY_REWRITE_SYSTEM_PROMPT } from "@/lib/video/autopilot/story-review";
+import { STORY_EDITOR_SYSTEM_PROMPT, STORY_REWRITE_SYSTEM_PROMPT, storyEditorPrompt, storyReviewSchema } from "@/lib/video/autopilot/story-review";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
@@ -230,7 +230,8 @@ describe("the story of a video made from footage", () => {
     expect(said).not.toContain(DOOR);
     expect(said.at(-1)).toContain("that was the part they wanted");
     expect(notes(report)).toEqual([
-      { code: "story_note", severity: "info", lineIds: [lines(await doc())[1].id], message: expect.stringContaining("This could be shorter.") },
+      // What would lose a viewer and was not put right is said as that, never as one more remark (#585).
+      { code: "story_open", severity: "info", lineIds: [lines(await doc())[1].id], message: expect.stringContaining("This could be shorter.") },
       { code: "story_note", severity: "info", message: expect.stringContaining("The stakes could come sooner.") },
     ]);
     expect(engine.requests.length).toBeGreaterThan(0);
@@ -293,6 +294,32 @@ describe("the story of a video made from footage", () => {
     expect((await pass()).run.state).toBe("idle");
     expect(await roles()).toEqual(["director", "editor", "director", "editor"]);
     expect(lines(await doc())[0].text).toBe(AGAIN);
+  });
+
+  it("reads again the review a run without a treatment paid for before treatments, and judges it as it was (#585)", { timeout: 120_000 }, async () => {
+    // Recorded from main at 6f59048b, before treatments.
+    expect(sha256(STORY_EDITOR_SYSTEM_PROMPT)).toBe("d250fb194e443ecbc8cc4facf963ef67d4f272307e0b37110ce2bc049022a70f");
+    expect(sha256(JSON.stringify(storyReviewSchema(false)))).toBe("d15ea2e7588f5f6857cfff0e45be15691c0cbb7125b205d3f8d3c726ea35ef09");
+    expect([storyEditorPrompt(undefined, true).includes("- insight:"), JSON.stringify(storyReviewSchema(true)).includes("insight")]).toEqual([true, true]);
+    const apply = service.apply.bind(service);
+    const stopped = vi.spyOn(service, "apply").mockImplementation(async (id, request) => {
+      if (request.ops.some((op) => op.op === "initScript")) throw new Error("the server stopped");
+      return apply(id, request);
+    });
+    await create();
+    await pass();
+    stopped.mockRestore();
+    // The version before recorded the review under its own fingerprint, and stopped before the script's record named it.
+    const l = ledger();
+    const recorded = async (kind: string) => (await l.listSteps()).find((r) => r.kind === kind)!;
+    const [review, script] = [await recorded("review-story"), await recorded("script")];
+    const was = fingerprint({ kind: "review-story", unit: ID, inputs: { draft: script.proposal, prompt: 2 } });
+    await rm(path.join(l.dir, "steps", `${review.fingerprint}.json`));
+    await l.writeStep({ ...review, fingerprint: was.fingerprint, inputs: was.inputs });
+    await l.writeStep({ ...script, outputs: {} });
+    const { run } = await pass();
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(await roles()).toEqual(["director", "editor"]);
   });
 
   it("goes on without a review it cannot read, and says so", { timeout: 120_000 }, async () => {

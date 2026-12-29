@@ -16,7 +16,7 @@ import { unit } from "@/lib/video/capabilities/emit";
 import { coverage } from "@/lib/video/motion/coverage";
 import { readMotionGraphic } from "@/lib/video/motion/design";
 import { layOut, layoutFor, type LaidNode } from "@/lib/video/motion/layout";
-import { drawnBox, wordArea } from "@/lib/video/motion/measure";
+import { drawnBox, fillsCanvas, wordArea } from "@/lib/video/motion/measure";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { MOTION_LIMITS, type MotionGraphic } from "@/lib/video/motion/types";
 import { spokenWords } from "@/lib/video/production/narration";
@@ -32,7 +32,7 @@ export const READ = { least: 0.8, word: 0.3 } as const;
 /** How long a graphic stands still at least between its opening and its closing, in seconds. */
 const LEAST_STILL = 0.5;
 /** The space between a graphic over the film and the captions, on a canvas whose shorter side is 1080. */
-const CLEAR_OF_CAPTIONS = 24;
+export const CLEAR_OF_CAPTIONS = 24;
 
 /** A narrated line of a scene, with the frame each of its words is said at, counted from the scene's start. */
 export interface SaidLine extends LineTime {
@@ -170,10 +170,10 @@ function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas } }: Pic
   };
 }
 
-/** The frames of its scene a graphic nobody changed can be on screen in: it may begin earlier or end sooner for the others, never outside these. It may outlast its lines. */
+/** The frames of its scene a graphic can be on screen in: it may begin earlier or end sooner for the others, never outside these. It may outlast its lines. One a person moved begins where they put it, or as much earlier as it takes to be read before the next. */
 export function reachOf(entry: PlannedGraphic, scene: Pick<SceneShown, "said" | "format">): { from: number; to: number } | null {
-  const wanted = wantedAt({ entry, graphic: entry.graphic }, scene);
-  return wanted && { from: wanted.earliest, to: wanted.start + wanted.length };
+  const wanted = wantedAt({ entry, graphic: entry.changed?.graphic ?? entry.graphic }, scene);
+  return wanted && { from: entry.changed?.offset === undefined ? wanted.earliest : Math.max(0, wanted.start - wanted.least), to: wanted.start + wanted.length };
 }
 
 /**
@@ -212,6 +212,8 @@ function clearOfCaptions(graphic: MotionGraphic, { start, duration }: { start: n
   const box = captionBox(format, params, params.cues.filter((cue) => cue.start < to && cue.end > from));
   const gap = unit(format, CLEAR_OF_CAPTIONS);
   if (!box || drawn.bottom <= box.top - gap || drawn.top >= box.bottom + gap) return graphic;
+  // What it lays over the whole film would move with it, and leave an edge of the picture bare.
+  if (fillsCanvas(graphic, format)) return null;
   // In tenths of a percent of the canvas's height.
   const up = Math.ceil(((drawn.bottom - box.top + gap) / format.height) * 1000) / 10;
   if (drawn.top - (up / 100) * format.height < wordArea(format, false).top) return null;

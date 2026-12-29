@@ -11,7 +11,7 @@ import { wholeWords } from "../autopilot/source-research";
 import { DIALOGUE_LIMITS } from "../autopilot/script";
 import { wordlessAround } from "../autopilot/scene-cut";
 import { MAX_SEARCH_LIMIT } from "../library/source-library";
-import type { MomentFinder } from "../library/understanding/find";
+import { FIND_MOST_USD, FindFailed, type MomentFinder } from "../library/understanding/find";
 import { keptClear, type FilmLooks } from "../media/blank-picture";
 import { onlyTitles, wordsOver } from "../library/understanding/moment-index";
 import { SECONDS, type Finder, type FoundFilm } from "./changes";
@@ -36,11 +36,18 @@ export function filmFinder({ finder, library, mediaIds, collectionId, looks }: F
   let read: Promise<SourceLibrary> | null = null;
   const books = () => (read ??= library());
   let usd = 0;
+  let known = true;
   const unsure = new Set<SourceRange>();
   return {
-    costUsd: () => usd,
+    spent: () => ({ usd, known }),
     async film(find) {
-      const { found, costUsd, kept } = await finder.find(find, await mediaIds());
+      const { found, costUsd, kept } = await finder.find(find, await mediaIds()).catch((error: unknown) => {
+        if (error instanceof FindFailed) {
+          usd += error.costUsd ?? FIND_MOST_USD;
+          known &&= error.costUsd !== null;
+        }
+        throw error;
+      });
       // An answer kept from an earlier search cost nothing now.
       if (!kept) usd += costUsd;
       if (found.length === 0) return [];

@@ -111,6 +111,13 @@ describe("the library", () => {
     await writeFile(path.join(workdir, "data/motion-jobs.json"), "{ not json");
     expect(await library()).toMatchObject({ unreadable: 1, graphics: { length: graphics.length - 1 } });
     expect((await call("graphic", "GET", { id: "graphic-broken" })).status).toBe(404);
+    // So is one that is a graphic without a name, or without the day it was changed.
+    const file = path.join(workdir, "data/motion-graphics/graphic-broken.json");
+    const whole = JSON.parse(await readFile(path.join(workdir, "data/motion-graphics/starter-quote.json"), "utf8"));
+    for (const part of ["name", "updatedAt"]) {
+      await writeFile(file, JSON.stringify({ ...whole, id: "graphic-broken", [part]: undefined }));
+      expect(await library(), part).toMatchObject({ unreadable: 1, graphics: { length: graphics.length - 1 } });
+    }
     // Nor do they stop the next request; the damaged record is kept beside the new one.
     script = [() => answer("quote"), fine];
     expect((await ask({ kind: "create", instruction: "After the damage" })).status).toBe(202);

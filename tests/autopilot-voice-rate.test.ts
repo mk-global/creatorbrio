@@ -24,7 +24,9 @@ import { narrateInputs, takeTranscript } from "@/lib/video/autopilot/narration";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { DEFAULT_WPM, narratorSceneMs, speechMs } from "@/lib/video/autopilot/scene-length";
-import { DEFAULT_PACE_UNCERTAINTY, MEASURED_PACE_UNCERTAINTY, parseScript, SCRIPT_LIMITS, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput } from "@/lib/video/autopilot/script";
+import { SOURCE_SCRIPT_SCHEMA, sourceScriptPrompt } from "@/lib/video/autopilot/source-script";
+import { LONG_SHAPE, scriptShape } from "@/lib/video/autopilot/script-limits";
+import { DEFAULT_PACE_UNCERTAINTY, MEASURED_PACE_UNCERTAINTY, parseScript, SCRIPT_LIMITS, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, shapedPrompt, shapedSchema, scriptBudget, scriptInput } from "@/lib/video/autopilot/script";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import type { ReconcileReport, RunRecord } from "@/lib/video/autopilot/types";
 import { DEFAULT_RATE, measuredRate, MIN_TAKE_WORDS, MIN_TAKES, rateOf, type VoiceKey, type VoiceRate } from "@/lib/video/autopilot/voice-rate";
@@ -84,14 +86,14 @@ const storeRoot = () => path.join(ws.workdir, "video");
  * Records a take another production bought, as the pass records one: the take kept in the ledger and its succeeded
  * narrate step, named by the engine, voice and model it was asked for.
  */
-async function boughtTake(productionId: string, voice: VoiceKey, text: string, by: StandInNarrationEngine, options: { status?: "succeeded" | "failed" } = {}) {
+async function boughtTake(productionId: string, voice: VoiceKey, text: string, by: StandInNarrationEngine, options: { status?: "succeeded" | "failed"; standIn?: { speed: number } } = {}) {
   const settings: VoiceSettings = { voiceId: voice.voiceId, engine: voice.engine as VoiceSettings["engine"], ...(voice.model ? { model: voice.model } : {}), defaultDirection: { rate: 1 }, lexiconId: null };
   const take = await by.narrate({ text, voiceId: voice.voiceId, direction: { rate: 1 }, usage: "commercial", previousText: null, nextText: null });
   const mediaId = createHash("sha256").update(take.wav).digest("hex");
   const fp = fingerprint({ kind: "narrate", unit: "scene-1", inputs: narrateInputs(voice.engine as "elevenlabs", settings, { rate: 1 }, text) });
   const ledger = new Ledger(storeRoot(), productionId, "test-instance");
   await ledger.writeTake(fp.fingerprint, { mediaId, provenance: take.provenance, transcript: takeTranscript(mediaId, take) });
-  await ledger.writeStep({ kind: "narrate", unit: "scene-1", fingerprint: fp.fingerprint, status: options.status ?? "succeeded", inputs: fp.inputs, outputs: { mediaId, durationUs: String(take.durationMs * 1000) }, changeSetId: null, findings: [], proposal: null, costUsd: null, model: null, failure: null, at: AT });
+  await ledger.writeStep({ kind: "narrate", unit: "scene-1", fingerprint: fp.fingerprint, status: options.status ?? "succeeded", inputs: fp.inputs, outputs: { mediaId, durationUs: String(take.durationMs * 1000) }, changeSetId: null, findings: [], proposal: options.standIn ? { standIn: options.standIn } : null, costUsd: null, model: null, failure: null, at: AT });
 }
 
 /** `count` takes of 30 words each, bought by another production with `by`. */
@@ -129,6 +131,12 @@ describe("a voice's measured rate (#396)", () => {
     await earlierTakes("auto-f", 1, fast);
     // 120, 120, 137, 137, 160, 160, 160, 160: halfway between 137 and 160, to a tenth.
     expect(await measuredRate(storeRoot(), VOICE)).toEqual({ wpm: 148.5, takes: 8 });
+  });
+
+  it("measures a voice that stood in for another at its own pace, and not at the one it was asked to match (#584)", async () => {
+    const matched = new Paced(180);
+    for (let i = 0; i < MIN_TAKES; i++) await boughtTake("auto-a", VOICE, words(30, i), matched, { standIn: { speed: 1.2 } });
+    expect(await measuredRate(storeRoot(), VOICE)).toEqual({ wpm: expect.closeTo(150, 0), takes: MIN_TAKES });
   });
 
   it("counts only takes of the same engine, voice and model, long enough and succeeded, and never one an engine names itself", async () => {
@@ -213,7 +221,7 @@ describe("the script's time budget (#396)", () => {
   });
 
   /** The sections a budget assumes, as the documentation states the rule: about one every 15 seconds, within what a script may have. */
-  const assumedSections = (t: { min: number; max: number }) => Math.min(SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter, Math.max(SCRIPT_LIMITS.chaptersMin, Math.round((t.min + t.max) / 2 / 15_000)));
+  const assumedSections = (t: { min: number; max: number }) => Math.min(t.max > 600_000 ? 128 : 32, Math.max(SCRIPT_LIMITS.chaptersMin, Math.round((t.min + t.max) / 2 / 15_000)));
 
   it("errs short when the target is too narrow for the uncertainty: a 15 second Reel is told the most words that stay inside its end at the slowest pace, and the limits of what is accepted", () => {
     // A 15 second Reel is given 15 to 17 seconds, and its 2 scenes keep 0.8 seconds of them.
@@ -279,15 +287,15 @@ describe("the script's time budget (#396)", () => {
       }
     }
     expect(failures).toEqual([]);
-    // Every whole second of both formats was swept (76 of a Reel, 15 to 90, and 571 of a YouTube video, 30 to 600), and the sweep reaches the narrow targets where one count is told.
-    expect(lengths).toBe(76 + 571);
+    // Every whole second of both formats was swept (76 of a Reel, 15 to 90, and 1,771 of a YouTube video, 30 to 1,800), and the sweep reaches the narrow targets where one count is told.
+    expect(lengths).toBe(76 + 1_771);
     if (rate === DEFAULT_RATE) expect(fallbacks).toBeGreaterThan(0);
   });
 
-  it("holds a 10 minute video, the longest a person may ask for, within what a script and one narration may hold (#558)", () => {
-    expect(YOUTUBE_LONGEST_SECONDS).toBe(600);
-    const longest = targetForDuration("youtube", YOUTUBE_LONGEST_SECONDS);
+  it("keeps the shape and the words of a script whose target ends at ten minutes, as those made before longer videos have (#586)", () => {
+    const longest = { min: 510_000, max: 600_000 };
     const most = SCRIPT_LIMITS.chaptersMax * SCRIPT_LIMITS.sectionsPerChapter;
+    expect(scriptShape(longest.max)).toEqual({ chapters: SCRIPT_LIMITS.chaptersMax, sections: SCRIPT_LIMITS.sectionsPerChapter });
     // 510 to 600 seconds in 32 sections: at the default rate the one count that errs short, at a measured one a range.
     expect(scriptBudget(docOf(longest), DEFAULT_RATE)).toEqual({ wpm: 150, targetMs: longest, sections: most, wordsPerPause: 1, words: { min: 1321, max: 1321 }, acceptedWords: { min: 1243, max: 1468 } });
     expect(scriptBudget(docOf(longest), measured(150)).words).toEqual({ min: 1306, max: 1394 });
@@ -300,8 +308,7 @@ describe("the script's time budget (#396)", () => {
       expect(perSection).toBeLessThan((SCRIPT_LIMITS.linesPerSection * SCRIPT_LIMITS.line) / 3);
     }
     // Three narrations of it are far inside the largest allowance.
-    expect(defaultNarrationCharacters(YOUTUBE_LONGEST_SECONDS)).toBe(27_000);
-    expect(defaultNarrationCharacters(YOUTUBE_LONGEST_SECONDS)).toBeLessThan(MAX_NARRATION_CHARACTERS);
+    expect(defaultNarrationCharacters(600)).toBe(27_000);
     // A script that fills it with full sections, eight lines each, is accepted as it is.
     const line = words(5);
     const section = { role: "point", lines: Array.from({ length: SCRIPT_LIMITS.linesPerSection }, () => ({ text: line, claims: [] as string[] })) };
@@ -310,6 +317,36 @@ describe("the script's time budget (#396)", () => {
       chapters: Array.from({ length: SCRIPT_LIMITS.chaptersMax }, (_, c) => ({ title: `Part ${c + 1}`, sections: Array.from({ length: SCRIPT_LIMITS.sectionsPerChapter }, () => section) })),
     };
     expect(parseScript(script, [], scriptBudget(docOf(longest), DEFAULT_RATE)).ok).toBe(true);
+  });
+
+  it("gives a longer video more scenes instead of longer ones, up to half an hour, and asks for them in the prompt and the schema alike (#586)", () => {
+    expect(YOUTUBE_LONGEST_SECONDS).toBe(1_800);
+    for (const seconds of [720, 1_200, YOUTUBE_LONGEST_SECONDS]) {
+      const target = targetForDuration("youtube", seconds);
+      const shape = scriptShape(target.max);
+      expect(shape).toEqual(LONG_SHAPE);
+      const budget = scriptBudget(docOf(target), measured(150));
+      expect(budget.sections).toBe(Math.round((target.min + target.max) / 2 / 15_000));
+      expect(budget.sections).toBeLessThanOrEqual(shape.chapters * shape.sections);
+      // One line of the words each section has, in as few chapters as hold them, is accepted, and one chapter more than the shape has is not.
+      const each = Math.round((budget.words.min + budget.words.max) / 2 / budget.sections);
+      const section = { role: "point", lines: [{ text: words(each), claims: [] as string[] }] };
+      const chapters = Array.from({ length: Math.ceil(budget.sections / shape.sections) }, (_, c) => ({ title: `Part ${c + 1}`, sections: Array.from({ length: Math.min(shape.sections, budget.sections - c * shape.sections) }, () => section) }));
+      const script = { hooks: [{ text: words(5), technique: "question", rationale: "Opens on the viewer." }], chapters };
+      expect(parseScript(script, [], budget)).toMatchObject({ ok: true });
+      expect(parseScript({ ...script, chapters: Array.from({ length: shape.chapters + 1 }, () => ({ title: "Part", sections: [section] })) }, [], budget)).toMatchObject({ ok: false, message: "the script needs 2 to 16 chapters" });
+    }
+    expect(defaultNarrationCharacters(YOUTUBE_LONGEST_SECONDS)).toBeLessThan(MAX_NARRATION_CHARACTERS);
+    for (const prompt of [SCRIPT_SYSTEM_PROMPT, sourceScriptPrompt({ evidence: [], quotable: new Map(), seen: new Map() })]) {
+      expect(shapedPrompt(prompt, scriptShape(600_000))).toBe(prompt);
+      expect(shapedPrompt(prompt, LONG_SHAPE)).toContain("it has up to 16 chapters");
+      expect(shapedPrompt(prompt, LONG_SHAPE)).toContain("Each chapter has 1 to 8 sections");
+      expect(shapedPrompt(prompt, LONG_SHAPE)).not.toContain("Each chapter has 1 to 4 sections");
+    }
+    for (const schema of [SCRIPT_SCHEMA, SOURCE_SCRIPT_SCHEMA]) {
+      expect(shapedSchema(schema, scriptShape(600_000))).toEqual(schema);
+      expect(shapedSchema(schema, LONG_SHAPE).properties.chapters).toMatchObject({ maxItems: 16, items: { properties: { sections: { maxItems: 8 } } } });
+    }
   });
 
   /** The three targets the limits are checked on: a short Reel, a Reel that ends where its format does, and a long video. */

@@ -23,8 +23,10 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
+import type { DraftLook } from "@/lib/video/assistant/editor";
+import { ASSISTANT_MODEL, WATCH_CAP_USD, type DraftReview } from "@/lib/video/assistant/types";
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -32,12 +34,14 @@ import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { FORBIDDEN_TEXT, textLength } from "@/lib/video/capabilities/params";
 import { FilmLooks, keptClear, type FilmMeasurer } from "@/lib/video/media/blank-picture";
 import { clearestMoment, measureBlur, stretchAround, type FrameMeasurer } from "./held-frames";
-import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotsAround, titleRanges, type FootageScene, type LineFootage } from "./footage-choice";
+import { aroundEvidence, asideRanges, candidatesPerLine, chosenFilm, editorCandidates, FOOTAGE_CHOICE_VERSION, FOOTAGE_EDITOR_SCHEMA, FOOTAGE_EDITOR_SYSTEM_PROMPT, FOOTAGE_SEARCH_SCHEMA, FOOTAGE_SEARCH_SYSTEM_PROMPT, footageCalls, footageCuts, footageEditorInput, footageSearchInput, inTurn, isFootageWords, isLineFootage, offeredPictures, parseFootageChoice, parseFootageSearch, picturesOf, roomForNotes, shotLasts, shotsAround, stillsWish, titleRanges, type ChosenMoment, type FootageScene, type LineFootage } from "./footage-choice";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
+import { picturesIn, picturesOffered, type OfferedPicture } from "./graphics-pictures";
 import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type SaidLine } from "./graphics-layout";
-import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
-import { isGraphicsRecord, plannedEntry, planGraphics, withChosen, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withTheirChanges, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
+import { imagesOf } from "@/lib/video/motion/design";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
 import { drawnWords } from "@/lib/video/motion/measure";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
@@ -47,7 +51,7 @@ import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
 import { expectedCharacters, FAINT_FILM_SOUND, FILM_SOUND_NOT_READ, hasQuotedLine, isNarratorLine, earlierNarrateInputs, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, NO_FILM_SHOWN, NO_FILM_SOUND, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
-import { expectedLengthFinding, expectedNarratedMs, lengthFinding, scenesMs, stillAccepted, takenFurther } from "./narration-length";
+import { expectedLengthFinding, expectedNarratedMs, lengthFinding, lengthsAllowed, madeTo, scenesMs, shorterLength, stillAccepted, takenFurther } from "./narration-length";
 import { MAX_WORD_DIFFERENCE, NARRATION_CHECK, wordDifference, type Transcriber } from "./narration-check";
 import { DEFAULT_NARRATION_MODELS, defaultEngine, LOCAL_ENGINE_ENV, NARRATION_ENGINE_CHARGES, requestChanges, voiceSnapshot, type NarrationInstallation } from "@/lib/video/narration/config";
 import { ELEVENLABS_DIALOGUE_VERSION } from "@/lib/video/narration/elevenlabs";
@@ -55,7 +59,7 @@ import { NarrationError, type NarrationEngine, type NarrationTake, type SectionD
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { OUTLINE_SCHEMA, OUTLINE_SYSTEM_PROMPT, outlineInput, outlineOps, parseOutline } from "./outline";
-import type { ModelRole, ModelRuntime } from "./runtime";
+import { grownCapUsd, type ModelRole, type ModelRuntime } from "./runtime";
 import { ProductionService } from "./service";
 import type { AttemptRecord, Finding, ReconcileReport, ReportStep, RunRecord, StepKind, StepRecord } from "./types";
 import { profileFor } from "@/lib/video/render/profile";
@@ -66,20 +70,22 @@ import { findSourceLinks, retrieveLinks, withoutSourceLinks, type SourceOutcome 
 import { claimBasis, currentVerification, lineNarratable, narratableClaimIds, needsVerification } from "@/lib/video/production/claims";
 import { isCaptionsClip } from "@/lib/video/capabilities/catalog";
 import { directsCut, sceneCaption, sceneCaptionSource, type TakeWord } from "@/lib/video/production/narration";
-import { correctionInput, isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
+import { scriptShape } from "./script-limits";
+import { correctionInput, isLineRevision, isScriptProposal, lineDigest, narratableClaims, parseScript, proposedLines, SCRIPT_PROMPT_VERSION, SCRIPT_SCHEMA, shapedPrompt, shapedSchema, SCRIPT_SYSTEM_PROMPT, scriptBudget, scriptInput, scriptOps, type LinePicture, type NarratableClaim, type ScriptBudget, type ScriptLineProposal, type ScriptProposal } from "./script";
 import { settleFilm } from "./script-film";
-import { parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_BEFORE_SPACE, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
-import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REVIEW_SCHEMA, STORY_REVIEW_VERSION, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
+import { claimsOf, parseSourceScript, quotedSpan, resolveEvidence, sourceOffer, sourceScriptInput, sourceScriptInputs, sourceScriptPrompt, SOURCE_SCRIPT_BEFORE_SPACE, SOURCE_SCRIPT_PROMPT_VERSION, SOURCE_SCRIPT_SCHEMA, type SourceOffer } from "./source-script";
+import { isStoryNotes, materialNotes, parseStoryNotes, STORY_REWRITE_VERSION, storyEditorPrompt, storyReviewInput, storyReviewSchema, storyReviewVersion, storyRewriteInput, storyRewritePrompt, storySeconds, type StoryNote } from "./story-review";
 import { expectedSceneMs, speechMs } from "./scene-length";
 import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
-import { chapterViews, CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT, CORRECTS_ONLY_PROMPT_VERSION, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, repairChanges, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding } from "./editorial";
-import { canCommit, correctable, CORRECTION_SCHEMA, CORRECTION_SYSTEM_PROMPT, correctionReport, isChapterRepair, linesWritten, parseCorrection, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong } from "./editorial-repair";
+import { chapterViews, CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT, CORRECTS_ONLY_PROMPT_VERSION, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, repairChanges, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding, type RepairedLine } from "./editorial";
+import { canCommit, correctable, correctedBefore, CORRECTION_SCHEMA, CORRECTION_SYSTEM_PROMPT, correctionReport, isChapterRepair, linesWritten, parseCorrection, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, removedBy, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong, withoutOpenLines } from "./editorial-repair";
 import { chunksByBlob, contextAround, isFootageSource, isSeenWindow, isStoredVerification, isTranscriptSource, locateQuote, MISSING_PLACE, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifierPrompt, verifyInput, evidenceSpan, type LocatedPassage, type MissingFrom, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
-import { briefPart, collectionTexts, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SeenDocument, type SourceReading, type Watched } from "./source-research";
+import { briefPart, collectionTexts, MAX_TREATED_CLAIMS, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, TREATED_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SeenDocument, type SourceReading, type Watched } from "./source-research";
 import { FIND_FOOTAGE_SCHEMA, FIND_FOOTAGE_SYSTEM_PROMPT, FIND_FOOTAGE_VERSION, findFootageInput, footageCandidatesFor, isFootagePlan, isFoundFootage, parseFootagePlan, parseFoundFootage, PLAN_FOOTAGE_SCHEMA, PLAN_FOOTAGE_SYSTEM_PROMPT, planFootageInput, READS_MOMENTS, type FoundScene } from "./find-footage";
+import { argumentNote, IDEA_SCHEMA, IDEA_SYSTEM_PROMPT, isChosenIdea, isTreatment, momentsToRead, parseIdea, parseTreatment, TREATMENT_GRAPHICS_ADDENDUM, TREATMENT_SCHEMA, TREATMENT_SYSTEM_PROMPT, TREATMENT_VERSION, treatmentInput, treatmentPart, type Treatment } from "./treatment";
 import { isSeenSource, SEEN_LAYOUT_VERSION, SeenNotes, seenRange, seenTitle, withSeenRule, type SeenMoment } from "./seen";
 import type { ResearchSource } from "@/types/research";
 import type { Shot, SourceLibrary, TranscriptChunk } from "@/types/source-library";
@@ -92,12 +98,26 @@ import type { MomentIndex } from "@/lib/video/library/understanding/moment-index
 import type { LoadedProduction } from "@/lib/video/production/store/store";
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { filmGain, releaseHolds, voiceSpans } from "./film-sound";
+import { episodeNamer, type SceneLabel } from "./episode-labels";
+import { graphicBasis } from "@/lib/video/production/planned-graphics";
 import { afterWordsMs, DEFAULT_DIRECTION, directionOf, holdOf, momentOf, pausesOf, quotedFilm, roomOf, withPinned, wordsSaid } from "./scene-cut";
 import { mediaLabel, musicByHand } from "@/lib/video/studio/media-placement";
 import { musicOps, musicStretches, USUAL_VOICE_LUFS } from "./music";
 import { freeStretches, roomUnder, songRanges, type FreeStretch, type Heard } from "./room-tone";
 import { earlierScenes, sameSubject, spansFrom, spansKept, spansText } from "./earlier-work";
 import { piecesUs, quietIn, takePieces, wordsInPieces, type Quiet, type WordSpan } from "./take-pieces";
+
+/** A treatment settled for a run (#585): its step, the length asked for then, as a digest, and how many of the collection's videos it was chosen from. */
+interface SettledTreatment {
+  treatment: Treatment;
+  fingerprint: string;
+  target: string;
+  watched: number;
+  collection: number;
+}
+
+const settledIn = (step: StepRecord | null): SettledTreatment | null =>
+  step?.status === "succeeded" && isTreatment(step.proposal) ? { treatment: step.proposal, fingerprint: step.fingerprint, target: step.inputs.target, watched: Number(step.outputs.watched), collection: Number(step.outputs.collection) } : null;
 
 /** Whether a locked scene shows this script line, which then cannot change (the engine refuses it, #372). */
 function lockedScriptLine(doc: Production, lineId: string): boolean {
@@ -150,6 +170,8 @@ const NO_SOURCE_LIBRARY_EDITORIAL = "this run reviews and revises its script aga
 const NO_NOTES = "this video rests on what is seen in its source collection, and the notes of a film it draws on cannot be read now; Resume once they can";
 /** Why no footage is chosen when every watched moment is on screen already, a title, or like nothing the lines are searched with (#536). */
 const FOOTAGE_NONE_LEFT = "there is no footage left to choose from";
+/** How often a draft written from a treatment is rewritten while its story editor finds something material (#585). */
+const TREATED_REWRITES = 2;
 const FIND_EXHAUSTED = `the footage was searched ${MAX_ATTEMPTS} times without a usable answer; start a new production, perhaps with a clearer instruction`;
 const FOOTAGE_EXHAUSTED = `the choice of footage was tried ${MAX_ATTEMPTS} times without a usable answer`;
 const GRAPHICS_EXHAUSTED = `the choice of motion graphics was tried ${MAX_ATTEMPTS} times without a usable answer`;
@@ -179,7 +201,7 @@ export interface PassDeps {
   /** Reads pages through the source-retrieval boundary; replaced by tests. */
   retrieve?: (urls: string[]) => Promise<SourceOutcome[]>;
   /** Narration (#348): the engines set up (never a key), the engine for a name and the check's transcriber; absent, a capped run is made silent. */
-  narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber };
+  narration?: { installation: NarrationInstallation; engine: (name: NarrationEngineName) => NarrationEngine; transcriber: Transcriber; /** A voice of the local engine to speak a draft with (#584); null when it offers none. */ draftVoice?: () => Promise<string | null> };
   /** The source library (C1 of #403) a run made from a source collection researches (#407); a run without a collection never reads it. */
   library?: SourceLibrary;
   /** What the library has seen of its videos (#534), to choose footage by; absent, footage is taken near each scene's evidence. */
@@ -196,7 +218,14 @@ export interface PassDeps {
   deferRender?: boolean;
   /** Whether another edit is waiting for this pass to end; a render still being made is then out of date (#556). */
   superseded?: () => boolean;
+  /** Watches the finished draft and improves it (#584); absent, a video is done once it is rendered. */
+  watchDraft?: (look: DraftLook, signal: AbortSignal) => Promise<DraftReview>;
 }
+
+/** Looks at a draft before it is closed (#584): one finds what is wrong, the next what the first one's changes made of it. */
+const DRAFT_LOOKS = 2;
+/** What a look is made with, so a better one looks again. */
+const DRAFT_LOOK = "watch-draft@1";
 
 const NO_ENGINES: NarrationInstallation = { elevenlabs: { configured: false }, local: { configured: false } };
 
@@ -210,6 +239,9 @@ class Stop extends Error {
 }
 
 class Retry extends Error {}
+
+/** The pass is done and what it found asks for another (#584), which is no failed try. */
+class Again extends Error {}
 
 /** A call that was not started because a sibling's failure had already stopped the work it belonged to. */
 class Skipped extends Error {}
@@ -324,6 +356,8 @@ export class Pass {
   private readonly spentRetries = new Map<string, string>();
   /** What the library has seen of this run's footage (#534), read once a pass; null in a run that uses none of it. */
   private seen: (Awaited<ReturnType<MomentFinder["holds"]>> & { notes: SeenNotes; unread: UnreadFilms | null }) | null = null;
+  /** The treatment this video is made from (#585), read or settled before research; null in a run without one. */
+  private treatment: Treatment | null = null;
   /** The footage chosen for scenes' lines (#536), by scene id; a scene without any is shown near its evidence. */
   private readonly footageChoice = new Map<string, LineFootage[]>();
   /** The quiet stretches of the takes read this pass (#554), by media id. */
@@ -332,6 +366,10 @@ export class Pass {
   private readonly madeUnwatched = new Set<string>();
   /** Whether this pass came as far as the footage under narration; until it does, the last report's choice is the one shown (#536). */
   private footageRead = false;
+  /** The finished video of this pass, once it is made and checked (#584). */
+  private finished: { path: string; sha256: string } | null = null;
+  /** Why this pass must end before a look's improvements could be stored: an undo, another's run, a Stop (#584). */
+  private lookHeld: Stop | null = null;
   /** What each scene's footage is laid out for this pass (#536), by scene id: while it is the same, the scene keeps its film. */
   private readonly laidFor = new Map<string, (film: SceneFootage) => string>();
   /** Of the videos the library has watched, by media id (#536): what is never shown under narration (titles, logos, printed words), what is not the story here and now, the shots as the viewing cut them, and where its notes name music (#582). */
@@ -381,8 +419,9 @@ export class Pass {
   }
 
   /** Runs the pass to its end and returns its report; the run record is saved throughout. */
-  async execute(): Promise<{ report: ReconcileReport; run: RunRecord; retry: boolean }> {
+  async execute(): Promise<{ report: ReconcileReport; run: RunRecord; retry: boolean; again: boolean }> {
     let retry = false;
+    let again = false;
     try {
       await this.recover();
       await this.reload();
@@ -409,13 +448,15 @@ export class Pass {
       await this.enter("check-scene", () => this.verifyScenes());
       await this.enter("check-narration", () => this.checkNarration());
       await this.enter("render", () => this.renderAndCheck());
+      if (this.run.watches) await this.enter("watch-draft", () => this.watchDraft());
       if (!this.run.renderDue) delete this.run.editOpen;
       await this.setState("idle", null);
     } catch (error) {
       if (error instanceof Stop) {
         if (error.state === "paused_for_history") delete this.run.editOpen;
         await this.setState(error.state, error.reason);
-      } else if (error instanceof Retry) retry = true;
+      } else if (error instanceof Again) again = true;
+      else if (error instanceof Retry) retry = true;
       else {
         this.deps.log("pass_failed", { productionId: this.productionId, name: (error as Error)?.name });
         await this.setState("failed", "an unexpected error stopped this run; Resume tries again");
@@ -440,7 +481,7 @@ export class Pass {
       ...(footage.length > 0 ? { footage } : {}),
     };
     await this.deps.ledger.writeReport(report);
-    return { report, run: this.run, retry };
+    return { report, run: this.run, retry, again };
   }
 
   // -- housekeeping -------------------------------------------------------------
@@ -496,6 +537,12 @@ export class Pass {
   private async editedSince(): Promise<boolean> {
     const now = await this.deps.service.load(this.productionId);
     return now.status === "ok" && now.state.generation !== this.state.generation;
+  }
+
+  /** Whether the video is another than it was: a version that was only named is not. */
+  private async differsFrom(was: Production): Promise<boolean> {
+    const now = await this.deps.service.load(this.productionId);
+    return now.status === "ok" && digest(now.state.history.current) !== digest(was);
   }
 
   private checkAbort(): void {
@@ -627,9 +674,10 @@ export class Pass {
   /**
    * Commits change sets in one short service run, kept as one undo step.
    * A change by someone else in between makes the pass start again from the
-   * new state, so a newer edit is never overwritten.
+   * new state, so a newer edit is never overwritten. With `alone`, it is never
+   * part of the edit it follows.
    */
-  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>, runScope: ScopeTarget[] | null = null): Promise<void> {
+  private async commit(summary: string, batches: Array<{ id: string; ops: ProductionOp[]; scope?: { sceneIds: string[] } }>, runScope: ScopeTarget[] | null = null, alone = false): Promise<void> {
     if (batches.length === 0) return;
     this.checkAbort();
     const runId = this.deps.service.newRunId();
@@ -650,7 +698,7 @@ export class Pass {
         this.committed += 1;
       }
     } finally {
-      const kept = await this.deps.service.keepRun(this.productionId, runId, this.followsEdit());
+      const kept = await this.deps.service.keepRun(this.productionId, runId, !alone && this.followsEdit());
       if (kept.status !== "applied") this.deps.log("keep_failed", { productionId: this.productionId, status: kept.status });
       this.run.openRunId = null;
       await this.save();
@@ -658,9 +706,10 @@ export class Pass {
     }
   }
 
-  /** Whether what is committed now is undone with the last step, an edit it follows (#556). */
+  /** Whether what is committed now is undone with the last step, an edit it follows (#556). In a run that watches its draft never with a step of its own, so a look at it stays one (#584). */
   private followsEdit(): boolean {
     const last = this.state.history.undo.at(-1);
+    if (this.run.watches && ProductionService.isServiceRun(last?.runId)) return false;
     return this.deps.followsEdit?.(last ? (last.runId === null ? "person" : "automatic") : null) === true;
   }
 
@@ -745,8 +794,20 @@ export class Pass {
   }
 
   /** Whether one more call of a role for a step fingerprint would be reserved now: an attempt is left, and the budget covers it. */
-  private async canCall(role: ModelRole, fingerprint: string): Promise<boolean> {
-    return (await this.attemptsMade(fingerprint, role)) < MAX_ATTEMPTS && this.affords(this.deps.runtime.route(role).capUsd);
+  private async canCall(role: ModelRole, fingerprint: string, capUsd = this.deps.runtime.route(role).capUsd): Promise<boolean> {
+    return (await this.attemptsMade(fingerprint, role)) < MAX_ATTEMPTS && this.affords(capUsd);
+  }
+
+  /** What writing a whole script may cost: its role's cap up to ten minutes, and 15 cents more for every minute after (#586). */
+  private scriptCap(maxMs: number): number {
+    return grownCapUsd(this.deps.runtime.route("director.script"), Math.max(0, maxMs / 60_000 - 10) * 0.15);
+  }
+
+  /** What choosing the footage of this many lines in one call may cost and take: its role's figures up to sixty lines, and a cent and six seconds more for every line after (#586). */
+  private editorRoom(lines: number): { capUsd: number; timeoutMs: number } {
+    const route = this.deps.runtime.route("footage.editor");
+    const more = Math.max(0, lines - 60);
+    return { capUsd: grownCapUsd(route, more * 0.01), timeoutMs: route.timeoutMs + more * 6_000 };
   }
 
   /** Whether the budget covers a call's whole cap beside the calls in flight. */
@@ -769,14 +830,18 @@ export class Pass {
     systemPrompt: string;
     schema: unknown;
     input: string;
+    /** What this call may cost, and how long it may take, where its role alone does not say. */
+    capUsd?: number;
+    timeoutMs?: number;
     /** Checked as the call is reserved: when it holds, no call is made and `Skipped` is thrown. */
     unless?: () => boolean;
     /** The pass goes on without this call's answer, so a call that failed is reported as passed over, with all its step cost since the pass had cost `fromUsd`; its caller catches the `Stop`. */
     optional?: { fromUsd: number };
   }): Promise<{ output: unknown; costUsd: number; model: string }> {
     const route = this.deps.runtime.route(args.role);
-    const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd: route.capUsd, exhausted: args.exhausted, ...(args.unless ? { unless: args.unless } : {}) });
-    const outcome = await this.deps.runtime.call({ role: args.role, systemPrompt: args.systemPrompt, schema: args.schema, input: args.input, capUsd: route.capUsd, signal: this.deps.signal });
+    const capUsd = args.capUsd ?? route.capUsd;
+    const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd, exhausted: args.exhausted, ...(args.unless ? { unless: args.unless } : {}) });
+    const outcome = await this.deps.runtime.call({ role: args.role, systemPrompt: args.systemPrompt, schema: args.schema, input: args.input, capUsd, ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}), signal: this.deps.signal });
     const charged = await this.settle(attempt, { status: outcome.status, costUsd: outcome.costUsd, model: outcome.model });
     if (outcome.status === "cancelled") throw new Stop("stopped", null);
     if (outcome.status !== "succeeded") {
@@ -815,7 +880,14 @@ export class Pass {
     let searched = 0;
     // Research paid for already is looked for before a search of the footage is paid for: what was watched since can have made the collection too long to read whole.
     let paid: StepRecord | null = null;
-    if (reading && !reading.ok && known && reading.tooLarge && (instruction || hasResearch(this.doc))) {
+    // The idea and its treatment come before research (#585), also where the whole collection fits one call: they say what it is read for.
+    let settled: SettledTreatment | null = null;
+    if (this.run.source?.treats) {
+      if (hasResearch(this.doc)) settled = await this.researchedTreatment();
+      else if (known && reading && (reading.ok || reading.tooLarge)) settled = (await this.settleTreatment(false)) ?? (instruction ? await this.settleTreatment(true) : null);
+      await this.workFrom(settled);
+      if (settled && known && reading && !reading.ok && reading.tooLarge) reading = readFound(this.doc, this.deps.library!, collectionId!, known, momentsToRead(settled.treatment), READS_MOMENTS);
+    } else if (reading && !reading.ok && known && reading.tooLarge && (instruction || hasResearch(this.doc))) {
       let found = await this.findFootage(false);
       if (!found && !hasResearch(this.doc)) {
         paid = await this.paidResearch(collectionId!, known);
@@ -831,7 +903,7 @@ export class Pass {
       reading === null
         ? fingerprint({ kind: "research", unit, inputs: { instruction, links, questions: this.doc.research?.questions ?? [], prompt: RESEARCH_PROMPT_VERSION } })
         : reading.ok
-          ? fingerprint({ kind: "research", unit, inputs: sourceResearchInputs(this.doc, collectionId!, reading) })
+          ? fingerprint({ kind: "research", unit, inputs: sourceResearchInputs(this.doc, collectionId!, reading, this.treatment) })
           : null;
     if (hasResearch(this.doc)) {
       const last = await this.lastRecord("research", unit);
@@ -867,8 +939,8 @@ export class Pass {
       cost = bought.costUsd;
       model = bought.model;
       // Kept with the research as it is bought, so a server that stops before the commit still says what was not read (#579).
-      const unread = reading?.ok && reading.unread && known ? unreadRecord(reading.unread, known) : {};
-      record = this.record("research", unit, fp!, { ...unread, status: "committing", proposal: bought.proposal, changeSetId: `cs-research-${fp!.fingerprint.slice(0, 16)}`, costUsd: cost, model });
+      const unread: Partial<ReturnType<typeof unreadRecord>> = reading?.ok && reading.unread && known ? unreadRecord(reading.unread, known) : {};
+      record = this.record("research", unit, fp!, { ...unread, status: "committing", proposal: bought.proposal, outputs: { ...unread.outputs, ...(settled ? { treatment: settled.fingerprint } : {}) }, changeSetId: `cs-research-${fp!.fingerprint.slice(0, 16)}`, costUsd: cost, model });
       await this.deps.ledger.writeStep(record);
     } else {
       why = record!.status === "succeeded" ? "the research made earlier for this instruction; no new search or model call" : "committing the research found before the server stopped; no new search or model call";
@@ -877,7 +949,7 @@ export class Pass {
     if (!isResearchProposal(record!.proposal)) throw new Stop("failed", STORED_RESEARCH_INVALID);
     const proposal = record!.proposal;
     const ops = researchOps(this.doc, proposal);
-    if (reading?.ok && reading.found && known) {
+    if (reading?.ok && reading.found && known && !settled) {
       const all = this.deps.library!.collection(collectionId!)!.mediaIds.length;
       if (searched < all) this.findings.push({ code: "footage_partly_searched", severity: "info", message: `${searched} of the ${all} videos in the source collection had been watched when they were searched for this video, so only those were searched; a new production searches the ones watched since` });
     }
@@ -902,7 +974,7 @@ export class Pass {
    * the collection still holds every document it cites, word for word, so each of its quotes resolves as it did.
    */
   private async paidResearch(collectionId: string, known: Watched, scenes: readonly SeenDocument[] = []): Promise<StepRecord | null> {
-    const { inputs } = fingerprint({ kind: "research", unit: this.productionId, inputs: sourceResearchInputs(this.doc, collectionId, { documents: "", seen: [] }) });
+    const { inputs } = fingerprint({ kind: "research", unit: this.productionId, inputs: sourceResearchInputs(this.doc, collectionId, { documents: "", seen: [] }, this.treatment) });
     const read = new Set([...collectionTexts(this.deps.library!, collectionId, known), ...scenes.map((v) => v.text)].map(textHash));
     const usable = (r: StepRecord) => r.kind === "research" && r.unit === this.productionId && r.status === "committing" && changedInputs(r.inputs, inputs).every((name) => name === "documents" || name === "seen") && isResearchProposal(r.proposal) && r.proposal.sources.every((s) => read.has(s.blob));
     return (await this.deps.ledger.listSteps()).filter(usable).sort((a, b) => a.at.localeCompare(b.at)).pop() ?? null;
@@ -1001,11 +1073,11 @@ export class Pass {
       step: { kind: "research", unit: this.productionId, started },
       what: "research",
       exhausted: RESEARCHER_EXHAUSTED,
-      systemPrompt: sourceResearcherPrompt(reading),
-      schema: SOURCE_RESEARCH_SCHEMA,
-      input: reading.input,
+      systemPrompt: sourceResearcherPrompt(reading, this.treatment !== null),
+      schema: this.treatment ? TREATED_RESEARCH_SCHEMA : SOURCE_RESEARCH_SCHEMA,
+      input: this.treatment ? `${this.treatmentText(this.treatment)}\n\n${reading.input}` : reading.input,
     });
-    const parsed = parseSourceResearch(bought.output, reading.chunks, this.deps.library!, this.deps.now(), reading.seen, this.seen?.notes ?? null);
+    const parsed = parseSourceResearch(bought.output, reading.chunks, this.deps.library!, this.deps.now(), reading.seen, this.seen?.notes ?? null, this.treatment ? MAX_TREATED_CLAIMS : undefined);
     if (!parsed.ok) {
       this.report("research", this.productionId, "failed", parsed.message, started, bought.costUsd, bought.model);
       throw new Stop("failed", `research was not usable: ${parsed.message}; Resume tries again`);
@@ -1163,6 +1235,105 @@ export class Pass {
     await this.deps.ledger.writeStep(this.record("find-footage", unit, scenesFp, { proposal: found, costUsd: chosen.costUsd, model: chosen.model, outputs: { videos: String(videos), watched: String(seen.watched.length), reads: READS_MOMENTS } }));
     this.report("find-footage", unit, "ran", `${found.length} moments of ${videos} ${videos === 1 ? "video" : "videos"} chosen from ${candidates.length} read, after ${searches.length} searches of ${seen.watched.length} videos`, started, cost, chosen.model);
     return { scenes: found, watched: seen.watched.length, reads: READS_MOMENTS };
+  }
+
+  /**
+   * The idea a video argues and the treatment that tells it (#585): an idea chosen from what every watched video is about,
+   * then tested against the moments the library's index proposes for it, and built as a chain of events. Kept for the
+   * instruction, the length and the collection, as `findFootage` keeps its choice, so a run resumed or repeated pays once.
+   * Null when none is kept and `buy` is false.
+   */
+  private async settleTreatment(buy: boolean): Promise<SettledTreatment | null> {
+    const seen = this.seen!;
+    const unit = this.productionId;
+    const started = Date.now();
+    const source = this.run.source!;
+    const { objective, playbook, targetDurationMs } = this.doc.brief;
+    const inputs = { instruction: objective?.value ?? "", questions: this.doc.research?.questions ?? [], collectionId: source.collectionId, mediaIds: source.mediaIds ?? null, target: targetDurationMs, ...(playbook ? { playbook } : {}), version: TREATMENT_VERSION };
+    const ideaFp = fingerprint({ kind: "find-footage", unit, inputs: { ...inputs, part: "idea" } });
+    const treatmentFp = fingerprint({ kind: "find-footage", unit, inputs: { ...inputs, part: "treatment" } });
+    const kept = settledIn(await this.deps.ledger.readStep(treatmentFp.fingerprint));
+    if (kept) {
+      if (!hasResearch(this.doc)) this.report("find-footage", unit, "reused", "the idea and treatment settled earlier for this instruction", started);
+      return kept;
+    }
+    if (!buy) return null;
+    const call = { role: "director.treatment" as const, step: { kind: "find-footage" as const, unit, started }, exhausted: FIND_EXHAUSTED };
+    const brief = `${briefPart(this.doc)}\nLength asked for: ${Math.round(targetDurationMs.min / 1000)} to ${Math.round(targetDurationMs.max / 1000)} seconds`;
+    const failed = (why: string, paid: { costUsd: number; model: string }) => {
+      this.report("find-footage", unit, "failed", why, started, paid.costUsd, paid.model);
+      return new Stop("failed", `the idea for this video was not usable: ${why}; Resume tries again`);
+    };
+    let cost = 0;
+    const had = await this.deps.ledger.readStep(ideaFp.fingerprint);
+    let chosen = had?.status === "succeeded" && isChosenIdea(had.proposal) ? had.proposal : null;
+    let candidates = chosen ? footageCandidatesFor(chosen.searches, seen.index, seen.nameOf) : [];
+    // More may have been watched between the idea and the treatment; what was missing when the idea was had is what the person is told.
+    let watched = had?.outputs.watched ?? String(seen.watched.length);
+    if (!chosen || candidates.length === 0) {
+      watched = String(seen.watched.length);
+      const idea = await this.callModel({ ...call, fingerprint: ideaFp.fingerprint, what: "the idea for the video", systemPrompt: IDEA_SYSTEM_PROMPT, schema: IDEA_SCHEMA, input: planFootageInput(brief, seen.watched, seen.nameOf) });
+      chosen = parseIdea(idea.output);
+      if (!chosen) throw failed("no idea came with what to look for", idea);
+      candidates = footageCandidatesFor(chosen.searches, seen.index, seen.nameOf);
+      // As with a plan that finds nothing, an idea without footage is not kept.
+      if (candidates.length === 0) throw failed("nothing in its watched videos answers the idea", idea);
+      cost += idea.costUsd;
+      await this.deps.ledger.writeStep(this.record("find-footage", unit, ideaFp, { proposal: chosen, costUsd: idea.costUsd, model: idea.model, outputs: { watched } }));
+    }
+    const answer = await this.callModel({ ...call, fingerprint: treatmentFp.fingerprint, what: "the treatment of the video", systemPrompt: TREATMENT_SYSTEM_PROMPT, schema: TREATMENT_SCHEMA, input: treatmentInput(brief, chosen, candidates, seen.nameOf) });
+    const parsed = parseTreatment(answer.output, candidates);
+    if (!parsed.ok) throw failed(parsed.message, answer);
+    cost += answer.costUsd;
+    const { treatment } = parsed;
+    const record = this.record("find-footage", unit, treatmentFp, { proposal: treatment, costUsd: answer.costUsd, model: answer.model, outputs: { watched, collection: String(this.deps.library!.collection(source.collectionId)!.mediaIds.length) } });
+    await this.deps.ledger.writeStep(record);
+    const videos = new Set(treatment.events.flatMap((e) => e.moments.map((m) => m.mediaId))).size;
+    this.report("find-footage", unit, "ran", `an idea chosen from ${chosen.others.length + 1}, tested against ${candidates.length} moments: ${excerpt(treatment.thesis)} It is told in ${treatment.events.length} events from ${videos} ${videos === 1 ? "video" : "videos"}`, started, cost, answer.model);
+    return settledIn(record);
+  }
+
+  /** The treatment the production's research was made from (#585): the one its script is written to, whatever the person has changed in the brief since. */
+  private async researchedTreatment(): Promise<SettledTreatment | null> {
+    const research = await this.lastRecord("research", this.productionId);
+    // Research recorded before it named its treatment is asked for by the brief as it is now.
+    const settled = research?.outputs.treatment ? settledIn(await this.deps.ledger.readStep(research.outputs.treatment)) : await this.settleTreatment(false);
+    if (!settled && research?.inputs.treatment && !this.doc.script) {
+      this.findings.push({ code: "treatment_not_read", severity: "info", message: "the idea and the treatment this video was researched from can no longer be read, so its script is written from the research alone" });
+    }
+    return settled;
+  }
+
+  /** Works from a settled treatment (#585): keeps the length its footage bears where that is clearly shorter than asked, and says what the person would not otherwise know of it. */
+  private async workFrom(settled: SettledTreatment | null): Promise<void> {
+    this.treatment = settled?.treatment ?? null;
+    const asked = this.doc.brief.targetDurationMs;
+    // Judged for the length asked for then: another the person has asked for since is theirs.
+    const target = settled && settled.target === digest(asked) ? shorterLength(this.doc, settled.treatment.seconds) : null;
+    const shorter = target ? { target, asked } : undefined;
+    if (digest(shorter ?? null) !== digest(this.run.shorter ?? null)) {
+      if (shorter) this.run.shorter = shorter;
+      else delete this.run.shorter;
+      await this.save();
+    }
+    if (!settled) return;
+    if (settled.watched < settled.collection) {
+      this.findings.push({ code: "footage_partly_searched", severity: "info", message: `the idea for this video was chosen from ${settled.watched} of the ${settled.collection} videos in the source collection, the ones watched by then; a new production chooses it from the ones watched since as well` });
+    }
+    if (target) {
+      const seconds = (ms: number) => Math.round(ms / 1000);
+      this.findings.push({ code: "footage_bears_less", severity: "info", message: `the footage bears about ${settled.treatment.seconds} seconds of this idea, less than the ${seconds(asked.min)} to ${seconds(asked.max)} seconds the brief asks for, so the video is made to about that length and not filled up; a new production with more footage or a wider idea can be longer` });
+    }
+  }
+
+  /** The treatment as a model reads it, its videos by name. */
+  private treatmentText(treatment: Treatment, claims?: Parameters<typeof treatmentPart>[2]): string {
+    return treatmentPart(treatment, (mediaId) => this.seen?.nameOf(mediaId) ?? "", claims);
+  }
+
+  /** The treatment for the writer, each event with the claims it may be told by; null when the video has none. */
+  private treatmentFor(claims: readonly NarratableClaim[], offer: SourceOffer): string | null {
+    return this.treatment && this.treatmentText(this.treatment, (event) => claimsOf(event, claims, offer));
   }
 
   // -- claim verification ----------------------------------------------------------
@@ -1499,7 +1670,7 @@ export class Pass {
     }
     if (!brief.objective?.value) throw new Stop("failed", "the production has no instruction to start from");
     const source = collectionId === null ? null : await this.sourceOffer(claims, collectionId, started);
-    const all: Record<string, unknown> = source ? { ...inputs, ...sourceScriptInputs(source.offer) } : inputs;
+    const all: Record<string, unknown> = source ? { ...inputs, ...sourceScriptInputs(source.offer), ...(this.treatment ? { treatment: [TREATMENT_VERSION, this.treatment] } : {}) } : inputs;
     // One bought under the instructions before #555 and not yet committed is committed as it is, never bought again.
     const sameAll = (record: StepRecord) => keysMatch(record, all) || (source !== null && keysMatch(record, { ...all, source: SOURCE_SCRIPT_BEFORE_SPACE }));
     const rate = await this.voiceRate();
@@ -1511,32 +1682,36 @@ export class Pass {
     let why = claims.length === 0 ? "no script yet; no claim may be narrated, so it states no facts" : "no script yet";
     // A record of these exact inputs is used again whatever it holds: a damaged one is stopped on below, never replaced by a new paid call.
     const reusable = record?.status === "committing" || record?.status === "succeeded";
-    const budget = scriptBudget(this.doc, rate, source ? DEFAULT_DIRECTION.ending : undefined);
+    // Written to the length its footage bears where that is clearly shorter (#585), and never refused for reaching towards the one asked for.
+    const doc = madeTo(this.doc, this.run);
+    const budget: ScriptBudget = { ...scriptBudget(doc, rate, source ? DEFAULT_DIRECTION.ending : undefined), ...(doc === this.doc ? {} : { mostMs: brief.targetDurationMs.max }) };
+    const shape = scriptShape(budget.targetMs.max);
     if (!reusable) {
       // Its attempts are counted without the rate, so a rate that moved between them never allows more.
       const attempts = fingerprint({ kind: "script", unit, inputs: all }).fingerprint;
-      const input = source ? sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget) : scriptInput(this.doc, this.deps.brand.name, claims, budget);
+      const input = source ? sourceScriptInput(doc, this.deps.brand.name, claims, source.offer, budget, this.treatmentFor(claims, source.offer)) : scriptInput(this.doc, this.deps.brand.name, claims, budget);
       const format = { maxDurationMs: this.doc.format.maxDurationMs, fps: this.doc.format.fps };
       const write = async (reads: string, since: number) => {
         const bought = await this.callModel({
           role: "director.script",
           fingerprint: attempts,
+          capUsd: this.scriptCap(budget.targetMs.max),
           step: { kind: "script", unit, started: since },
           what: "the script",
           exhausted: `the script was attempted ${MAX_ATTEMPTS} times without being kept; ${SCRIPT_RETRY}`,
-          systemPrompt: withPlaybookRule(source ? sourceScriptPrompt(source.offer) : SCRIPT_SYSTEM_PROMPT, brief.playbook, source !== null),
-          schema: source ? SOURCE_SCRIPT_SCHEMA : SCRIPT_SCHEMA,
+          systemPrompt: withPlaybookRule(shapedPrompt(source ? sourceScriptPrompt(source.offer, undefined, this.treatment !== null) : SCRIPT_SYSTEM_PROMPT, shape), brief.playbook, source !== null),
+          schema: source ? shapedSchema(SOURCE_SCRIPT_SCHEMA, shape) : shapedSchema(SCRIPT_SCHEMA, shape),
           input: reads,
         });
         cost = bought.costUsd;
         model = bought.model;
         // A quotation is resolved against the library read for this pass's inputs, so the words recorded are where the fingerprint says the passages are.
-        return { output: bought.output, parsed: source ? parseSourceScript(bought.output, claims, source.offer, source.library, collectionId!, budget, format) : parseScript(bought.output, claims, budget, format) };
+        return { output: bought.output, parsed: source ? parseSourceScript(bought.output, claims, source.offer, source.library, collectionId!, budget, format, this.treatment !== null) : parseScript(bought.output, claims, budget, format) };
       };
       const first = await write(input, started);
       let parsed = first.parsed;
       // A refused script goes back to its writer once, with why, before the person is asked for anything (#574).
-      if (!parsed.ok && (await this.canCall("director.script", attempts))) {
+      if (!parsed.ok && (await this.canCall("director.script", attempts, this.scriptCap(budget.targetMs.max)))) {
         this.report("script", unit, "skipped", `refused, and asked for once more with the reason: ${parsed.message}`, started, cost, model);
         why = `${why}; the first answer was refused, and this one puts it right`;
         started = Date.now();
@@ -1559,7 +1734,7 @@ export class Pass {
     const outputs = this.lineOutputsOf(record!, this.knownClaimIds());
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
     // A quoted line's footage is registered as the production's a-roll in the same change set; a commit reads no library (#477).
-    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }, source ? DEFAULT_DIRECTION : undefined, this.plannedMusic()) }]);
+    await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }, source ? { ...DEFAULT_DIRECTION, ...(this.run.source?.treats ? { episodes: true as const } : {}) } : undefined, this.plannedMusic()) }]);
     await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
     if (source) {
       const { total, dialogue } = storySeconds(proposal, rate.wpm, this.doc.format.fps);
@@ -1571,7 +1746,7 @@ export class Pass {
   }
 
   /**
-   * Reads a source script's draft whole and rewrites it at most once (#515), before it is committed, so nothing of the
+   * Reads a source script's draft whole and rewrites it at most once, or twice for a video with a treatment (#585) while something material is open (#515), before it is committed, so nothing of the
    * person's is ever in its reach and no narration has been bought. Returns the script's record, holding the draft or
    * the rewrite and naming the review of the one it holds (`outputs.story`), written before the commit so a restart
    * reviews nothing twice. Both calls are recorded by the draft they were made for: a pass that stopped between them
@@ -1580,16 +1755,17 @@ export class Pass {
    */
   private async settleStory(record: StepRecord, claims: NarratableClaim[], source: { offer: SourceOffer; library: SourceLibrary }, collectionId: string, budget: ScriptBudget): Promise<StepRecord> {
     const draft = record.proposal as ScriptProposal;
-    const first = await this.reviewStory(draft, claims, budget);
-    let kept: { proposal: ScriptProposal; review: string } = { proposal: draft, review: first?.fingerprint ?? "none" };
-    const material = materialNotes(first?.notes ?? []);
-    if (material.length > 0) {
-      const rewritten = await this.rewriteStory(draft, first!.notes, claims, source, collectionId, budget);
-      if (rewritten) {
-        const second = await this.reviewStory(rewritten, claims, budget);
-        // The rewrite is kept unless its own review finds it worse than the draft was.
-        if (!second || materialNotes(second.notes).length <= material.length) kept = { proposal: rewritten, review: second?.fingerprint ?? "none" };
-      }
+    let review = await this.reviewStory(draft, claims, budget);
+    let kept: { proposal: ScriptProposal; review: string } = { proposal: draft, review: review?.fingerprint ?? "none" };
+    for (let round = 0; round < (this.treatment ? TREATED_REWRITES : 1) && review && materialNotes(review.notes).length > 0; round++) {
+      const open = materialNotes(review.notes).length;
+      const rewritten = await this.rewriteStory(kept.proposal, review.notes, claims, source, collectionId, budget);
+      if (!rewritten) break;
+      const again = await this.reviewStory(rewritten, claims, budget);
+      // A rewrite is kept unless its own review finds it worse than what it replaces, and then no other is asked for.
+      if (again && materialNotes(again.notes).length > open) break;
+      kept = { proposal: rewritten, review: again?.fingerprint ?? "none" };
+      review = again;
     }
     const settled: StepRecord = { ...record, proposal: kept.proposal, outputs: { ...this.writtenOutputs(proposedLines(kept.proposal)), story: kept.review } };
     await this.deps.ledger.writeStep(settled);
@@ -1624,7 +1800,8 @@ export class Pass {
   private async reviewStory(draft: ScriptProposal, claims: NarratableClaim[], budget: ScriptBudget): Promise<{ notes: StoryNote[]; fingerprint: string } | null> {
     const started = Date.now();
     const unit = this.productionId;
-    const fp = fingerprint({ kind: "review-story", unit, inputs: { draft, prompt: STORY_REVIEW_VERSION } });
+    const treated = this.treatment !== null;
+    const fp = fingerprint({ kind: "review-story", unit, inputs: { draft, prompt: storyReviewVersion(treated) } });
     const stored = await this.deps.ledger.readStep(fp.fingerprint);
     if (stored?.status === "succeeded" && isStoryNotes(stored.proposal)) return { notes: stored.proposal, fingerprint: fp.fingerprint };
     if ((await this.attemptsMade(fp.fingerprint, "critic.editorial")) >= MAX_ATTEMPTS) {
@@ -1637,11 +1814,11 @@ export class Pass {
       step: { kind: "review-story", unit, started },
       what: "the review of the whole story",
       exhausted: "the review of the whole story could not be made",
-      systemPrompt: storyEditorPrompt(this.doc.brief.playbook),
-      schema: STORY_REVIEW_SCHEMA,
-      input: storyReviewInput(this.doc, this.deps.brand.name, claims, draft, budget),
+      systemPrompt: storyEditorPrompt(this.doc.brief.playbook, treated),
+      schema: storyReviewSchema(treated),
+      input: storyReviewInput(madeTo(this.doc, this.run), this.deps.brand.name, claims, draft, budget, this.treatment && this.treatmentText(this.treatment)),
     });
-    const parsed = parseStoryNotes(bought.output, draft);
+    const parsed = parseStoryNotes(bought.output, draft, treated);
     if (!parsed.ok) {
       this.report("review-story", unit, "skipped", `${parsed.message}; the script goes on without it`, started, bought.costUsd, bought.model);
       return null;
@@ -1665,14 +1842,15 @@ export class Pass {
     const bought = await this.callModel({
       role: "director.script",
       fingerprint: fp.fingerprint,
+      capUsd: this.scriptCap(budget.targetMs.max),
       step: { kind: "rewrite-story", unit, started },
       what: "the rewrite of the story",
       exhausted: "the rewrite of the story could not be made",
-      systemPrompt: sourceScriptPrompt(source.offer, storyRewritePrompt(this.doc.brief.playbook)),
-      schema: SOURCE_SCRIPT_SCHEMA,
-      input: storyRewriteInput(sourceScriptInput(this.doc, this.deps.brand.name, claims, source.offer, budget), claims, draft, notes, budget.wpm, fps),
+      systemPrompt: shapedPrompt(sourceScriptPrompt(source.offer, storyRewritePrompt(this.doc.brief.playbook), this.treatment !== null), scriptShape(budget.targetMs.max)),
+      schema: shapedSchema(SOURCE_SCRIPT_SCHEMA, scriptShape(budget.targetMs.max)),
+      input: storyRewriteInput(sourceScriptInput(madeTo(this.doc, this.run), this.deps.brand.name, claims, source.offer, budget, this.treatmentFor(claims, source.offer)), claims, draft, notes, budget.wpm, fps),
     });
-    const parsed = parseSourceScript(bought.output, claims, source.offer, source.library, collectionId, budget, { maxDurationMs, fps });
+    const parsed = parseSourceScript(bought.output, claims, source.offer, source.library, collectionId, budget, { maxDurationMs, fps }, this.treatment !== null);
     const paid = { costUsd: bought.costUsd, model: bought.model };
     if (!parsed.ok) {
       await this.deps.ledger.writeStep(this.record("rewrite-story", unit, fp, { status: "failed", failure: parsed.message, ...paid }));
@@ -1701,7 +1879,7 @@ export class Pass {
     for (const note of stored.proposal) {
       const reviewed = note.line === null ? null : lines[note.line];
       if (reviewed === undefined || (reviewed && this.findLine(reviewed.id)?.line.text !== reviewed.text)) continue;
-      this.findings.push({ code: "story_note", severity: "info", ...(reviewed ? { lineIds: [reviewed.id] } : {}), message: `${reviewed ? `"${excerpt(reviewed.text)}": ` : ""}${note.problem} Suggestion: ${note.fix}` });
+      this.findings.push({ code: note.severity === "material" ? "story_open" : "story_note", severity: "info", ...(reviewed ? { lineIds: [reviewed.id] } : {}), message: `${reviewed ? `"${excerpt(reviewed.text)}": ` : ""}${note.problem} Suggestion: ${note.fix}` });
     }
   }
 
@@ -1936,6 +2114,7 @@ export class Pass {
    */
   private async reviewChapters(): Promise<void> {
     for (const { chapter } of (await this.editorialState()).views) await this.reviewChapter(chapter.id);
+    await this.reportLinesTakenOut();
   }
 
   /**
@@ -1957,12 +2136,15 @@ export class Pass {
    * title's text. A review made of these is kept for any chapter whose items are among them, in order (see `review`).
    */
   private reviewItems(view: ChapterView): string[] {
-    const claims = new Map((this.doc.research?.claims ?? []).map((c) => [c.id, c]));
-    const basis = (id: string) => {
-      const claim = claims.get(id);
+    return [...view.lines.map((l) => this.lineItem(l.id, l.text, l.claimIds)), ...view.titles.map((t) => digest(["title", t.text]))];
+  }
+
+  private lineItem(id: string, text: string, claimIds: readonly string[]): string {
+    const basis = (claimId: string) => {
+      const claim = this.doc.research?.claims.find((c) => c.id === claimId);
       return claim ? claimBasis(this.doc, claim) : null;
     };
-    return [...view.lines.map((l) => digest(["line", l.id, l.text, l.claimIds.map((id) => [id, basis(id)])])), ...view.titles.map((t) => digest(["title", t.text]))];
+    return digest(["line", id, text, claimIds.map((claimId) => [claimId, basis(claimId)])]);
   }
 
   /** What a repair round depends on in the chapter: its narrated lines and their claims, and the titles it shows. */
@@ -1972,7 +2154,7 @@ export class Pass {
 
   /**
    * Review, repair and review again until nothing material is open, nothing is left a repair may change, or the rounds are
-   * spent. One call makes at most `MAX_REPAIR_ROUNDS` repairs, whatever the ledger says: `made` is the round of the last
+   * spent. One call makes at most `MAX_REPAIR_ROUNDS` repairs (twice that where a line had none yet, #584), whatever the ledger says: `made` is the round of the last
    * repair this call made, so the round rises with every repair, and a stop is honoured between one and the next.
    */
   private async reviewChapter(chapterId: string): Promise<void> {
@@ -1996,7 +2178,11 @@ export class Pass {
       const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
       // Not in a run that only corrects (#580): the order and number of its lines were settled when the script was read whole, so only the lines the findings name may change, or any of them when none is named.
       const targets = view.story ? correctable(material, changeable) : changeable;
-      if (!actionable || round >= MAX_REPAIR_ROUNDS || !(await this.repairChapter(view, material, targets, round + 1, history))) {
+      // Where what stays open is taken out (#584), a line nobody corrected yet, as one a look at the draft wrote, gets its own correction first.
+      const untried = this.run.watches && material.some((f) => f.lineId !== null && changeable.has(f.lineId) && !correctedBefore(view, f.lineId, history.earlier));
+      const limit = untried ? 2 * MAX_REPAIR_ROUNDS : MAX_REPAIR_ROUNDS;
+      if (!actionable || round >= limit || !(await this.repairChapter(view, material, targets, round + 1, history))) {
+        if (round >= limit && this.run.watches && (await this.takeOutOpenLines(view, material, changeable, round + 1, history))) continue;
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
@@ -2131,7 +2317,7 @@ export class Pass {
       exhausted: `a chapter's editorial review was attempted ${MAX_ATTEMPTS} times without a usable answer; edit the chapter to try again`,
       systemPrompt: withSeenRule(withPlaybookJudgeRule(view.story ? CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT : this.sourceDriven() ? SOURCE_CRITIC_SYSTEM_PROMPT : CRITIC_SYSTEM_PROMPT, this.doc.brief.playbook, this.sourceDriven()), windows === null ? null : windows.byClaim.values()),
       schema: this.sourceDriven() ? SOURCE_CRITIC_SCHEMA : CRITIC_SCHEMA,
-      input: criticInput(this.doc, view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
+      input: criticInput(madeTo(this.doc, this.run), view, earlier, (await this.voiceRate()).wpm, windows === null ? null : windows.byClaim),
     });
     const parsed = parseFindings(bought.output, view, this.sourceDriven() ? SOURCE_RUBRIC_ITEMS : RUBRIC_ITEMS);
     if (!parsed.ok) {
@@ -2229,7 +2415,7 @@ export class Pass {
     let record = await this.deps.ledger.readStep(fp.fingerprint);
     let cost: number | null = null;
     let model: string | null = null;
-    let why = `round ${round} of ${MAX_REPAIR_ROUNDS}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
+    let why = `round ${round}${round > MAX_REPAIR_ROUNDS ? "" : ` of ${MAX_REPAIR_ROUNDS}`}: ${material.length} material finding${material.length === 1 ? "" : "s"}`;
     if (!((record?.status === "committing" || record?.status === "succeeded") && record.proposal !== null)) {
       const rules = view.story ? CORRECTION_SYSTEM_PROMPT : windows === null ? REPAIR_SYSTEM_PROMPT : SOURCE_REPAIR_SYSTEM_PROMPT;
       const bought = await this.callModel({
@@ -2240,7 +2426,7 @@ export class Pass {
         exhausted: `a chapter's repair was attempted ${MAX_ATTEMPTS} times without being kept; edit the chapter yourself to settle its findings`,
         systemPrompt: withSeenRule(withPlaybookRule(rules, this.doc.brief.playbook, windows !== null), windows === null ? null : windows.byClaim.values()),
         schema: view.story ? CORRECTION_SCHEMA : REPAIR_SCHEMA,
-        input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, this.doc.brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
+        input: repairInput(view, material, changeable, claims, { playbook: playbookFacts(this.doc.brief.playbook, madeTo(this.doc, this.run).brief.targetDurationMs, this.doc.workflow === "hybrid"), rounds: history.earlier, roomMs: roomMs(this.doc), ...(windows === null ? {} : { source: { claims: windows.claims, passages: windows.byClaim } }) }),
       });
       cost = bought.costUsd;
       model = bought.model;
@@ -2273,15 +2459,120 @@ export class Pass {
     } else {
       why = `round ${round}: committing the repair made earlier for these findings; no new model call`;
     }
+    return this.commitRepair(view, record!, changeable, history, { why, started, cost, model });
+  }
+
+  /**
+   * What is left after the last repair round, in a run that finishes its video by itself (#584): each line a material
+   * finding still names goes back to a wording a review passed (`passedWordings`), as after a look at the draft that said
+   * too much, or is taken out when it has none, with no model call, instead of the video waiting silent for a person. A
+   * strict reader finds something new in every rewording, so another round would not end it. The review the chapter has
+   * still holds for the lines left, so a cut buys no review and never leads to another cut; that is why the record does
+   * not name the lines as `removed` (see `keptReview`). A chapter with a line put back is reviewed as it then reads, unless
+   * it was before. A line the person brought back is never changed again. False when nothing was.
+   */
+  private async takeOutOpenLines(view: ChapterView, material: readonly EditorialFinding[], changeable: ReadonlySet<string>, round: number, history: { named: readonly string[] }): Promise<boolean> {
+    const started = Date.now();
+    const unit = view.chapter.id;
+    // A line taken out before that is here again was brought back, whatever else changed in the chapter since.
+    const cuts = (await this.cutsMade()).filter((r) => r.unit === unit);
+    const back = new Set(cuts.flatMap((r) => removedBy(r.proposal).map((l) => l.lineId)));
+    // So was one put back that says again what it had said until then, however far back the person went.
+    const texts = new Map(view.lines.map((l) => [l.id, l.text]));
+    const repairs = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "repair-chapter" && r.unit === unit && r.status === "succeeded" && isChapterRepair(r.proposal, null));
+    for (const cut of cuts) {
+      const until = repairs.filter((r) => r.at <= cut.at).flatMap((r) => [...(r.proposal as ChapterRepair).before, ...(r.proposal as ChapterRepair).sections].flatMap((s) => s.lines));
+      for (const c of isChapterRepair(cut.proposal, null) ? repairChanges(cut.proposal) : []) {
+        if (c.kind !== "reworded" || texts.get(c.line.lineId) === c.line.text) continue;
+        if (until.some((l) => l.lineId === c.line.lineId && l.text === texts.get(l.lineId))) back.add(c.line.lineId);
+      }
+    }
+    const open = new Set([...changeable].filter((id) => !back.has(id)));
+    const earlier = withoutOpenLines(view, material, open, await this.passedWordings(view));
+    // Longer lines could pass the format's length: then what is open is only taken out.
+    const repair = earlier && tooLong(this.doc, earlier, (await this.voiceRate()).wpm) === null ? earlier : withoutOpenLines(view, material, open);
+    if (!repair) return false;
+    const fp = fingerprint({ kind: "repair-chapter", unit, inputs: { cut: repair, rubric: this.rubricVersion(), prompt: this.promptVersion() } });
+    const stored = await this.deps.ledger.readStep(fp.fingerprint);
+    if (stored?.status === "succeeded") return false;
+    const record = stored ?? this.record("repair-chapter", unit, fp, { status: "committing", proposal: repair, changeSetId: `cs-cut-${fp.fingerprint.slice(0, 16)}`, costUsd: null, model: null, outputs: { round: String(round), anchor: history.named.join(","), cut: "true", ...this.writtenOutputs(linesWritten(repair, this.knownClaimIds()).map((r) => ({ id: r.lineId, text: r.text, claimIds: r.claimIds }))) } });
+    if (!stored) await this.deps.ledger.writeStep(record);
+    const changes = repairChanges(repair);
+    const [gone, same] = [changes.filter((c) => c.kind === "removed").length, changes.filter((c) => c.kind === "reworded").length];
+    const done = [...(same > 0 ? [`${same} put back as a review passed ${same === 1 ? "it" : "them"}`] : []), ...(gone > 0 ? [`${gone} taken out`] : [])].join(" and ");
+    return this.commitRepair(view, record, changeable, history, { why: `of the lines still open after the last correction ${done}; no model call`, started, cost: null, model: null });
+  }
+
+  /**
+   * What each line of a chapter said, last, when a review read it and no review ever found anything material in it (#584),
+   * where it says something else now. A wording is known by the digest a review keeps of its lines, which holds what its
+   * claims said, so one whose claims changed since is not among them, and neither is one that may not be narrated now. One
+   * found wrong once never is again, so putting a line back always ends.
+   */
+  private async passedWordings(view: ChapterView): Promise<Map<string, RepairedLine>> {
+    const steps = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded").sort((a, b) => a.at.localeCompare(b.at));
+    const reviews = steps.flatMap((r) => (r.kind === "review-chapter" && r.unit === view.chapter.id && isStoredFindings(r.proposal) ? [{ items: new Set((r.outputs.items ?? "").split(",")), named: new Set(r.proposal.flatMap((f) => (f.severity === "material" && f.title === null ? [f.lineId] : []))) }] : []));
+    const passes = ({ lineId, text, claimIds }: RepairedLine) => {
+      if (!lineNarratable(this.doc, claimIds)) return false;
+      const item = this.lineItem(lineId, text, claimIds);
+      const read = reviews.filter((r) => r.items.has(item));
+      // A finding about the chapter as a whole (null) names none of its lines, and passes none.
+      return read.some((r) => !r.named.has(null)) && !read.some((r) => r.named.has(lineId));
+    };
+    const known = this.knownClaimIds();
+    const now = new Map(view.lines.map((l) => [l.id, lineDigest(l)]));
+    const out = new Map<string, RepairedLine>();
+    for (const { kind, unit, proposal } of steps) {
+      let said: readonly RepairedLine[] = [];
+      if (kind === "script" && isScriptProposal(proposal, known)) said = proposedLines(proposal).map(({ id, text, claimIds }) => ({ lineId: id, text, claimIds }));
+      else if (kind === "revise-line" && isLineRevision(proposal, known)) said = [{ lineId: unit, text: proposal.text, claimIds: proposal.claimIds }];
+      else if (kind === "repair-chapter" && isChapterRepair(proposal, known)) said = [...proposal.before, ...proposal.sections].flatMap((s) => s.lines);
+      for (const line of said) if (now.has(line.lineId) && now.get(line.lineId) !== lineDigest(line) && passes(line)) out.set(line.lineId, line);
+    }
+    return out;
+  }
+
+  /** The lines taken out so far because no correction settled them (#584), as they were recorded. */
+  private async cutsMade(): Promise<StepRecord[]> {
+    return (await this.deps.ledger.listSteps()).filter((r) => r.kind === "repair-chapter" && r.status === "succeeded" && r.outputs.cut === "true");
+  }
+
+  /** Says which lines were taken out or put back because no correction settled them (#584), and why, for as long as that is so. */
+  private async reportLinesTakenOut(): Promise<void> {
+    const cuts = await this.cutsMade();
+    if (cuts.length === 0) return;
+    const sections = new Set((this.doc.script?.sections ?? []).map((s) => s.id));
+    const chapters = new Map((this.doc.script?.chapters ?? []).map((c) => [c.id, c.title]));
+    for (const { unit, proposal } of cuts) {
+      if (!isChapterRepair(proposal, null) || proposal.before.some((s) => !sections.has(s.sectionId))) continue;
+      for (const change of repairChanges(proposal)) {
+        if (change.kind !== "removed" && change.kind !== "reworded") continue;
+        const f = proposal.findings.find((x) => x.lineId === change.was.lineId)!;
+        const line = this.findLine(change.was.lineId)?.line;
+        if (change.kind === "reworded") {
+          if (line?.text === change.line.text) this.findings.push({ code: "editorial_note", severity: "info", lineIds: [line.id], message: `${chapters.get(unit) ?? unit}, ${f.rubric}: ${f.problem} ("${excerpt(change.was.text)}", put back as it was before that change because it was still open after the last correction)` });
+          continue;
+        }
+        if (line) continue;
+        this.findings.push({ code: "editorial_note", severity: "info", message: `${chapters.get(unit) ?? unit}, ${f.rubric}: ${f.problem} ("${excerpt(change.was.text)}", taken out of the script because it was still open after the last correction)` });
+      }
+    }
+  }
+
+  /** Commits a stored repair as one change set and records it as done. False when it is not valid for the chapter as it is now: nothing was applied. */
+  private async commitRepair(view: ChapterView, record: StepRecord, changeable: ReadonlySet<string>, history: { named: readonly string[] }, told: { why: string; started: number; cost: number | null; model: string | null }): Promise<boolean> {
+    const { started, cost, model } = told;
+    const unit = view.chapter.id;
+    let why = told.why;
     // A stored repair that is not valid is never committed or bought again: the chapter stays as it is, with its findings.
-    const proposal = record!.proposal;
+    const proposal = record.proposal;
     if (!isChapterRepair(proposal, this.knownClaimIds()) || !canCommit(this.doc, proposal, view, changeable, (await this.voiceRate()).wpm)) {
       this.findings.push({ code: "stored_repair_invalid", severity: "material", message: `the repair stored for the chapter "${excerpt(view.chapter.title)}" is not valid, so it was not applied; edit its lines in the Outline` });
       this.report("repair-chapter", unit, "failed", "the stored repair is not valid", started);
       return false;
     }
     // Kept with the record, so a correction committed after a crash still says what of its answer was left out.
-    const corrections = view.story ? correctionReport(proposal, Number(record!.outputs.ignored) || 0) : "";
+    const corrections = view.story && record.outputs.cut !== "true" ? correctionReport(proposal, Number(record.outputs.ignored) || 0) : "";
     const { ops, lineIds, sceneIds } = repairOps(this.doc, proposal, (await this.voiceRate()).wpm);
     if (ops.length > 0) {
       // Nothing reloads the document between the decision and here, so this holds; it keeps a later change from rewriting a line that moved or was edited.
@@ -2291,13 +2582,13 @@ export class Pass {
         if (!now || lineDigest(now.line) !== lineDigest(byId.get(id)!)) throw new Retry();
       }
       // A new line is in the scope of the scene it is put in.
-      await this.commit("Lines repaired after an editorial review", [{ id: record!.changeSetId!, ops }], [...lineIds.map((lineId) => ({ kind: "script-line" as const, lineId })), ...sceneIds.map((sceneId) => ({ kind: "scene" as const, sceneId }))]);
+      await this.commit("Lines repaired after an editorial review", [{ id: record.changeSetId!, ops }], [...lineIds.map((lineId) => ({ kind: "script-line" as const, lineId })), ...sceneIds.map((sceneId) => ({ kind: "scene" as const, sceneId }))]);
     } else {
-      why = `round ${round}: the repair changed no line`;
+      why = `round ${record.outputs.round}: the repair changed no line`;
     }
     if (corrections) why = `${why}; ${corrections}`;
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...this.lineOutputsOf(record!, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
     this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }
@@ -2366,7 +2657,8 @@ export class Pass {
             : f.lineId !== null
               ? rounds
               : `${rounds}; ${settle}`;
-      if (!decided && !approved) this.editorialOpen.add(view.chapter.id);
+      // In a run that finishes its video by itself, what could not be taken out is told and never keeps the video silent (#584).
+      if (!decided && !approved && !this.run.watches) this.editorialOpen.add(view.chapter.id);
       this.findings.push({ code: decided || approved ? "editorial_on_your_line" : "editorial_open", severity: "material", ...(scene ? { sceneId: scene.id } : {}), ...lineIds, message: `${head} (${where}, ${why}; suggested: ${f.fix})` });
     }
   }
@@ -2514,12 +2806,14 @@ export class Pass {
     const installation = this.deps.narration?.installation ?? NO_ENGINES;
     const current = this.doc.voice ?? voiceSnapshot(this.deps.brand.narration);
     if (!current) return this.silent("narration_no_voice", "No narration voice is chosen, so the video is silent. Set this video's brand's voice on the Brands screen (Edit brand, then Narration voice), then press Resume", started);
-    const engineName = current.engine ?? defaultEngine(installation);
-    if (!engineName) {
+    const ownEngine = current.engine ?? defaultEngine(installation);
+    if (!ownEngine) {
       return this.silent("narration_engine_not_set_up", `No narration engine is set up, so the video is silent. Add ELEVENLABS_API_KEY to .env.local, or set up a local engine (${LOCAL_ENGINE_ENV}), restart CreatorBrio, then press Resume`, started);
     }
-    let fix = voiceToFix(this.doc, this.deps.brand.narration, engineName);
-    const voice = fix?.voice ?? this.doc.voice!;
+    let fix = voiceToFix(this.doc, this.deps.brand.narration, ownEngine);
+    const own = fix?.voice ?? this.doc.voice!;
+    const voice = (await this.draftVoice(ownEngine, own)) ?? own;
+    const engineName = voice.engine ?? ownEngine;
     const ok = this.narratableIds();
     const order = scenes.map((scene) => ({ scene, text: narrationText(this.doc, scene, ok) }));
     // A chapter with an editorial finding open about its lines is not narrated: they are expected to change (#346).
@@ -2593,13 +2887,14 @@ export class Pass {
         return waitForTake("narration_take_failed", why, `${why}. The video is silent until then`, { sceneId: scene.id, retryCharacters: expected });
       }
       // Buying stops once the takes made certainly pass the format.
-      if (lengthFinding(this.doc, takes, pending)?.severity === "material") {
+      if (lengthFinding(this.doc, takes, pending, this.run)?.severity === "material") {
         stoppedBuying = true;
         break;
       }
       // Before the first take this pass would buy, the person is told when the video is expected to miss its length (#402);
       // checked before anything is spent, a "Try once more" press included.
-      if (!lengthChecked) {
+      // A run that watches its draft does not wait for this until it is done (#584): its real length is heard before anything is bought, and a look at it can shorten it.
+      if (!lengthChecked && (!this.run.watches || this.run.draft?.done)) {
         lengthChecked = true;
         const warning = await this.expectedOffTarget(speaking, waits, takes, engineName, voice, ok);
         if (warning) {
@@ -2654,7 +2949,7 @@ export class Pass {
       await this.save();
     }
     // Nothing is placed that cannot export.
-    const length = lengthFinding(this.doc, takes, pending);
+    const length = lengthFinding(this.doc, takes, pending, this.run);
     if (length?.severity === "material") return this.silent(length.code, length.message, started);
     const waiting = open.filter((c) => speaking.some((o) => o.scene.scriptLineIds.some((id) => c.lines.has(id))));
     if (waiting.length > 0) return this.waitForEditorial(waiting, takes, waits, fix, started);
@@ -2692,7 +2987,7 @@ export class Pass {
     voice: VoiceSettings,
     ok: ReadonlySet<string>
   ): Promise<Finding | null> {
-    const target = this.doc.brief.targetDurationMs;
+    const target = lengthsAllowed(this.doc, this.run);
     if (!target) return null;
     const rate = await this.voiceRate();
     const known = new Map(takes);
@@ -2737,7 +3032,7 @@ export class Pass {
     this.lengthWarningWritten = true;
     await this.save();
     this.deps.log("narration_length_warned", { productionId: this.productionId, expectedMs: Math.round(ms), targetMinMs: target.min, targetMaxMs: target.max, wpm: rate.wpm, rateTakes: rate.takes });
-    return expectedLengthFinding(ms, target, rate);
+    return expectedLengthFinding(ms, this.doc, this.run, rate);
   }
 
   /** Chapters with an editorial finding open about their lines are silent (#346); the others keep the takes already placed, and none is placed anew until all are clear. */
@@ -2789,7 +3084,7 @@ export class Pass {
     }
     if (this.narration.size === 0) return;
     const all = new Map([...this.narration, ...unplaced.map(([scene, take]) => [scene.id, take] as const)]);
-    const adds = bought && unplaced.length > 0 && lengthFinding(this.doc, all, none)?.severity !== "material";
+    const adds = bought && unplaced.length > 0 && lengthFinding(this.doc, all, none, this.run)?.severity !== "material";
     if (adds) for (const [scene, take] of unplaced) this.narration.set(scene.id, take);
     await this.fixVoice(fix);
     if (adds) await this.placeNarrationMedia(unplaced.map(([scene]) => scene));
@@ -2806,16 +3101,18 @@ export class Pass {
    * when there is none. A take kept when a line of its scene went is one sound with two records (#556): it is the one the
    * scene was last `made` with, else the latest.
    */
-  private async heldTake(scene: Scene, made: (take: SceneNarration) => boolean): Promise<{ take: SceneNarration; fingerprint: string } | null> {
+  private async heldTake(scene: Scene, made: (take: SceneNarration) => boolean): Promise<{ take: SceneNarration; fingerprint: string; standsIn: boolean } | null> {
     const mediaId = this.placedTake(scene.id);
     if (!mediaId) return null;
     const records = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "narrate" && r.unit === scene.id && r.status === "succeeded" && r.outputs.mediaId === mediaId);
-    const takes: Array<{ take: SceneNarration; fingerprint: string }> = [];
+    const takes: Array<{ take: SceneNarration; fingerprint: string; standsIn: boolean }> = [];
     for (const record of records.sort((a, b) => b.at.localeCompare(a.at))) {
       const durationUs = Number(record.outputs.durationUs);
       if (!Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
       // With its pauses and the silence after it, as realization placed it (#554); without its words when they cannot be read, which only a scene with neither is compared by.
-      takes.push({ take: (await this.recordedTake(record)) ?? { mediaId, durationUs, words: [], ...this.tailOf(scene.id, record.inputs) }, fingerprint: record.fingerprint });
+      // Said by the voice a draft was made with (#584), unless the video was given that very voice since.
+      const standsIn = (record.proposal as { standIn?: unknown } | null)?.standIn !== undefined && record.inputs.voiceId !== digest(this.doc.voice?.voiceId ?? null);
+      takes.push({ take: (await this.recordedTake(record)) ?? { mediaId, durationUs, words: [], ...this.tailOf(scene.id, record.inputs) }, fingerprint: record.fingerprint, standsIn });
     }
     return takes.find(({ take }) => made(take)) ?? takes[0] ?? null;
   }
@@ -2831,6 +3128,158 @@ export class Pass {
       if (error.failure === "cancelled" || this.deps.signal.aborted) throw new Stop("stopped", null);
       if (error.failure === "transient") throw new Stop("failed", `${error.message}; Resume tries again`);
       return { silent: { code: `narration_${error.code}`, message: error.message } };
+    }
+  }
+
+  /** Whether the draft of a run that watches it is still being worked on (#584). */
+  private drafting(): boolean {
+    return this.run.watches === true && this.deps.watchDraft !== undefined && !this.run.draft?.closed && !this.run.draft?.done;
+  }
+
+  /** Whether another voice speaks the draft in place of the video's own. */
+  private standsIn(): boolean {
+    return this.drafting() && !!this.run.draft?.voice;
+  }
+
+  /**
+   * The voice a draft is spoken with (#584) when the video's own is paid for:
+   * one of the local engine's, as fast as the video's own, so what is watched
+   * is as long as what is bought. Chosen once, and null when there is none:
+   * then the video's own voice speaks from the start.
+   */
+  private async draftVoice(engine: NarrationEngineName, own: VoiceSettings): Promise<VoiceSettings | null> {
+    if (!this.drafting() || !NARRATION_ENGINE_CHARGES[engine]) return null;
+    if (this.run.draft?.voice === undefined) {
+      const { narration } = this.deps;
+      const voiceId = narration?.installation.local.configured ? ((await narration.draftVoice?.().catch(() => null)) ?? null) : null;
+      const ready = voiceId !== null && "engine" in (await this.narrationEngine("local"));
+      const model = DEFAULT_NARRATION_MODELS.local;
+      const pace = ready ? (await this.voiceRate()).wpm / (await measuredRate(this.deps.service.storeRoot, { engine: "local", voiceId, model })).wpm : 1;
+      const rate = Math.round(Math.min(1.2, Math.max(0.85, pace)) * 100) / 100;
+      const { pronunciations } = own.defaultDirection;
+      this.run.draft = { looks: 0, ...this.run.draft, voice: ready ? { voiceId, engine: "local", ...(model ? { model } : {}), defaultDirection: { rate, ...(pronunciations ? { pronunciations } : {}) }, lexiconId: null } : null };
+      await this.save();
+    }
+    return this.run.draft?.voice ?? null;
+  }
+
+  /**
+   * Watches the finished draft and has it improved (#584), the way a creator
+   * would ask the assistant to, then goes round again: at most DRAFT_LOOKS
+   * looks at the draft, and one at the finished video, which changes only
+   * what would lose a viewer and costs no narration.
+   */
+  private async watchDraft(): Promise<void> {
+    const video = this.finished;
+    if (!this.run.watches || !this.deps.watchDraft || !video) return;
+    const draft = this.run.draft ?? { looks: 0 };
+    if (draft.done) {
+      if (!draft.open || (draft.open.video !== null && draft.open.video !== video.sha256)) return;
+      if (draft.open.video === null) {
+        this.run.draft = { ...draft, open: { ...draft.open, video: video.sha256 } };
+        await this.save();
+      }
+      return this.tellOpen(draft.open);
+    }
+    const started = Date.now();
+    const final = draft.closed === true;
+    const unit = this.productionId;
+    /** The file is not the video any more: what comes of the edit is made first, and looked at then. */
+    const outdated = () => {
+      this.run.renderDue = true;
+      this.report("watch-draft", unit, "skipped", "the video was edited after it was made", started);
+    };
+    const watched = this.doc;
+    if (this.deps.superseded?.() || (await this.differsFrom(watched))) return outdated();
+    const fp = fingerprint({ kind: "watch-draft", unit, inputs: { look: DRAFT_LOOK, video: video.sha256, final: String(final) } });
+    const end = async (next: Partial<NonNullable<RunRecord["draft"]>>) => {
+      this.run.draft = { ...draft, ...next };
+      await this.save();
+    };
+    /** Ends the looks without this one, and says why with the video. */
+    const endUnwatched = async (why: string) => {
+      const open = { video: video.sha256, told: [], unwatched: `The finished video was not watched${final ? " once more" : ""}: ${why}. Ask the assistant for a review when you like` };
+      await end(final || !draft.voice ? { closed: true, done: true, open } : { closed: true });
+      if (final) this.tellOpen(open);
+    };
+    if (final && !this.affords(WATCH_CAP_USD)) {
+      await endUnwatched("too little of this video's budget is left");
+      return this.report("watch-draft", unit, "skipped", "too little budget is left", started);
+    }
+    if ((await this.attemptsMade(fp.fingerprint, "watcher")) >= MAX_ATTEMPTS) {
+      await endUnwatched("it could not be, after several tries");
+      this.report("watch-draft", unit, "failed", "could not be watched after several tries", started);
+      if (!final) throw new Again();
+      return;
+    }
+    const engine = this.doc.voice?.engine ?? defaultEngine(this.deps.narration?.installation ?? NO_ENGINES);
+    // Paid for is what the video's own voice has said, also where it is not placed yet.
+    const paid = !draft.voice && !!engine && NARRATION_ENGINE_CHARGES[engine] && (await this.deps.ledger.listSteps()).some((s) => s.kind === "narrate" && s.status === "succeeded" && s.inputs.engine === digest(engine));
+    const attempt = await this.reserve({ fingerprint: fp.fingerprint, role: "watcher", model: ASSISTANT_MODEL, effort: "high", capUsd: WATCH_CAP_USD, exhausted: "the draft could not be watched" });
+    const review = await this.deps.watchDraft({ file: video.path, revision: this.doc.revision, free: !final && !paid, standIn: !final && !!draft.voice, seriousOnly: final, commit: (change) => this.commitImprovements(change) }, this.deps.signal);
+    // A look that stored nothing never met what was edited or undone while it was made, and the video as it is now was not watched.
+    const missed = !final && !review.failed && !review.stopped && review.changed.length === 0 && (await this.differsFrom(watched));
+    // One that was stopped or held, or that Claude or the video could not be there for, is no try.
+    const uncounted = this.deps.signal.aborted || this.lookHeld !== null || review.uncounted !== undefined || missed;
+    await this.settle(attempt, { status: uncounted ? "cancelled" : review.failed ? "failed" : "succeeded", costUsd: review.costUsd, model: ASSISTANT_MODEL });
+    this.checkAbort();
+    if (this.lookHeld) throw this.lookHeld;
+    if (review.uncounted === "outdated") return outdated();
+    if (missed) {
+      // An undo pauses the run here, as at any other time; an edit is made, and watched, by the next pass.
+      await this.reload();
+      outdated();
+      throw new Again();
+    }
+    // What the edit before it asked for is finished: what follows a look is not undone with that edit.
+    delete this.run.editOpen;
+    if (review.stopped) {
+      // The creator stopped the look, not the video.
+      await end(final || !draft.voice ? { closed: true, done: true } : { closed: true });
+      this.report("watch-draft", unit, "skipped", "you stopped it", started);
+      if (!final) throw new Again();
+      return;
+    }
+    if (review.failed) {
+      const why = review.failed.replace(/[.\s]+$/, "");
+      this.report("watch-draft", unit, "failed", review.failed, started);
+      if (!final) throw new Stop("failed", `the finished draft could not be watched: ${why}. Resume tries again`);
+      return endUnwatched(why);
+    }
+    const changed = review.changed.length > 0;
+    const looks = draft.looks + 1;
+    const closed = final || !changed || looks >= DRAFT_LOOKS;
+    const done = final || (closed && !changed && !draft.voice);
+    await end({ looks, ...(closed ? { closed: true } : {}), ...(done ? { done: true, open: { video: changed ? null : video.sha256, told: review.open } } : {}) });
+    this.report("watch-draft", unit, "ran", changed ? `${review.changed.length} ${review.changed.length === 1 ? "change" : "changes"} made` : "nothing to change", started);
+    // A draft is a finished video only for the pass after it, which checks and advances it as one.
+    if (changed || !final) throw new Again();
+    this.tellOpen({ told: review.open });
+  }
+
+  private tellOpen({ told, unwatched }: { told: readonly string[]; unwatched?: string }): void {
+    for (const message of told) this.findings.push({ code: "watched_open", severity: "info", message });
+    if (unwatched) this.findings.push({ code: "draft_not_watched", severity: "info", message: unwatched });
+  }
+
+  /**
+   * Stores what a look at the draft changes, as automatic production's own and a step of its own to undo; the pass then starts again from it. A scene it
+   * has laid out may be changed only by a change that names it and changes nothing else (`checkProtectedScenes`), so those
+   * scenes are planned again first, by name. One the person marked is not among them, and the engine refuses it.
+   */
+  private async commitImprovements(change: Parameters<DraftLook["commit"]>[0]): Promise<"applied" | "conflict" | "refused"> {
+    try {
+      await this.reload();
+      if (this.doc.revision !== change.baseRevision) return "conflict";
+      const again = (this.doc.storyboard?.scenes ?? []).filter((s) => s.status === "realized" && change.scenes.includes(s.id));
+      const reopened = { id: `${change.id}-scenes`, ops: again.map((s): ProductionOp => ({ op: "editScene", sceneId: s.id, patch: { title: s.title } })), scope: { sceneIds: again.map((s) => s.id) } };
+      await this.commit(change.summary, [...(again.length > 0 ? [reopened] : []), { id: change.id, ops: change.ops }], null, true);
+      return "applied";
+    } catch (error) {
+      if (error instanceof Retry) return "conflict";
+      if (!(error instanceof Stop)) throw error;
+      if (error.state !== "failed") this.lookHeld = error;
+      return "refused";
     }
   }
 
@@ -2908,9 +3357,9 @@ export class Pass {
     const transcript = await this.deps.service.readTranscript(this.productionId, media.mediaId);
     if (media.mediaId !== kept.mediaId || !transcript) throw new Stop("failed", "a narration take changed on disk before it was registered; Resume narrates it again");
     if (media.facts.durationUs === undefined || media.facts.durationUs <= 0) throw new Stop("failed", "the narration engine's audio has no duration");
-    // The neighbours sent for continuity are recorded with the take, as digests, and never fingerprinted.
+    // The neighbours sent for continuity are recorded with the take, as digests, and never fingerprinted; so is that it only stands in for the video's own voice, and at what speed (#584).
     const sentWith = { previous: context.previous === null ? null : digest(context.previous), next: context.next === null ? null : digest(context.next) };
-    await this.deps.ledger.writeStep(this.record("narrate", scene.id, fp, { outputs: { mediaId: media.mediaId, durationUs: String(media.facts.durationUs) }, proposal: { provenance: kept.provenance, context: sentWith }, model: `${kept.provenance.engine}:${kept.provenance.model}` }));
+    await this.deps.ledger.writeStep(this.record("narrate", scene.id, fp, { outputs: { mediaId: media.mediaId, durationUs: String(media.facts.durationUs) }, proposal: { provenance: kept.provenance, context: sentWith, ...(this.standsIn() ? { standIn: { speed: (inputs.direction as { speed?: number }).speed ?? 1 } } : {}) }, model: `${kept.provenance.engine}:${kept.provenance.model}` }));
     return this.asPlanned(scene.id, { mediaId: media.mediaId, durationUs: media.facts.durationUs, words: wordsOf(transcript), ...this.tailOf(scene.id, fp.inputs) });
   }
 
@@ -3026,6 +3475,14 @@ export class Pass {
         if (this.deps.signal.aborted) throw new Stop("stopped", null);
         throw error;
       }
+      // A draft is not held up by the voice that stands in for the video's own; a Stop says nothing of that voice.
+      if (this.standsIn() && error.failure !== "cancelled" && !this.deps.signal.aborted) {
+        this.settleNarration(t.fp.fingerprint, 0);
+        this.run.draft = { ...this.run.draft!, voice: null };
+        await this.save();
+        this.deps.log("draft_voice_failed", { productionId: this.productionId, code: error.code });
+        throw new Retry();
+      }
       const charged = error.possiblyCharged ? Math.max(t.expected, error.charactersCharged) : error.charactersCharged;
       this.settleNarration(t.fp.fingerprint, charged, error.possiblyCharged);
       await this.save();
@@ -3126,6 +3583,10 @@ export class Pass {
     if (!ready.ok) {
       for (const sceneId of this.narration.keys()) notRun(sceneId, ready.reason, started);
       this.findings.push({ code: "narration_not_checked", severity: "info", message: `The narration was not checked against the script: ${ready.reason}` });
+      return;
+    }
+    if (this.standsIn()) {
+      for (const sceneId of this.narration.keys()) notRun(sceneId, "a stand-in voice speaks the draft", started);
       return;
     }
     const ok = this.narratableIds();
@@ -3352,6 +3813,8 @@ export class Pass {
    * line chooses again for its scene only, and videos watched later change nothing. A scene drawn from footage not
    * watched yet, or a choice that could not be made, leaves the scene as it is made without one: nothing here stops a run.
    * Tries are counted for the script as it stands, so a scene an answer left out is asked for again under the same limit.
+   * A script too long for one answer is chosen for a stretch at a time (#586), each kept as it is bought and with its own
+   * tries, so a call that fails loses nothing of the others.
    */
   private async chooseFootage(buy: boolean): Promise<void> {
     const source = this.run.source;
@@ -3367,6 +3830,7 @@ export class Pass {
     const wanted = new Map<string, ReturnType<typeof fingerprint>>();
     const stands = new Map<string, ReadonlyMap<string, LineFootage[]>>();
     const script: string[] = [];
+    const spoken: Array<{ sceneId: string; lines: number }> = [];
     for (const scene of scenes) {
       const started = Date.now();
       if (hasQuotedLine(this.doc, scene)) continue;
@@ -3375,6 +3839,7 @@ export class Pass {
       const fp = this.choiceFingerprint(scene.id, lines.map((l) => ({ id: l.lineId, text: l.text })));
       // A scene the person holds is part of the script the tries are counted for, so holding one never starts them again.
       script.push(fp.fingerprint);
+      spoken.push({ sceneId: scene.id, lines: lines.length });
       const kept = await this.deps.ledger.readStep(fp.fingerprint);
       if (kept?.status === "succeeded" && isLineFootage(kept.proposal)) {
         this.footageChoice.set(scene.id, kept.proposal);
@@ -3408,34 +3873,45 @@ export class Pass {
       this.findings.push({ code: "footage_not_watched", severity: "info", message: `${unwatched} ${unwatched === 1 ? "scene is" : "scenes are"} about footage the library had not watched yet when ${unwatched === 1 ? "it was" : "they were"} made, so the pictures under ${unwatched === 1 ? "its" : "their"} narration are those near what ${unwatched === 1 ? "it cites" : "they cite"}` });
     }
     if (wanted.size === 0) return;
-    const started = Date.now();
-    const fromUsd = this.cost;
-    const tries = fingerprint({ kind: "choose-footage", unit: this.productionId, inputs: { scenes: script } }).fingerprint;
-    const words = new Map<string, Map<string, string>>();
-    let missed = wanted.size;
-    let why: string;
-    let advice = "Resume tries again";
-    let reported = true;
-    let noneLeft = false;
-    try {
-      missed = await this.buyFootage({ wanted, stands, words, tries, index, evidence, library, started, fromUsd });
-      if (missed === 0) return;
-      why = "the answer gave none";
-    } catch (error) {
-      if (!(error instanceof Stop) || (error.state !== "failed" && error.state !== "budget_exhausted")) throw error;
-      const overBudget = error.state === "budget_exhausted";
-      noneLeft = error.reason === FOOTAGE_NONE_LEFT;
-      why = (overBudget || noneLeft) && error.reason ? error.reason : "it could not be made";
-      if (overBudget) advice = "raise the budget, then Resume tries again";
-      // Any other failure was reported with its call.
-      reported = !overBudget && !noneLeft && error.reason !== FOOTAGE_EXHAUSTED;
+    const stretches = footageCalls(spoken);
+    const long = stretches.length > 1;
+    let left: { why: string; advice: string; final: boolean } | null = null;
+    for (const [stretch, sceneIds] of stretches.entries()) {
+      const part = sceneIds.filter((id) => wanted.has(id));
+      if (part.length === 0) continue;
+      const started = Date.now();
+      const fromUsd = this.cost;
+      const tries = fingerprint({ kind: "choose-footage", unit: this.productionId, inputs: { scenes: script, ...(long ? { stretch } : {}) } }).fingerprint;
+      const words = new Map<string, Map<string, string>>();
+      let why = "the answer gave none";
+      let advice = "Resume tries again";
+      let reported = true;
+      let noneLeft = false;
+      let overBudget = false;
+      try {
+        if ((await this.buyFootage({ wanted: new Map(part.map((id) => [id, wanted.get(id)!])), all: wanted, long, stands, words, tries, index, evidence, library, started, fromUsd })) === 0) continue;
+      } catch (error) {
+        if (!(error instanceof Stop) || (error.state !== "failed" && error.state !== "budget_exhausted")) throw error;
+        overBudget = error.state === "budget_exhausted";
+        noneLeft = error.reason === FOOTAGE_NONE_LEFT;
+        why = (overBudget || noneLeft) && error.reason ? error.reason : "it could not be made";
+        if (overBudget) advice = "raise the budget, then Resume tries again";
+        // Any other failure was reported with its call.
+        reported = !overBudget && !noneLeft && error.reason !== FOOTAGE_EXHAUSTED;
+      }
+      // The editor's tries, and the search's while its words are still missing: once either is used up, Resume cannot help.
+      const usedUp = (await this.attemptsMade(tries, "footage.editor")) >= MAX_ATTEMPTS || (part.some((id) => !words.has(id)) && (await this.attemptsMade(tries, "footage.search")) >= MAX_ATTEMPTS);
+      if (usedUp && !noneLeft) why = `it was tried ${MAX_ATTEMPTS} times without a usable answer`;
+      // With nothing to choose from Resume cannot help either: more watched footage or another script can.
+      const final = usedUp || noneLeft;
+      if (!reported) this.report("choose-footage", this.productionId, "skipped", why, started, this.costSince(fromUsd) || null);
+      // What Resume can still do something about is what the person is told of.
+      if (!left || left.final || !final) left = { why, advice, final };
+      if (overBudget) break;
     }
-    // The editor's tries, and the search's while its words are still missing: once either is used up, Resume cannot help.
-    const usedUp = (await this.attemptsMade(tries, "footage.editor")) >= MAX_ATTEMPTS || ([...wanted.keys()].some((id) => !words.has(id)) && (await this.attemptsMade(tries, "footage.search")) >= MAX_ATTEMPTS);
-    if (usedUp && !noneLeft) why = `it was tried ${MAX_ATTEMPTS} times without a usable answer`;
-    // With nothing to choose from Resume cannot help either: more watched footage or another script can.
-    const final = usedUp || noneLeft;
-    if (!reported) this.report("choose-footage", this.productionId, "skipped", why, started, this.costSince(fromUsd) || null);
+    if (!left) return;
+    const { why, advice, final } = left;
+    const missed = [...wanted.keys()].filter((id) => !this.footageChoice.has(id)).length;
     const which = missed === 1 ? "one scene's narration were not chosen for what it says" : `the narration of ${missed} scenes were not chosen for what it says`;
     this.findings.push({
       code: "footage_not_chosen",
@@ -3465,7 +3941,8 @@ export class Pass {
    * scene is searched with are kept as they are bought, and used again by a later pass that makes the choice (`words`,
    * by scene and line). Throws `Stop` when a call failed, its answer cannot be used, its tries (counted under `tries`)
    * are used up, there is no footage left to choose from (no call is made for that, and nothing kept), or the budget does
-   * not cover every call still needed, which is checked before the first is made.
+   * not cover every call still needed, which is checked before the first is made. In a script chosen for in several calls
+   * (`long`, #586), `all` is every scene still to choose for when they began: this one is told what the others chose.
    */
   /** The footage chosen for a scene's lines before it was edited, by line id, for each line still about what it was; null when none was. */
   private async footageStill(scene: Scene, lines: ReadonlyArray<{ lineId: string; text: string }>): Promise<ReadonlyMap<string, LineFootage[]> | null> {
@@ -3481,29 +3958,35 @@ export class Pass {
     return null;
   }
 
-  private async buyFootage(args: { wanted: ReadonlyMap<string, ReturnType<typeof fingerprint>>; stands: ReadonlyMap<string, ReadonlyMap<string, LineFootage[]>>; words: Map<string, Map<string, string>>; tries: string; index: MomentIndex; evidence: (lineId: string) => SourceRange[]; library: SourceLibrary; started: number; fromUsd: number }): Promise<number> {
-    const { wanted, stands, words, tries, index, evidence, library, started, fromUsd } = args;
+  private async buyFootage(args: { wanted: ReadonlyMap<string, ReturnType<typeof fingerprint>>; all: ReadonlyMap<string, unknown>; long: boolean; stands: ReadonlyMap<string, ReadonlyMap<string, LineFootage[]>>; words: Map<string, Map<string, string>>; tries: string; index: MomentIndex; evidence: (lineId: string) => SourceRange[]; library: SourceLibrary; started: number; fromUsd: number }): Promise<number> {
+    const { wanted, all, long, stands, words, tries, index, evidence, library, started, fromUsd } = args;
     const { fps } = this.doc.format;
     const scenes = this.doc.storyboard?.scenes ?? [];
     const text = new Map(this.scriptLines().map((l) => [l.id, l.text]));
+    // In a script chosen for in more than one call, what the others chose (#586).
+    const chosenFor = (scene: Scene) => new Map(long ? (this.footageChoice.get(scene.id) ?? []).map((l) => [l.lineId, l.why]) : []);
     /** The whole script, with `find` the scenes a call is for. */
     const scriptFor = (find: { has(sceneId: string): boolean }) =>
       // A moment that plays by itself says nothing to choose for (#555); its film is among what is shown.
       scenes.filter((scene) => !momentOf(scene)).map((scene): FootageScene => {
         if (hasQuotedLine(this.doc, scene)) return { kind: "dialogue", sceneId: scene.id, title: scene.title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id) ?? "" })) };
-        return { kind: "narrator", sceneId: scene.id, title: scene.title, wanted: find.has(scene.id), lines: this.saidLines(scene).lines.map((l) => ({ id: l.lineId, text: l.text, seconds: (l.to - l.from) / fps })) };
+        const shown = chosenFor(scene);
+        return { kind: "narrator", sceneId: scene.id, title: scene.title, wanted: find.has(scene.id), lines: this.saidLines(scene).lines.map((l) => ({ id: l.lineId, text: l.text, seconds: (l.to - l.from) / fps, ...(shown.get(l.lineId) ? { shown: shown.get(l.lineId) } : {}) })) };
       });
     const instruction = this.doc.brief.objective?.value ?? "";
+    // Where the writer holds no frames (#585), how much the creator likes them is for whoever chooses the footage.
+    const stills = this.run.source?.treats ? stillsWish(this.doc.brief.playbook?.mix?.pictures?.stills) : "";
     const call = { fingerprint: tries, step: { kind: "choose-footage" as const, unit: this.productionId, started }, what: "the choice of footage", exhausted: FOOTAGE_EXHAUSTED, optional: { fromUsd } };
     const unusable = (paid: { model: string }) => {
       this.report("choose-footage", this.productionId, "skipped", "the answer named no line it was asked about, or was not in the requested shape", started, this.costSince(fromUsd), paid.model);
       return new Stop("failed", null);
     };
 
-    // What the video shows already: the frames its scenes hold, and all the film of the scenes that stand, chosen or not.
+    // What the video shows already: the frames its scenes hold, what an earlier call chose, and all the film of the scenes that stand, chosen or not.
     const shown: SourceRange[] = scenes.flatMap((scene) => [
       ...(scene.visual.pictures ?? []).flatMap((p) => (p.kind === "hold" ? [{ mediaId: p.mediaId, inUs: p.frameUs, outUs: p.frameUs + 1 }] : [])),
-      ...(wanted.has(scene.id) ? [] : [...this.shownBy(scene, library, this.run.source!.collectionId), ...(heldBy(this.doc, scene) ? [] : picturesOf((this.footageChoice.get(scene.id) ?? []).flatMap((l) => l.moments)))]),
+      ...(all.has(scene.id) ? [] : this.shownBy(scene, library, this.run.source!.collectionId)),
+      ...(heldBy(this.doc, scene) ? [] : picturesOf((this.footageChoice.get(scene.id) ?? []).flatMap((l) => l.moments))),
     ]);
     const titles = [...this.watched.values()].flatMap((w) => w.titles);
     const shotsOf = this.shotsIn(library, []);
@@ -3518,10 +4001,11 @@ export class Pass {
       if (kept?.status === "succeeded" && isFootageWords(kept.proposal)) words.set(sceneId, new Map(kept.proposal));
     }
     const unsearched = [...searches].filter(([sceneId]) => !words.has(sceneId));
-    const editorUsd = this.deps.runtime.route("footage.editor").capUsd;
+    const asked = scriptFor(wanted);
+    const room = this.editorRoom(asked.reduce((sum, s) => sum + (s.kind === "narrator" && s.wanted ? s.lines.length : 0), 0));
     if (unsearched.length > 0) {
       // A search whose choice the budget cannot cover is not worth buying.
-      this.covered(this.deps.runtime.route("footage.search").capUsd + editorUsd);
+      this.covered(this.deps.runtime.route("footage.search").capUsd + room.capUsd);
       const asked = scriptFor(new Map(unsearched));
       const search = await this.callModel({ ...call, role: "footage.search", systemPrompt: FOOTAGE_SEARCH_SYSTEM_PROMPT, schema: FOOTAGE_SEARCH_SCHEMA, input: footageSearchInput(asked, instruction) });
       const found = parseFootageSearch(search.output, asked);
@@ -3533,16 +4017,15 @@ export class Pass {
       }
     }
 
-    const asked = scriptFor(wanted);
     const queries = scenes.flatMap((scene) => [...(words.get(scene.id) ?? [])]);
     const each = candidatesPerLine(queries.length);
     const cites = new Map(queries.map(([lineId]) => [lineId, aroundEvidence(left.keys(), evidence(lineId))]));
     // From all that may be shown, so moments on screen already never hide those that are left.
     const offered = queries.map(([lineId, query]) => inTurn(cites.get(lineId)!, index.search(query, index.items.length).filter((f) => left.has(f)).slice(0, each)));
-    const candidates = editorCandidates(offered, left, shotsOf, roomForNotes(asked, instruction));
+    const candidates = editorCandidates(offered, left, shotsOf, roomForNotes(asked, `${instruction}${stills}`));
     if (candidates.length === 0) throw new Stop("failed", FOOTAGE_NONE_LEFT);
-    this.covered(editorUsd);
-    const editor = await this.callModel({ ...call, role: "footage.editor", systemPrompt: FOOTAGE_EDITOR_SYSTEM_PROMPT, schema: FOOTAGE_EDITOR_SCHEMA, input: footageEditorInput(asked, instruction, candidates, cites, shotsOf) });
+    this.covered(room.capUsd);
+    const editor = await this.callModel({ ...call, ...room, role: "footage.editor", systemPrompt: FOOTAGE_EDITOR_SYSTEM_PROMPT, schema: FOOTAGE_EDITOR_SCHEMA, input: footageEditorInput(asked, `${instruction}${stills}`, candidates, cites, shotsOf) });
     const choice = parseFootageChoice(editor.output, asked, candidates);
     if (!choice) throw unusable(editor);
     for (const [sceneId, chosen] of choice) {
@@ -3579,7 +4062,7 @@ export class Pass {
     }
     const planFor = (scenes: readonly Scene[]) => planGraphics(this.doc, scenes.map((s) => ({ sceneId: s.id, lineIds: this.saidLines(s).lines.map((l) => l.lineId) })), records);
     const plan = planFor(narrated.filter((s) => heldBy(this.doc, s) === null));
-    this.findings.push(...plan.wordsKept.map((g) => wordsKeptFinding(this.doc, g)));
+    this.findings.push(...plan.wordsKept.map((g) => wordsKeptFinding(this.doc, g)), ...leftBehind(this.doc));
     let graphics = plan.graphics;
     let bought = false;
     if (buy && plan.asks.length > 0) {
@@ -3588,6 +4071,7 @@ export class Pass {
       const chosen = await this.buyGraphics(plan, tries, started);
       if (chosen) [graphics, bought] = [chosen, true];
     }
+    graphics = await this.checkedOverFilm(graphics, buy);
     if (canonicalJson(graphics) === canonicalJson(structure.graphics ?? [])) {
       if (!bought && plan.asks.length === 0 && records.size > 0) this.report("choose-graphics", this.productionId, "reused", "unchanged", started);
       return;
@@ -3658,16 +4142,20 @@ export class Pass {
     const fromFootage = this.run.source !== undefined;
     const { kinds = {}, pace } = brief.playbook?.graphics ?? {};
     const never = GRAPHIC_KINDS.filter((kind) => kinds[kind] === "never");
+    const film = await this.filmShown();
+    const scenes = this.graphicsScenes(plan, film);
+    const about = scenes.flatMap((s) => (s.kind === "narrator" ? s.lines : [])).filter((l) => l.asked);
+    const pictures: OfferedPicture[] = [];
+    for (const picture of picturesOffered(about.flatMap((l) => [l.text, ...l.claims.map((c) => c.text)]), this.seen?.watched ?? [], new Set(plan.asks.flatMap((a) => film.get(a.sceneId)?.films ?? [])))) if ((await this.deps.service.mediaKind(picture.value.mediaId)) === "video") pictures.push(picture);
     let offered: OfferedGraphic[];
     try {
-      offered = asOfferedAll(offeredGraphics((await this.deps.graphics?.()) ?? [], { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, format }), format);
+      offered = asOfferedAll(offeredGraphics((await this.deps.graphics?.()) ?? [], { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, pictures: pictures.length, format }), format, look ?? undefined);
     } catch (error) {
       this.deps.log("graphics_unreadable", { productionId: this.productionId, name: (error as Error)?.name });
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
       throw new Stop("failed", null);
     }
-    const film = await this.filmShown();
-    const request: GraphicsRequest = { instruction: brief.objective?.value ?? "", scenes: this.graphicsScenes(plan, film), graphics: offered, taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
+    const request: GraphicsRequest = { instruction: `${brief.objective?.value ?? ""}${this.treatment ? argumentNote(this.treatment) : ""}`, scenes, graphics: offered, ...(pictures.length > 0 ? { pictures } : {}), taken: plan.taken, ...(brief.playbook ? { playbook: brief.playbook } : {}), fromFootage };
     const inReach = { ...request, graphics: graphicsInReach(request) };
     if (inReach.graphics.length === 0) throw new Stop("failed", [...NO_GRAPHICS_TO_READ][offered.length === 0 ? 0 : 1]);
     const input = graphicsEditorInput(inReach);
@@ -3677,7 +4165,7 @@ export class Pass {
     const paid = kept?.status === "succeeded" ? { output: kept.proposal, costUsd: 0, model: kept.model ?? "" } : null;
     this.covered((paid ? 0 : this.deps.runtime.route("footage.editor").capUsd) + this.deps.runtime.route("verifier").capUsd);
     const call = { fingerprint: tries, step: { kind: "choose-graphics" as const, unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd: this.cost } };
-    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: GRAPHICS_EDITOR_SYSTEM_PROMPT, schema: GRAPHICS_EDITOR_SCHEMA, input }));
+    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: this.treatment ? `${GRAPHICS_EDITOR_SYSTEM_PROMPT}\n\n${TREATMENT_GRAPHICS_ADDENDUM}` : GRAPHICS_EDITOR_SYSTEM_PROMPT, schema: GRAPHICS_EDITOR_SCHEMA, input }));
     const answer = parseGraphicsChoice(editor.output, inReach);
     if (!answer) {
       this.report("choose-graphics", this.productionId, "skipped", "the answer was not in the requested shape", started, editor.costUsd, editor.model);
@@ -3687,17 +4175,28 @@ export class Pass {
     wanted.role = "verifier";
 
     const refused = [...answer.refused];
-    const passed = this.judged(answer.proposed, plan, refused).map(({ proposed, graphic }) => {
-      const { sceneId, lines, landsOn, why, offered: { graphic: { category }, covers } } = proposed;
-      const entry = plannedEntry(this.doc, { fromLineId: lines[0].id, toLineId: lines.at(-1)!.id, kind: category, graphic, ...(landsOn ? { landsOn } : {}), why });
+    const judged = this.judged(answer.proposed, plan, pictures, refused).map(({ proposed, graphic }) => {
+      const { lines, landsOn, why, offered: { graphic: { category } } } = proposed;
+      return { proposed, entry: plannedEntry(this.doc, { fromLineId: lines[0].id, toLineId: lines.at(-1)!.id, kind: category, graphic, ...(landsOn ? { landsOn } : {}), why }) };
+    });
+    const byScene = new Map(plan.asks.map(({ sceneId }) => [sceneId, judged.flatMap(({ proposed, entry }) => (entry && proposed.sceneId === sceneId ? [entry] : []))]));
+    const placed = new Map([...withTheirChanges(plan, byScene).values()].flat().map((entry) => [entry.id, entry]));
+    const passed = judged.flatMap(({ proposed, entry: chosen }) => {
+      // Its lines are no run of one scene now, so there is nothing to show it with.
+      const entry = chosen && placed.get(chosen.id);
+      if (!entry) {
+        refused.push(3);
+        return [];
+      }
+      const { sceneId, offered: { covers } } = proposed;
       const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
-      const reach = entry && !covers ? reachOf(entry, { said: this.saidLines(scene).lines, format }) : null;
-      return { proposed, graphic, entry, over: covers ? null : reach ? (film.get(sceneId)?.(reach.from, reach.to) ?? "") : "" };
+      const reach = covers ? null : reachOf(entry, { said: this.saidLines(scene).lines, format });
+      return { proposed, graphic: entry.changed?.graphic ?? entry.graphic, entry, over: covers ? null : reach ? (film.get(sceneId)?.over(reach.from, reach.to) ?? "") : "" };
     });
     let checkUsd = 0;
     let checked: ReturnType<typeof parseGraphicsCheck> = null;
     if (passed.length > 0) {
-      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g }, lines }, graphic, over }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), over, lines })), format);
+      const drawn = graphicsCheckInput(passed.map(({ proposed: { offered: { graphic: g }, lines }, graphic, over }) => ({ name: g.name, purpose: g.editorial.purpose, words: drawnWords(graphic, format), shapes: shapesShown(graphic, format), over, pictures: picturesIn(graphic, this.seen?.watched ?? []), lines })), format);
       const check = await this.callModel({ ...call, what: "the check of the motion graphics", role: "verifier", systemPrompt: GRAPHICS_CHECK_SYSTEM_PROMPT, schema: GRAPHICS_CHECK_SCHEMA, input: drawn });
       checkUsd = check.costUsd;
       checked = parseGraphicsCheck(check.output, passed.length);
@@ -3707,7 +4206,14 @@ export class Pass {
       if (entry && checked?.[i].ok) chosen.set(proposed.sceneId, [...(chosen.get(proposed.sceneId) ?? []), entry]);
       else refused.push(16);
     }
-    const { graphics, records } = withChosen(plan, chosen);
+    if (checked) for (const [i, { entry, over }] of passed.entries()) if (entry && over !== null) await this.keepOverFilm(entry.id, over, checked[i]);
+    // What the person had changed goes to one that is shown, when the one that had taken it over was refused: they put it there, so nothing is read again for that.
+    const shown = withTheirChanges(plan, new Map([...chosen].map(([sceneId, entries]) => [sceneId, entries.map((e) => byScene.get(sceneId)!.find((own) => own.id === e.id)!)])));
+    for (const entry of [...shown.values()].flat()) {
+      const over = passed.find((p) => p.entry?.id === entry.id)?.over;
+      if (entry.changed && typeof over === "string" && canonicalJson(entry) === canonicalJson(placed.get(entry.id)!)) await this.keepWhereTheirs(entry, over);
+    }
+    const { graphics, records } = withChosen(plan, shown);
     const costUsd = editor.costUsd + checkUsd;
     for (const [sceneId, record] of records) await this.deps.ledger.writeStep(this.record("choose-graphics", sceneId, this.graphicsFingerprint(sceneId), { proposal: record, costUsd: costUsd / records.size, model: editor.model }));
     const count = [...chosen.values()].flat().length;
@@ -3716,8 +4222,116 @@ export class Pass {
     return graphics;
   }
 
+  /** What a graphic over the film was checked with: what is on screen while it can be there. */
+  private overFilmFingerprint(id: string, over: string) {
+    return fingerprint({ kind: "choose-graphics", unit: id, inputs: { over } });
+  }
+
+  private keepOverFilm(id: string, over: string, { ok, problem }: GraphicVerdict, spent: { costUsd: number; model: string } | null = null): Promise<void> {
+    return this.deps.ledger.writeStep(this.record("choose-graphics", id, this.overFilmFingerprint(id, over), { proposal: { ok, ...(!ok && problem ? { problem } : {}) }, costUsd: spent?.costUsd ?? null, model: spent?.model ?? null }));
+  }
+
+  /** What a graphic lay over when it was first seen where the person put it: what a later pass tells a change of the film from a move by. */
+  private whereTheirs({ id, changed }: PlannedGraphic) {
+    const { offset, duration } = changed ?? {};
+    return fingerprint({ kind: "choose-graphics", unit: id, inputs: { theirs: { offset: offset ?? null, duration: duration ?? null } } });
+  }
+
+  private keepWhereTheirs(entry: PlannedGraphic, over: string): Promise<void> {
+    return this.deps.ledger.writeStep(this.record("choose-graphics", entry.id, this.whereTheirs(entry), { proposal: { over }, costUsd: null, model: null }));
+  }
+
+  /**
+   * The plan's graphics without those over the film that were not passed for the film now under them (#585). A name over
+   * the film says who is seen there, and a look at the draft gives lines other footage without changing a word of them, so
+   * what was on screen is kept with each verdict, and a graphic over anything else is read once more by the second reader.
+   * One it does not pass, or that could not be read, is left out and said to be; it comes back when the film it was passed
+   * for does. One the person changed is never left out: it is read again only when the film changed and not when they
+   * moved it, and they are told when it may no longer fit. One in a scene they hold, one whose lines changed, which is not
+   * shown, and one checked before verdicts were kept, stay as they are.
+   */
+  private async checkedOverFilm(graphics: PlannedGraphic[], buy: boolean): Promise<PlannedGraphic[]> {
+    if (!this.seen) return graphics;
+    const { format } = this.doc;
+    const kept = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "choose-graphics");
+    const [verdicts, putThere] = ["over", "theirs"].map((input) => new Set(kept.filter((r) => input in r.inputs).map((r) => r.unit)));
+    const about = graphics.filter((g) => verdicts.has(g.id) && !g.removed && graphicBasis(this.doc, g.fromLineId, g.toLineId) === g.basis);
+    if (about.length === 0) return graphics;
+    const started = Date.now();
+    const film = await this.filmShown();
+    const text = new Map(this.scriptLines().map((l) => [l.id, l]));
+    const out = new Map<string, string>();
+    const unread: Array<{ entry: PlannedGraphic; over: string; lines: string[] }> = [];
+    for (const entry of about) {
+      const scene = this.doc.storyboard?.scenes.find((s) => s.scriptLineIds.includes(entry.fromLineId));
+      if (!scene || heldBy(this.doc, scene) !== null) continue;
+      const { lines: said } = this.saidLines(scene);
+      const overAt = (at: PlannedGraphic) => {
+        const reach = reachOf(at, { said, format });
+        return reach && (film.get(scene.id)?.over(reach.from, reach.to) ?? "");
+      };
+      const over = overAt(entry);
+      if (over === null) continue;
+      const verdictOver = async (seen: string) => (await this.deps.ledger.readStep(this.overFilmFingerprint(entry.id, seen).fingerprint))?.proposal as { ok?: unknown; problem?: unknown } | null | undefined;
+      const kept = await verdictOver(over);
+      if (kept?.ok === true) continue;
+      const { changed, ...chosen } = entry;
+      if (changed) {
+        const was = (await this.deps.ledger.readStep(this.whereTheirs(entry).fingerprint))?.proposal as { over?: unknown } | null | undefined;
+        if (was?.over === over) continue;
+        // Seen here for the first time, it is where the person put it, over film that was there: unless what it was chosen over changed as well.
+        const first = overAt(chosen);
+        if (!was && first !== over && (putThere.has(entry.id) || (first !== null && (await verdictOver(first))?.ok === true))) {
+          await this.keepWhereTheirs(entry, over);
+          continue;
+        }
+      }
+      if (kept) out.set(entry.id, notPassed(kept.problem));
+      else if (buy) unread.push({ entry, over, lines: scene.scriptLineIds.slice(scene.scriptLineIds.indexOf(entry.fromLineId), scene.scriptLineIds.indexOf(entry.toLineId) + 1) });
+      // Nothing is shown by a pass that buys nothing: what the plan holds stays until it can be read.
+      else if (!this.doc.storyboard?.structure?.graphics?.some((g) => g.id === entry.id)) out.set(entry.id, "the film under it changed since it was checked");
+    }
+    if (unread.length > 0) {
+      const fromUsd = this.cost;
+      try {
+        const library = (await this.deps.graphics?.().catch(() => [])) ?? [];
+        const input = graphicsCheckInput(
+          unread.map(({ entry: { graphic: chosen, changed, kind }, over, lines }) => [changed?.graphic ?? chosen, kind, over, lines] as const).map(([graphic, kind, over, lines]) => ({
+            name: graphic.from?.name ?? kind,
+            purpose: library.find((g) => g.id === graphic.from?.id)?.editorial.purpose ?? kind,
+            words: drawnWords(graphic, format),
+            shapes: shapesShown(graphic, format),
+            over,
+            pictures: picturesIn(graphic, this.seen?.watched ?? []),
+            lines: lines.flatMap((id) => text.get(id) ?? []).map((l) => ({ text: l.text, claims: this.citedClaims(l.claimIds) })),
+          })),
+          format
+        );
+        const { fingerprint: tries } = fingerprint({ kind: "choose-graphics", unit: this.productionId, inputs: { version: GRAPHICS_CHOICE_VERSION, checkedAgain: input } });
+        this.covered(this.deps.runtime.route("verifier").capUsd);
+        const check = await this.callModel({ fingerprint: tries, step: { kind: "choose-graphics", unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd }, what: "the check of the motion graphics over other film", role: "verifier", systemPrompt: GRAPHICS_CHECK_SYSTEM_PROMPT, schema: GRAPHICS_CHECK_SCHEMA, input });
+        const verdict = parseGraphicsCheck(check.output, unread.length);
+        for (const [i, { entry, over }] of unread.entries()) {
+          if (verdict) await this.keepOverFilm(entry.id, over, verdict[i], { costUsd: check.costUsd / unread.length, model: check.model });
+          if (!verdict?.[i].ok) out.set(entry.id, verdict ? notPassed(verdict[i].problem) : "the film under it changed, and it could not be checked again");
+        }
+        this.report("choose-graphics", this.productionId, verdict ? "ran" : "skipped", `${unread.length} over film that changed checked again${verdict ? `, ${verdict.filter((v) => v.ok).length} passed` : ": the answer was not in the requested shape"}`, started, check.costUsd, check.model);
+      } catch (error) {
+        if (error instanceof Retry || (error instanceof Stop && error.state !== "failed" && error.state !== "budget_exhausted")) throw error;
+        if (!(error instanceof Stop)) this.deps.log("graphics_failed", { productionId: this.productionId, name: (error as Error)?.name });
+        for (const { entry } of unread) out.set(entry.id, "the film under it changed, and it could not be checked again");
+      }
+    }
+    for (const g of graphics) {
+      const why = out.get(g.id);
+      if (why && g.changed) this.findings.push(filmChangedFinding(g));
+      else if (why) this.findings.push({ code: "graphic_not_shown", severity: "info", lineIds: [...new Set([g.fromLineId, g.toLineId])], message: `the motion graphic "${g.graphic.from?.name ?? "without a name"}" is left out, because ${why}` });
+    }
+    return graphics.filter((g) => g.changed || !out.has(g.id));
+  }
+
   /** The proposed graphics the server's rules allow (R4 to R15), in the order they are said; each other one's rule is added to `refused`. */
-  private judged(proposed: readonly ProposedGraphic[], plan: GraphicsPlan, refused: number[]): Array<{ proposed: ProposedGraphic; graphic: PlannedGraphic["graphic"] }> {
+  private judged(proposed: readonly ProposedGraphic[], plan: GraphicsPlan, pictures: readonly OfferedPicture[], refused: number[]): Array<{ proposed: ProposedGraphic; graphic: PlannedGraphic["graphic"] }> {
     const { format, brief } = this.doc;
     const { look } = this.deps.brand;
     const size = brief.playbook?.graphics?.size;
@@ -3734,7 +4348,7 @@ export class Pass {
       for (const p of own.sort((a, b) => from(b.lines[0].id) - from(a.lines[0].id))) {
         const at = from(p.lines[0].id);
         const seconds = (Math.min(frames, ...begins.filter((b) => b > at)) - at) / format.fps;
-        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
+        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, pictures: new Map(pictures.map((o) => [o.label, o.value])), format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
         if (!verdict.ok) {
           refused.push(verdict.rule);
           this.deps.log("graphic_refused", { productionId: this.productionId, graphic: p.offered.graphic.id, rule: verdict.rule });
@@ -3749,11 +4363,11 @@ export class Pass {
   }
 
   /**
-   * What is on screen between two frames of each narrator scene (`onScreen`): read from the very cut the scenes are about
+   * What is on screen between two frames of each narrator scene (`onScreen`), and the films it is from: read from the very cut the scenes are about
    * to get, with the film pinned to a line, held or put in to fill the time, never from what was chosen for one. A
    * scene nothing is known of is not among them.
    */
-  private async filmShown(): Promise<Map<string, (from: number, to: number) => string>> {
+  private async filmShown(): Promise<Map<string, { over: (from: number, to: number) => string; films: string[] }>> {
     if (!this.seen) return new Map();
     const { watched } = this.seen;
     const footageOf = await this.sceneFootage(await this.heldVideos());
@@ -3763,7 +4377,7 @@ export class Pass {
         if (footage?.kind !== "footage" && footage?.kind !== "shots") return [];
         const lengths = footagePieces(this.doc, this.saidLines(scene).frames);
         const shots = footage.kind === "shots" ? footage.shots : footage.pieces.map((source, i): SceneShot => ({ kind: "film", frames: lengths[i], source }));
-        return [[scene.id, (from: number, to: number) => onScreen(shots, from, to, watched)] as const];
+        return [[scene.id, { over: (from: number, to: number) => onScreen(shots, from, to, watched), films: filmOf(footage).map((r) => r.mediaId) }] as const];
       })
     );
   }
@@ -3780,7 +4394,7 @@ export class Pass {
       return {
         kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
         lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
-          const shows = film.get(sceneId)?.(from, to);
+          const shows = film.get(sceneId)?.over(from, to);
           return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
         }),
         has: [
@@ -3809,7 +4423,7 @@ export class Pass {
 
   // -- realize and layout --------------------------------------------------------
 
-  private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null) {
+  private realizeFingerprint(sceneId: string, narration: SceneNarration | null = this.narration.get(sceneId) ?? null, footage: SceneFootage | null = null, episode: SceneLabel | null = null) {
     const scene = this.doc.storyboard!.scenes.find((s) => s.id === sceneId)!;
     const graphics = plannedIn(this.doc, scene);
     return fingerprint({
@@ -3826,6 +4440,7 @@ export class Pass {
         ...(narration ? { narration: narration.mediaId } : {}),
         // Only a scene of a run made from a source collection shown with film footage names it (#483): a generated scene's evidence is unchanged.
         ...(footage ? { footage } : {}),
+        ...(episode !== null ? { episode: episode.at === 0 ? episode.text : `${episode.text} at ${episode.at}` } : {}),
         // Only a scene with motion graphics in the plan names them (#531), as chosen: what the person changed of one is theirs, and no reason to say that their scene is out of date.
         ...(graphics.length > 0 ? { graphics: graphics.map(({ id, fromLineId, toLineId, basis, graphic, landsOn }) => ({ id, fromLineId, toLineId, basis, graphic, landsOn })) } : {}),
       },
@@ -3968,14 +4583,14 @@ export class Pass {
         const said = this.saidLines(scene);
         const chosen = choice && chosenFilm(library, choice, said.lines, this.doc.format.fps, { never, asides, shotsOf, all: chosenMoments, shorter: directsCut(this.doc, scene) });
         const film = (frames: number, own: readonly SourceRange[], at: number, to: SourceRange | null): SceneShot | null => {
-          const shot = chosen?.(frames, [...placed, ...own, ...stands], at);
+          const shot = chosen?.(frames, [...placed, ...own, ...stands], at, own);
           if (shot) return shot.kind === "hold" ? { ...shot, ...this.heldFraming(held.get(shot.mediaId), "push-in", frames) } : shot;
           const source = to && nearest(to, frames, own);
           return source && { kind: "film", frames, source };
         };
         // What the film beside a held frame keeps clear of; a run started before (#536) lays its scenes out as it did.
         const avoid = (mediaId: string) => (this.run.source?.choosesFootage ? [...never(mediaId), ...placed, ...stands, ...shotsAround(chosenMoments, shotsOf)] : []);
-        const shots = this.pictureShots(scene, near, library, held, blank, avoid, film, choice) ?? (choice && this.chosenShots(said, choice, (frames, own, at) => film(frames, own, at, near ?? choice.flatMap((l) => l.moments)[0])));
+        const shots = this.pictureShots(scene, near, library, held, blank, avoid, film, choice) ?? (choice && this.chosenShots(said, choice, shotsOf, (frames, own, at) => film(frames, own, at, near ?? choice.flatMap((l) => l.moments)[0])));
         if (shots) {
           const sounding = this.withFilmSound(scene, shots, library, blank);
           out.set(scene.id, { kind: "shots", shots: sounding });
@@ -4167,16 +4782,22 @@ export class Pass {
   }
 
   /** A narrator scene shown as the moments chosen for its lines (#536), cut as they are said; null when a part of it can be filled by nothing. */
-  private chosenShots(said: ReturnType<Pass["saidLines"]>, choice: readonly LineFootage[], film: (frames: number, own: readonly SourceRange[], at: number) => SceneShot | null): SceneShot[] | null {
+  private chosenShots(said: ReturnType<Pass["saidLines"]>, choice: readonly LineFootage[], shotsOf: (mediaId: string) => readonly Shot[], film: (frames: number, own: readonly SourceRange[], at: number) => SceneShot | null): SceneShot[] | null {
     const shots: SceneShot[] = [];
     let at = 0;
-    for (const frames of footageCuts(said.lines, choice, said.frames, framesFor(this.doc, FOOTAGE_PIECE_MS), this.doc.format.fps)) {
+    for (const frames of this.cutsOf(said.lines, choice, said.frames, shotsOf)) {
       const filled = fillTime(frames, at, shotRanges(shots), film);
       if (!filled) return null;
       shots.push(...filled);
       at += frames;
     }
     return shots.length > 0 ? shots : null;
+  }
+
+  /** Where film chosen for lines is cut: in a run that works from a treatment each shot plays for as long as it lasts (#584); one started before is laid out as it was. */
+  private cutsOf(lines: Parameters<typeof footageCuts>[0], choice: readonly LineFootage[], frames: number, shotsOf: (mediaId: string) => readonly Shot[]): number[] {
+    const { fps } = this.doc.format;
+    return footageCuts(lines, choice, frames, framesFor(this.doc, FOOTAGE_PIECE_MS), fps, this.run.source?.treats ? (m: ChosenMoment) => shotLasts(m, shotsOf, fps) : undefined);
   }
 
   /** The pictures a narrator scene can show (#513), each with when its line is said: those whose line it narrates now, as they can be drawn. A frame held from a stretch without a picture (#581) is none, so its line has moving film. */
@@ -4211,7 +4832,7 @@ export class Pass {
     // Between pictures, footage chosen for lines is cut where they are said (#554), so none of it is shown while another line is.
     const pieces = (n: number, at: number) => {
       const said = lines.filter((l) => l.to > at && l.from < at + n).map((l) => ({ lineId: l.lineId, from: Math.max(0, l.from - at), to: Math.min(n, l.to - at) }));
-      return choice && said.length > 0 ? footageCuts(said, choice, n, framesFor(this.doc, FOOTAGE_PIECE_MS), this.doc.format.fps) : footagePieces(this.doc, n);
+      return choice && said.length > 0 ? this.cutsOf(said, choice, n, this.shotsIn(library, blank)) : footagePieces(this.doc, n);
     };
     try {
       return layoutPictures({ fps: this.doc.format.fps, frames, pictures, longest: framesFor(this.doc, FOOTAGE_PIECE_MS), pieces, avoid, film: (n, own, at) => film(n, own, at, to) });
@@ -4232,7 +4853,8 @@ export class Pass {
   /**
    * Registers, as b-roll, the film media the scenes' footage is taken from that the production does not use yet (#483): a
    * narrator scene shows the film near its evidence, which no quoted line need anchor to, so the script step did not
-   * register it. A media the production already has (a-roll, say) is left as it is. Returns the footage to use, without
+   * register it. So is the film a motion graphic shows a picture of (#589). A media the production already has (a-roll,
+   * say) is left as it is. Returns the footage to use, without
    * the scenes whose film the media registry does not hold as video, which are realized as they would be without footage.
    */
   private async registerFootage(footageOf: Map<string, SceneFootage>): Promise<Map<string, SceneFootage>> {
@@ -4242,12 +4864,23 @@ export class Pass {
     const have = new Set(this.doc.media.map((m) => m.mediaId));
     const wanted = new Set<string>();
     for (const footage of usable.values()) for (const id of mediaOf(footage)) if (!have.has(id)) wanted.add(id);
+    for (const { graphic, changed, removed } of this.doc.storyboard?.structure?.graphics ?? []) {
+      if (removed) continue;
+      for (const { mediaId } of imagesOf(changed?.graphic ?? graphic)) if (!have.has(mediaId) && (await this.deps.service.mediaKind(mediaId)) === "video") wanted.add(mediaId);
+    }
     if (wanted.size === 0) return usable;
     const labelled = this.doc.media.flatMap((m) => /^Source footage (\d+)$/.exec(m.label)?.[1] ?? []).map(Number);
     const first = Math.max(0, ...labelled) + 1;
     const ops: ProductionOp[] = [...wanted].map((mediaId, i) => ({ op: "addMedia", media: { mediaId, role: "b-roll", label: `Source footage ${first + i}` } }));
     await this.commit("Source footage", [{ id: `cs-footage-${digest([...wanted]).slice(0, 16)}`, ops }]);
     return usable;
+  }
+
+  /** Says which scenes name their season and episode (#587), asked of each in the order they play; null in a video whose direction does not ask for it. */
+  private async episodeNames(footageOf: ReadonlyMap<string, SceneFootage>): Promise<ReturnType<typeof episodeNamer> | null> {
+    if (!directionOf(this.doc)?.episodes) return null;
+    const ids = [...new Set([...footageOf.values()].flatMap((footage) => filmOf(footage).map((range) => range.mediaId)))];
+    return episodeNamer(new Map(await Promise.all(ids.map(async (id) => [id, (await this.deps.service.originalName(id)) ?? ""] as const))));
   }
 
   /**
@@ -4263,6 +4896,7 @@ export class Pass {
     const pending: Array<{ sceneId: string; changeSetId: string; fp: ReturnType<Pass["realizeFingerprint"]>; started: number; why: string; film: Partial<StepRecord> & { outputs: Record<string, string> } }> = [];
     const { footageOf, unread } = await this.withRooms(await this.registerFootage(await this.sceneFootage(await this.heldVideos())));
     await this.placeFadeTrack();
+    const names = await this.episodeNames(footageOf);
     // Each scene is realized against the document as the earlier scenes' changes leave it.
     let working = this.doc;
     /** A change made before a scene's own. */
@@ -4279,14 +4913,24 @@ export class Pass {
       // changed; a narrated one is compared with the take it still plays (#348).
       const held = heldBy(this.doc, scene);
       const footage = footageOf.get(scene.id) ?? null;
+      const spoken = this.narration.get(scene.id) ?? null;
+      const room = (at: number) => roomForLabel(working, scene, desiredClips(this.doc, scene, backgroundId, 0, spoken, footage, this.sceneGraphics(scene, backgroundId, footage, working).placed), at);
       const last = await this.lastRecord("realize", scene.id);
-      const placed = held ? await this.heldTake(scene, (take) => this.realizeFingerprint(scene.id, take, footage).fingerprint === last?.fingerprint) : null;
-      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null, footage) : this.realizeFingerprint(scene.id, undefined, footage);
+      // Left as it is, it says what it says now. A label the person took off counts as said, or it would come back in the next scene of its episode.
+      const asIs = held !== null || (keepNarrated && ownedClips(this.doc, scene.id).some((o) => o.trackId === STUDIO_TRACKS.narration));
+      const keeps = asIs ? { keeps: shownLabel(this.doc, scene.id) ?? (held !== null && last && "episode" in last.inputs ? { text: last.outputs.episode ?? null, at: 0, takenOff: true as const } : null) } : {};
+      const episode = names?.({ seconds: sceneMs(scene, spoken, footage) / 1000, footage, ...keeps }, room) ?? null;
+      // What changed of a held scene since it was made, but for its label (#587): that follows the scenes around it, and leaves the person nothing to decide.
+      const since = (now: ReturnType<Pass["realizeFingerprint"]>) => (last && last.fingerprint !== now.fingerprint ? changedInputs(last.inputs, now.inputs).filter((name) => name !== "episode") : []);
+      const placed = held ? await this.heldTake(scene, (take) => last !== null && since(this.realizeFingerprint(scene.id, take, footage, episode)).length === 0) : null;
+      const fp = held ? this.realizeFingerprint(scene.id, placed?.take ?? null, footage, episode) : this.realizeFingerprint(scene.id, undefined, footage, episode);
       if (held) {
         // What changed: the scene's realize inputs, and its narration when the take it plays is not the one it would be narrated with now.
         const wanted = this.heldNarrate.get(scene.id);
-        const changes = [...(last !== null && last.fingerprint !== fp.fingerprint ? changedInputs(last.inputs, fp.inputs) : []), ...(placed && wanted !== undefined && placed.fingerprint !== wanted ? ["narration"] : [])];
+        const standsIn = !!placed?.standsIn && !this.drafting();
+        const changes = [...since(fp), ...(placed && !standsIn && wanted !== undefined && placed.fingerprint !== wanted ? ["narration"] : [])];
         const changed = changes.length > 0;
+        if (standsIn) this.findings.push({ code: "narration_draft_voice", severity: "material", sceneId: scene.id, message: `this scene was ${held}, so it still speaks with the voice that stood in while the draft was made, and not with the video's own; ${ownVoiceAgain(scene)}` });
         if (held === "edited by hand" && changed) {
           this.findings.push({ code: "hand_edit_kept", severity: "material", sceneId: scene.id, message: `this scene's clips were edited by hand, and its ${[...new Set(changes)].join(" and ")} changed since; automatic production will not overwrite your edit` });
         } else if (held !== "edited by hand" && (changed || !scene.realization)) {
@@ -4295,7 +4939,7 @@ export class Pass {
         this.report("realize", scene.id, "skipped", held === "edited by hand" ? "edited by hand; never regenerated" : `${held}; left as it is`, started);
         continue;
       }
-      if (keepNarrated && ownedClips(this.doc, scene.id).some((o) => o.trackId === STUDIO_TRACKS.narration)) {
+      if (asIs) {
         this.report("realize", scene.id, "skipped", "narrated; narration is not settled in this pass, so it is left as it is", started);
         continue;
       }
@@ -4314,8 +4958,9 @@ export class Pass {
       // The film is recorded with what it was laid out for, so the scene can keep it (`keptFilm`); without that when nobody
       // knows that it has a picture throughout (#581), so the next pass lays it out and measures it again.
       const laidFor = footage && this.laidFor.get(scene.id)?.(footage);
-      const film = laidFor ? { proposal: footage, outputs: unsure ? ({} as Record<string, string>) : { laidFor } } : { outputs: {} as Record<string, string> };
-      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage, graphics)) {
+      const says: Record<string, string> = episode ? { episode: episode.text } : {};
+      const film = laidFor ? { proposal: footage, outputs: unsure ? says : { ...says, laidFor } } : { outputs: says };
+      if (realizedAsDesired(this.doc, scene, backgroundId, narration, footage, graphics, episode)) {
         await this.keepRealizedCaptions(scene.id);
         if (record?.status !== "succeeded" || record.outputs.laidFor !== film.outputs.laidFor) await this.deps.ledger.writeStep(this.record("realize", scene.id, fp, { ...film, outputs: { ...film.outputs, realization: scene.realization!.fingerprint } }));
         this.report("realize", scene.id, "reused", record?.status === "succeeded" ? "unchanged" : "already as it would be made; recorded", started);
@@ -4326,6 +4971,10 @@ export class Pass {
         const fade = working.timeline.tracks.findIndex((t) => t.id === STUDIO_TRACKS.fade);
         first("motion-track", [{ op: "addTrack", track: { id: STUDIO_TRACKS.motion, kind: "graphics", hidden: false, clips: [] }, index: fade === -1 ? working.timeline.tracks.length : fade }]);
       }
+      // Over the titles, on a track of its own (#587), so that a label never keeps anything from being put or moved there.
+      if (episode !== null && !working.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.labels)) {
+        first("labels-track", [{ op: "addTrack", track: { id: STUDIO_TRACKS.labels, kind: "graphics", hidden: false, clips: [] }, index: working.timeline.tracks.findIndex((t) => t.id === STUDIO_TRACKS.titles) + 1 }]);
+      }
       // Beside the narration it lies under (#582).
       if (footage?.kind === "shots" && footage.room && !working.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.room)) {
         const voice = working.timeline.tracks.findIndex((t) => t.id === STUDIO_TRACKS.narration);
@@ -4333,7 +4982,7 @@ export class Pass {
       }
       const why = last ? `changed: ${changedInputs(last.inputs, fp.inputs).join(", ") || "clips"}` : "not realized yet";
       const workingScene = working.storyboard!.scenes.find((s) => s.id === scene.id)!;
-      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage, graphics);
+      const ops = realizeOps(working, workingScene, backgroundId, { policy: "autopilot.realize@1", evidence: [fp.fingerprint] }, narration, footage, graphics, episode);
       const after = provisional(working, ops);
       const clip = inTheWay(after);
       if (clip) {
@@ -4528,6 +5177,8 @@ export class Pass {
     }
     findings = findings.map((f) => settledByPerson(this.doc, f));
     this.findings.push(...findings);
+    this.finished = { path: video.path, sha256: video.sha256 };
+    if (this.drafting()) return;
     // Review follows the video's check. A scene the person keeps against changed inputs is reported on
     // every pass but never holds review: only the person can settle it, and they may choose to keep it.
     // An editorial finding still open on what automatic production wrote holds it too (#346), and so does
@@ -4614,6 +5265,13 @@ function retriedOutcome(outputs: Record<string, string>): string {
   if (outputs.possiblyCharged === "true") return `${tried}, and it ended (${code}) without an answer: it may have been charged again`;
   const charged = Number(outputs.charged ?? "0");
   return `${tried}, and it failed again (${code}) ${charged > 0 ? `after the narration engine charged ${charged} characters for it` : "without a charge"}`;
+}
+
+/** What gives a held scene the video's own voice (#584): no change is taken by a scene that is locked or rejected, so only an undo ends that. */
+function ownVoiceAgain(scene: Scene): string {
+  const undo = "undo until that is taken back, with everything done since, and press Continue";
+  if (scene.status === "locked" || scene.status === "rejected") return `a ${scene.status} scene cannot be changed, so to have it narrated again, ${undo}`;
+  return `to have it narrated again, ask the assistant for a change to this scene and agree that it is made again, which gives up your edit or mark, or ${undo}`;
 }
 
 /** What is said of a scene whose film may have a stretch without a picture, or has none for want of film with one (#581); nothing for a person to decide, as the finished video is checked for it. */

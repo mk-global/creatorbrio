@@ -39,6 +39,7 @@ export type Change =
   | { do: "voice"; scene: string | null; level: VoiceLevel }
   | { do: "captions"; scene: string | null; show: boolean }
   | { do: "ending"; hold: number; fade: number }
+  | { do: "episode_labels"; show: boolean }
   | { do: "music"; file: string | null; level: MusicLevel; scenes: string[] | null }
   | { do: "remove_clip"; clip: string };
 
@@ -61,6 +62,7 @@ const FIELDS: Record<Change["do"], readonly string[]> = {
   voice: ["scene", "level"],
   captions: ["scene", "show"],
   ending: ["hold", "fade"],
+  episode_labels: ["show"],
   music: ["file", "level", "scenes"],
   remove_clip: ["clip"],
 };
@@ -192,8 +194,8 @@ export interface FoundFilm {
 export interface Finder {
   /** The moments that answer, the best first, whatever the video shows already. */
   film(find: string): Promise<FoundFilm[]>;
-  /** What the searches made so far used, in US dollars. */
-  costUsd?(): number;
+  /** What the searches made so far used, in US dollars; one that did not say counts as the most it may cost, and leaves the sum not `known`. */
+  spent?(): { usd: number; known: boolean };
   /** The stretch around a found moment that can play by itself, about `ms` long, clear of `avoid` and of film without a picture in it (#581). */
   wordless(found: FoundFilm, ms: number, avoid: readonly SourceRange[]): Promise<SourceRange | null>;
   /** Whether a stretch given by `wordless` could not be checked for black or empty pictures (#581). */
@@ -252,7 +254,8 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
   };
   const directed = (patch: Partial<VideoDirection>): boolean => {
     if (!draft.structure) return false;
-    draft.structure.direction = { ...(draft.structure.direction ?? NOTHING), ...patch };
+    const { episodes, ...next } = { ...(draft.structure.direction ?? NOTHING), ...patch };
+    draft.structure.direction = { ...next, ...(episodes ? { episodes } : {}) };
     return true;
   };
   /** Forgets what a scene's plan says of a line that is not in it any more. */
@@ -543,6 +546,13 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         done.push(change.hold === 0 ? "The video ends on its last word" : `The last picture stays ${secs(change.hold)}${change.fade > 0 ? ` and fades over ${secs(change.fade)}` : ""}`);
+        break;
+      case "episode_labels":
+        if (!directed({ episodes: change.show ? true : undefined })) {
+          bad("this video has no plan to change");
+          break;
+        }
+        done.push(change.show ? "The season and episode are named on screen when the story moves to another one" : "The season and episode are no longer named on screen");
         break;
       case "music": {
         if (!draft.structure) {

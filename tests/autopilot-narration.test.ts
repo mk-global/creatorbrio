@@ -76,12 +76,13 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 
 const retrieve = async (urls: string[]): Promise<SourceOutcome[]> => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false }));
 
-async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; realRenderCheck?: boolean; checkRender?: PassDeps["checkRender"] } = {}) {
+async function pass(options: { cap?: number | null; narration?: Partial<NonNullable<PassDeps["narration"]>> | null; brand?: BrandNarration | null; log?: PassDeps["log"]; signal?: AbortSignal; watches?: true; realRenderCheck?: boolean; checkRender?: PassDeps["checkRender"] } = {}) {
   const l = ledger();
   let run: RunRecord | null = await l.readRun();
   if (!run) {
     run = l.newRun(5, AT, options.cap === null ? 0 : (options.cap ?? 100_000));
     run.pipeline = "narrated";
+    if (options.watches) run.watches = true;
   }
   const narration = options.narration === null ? undefined : { installation: { elevenlabs: { configured: true }, local: { configured: false } }, engine: () => engine, transcriber: heard, ...(options.narration ?? {}) };
   const deps: PassDeps = {
@@ -691,6 +692,22 @@ describe("a narrated run", () => {
     const d = await doc();
     expect(voiceClip(d, scenes[0])).toBeUndefined();
     for (const s of scenes.slice(1)) expect(voiceClip(d, s), s.id).toBeDefined();
+  });
+
+  it("narrates the whole video over a finding about a line that has to stay, in a run that finishes its video by itself (#584)", { timeout: 60_000 }, async () => {
+    await ws.create();
+    await targetTheNarrationMeets();
+    const answer = (role: string, value: unknown, nth: number) => writeFile(path.join(ws.fakeDir, `output-${role}.${nth}.json`), JSON.stringify(value));
+    // L1 is the only line of its section, so it cannot be taken out.
+    const finding = { findings: [{ line: "L1", rubric: "repetition", severity: "material", problem: "The line restates the hook.", fix: "Say what changes in the evening instead." }] };
+    for (const nth of [1, 2, 3]) await answer("critic", finding, nth);
+    await answer("repairer", { lines: [{ line: "L1", text: "Most of us blame a bad night on the night itself, and on nothing before it.", claims: [] }] }, 1);
+    await answer("repairer", { lines: [{ line: "L1", text: "Most of us blame the night for a bad night, and nothing that came before.", claims: [] }] }, 2);
+    const { report } = await pass({ watches: true });
+    const d = await doc();
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "editorial_open", severity: "material" }));
+    expect(report.findings.map((f) => f.code)).not.toContain("narration_waits_for_editorial");
+    for (const s of speakingScenes(d)) expect(voiceClip(d, s), s.id).toBeDefined();
   });
 
   it("narrates no chapter an editorial finding holds and places nothing until it is settled, while the person may still preview", { timeout: 60_000 }, async () => {

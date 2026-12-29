@@ -31,7 +31,7 @@ import path from "node:path";
 
 import { getBrandById } from "@/lib/brand";
 import { isClaudeAvailable } from "@/lib/claude-path";
-import { engineFor, narrationInstallation } from "@/lib/video/narration/config";
+import { engineFor, localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 import type { Brand, BrandNarration } from "@/types/brand";
 import { libraryGraphics } from "@/lib/video/motion/store";
 import { whisperTranscriber } from "./narration-check";
@@ -55,6 +55,8 @@ import { isSeenSource, SeenNotes } from "./seen";
 import { ProductionService } from "./service";
 import { FOLLOWS_EDITS, type ReconcileReport, type ReportStep, type RunRecord, type StepKind } from "./types";
 import { chunksByBlob, isTranscriptSource } from "./verification";
+import type { DraftLook } from "@/lib/video/assistant/editor";
+import type { DraftReview } from "@/lib/video/assistant/types";
 import { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./budget-limits";
 
 export { DEFAULT_BUDGET_USD, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS };
@@ -126,6 +128,8 @@ export interface ControllerOptions {
   search?: PassDeps["search"];
   /** Reads research pages; defaults to the source-retrieval boundary. */
   retrieve?: PassDeps["retrieve"];
+  /** Watches a finished draft and improves it (#584): the assistant's review. Absent, a video is done once it is rendered. */
+  watchDraft?: (productionId: string, look: DraftLook, signal: AbortSignal) => Promise<DraftReview>;
   /** Narration engines and the narration check; defaults to the installation's (#348). Tests pass stand-ins. */
   narration?: () => NonNullable<PassDeps["narration"]>;
   /**
@@ -216,14 +220,14 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments" | "graphics">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments" | "graphics" | "watchDraft">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
   readonly #media: Pick<MediaRegistry, "get">;
   readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments, graphics: options.graphics };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments, graphics: options.graphics, watchDraft: options.watchDraft };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
@@ -267,7 +271,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; correctsOnly?: true; steadySound?: true } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; watches?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; treats?: true; correctsOnly?: true; steadySound?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -280,8 +284,9 @@ export class AutopilotController {
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     if (options.choosesGraphics) run.choosesGraphics = true;
+    if (options.watches) run.watches = true;
     // Kept for the run's life, like the pipeline (#471).
-    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}), ...(options.source.correctsOnly ? { correctsOnly: true } : {}), ...(options.source.steadySound ? { steadySound: true } : {}) };
+    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}), ...(options.source.treats ? { treats: true } : {}), ...(options.source.correctsOnly ? { correctsOnly: true } : {}), ...(options.source.steadySound ? { steadySound: true } : {}) };
     await ledger.writeRun(run);
     log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null, scopedMedia: run.source?.mediaIds?.length ?? null });
     this.schedule(productionId, "start", 0);
@@ -701,11 +706,14 @@ export class AutopilotController {
     }
     this.stopListening(productionId);
     try {
+      let firedBy = trigger;
+      // What this drive follows: once a draft was looked at, no longer the edit that began it (#584).
+      let follows = trigger;
       for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
         const onDisk = await ledger.readRun();
         if (!onDisk || signal.aborted) return;
         // Stop is checked inside the record's own update, so a Stop written in between is never overwritten.
-        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !FOLLOWS_EDITS.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(trigger === "edit" ? { editOpen: true as const } : {}) }));
+        const run = await ledger.updateRun((r) => (r!.state === "stopped" || (!REVIVES.has(trigger) && !FOLLOWS_EDITS.has(r!.state)) ? r! : { ...r!, state: "running", reason: null, ...(follows === "edit" ? { editOpen: true as const } : {}) }));
         if (run.state !== "running") return;
         const routes = await this.routes();
         if (!routes.ok) {
@@ -756,12 +764,13 @@ export class AutopilotController {
             graphics: this.#tuning.graphics ?? libraryGraphics,
             // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too;
             // what the person asks for otherwise, as narration by its budget, is a step of its own.
-            followsEdit: (last) => trigger === "edit" || this.editWaits(productionId) || (last === "person" && (trigger === "history" || (run.editOpen === true && trigger !== "start" && trigger !== "narration_budget"))),
+            followsEdit: (last) => follows === "edit" || this.editWaits(productionId) || (last === "person" && (follows === "history" || (run.editOpen === true && follows !== "start" && follows !== "narration_budget"))),
+            ...(this.#tuning.watchDraft ? { watchDraft: (look, stop) => this.#tuning.watchDraft!(productionId, look, stop) } : {}),
             ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit" || trigger === "history", superseded: () => this.editWaits(productionId) } : {}),
           },
           run,
           productionId,
-          attempt === 0 ? trigger : "retry"
+          firedBy
         );
         const entry = this.entries.get(productionId);
         if (entry) entry.pass = pass;
@@ -772,6 +781,13 @@ export class AutopilotController {
           if (entry && entry.pass === pass) entry.pass = null;
         }
         log("pass_finished", { productionId, pass: outcome.report.pass, state: outcome.run.state, ran: outcome.report.steps.filter((s) => s.outcome === "ran").length, costUsd: outcome.report.costUsd });
+        firedBy = outcome.again ? "draft" : "retry";
+        // Watching the draft goes round a few times, counted by the run itself: none of them is a failed try.
+        if (outcome.again) {
+          follows = firedBy;
+          attempt = -1;
+          continue;
+        }
         if (!outcome.retry) {
           if (this.#tuning.renderIdleMs && outcome.run.renderDue && outcome.run.state === "idle" && !this.editWaits(productionId)) this.settle(productionId);
           return;
@@ -798,7 +814,7 @@ function validNarrationCap(characters: number): boolean {
 
 /** The installation's narration: its engines from the server environment (the key never leaves the server), and whisper.cpp for the check. */
 function defaultNarration(): NonNullable<PassDeps["narration"]> {
-  return { installation: narrationInstallation(), engine: (name) => engineFor(name), transcriber: whisperTranscriber() };
+  return { installation: narrationInstallation(), engine: (name) => engineFor(name), transcriber: whisperTranscriber(), draftVoice: async () => (await localVoiceList())?.[0] ?? null };
 }
 
 function validBudget(capUsd: number): boolean {

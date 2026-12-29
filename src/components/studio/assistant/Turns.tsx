@@ -51,6 +51,7 @@ function Turn({ turn, last, ...p }: { turn: AssistantTurn; last: boolean } & Omi
   return (
     <li className="space-y-2">
       <div className="ml-8 rounded-lg bg-muted px-3 py-2 text-[13px]">
+        {turn.automatic && <p className="mb-0.5 text-xs text-muted-foreground">CreatorBrio, before the video was finished</p>}
         {turn.about && <p className="mb-0.5 text-xs text-muted-foreground">{turn.about}</p>}
         <p className="whitespace-pre-wrap break-words">{turn.asked}</p>
       </div>

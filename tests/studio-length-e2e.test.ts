@@ -72,7 +72,7 @@ describe.skipIf(MISSING)(`how long a video is, in the built app${MISSING ? ` (sk
     await (await byName("Length")).select("custom");
     // The fields open on the length that was chosen, with the keyboard in the first.
     await page.waitForFunction(() => document.activeElement?.id === "video-length-minutes", { timeout: 30_000 });
-    expect([await value("#video-length-minutes"), await value("#video-length-seconds")]).toEqual(["3", "0"]);
+    expect([await value("#video-length-minutes"), await value("#video-length-seconds")]).toEqual(["10", "0"]);
     await type("Custom length, minutes", "7");
     await type("Custom length, seconds", "30");
     await says("It may run from 6:23 to 8:38");
@@ -112,11 +112,11 @@ describe.skipIf(MISSING)(`how long a video is, in the built app${MISSING ? ` (sk
     expect(await target()).toEqual({ min: 26_000, max: 35_000 });
   });
 
-  it("takes the longest quick choice, 10 minutes, with all its room below it", { timeout: 120_000 }, async () => {
+  it("takes the longest quick choice, 30 minutes, with all its room below it", { timeout: 120_000 }, async () => {
     await begin();
     await platform("YouTube");
-    await (await byName("Length")).select("600");
-    await says("It may run from 8:30 to 10:00");
-    expect(await target()).toEqual({ min: 510_000, max: 600_000 });
+    await (await byName("Length")).select("1800");
+    await says("It may run from 25:30 to 30:00");
+    expect(await target()).toEqual({ min: 1_530_000, max: 1_800_000 });
   });
 });

@@ -179,6 +179,11 @@ export class ProductionService {
     return [...new Set([episode, title])].filter(Boolean).join(" ");
   }
 
+  /** The name a registered media's file had when it was imported, or null when it is not registered: what an episode label is read from (#587). */
+  async originalName(mediaId: string): Promise<string | null> {
+    return (await this.#media.get(mediaId))?.originalName ?? null;
+  }
+
   /** The stored original of a registered media, to read it (the narration check, #348); null when it is not registered. */
   async mediaFile(mediaId: string): Promise<string | null> {
     const record = await this.#media.get(mediaId);

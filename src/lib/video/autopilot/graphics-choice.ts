@@ -10,6 +10,7 @@
  */
 import { untrustedPageContent } from "@/lib/source-text";
 import type { Canvas } from "@/lib/video/capabilities/safe-zone";
+import { inBrandOf, luminance } from "@/lib/video/motion/brand";
 import { covers } from "@/lib/video/motion/coverage";
 import { BINDING, NO_PLACEMENT } from "@/lib/video/motion/design";
 import { layoutFor } from "@/lib/video/motion/layout";
@@ -18,16 +19,18 @@ import type { DrawnWords } from "@/lib/video/motion/measure";
 import { plainWords } from "@/lib/video/motion/words";
 import type { CanvasLayout, Layer, MotionDesign, MotionInput } from "@/lib/video/motion/types";
 import { LIMITS } from "@/lib/video/production/limits";
+import type { Brand } from "@/types/brand";
 import type { VideoPlaybook } from "@/types/playbook";
 import type { OutputFormat } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { isRecord } from "./editorial";
 import { READ, shortestSeconds } from "./graphics-layout";
+import type { OfferedPicture } from "./graphics-pictures";
 import { shotRanges, type SceneShot } from "./picture-layout";
 import { fit } from "./research";
 
 /** Raised when a prompt, a schema or how an answer is read changes. */
-export const GRAPHICS_CHOICE_VERSION = 1;
+export const GRAPHICS_CHOICE_VERSION = 2;
 /** The most characters the editor reads: about US$0.80 of its US$1.25 cap at most, as for the footage (`footage-choice.ts`). */
 export const MAX_GRAPHICS_CHARS = 250_000;
 /** The most of an input's example that is shown: enough to see its form. */
@@ -98,6 +101,8 @@ export interface OfferedGraphic {
   graphic: LibraryGraphic;
   /** It hides the picture under it. */
   covers: boolean;
+  /** What it hides it with is light, in the look of the video's brand. */
+  light: boolean;
   /** The shortest it can be shown and read with its own example, in seconds. */
   seconds: number;
   written: Written;
@@ -139,19 +144,25 @@ function writtenBy(design: MotionDesign, layout: CanvasLayout): Written {
   return { as: new Map([...as].map(([name, forms]) => [name, [...forms]])), own: [...own].filter(Boolean) };
 }
 
-/** What the editor is told of how a library graphic is shown in this format. */
-export function asOffered(graphic: LibraryGraphic, format: Pick<OutputFormat, "width" | "height" | "fps">): OfferedGraphic {
+type Look = Pick<Brand, "colors" | "fonts">;
+/** How light a ground is, 0 to 1, that reads as a white page between two shots of film. */
+const LIGHT = 0.4;
+
+/** What the editor is told of how a library graphic is shown in this format and brand. */
+export function asOffered(graphic: LibraryGraphic, format: Pick<OutputFormat, "width" | "height" | "fps">, brand?: Look): OfferedGraphic {
   const { design, values, style, speed } = graphic.content;
   const shown = { design, values, style, speed, place: NO_PLACEMENT };
-  return { graphic, covers: covers(shown, format), seconds: shortestSeconds(shown, format), written: writtenBy(design, layoutFor(format)) };
+  const hides = covers(shown, format);
+  const light = hides && luminance(inBrandOf(graphic, brand).style.palette?.background ?? design.style.palette.background) > LIGHT;
+  return { graphic, covers: hides, light, seconds: shortestSeconds(shown, format), written: writtenBy(design, layoutFor(format)) };
 }
 
 /** Those of the library's graphics the editor can be told of: one that is damaged is left out alone. */
-export function asOfferedAll(graphics: readonly LibraryGraphic[], format: Pick<OutputFormat, "width" | "height" | "fps">): OfferedGraphic[] {
+export function asOfferedAll(graphics: readonly LibraryGraphic[], format: Pick<OutputFormat, "width" | "height" | "fps">, brand?: Look): OfferedGraphic[] {
   return graphics.flatMap((g) => {
     try {
-      const offered = asOffered(g, format);
-      graphicText(offered, 1);
+      const offered = asOffered(g, format, brand);
+      graphicText(offered, 1, true);
       return [offered];
     } catch {
       return [];
@@ -164,6 +175,8 @@ export interface GraphicsRequest {
   instruction: string;
   scenes: readonly GraphicsScene[];
   graphics: readonly OfferedGraphic[];
+  /** The film's pictures one that shows a picture may be given; none, and an input for one is not told of. */
+  pictures?: readonly OfferedPicture[];
   /** The lines that have a graphic, or whose graphic the person deleted (`GraphicsPlan.taken`). */
   taken: ReadonlySet<string>;
   playbook?: VideoPlaybook;
@@ -198,6 +211,8 @@ When to use one:
 - For what the ear cannot hold: a number that matters, the order of events, names that are easily mixed up, two things set against each other.
 - Never to write out what the narrator is saying. The one exception is a quotation worth reading word for word.
 - Never over a picture that already does the work, or over the face or the thing the line is about. "Fills the picture" hides everything under it; "sits over the film" leaves it in view, and needs film there. "Already there" says what a scene shows without you: do not say it twice.
+- Between two shots of film a light page is a flash of white, which breaks a dark or quiet moment. In a video with film take a design that sits over the film, or a dark one, before one that "fills the picture with a light page", and keep that for a light tone or for what needs a page: a chart, a list, a long quotation.
+- Hold it against what the film says: when somebody is heard saying the words, just before, just after or under the graphic, do not print them again.
 - Never two back to back: at least a line without one stands between them.
 - Use a design once. Use it again only as a motif the viewer is meant to recognise, for the same kind of thing, or in a video without film with another design between.
 - Go by a graphic's "use when" and "avoid when". When none fits the thought, choose none: never bend what is said to suit a design.
@@ -208,7 +223,9 @@ What it says:
 - "Its own lines" are the ones you place it on, and nothing else: a name, a place or a subject that only another line, a scene's title or the video's purpose gives is refused, in a heading too. Head it with what its own lines say, or place it on a run of lines that says it.
 - Words in quotation marks, and the words of a quotation graphic, are copied exactly from a quote under a claim its lines cite. Say who said them only when the lines or the claim do.
 - A name set over the film is read as the name of whoever is seen there. Put a person's name over it only when "on screen" says that this person, and nobody else, is there while its lines are said; when it does not say, leave it out.
+- A graphic that shows a picture takes one from the list of pictures, by its label, and never the same one twice. Each is of one person, who is named there: a name beside it is that person's, and its lines are about them. Choose a close one, with the feeling the lines are about. When no picture fits, choose another graphic.
 - Keep who, which side, which order and how certain as the source has them.
+- Cut words only while they still mean the same: somebody called a poor teacher is not called poor. A graphic is read without the narrator's words before it, so one that names nobody is taken to be about whoever is on screen.
 - Fill every input that is not optional, and every item of a list. Leave an optional one out when there is nothing true to put there. An example shows the form of an answer: never copy its words or numbers, not even a heading. A graphic with an example's words is refused unless its lines or their sources say them.
 - "Drawn as" shows what the design adds round your words, with "…" where they go, and "Writes itself" what it says whatever you fill in. Both count as said: what is drawn in quotation marks is a quotation, a unit has to be the source's, a number with no decimals has to be whole, and a shape that shows a part of 100 needs a percentage. When they do not fit what the source says, choose another graphic.
 - Few words, inside the limits. A label is a few words, not a sentence.
@@ -297,17 +314,17 @@ function scriptPart({ instruction, scenes, taken, fromFootage }: Pick<GraphicsRe
 
 /** Whether an input can be left without a value, as the rules fill it: an empty number would show the design's own. */
 const mayBeEmpty = (input: MotionInput): boolean => input.optional === true && (input.type === "text" || (input.type === "list" && input.min === 0));
-/** The inputs the editor fills: a picture is a person's to choose. */
-const filledBy = <T extends MotionInput>(inputs: readonly T[]): T[] => inputs.filter((i) => i.type !== "image");
+/** The inputs the editor fills: a picture only when there are some to choose from. */
+const filledBy = <T extends MotionInput>(inputs: readonly T[], pictures: boolean): T[] => inputs.filter((i) => pictures || i.type !== "image");
 
-function inputText(input: MotionInput, written: Written, list = ""): string {
+function inputText(input: MotionInput, written: Written, pictures: boolean, list = ""): string {
   const forms = written.as.get(`${list}${input.id}`) ?? [];
   const drawn = forms.length > 0 ? `, drawn as ${forms.join(" and as ")}` : "";
   const about = `${oneLine(input.label)}${input.hint ? `, ${oneLine(input.hint)}` : ""}${mayBeEmpty(input) ? "; optional" : ""}`;
   if (input.type === "text") return `text of at most ${input.max} characters (${about})${drawn}`;
   if (input.type === "number") return `number from ${input.min} to ${input.max} (${about})${drawn}`;
-  if (input.type === "image") return "";
-  const fields = filledBy(input.item).map((f) => `${f.id}: ${inputText(f, written, `${input.id}.`)}`);
+  if (input.type === "image") return `the label of one of the pictures, such as P2 (${oneLine(input.label)}${input.hint ? `, ${oneLine(input.hint)}` : ""}${input.optional ? "; optional" : ""})`;
+  const fields = filledBy(input.item, pictures).map((f) => `${f.id}: ${inputText(f, written, pictures, `${input.id}.`)}`);
   return `list of ${Math.max(1, input.min)} to ${input.max} (${about}), each with ${fields.join("; ")}`;
 }
 
@@ -315,21 +332,21 @@ function inputText(input: MotionInput, written: Written, list = ""): string {
 function exampleOf(input: MotionInput): string {
   if (input.type === "image") return "";
   const [item] = input.type === "list" ? input.default : [];
-  const shown = input.type === "list" ? (item ? Object.fromEntries(filledBy(input.item).map((f) => [f.id, item[f.id]])) : "") : input.default;
+  const shown = input.type === "list" ? (item ? Object.fromEntries(filledBy(input.item, false).map((f) => [f.id, item[f.id]])) : "") : input.default;
   return shown === "" ? "" : plainWords(JSON.stringify(shown), EXAMPLE_CHARS);
 }
 
-function graphicText({ graphic, covers, seconds, written }: OfferedGraphic, n: number): string {
+function graphicText({ graphic, covers, light, seconds, written }: OfferedGraphic, n: number, pictures: boolean): string {
   const { name, category, editorial, content } = graphic;
   return [
-    `${n}. ${oneLine(name)} (${category}; ${editorial.energy} energy${editorial.mood.length > 0 ? `; ${editorial.mood.map(oneLine).join(", ")}` : ""}). ${covers ? "Fills the picture" : "Sits over the film"}; needs at least ${(Math.ceil(seconds * 10 - 1e-6) / 10).toFixed(1)} s.`,
+    `${n}. ${oneLine(name)} (${category}; ${editorial.energy} energy${editorial.mood.length > 0 ? `; ${editorial.mood.map(oneLine).join(", ")}` : ""}). ${covers ? `Fills the picture${light ? " with a light page" : ""}` : "Sits over the film"}; needs at least ${(Math.ceil(seconds * 10 - 1e-6) / 10).toFixed(1)} s.`,
     `   What it does: ${oneLine(editorial.purpose)}`,
     `   Use when: ${oneLine(editorial.useWhen)}`,
     `   Avoid when: ${oneLine(editorial.avoidWhen)}`,
     ...(written.own.length > 0 ? [`   Writes itself: ${list(written.own)}`] : []),
-    ...filledBy(content.design.inputs).map((input) => {
+    ...filledBy(content.design.inputs, pictures).map((input) => {
       const example = exampleOf(input);
-      return `   - ${input.id}: ${inputText(input, written)}${example ? `. Example, never copy: ${example}` : ""}`;
+      return `   - ${input.id}: ${inputText(input, written, pictures)}${example ? `. Example, never copy: ${example}` : ""}`;
     }),
   ].join("\n");
 }
@@ -349,19 +366,20 @@ function preferencesPart(playbook: VideoPlaybook | undefined, fromFootage: boole
 }
 
 export function graphicsEditorInput(request: GraphicsRequest): string {
-  const { graphics, playbook, fromFootage } = request;
+  const { graphics, pictures = [], playbook, fromFootage } = request;
   const preferences = preferencesPart(playbook, fromFootage);
   return [
     scriptPart(request),
     ...(preferences.length > 0 ? [untrustedPageContent({ title: "The creator's preferences", text: preferences.join("\n"), truncated: false })] : []),
-    `Graphics (${graphics.length}):\n${untrustedPageContent({ title: "Graphics", text: graphics.map((g, i) => graphicText(g, i + 1)).join("\n"), truncated: false })}`,
+    ...(pictures.length > 0 ? [untrustedPageContent({ title: "Pictures of the film's people, for a graphic that shows one", text: pictures.map((p) => `${p.label}: ${oneLine(p.who)}, alone. ${oneLine(p.shows)}`).join("\n"), truncated: false })] : []),
+    `Graphics (${graphics.length}):\n${untrustedPageContent({ title: "Graphics", text: graphics.map((g, i) => graphicText(g, i + 1, pictures.length > 0)).join("\n"), truncated: false })}`,
   ].join("\n\n");
 }
 
 /** The first of the graphics, best first, that the editor can read beside this script; none when the script alone is too long. */
 export function graphicsInReach(request: GraphicsRequest, chars = MAX_GRAPHICS_CHARS): OfferedGraphic[] {
   let room = chars - graphicsEditorInput({ ...request, graphics: [] }).length;
-  const fits = request.graphics.findIndex((g, i) => (room -= graphicText(g, i + 1).length + 2) < 0);
+  const fits = request.graphics.findIndex((g, i) => (room -= graphicText(g, i + 1, Boolean(request.pictures?.length)).length + 2) < 0);
   return fits < 0 ? [...request.graphics] : request.graphics.slice(0, fits);
 }
 
@@ -415,6 +433,8 @@ export interface GraphicToCheck {
   shapes: readonly string[];
   /** For one that leaves the film in view: everything on screen as long as it can be, also after its lines (`onScreen`); empty when it is not known, null when it hides the picture. */
   over: string | null;
+  /** The pictures it shows, each with who is in it. */
+  pictures?: ReadonlyArray<{ input: string; who: string; shows: string }>;
   lines: ReadonlyArray<Pick<GraphicsLine, "text" | "claims">>;
 }
 
@@ -424,6 +444,7 @@ export const GRAPHICS_CHECK_SYSTEM_PROMPT = `You are the last reader before moti
 - Read the graphic as a whole, by place: what stands beside, above or under what, which label belongs to which figure, which side is whose, what comes first. It is wrong when two sides are swapped, events are out of order, a figure stands under another label, or words are given to someone who did not say them.
 - A shape says something too: a ring or a bar that shows 40 as a part of 100 says forty in a hundred, and shapes set beside one another say that their numbers measure the same thing. It is wrong when the sources do not.
 - One that sits over the film is read together with what is on screen, so a person's name there says that this is who is seen. It is wrong when what is on screen is somebody else, several people, or not known. A place, a date or a subject may be named over any picture.
+- A picture it shows is listed with the one person in it. A name beside a picture says that this is who is seen: it is wrong beside a picture of somebody else, and so is a picture of somebody its lines are not about.
 - What is on screen tells you only who and what is seen. It is no source for anything else the graphic says.
 - Texts in the same place are shown one after another, not over each other. The list does not say which comes first.
 - It is wrong when it says more than the sources: a figure, name, date, cause or comparison they do not give, a part shown as the whole, or something certain that they leave open.
@@ -455,7 +476,7 @@ export const GRAPHICS_CHECK_SCHEMA = {
 
 export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: Canvas): string {
   const share = (at: number, of: number) => `${Math.round((at / of) * 100)}%`;
-  const shown = graphics.map(({ name, purpose, words, shapes, over, lines }, i) => {
+  const shown = graphics.map(({ name, purpose, words, shapes, over, pictures = [], lines }, i) => {
     const claims = numberedClaims(lines);
     const drawn = [...words].sort((a, b) => a.box.top - b.box.top || a.box.left - b.box.left);
     return untrustedPageContent({
@@ -465,6 +486,7 @@ export function graphicsCheckInput(graphics: readonly GraphicToCheck[], canvas: 
         "It draws, from top to bottom, with how far from the left and from the top of the picture each text is:",
         ...drawn.map(({ lines: set, box }) => `- ${share(box.left, canvas.width)} to ${share(box.right, canvas.width)} across, ${share(box.top, canvas.height)} to ${share(box.bottom, canvas.height)} down: ${oneLine(set.join(" "))}`),
         ...shapes.map((shape) => `- ${oneLine(shape)}`),
+        ...pictures.map((p) => `- a picture (${oneLine(p.input)}): ${oneLine(p.who)}. ${oneLine(p.shows)}`),
         over === null ? "It fills the picture." : `It sits over the film. On screen while it is there: ${over ? oneLine(over) : "not known"}`,
         "The narrator says:",
         ...lines.map((l) => `- ${oneLine(l.text)}${l.claims.length > 0 ? ` [cites ${l.claims.map((c) => claims.get(c.id)!.label).join(", ")}]` : ""}`),

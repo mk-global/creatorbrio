@@ -161,6 +161,10 @@ process.stdin.on("end", () => {
                     ? "find-plan"
                     : argv.includes("You choose the scenes a narrated video")
                       ? "find-scenes"
+                    : argv.includes("You are an essayist who makes videos")
+                      ? "idea"
+                    : argv.includes("You are an essayist and a film editor")
+                      ? "treatment"
                       : argv.includes("where a narrated video gets a motion graphic")
                         ? "graphics-editor"
                         : argv.includes("the last reader before motion graphics")

@@ -202,7 +202,7 @@ export interface Readable {
  * holds a text's label. A source read twice under two labels is one source,
  * made from the first label a quote names.
  */
-export function proposalFrom(entries: readonly unknown[], labelKey: "page" | "document", texts: ReadonlyMap<string, Readable>, none: string): { ok: true; proposal: ResearchProposal } | { ok: false; message: string } {
+export function proposalFrom(entries: readonly unknown[], labelKey: "page" | "document", texts: ReadonlyMap<string, Readable>, none: string, most: number = MAX_RESEARCH_CLAIMS): { ok: true; proposal: ResearchProposal } | { ok: false; message: string } {
   const checked = new Map<string, string>();
   const checkedText = (label: string, r: Readable) => {
     let text = checked.get(label);
@@ -220,7 +220,7 @@ export function proposalFrom(entries: readonly unknown[], labelKey: "page" | "do
 
   const claims = new Map<string, Claim>();
   const quotes = { offered: 0, found: 0 };
-  for (const entry of entries.slice(0, MAX_RESEARCH_CLAIMS)) {
+  for (const entry of entries.slice(0, most)) {
     if (!isRecord(entry) || typeof entry.text !== "string" || !Array.isArray(entry.evidence)) continue;
     const text = fit(entry.text, LIMITS.text.line);
     if (!text) continue;

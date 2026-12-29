@@ -56,6 +56,7 @@ import { momentOf } from "./scene-cut";
 import { SILENT_DB } from "./film-sound";
 import { piecesUs } from "./take-pieces";
 import type { SceneShot } from "./picture-layout";
+import { LABEL_SECONDS, type SceneLabel } from "./episode-labels";
 import type { PlacedGraphic } from "./graphics-layout";
 import { JOIN_FRAMES, roomPieces, type RoomBed } from "./room-tone";
 import type { Finding } from "./types";
@@ -64,6 +65,7 @@ export const BACKGROUND_GENERATOR = { generator: "creatorbrio.brand-background",
 export const TITLE_CARD = { id: "graphics.title-card", version: "1.0.0" } as const;
 export const CAPTIONS = { id: "captions.timed", version: "1.0.0" } as const;
 export const FADE = { id: "graphics.fade", version: "1.0.0" } as const;
+export const EPISODE_LABEL = { id: "graphics.episode-label", version: "1.0.0" } as const;
 const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
 export const BACKGROUND_LABEL = "Brand background";
 
@@ -313,10 +315,17 @@ export function realizeBlockers(doc: Production, scene: Scene, narration: SceneN
 export type DesiredClip = Omit<StillClip, "provenance"> | Omit<GraphicsClip, "provenance"> | Omit<AudioClip, "provenance"> | Omit<VideoClip, "provenance">;
 
 /** The clips a scene's realization should have, starting at `start`, with its take when it is narrated, its film footage when it has some (#483) and its motion graphics where they were placed (#531). */
-export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): Array<{ trackId: string; clip: DesiredClip }> {
+export function desiredClips(doc: Production, scene: Scene, backgroundId: string, start: number, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = [], episode: SceneLabel | null = null): Array<{ trackId: string; clip: DesiredClip }> {
   const duration = framesFor(doc, sceneMs(scene, narration, footage));
   // A dialogue scene is the film saying its words: nothing is laid over it but their captions, in a video that has them (#554). Its whole frames, rounded down, so its source never ends after the snapped range (#489).
   const { direction, fadeFrames } = directionOf(doc, scene);
+  /** Where in the series the scene is (#587), from where the film settles there. */
+  const label = (frames: number): ReturnType<typeof desiredClips> => {
+    if (episode === null) return [];
+    const from = labelFrame(doc, episode.at);
+    const length = Math.min(framesFor(doc, LABEL_SECONDS * 1000), frames - from);
+    return [{ trackId: STUDIO_TRACKS.labels, clip: { kind: "graphics", id: `${scene.id}-episode`, start: start + from, duration: length, capability: { ...EPISODE_LABEL, params: { text: episode.text } }, layer: "front", sceneId: scene.id } }];
+  };
   /** The fade the video ends with, over the end of its last scene, on a track of its own above every other. */
   const fade = (frames: number): ReturnType<typeof desiredClips> => {
     if (fadeFrames === 0 || !doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.fade)) return [];
@@ -333,6 +342,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
       { trackId: STUDIO_TRACKS.footage, clip: filmClip(doc, scene, `${scene.id}-${footage.kind}`, footage.source, start, frames, null, direction || footage.kind === "moment" ? { out: Math.max(0, fadeFrames - still), ...(footage.edgeMs === undefined ? {} : { edgeMs: footage.edgeMs }) } : null) },
       ...(footage.still ? [{ trackId: STUDIO_TRACKS.footage, clip: { kind: "still" as const, id: `${scene.id}-last`, start: start + frames, duration: still, mediaId: footage.source.mediaId, frameUs: footage.still.frameUs, sceneId: scene.id } }] : []),
       ...(shown ? [captionClip(doc, scene, start + shown.from, shown.frames, shown.cues)] : []),
+      ...label(frames),
       ...fade(frames + still),
     ];
   }
@@ -361,6 +371,7 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
   if (caption.length > 0 && cues !== null && cues.length > 0 && !scene.captions.hidden) clips.push(captionClip(doc, scene, start, duration, cues));
   if (narration) clips.push(...voiceClips(doc, scene, narration, start, duration).map((clip) => ({ trackId: STUDIO_TRACKS.narration, clip })));
   if (shots && footage?.kind === "shots" && footage.room) clips.push(...roomClips(doc, scene, footage.room, start, duration));
+  if (film || shots) clips.push(...label(duration));
   clips.push(...fade(duration));
   for (const g of graphics) {
     clips.push({ trackId: STUDIO_TRACKS.motion, clip: { kind: "graphics", id: g.id, start: start + g.start, duration: g.duration, capability: { ...MOTION, params: g.graphic as unknown as JsonValue }, layer: "front", sceneId: scene.id, plannedAt: g.plannedAt } });
@@ -368,16 +379,48 @@ export function desiredClips(doc: Production, scene: Scene, backgroundId: string
   return clips;
 }
 
+const labelFrame = (doc: Production, at: number) => Math.round(at * doc.format.fps);
+
+/** The label a scene shows now (#587) and where, or null. */
+export function shownLabel(doc: Production, sceneId: string): SceneLabel | null {
+  const clip = ownedClips(doc, sceneId).map((o) => o.clip).find((c): c is GraphicsClip => c.kind === "graphics" && c.capability.id === EPISODE_LABEL.id);
+  const text = (clip?.capability.params as { text?: unknown } | undefined)?.text;
+  return clip && typeof text === "string" ? { text, at: Math.max(0, clip.start - (sceneSpan(doc, sceneId)?.start ?? clip.start)) / doc.format.fps } : null;
+}
+
+/**
+ * Whether a scene has room for a label (#587), `at` seconds into it, which gives way to every title and graphic shown
+ * while it would be: the scene's own, among its `clips` from frame 0, and what a person put where it lies, or will lie
+ * once it follows the scene before it.
+ */
+export function roomForLabel(doc: Production, scene: Scene, clips: ReturnType<typeof desiredClips>, at = 0): boolean {
+  const beside = (trackId: string) => trackId === STUDIO_TRACKS.captions || trackId === STUDIO_TRACKS.fade;
+  const from = labelFrame(doc, at);
+  const length = framesFor(doc, LABEL_SECONDS * 1000);
+  if (clips.some(({ trackId, clip }) => clip.kind === "graphics" && !beside(trackId) && clip.start < from + length && clip.start + clip.duration > from)) return false;
+  const others = doc.timeline.tracks.flatMap((t): Clip[] => (t.kind === "graphics" && !beside(t.id) ? t.clips.filter((c) => c.sceneId !== scene.id) : []));
+  const start = sceneSpan(doc, scene.id)?.start ?? null;
+  const scenes = doc.storyboard?.scenes ?? [];
+  const before = scenes[scenes.findIndex((s) => s.id === scene.id) - 1];
+  const follows = before ? (sceneSpan(doc, before.id)?.end ?? null) : null;
+  return !others.some((c) => {
+    const end = c.start + c.duration;
+    const lies = (scene: number) => c.start < scene + from + length && end > scene + from;
+    // Before it follows the other, only what is there already counts: what comes after moves with it.
+    return (start !== null && lies(start)) || (follows !== null && c.start < follows && lies(follows));
+  });
+}
+
 /**
  * The operations that realize a scene: only the clips that differ are
  * replaced, stale owned clips are removed, then the realization is recorded
  * and the scene advanced to `realized` under `policy`.
  */
-export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): ProductionOp[] {
+export function realizeOps(doc: Production, scene: Scene, backgroundId: string, advance: { policy: string; evidence: string[] }, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = [], episode: SceneLabel | null = null): ProductionOp[] {
   const owned = ownedClips(doc, scene.id);
   const span = sceneSpan(doc, scene.id);
   const start = span?.start ?? timelineEnd(doc);
-  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage, graphics);
+  const desired = desiredClips(doc, scene, backgroundId, start, narration, footage, graphics, episode);
   const ops: ProductionOp[] = [];
   const wanted = new Set(desired.map((d) => d.clip.id));
   for (const o of owned) if (!wanted.has(o.clip.id)) ops.push({ op: "removeClip", clipId: o.clip.id, ripple: false });
@@ -419,12 +462,12 @@ export function realizeOps(doc: Production, scene: Scene, backgroundId: string, 
 }
 
 /** Whether a scene's clips are exactly what realizing it now would give. */
-export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = []): boolean {
+export function realizedAsDesired(doc: Production, scene: Scene, backgroundId: string, narration: SceneNarration | null = null, footage: SceneFootage | null = null, graphics: readonly PlacedGraphic[] = [], episode: SceneLabel | null = null): boolean {
   if (!scene.realization || scene.status !== "realized") return false;
   const owned = ownedClips(doc, scene.id);
   const span = sceneSpan(doc, scene.id);
   if (!span) return false;
-  const desired = desiredClips(doc, scene, backgroundId, span.start, narration, footage, graphics);
+  const desired = desiredClips(doc, scene, backgroundId, span.start, narration, footage, graphics, episode);
   const a = owned.map((o) => ({ trackId: o.trackId, clip: clipSlice(o.clip) })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   const b = desired.map((d) => ({ trackId: d.trackId, clip: d.clip })).sort((x, y) => canonicalJson(x).localeCompare(canonicalJson(y)));
   return canonicalJson(a) === canonicalJson(b);

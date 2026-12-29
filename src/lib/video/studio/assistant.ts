@@ -30,11 +30,13 @@ export const SUGGESTIONS = [
 ] as const;
 
 export const workingLabel = (turn: Pick<AssistantTurn, "stage">): string =>
-  turn.stage === "reviewing" ? "Going through the whole video. This takes a minute or two…" : turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
+  turn.stage === "watching" ? "Watching the finished draft…" : turn.stage === "reviewing" ? "Going through the whole video. This takes a minute or two…" : turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
 
 /** What a change costs in narration, said before or after it. */
 export function narrationLabel(narration: NonNullable<AssistantTurn["narration"]>, made: boolean): string {
   const scenes = `${narration.scenes} ${narration.scenes === 1 ? "scene" : "scenes"}`;
+  // Nothing of a draft another voice speaks (#584) is bought: the video's own voice says all of it afterwards.
+  if (narration.standIn) return made ? `A stand-in voice speaks ${scenes} again for now. The video's own voice is made once, when the draft is finished.` : `Would narrate ${scenes} again.`;
   const many = `about ${narration.characters.toLocaleString("en-US")} characters${narration.paid ? " of your narration plan" : ""}`;
   return `${made ? "Narrates" : "Would narrate"} ${scenes} again: ${many}. No other narration is made again.`;
 }

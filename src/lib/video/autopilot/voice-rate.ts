@@ -10,7 +10,8 @@
  * It is derived whenever it is needed, never stored in a production, and
  * nothing is ever bought to measure it. A take is matched by the inputs its
  * narrate step recorded (what the pass asked for), never by what an engine
- * says of itself.
+ * says of itself. One that only stood in for a video's own voice was said at
+ * that voice's pace (#584), so the speed it was asked for is taken out again.
  *
  * The rate changes only what is newly written or only shown (a new script's
  * size, new lines' estimates and new scenes' planned lengths, the critic's
@@ -50,6 +51,12 @@ const median = (values: number[]): number => {
   return sorted.length % 2 === 1 ? sorted[middle] : (sorted[middle - 1] + sorted[middle]) / 2;
 };
 
+/** The speed a take standing in for another voice was asked for; 1 for every other take. */
+function standInSpeed(proposal: unknown): number {
+  const speed = isRecord(proposal) && isRecord(proposal.standIn) ? proposal.standIn.speed : 1;
+  return typeof speed === "number" && speed > 0 ? speed : 1;
+}
+
 /** The rate of `voice` among `takes`: the median of the matching takes' rates, to a tenth, or the default with too few. */
 export function rateOf(takes: readonly InstallationTake[], voice: VoiceKey): VoiceRate {
   const want = { engine: digest(voice.engine), voiceId: digest(voice.voiceId), model: digest(voice.model) };
@@ -63,7 +70,7 @@ export function rateOf(takes: readonly InstallationTake[], voice: VoiceKey): Voi
     const words = take.transcript.words.filter((w) => w.kind === "word").length;
     const durationUs = Number(step.outputs.durationUs);
     if (words < MIN_TAKE_WORDS || !Number.isSafeInteger(durationUs) || durationUs <= 0) continue;
-    rates.push((words * 60_000_000) / durationUs);
+    rates.push((words * 60_000_000) / durationUs / standInSpeed(step.proposal));
   }
   if (rates.length < MIN_TAKES) return { ...DEFAULT_RATE };
   return { wpm: Math.round(median(rates) * 10) / 10, takes: rates.length };

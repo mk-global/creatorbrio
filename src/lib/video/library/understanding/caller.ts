@@ -30,8 +30,8 @@ export interface UnderstandingRequest {
   timeoutMs?: number;
 }
 
-/** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. `account`: why the person's plan did not carry it, in words for them. */
-export type UnderstandingOutcome = CallOutcome & { refused?: true; account?: string };
+/** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. `account`: why the person's plan did not carry it, in words for them. `notStarted`: nothing was sent. */
+export type UnderstandingOutcome = CallOutcome & { refused?: true; account?: string; notStarted?: true };
 
 /** One call: the Claude CLI by default, a stand-in in tests. A success's `output` is the answer's text. */
 export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortSignal) => Promise<UnderstandingOutcome>;
@@ -101,10 +101,10 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       if (made.refused) {
         const account = made.started && made.refused === "paid_usage" ? STOPPED_ON_PAID_USAGE : NOT_MADE[made.refused];
         // Stopped on its way, what it used is not known.
-        return { ...(made.started ? { status: "uncertain", costUsd: null } : { status: "failed", costUsd: 0 }), message: account, account };
+        return { ...(made.started ? { status: "uncertain", costUsd: null } : { status: "failed", costUsd: 0, notStarted: true }), message: account, account };
       }
       const { outcome } = made;
-      if (outcome.startError) return { status: "failed", costUsd: 0, message: "the Claude CLI could not be started" };
+      if (outcome.startError) return { status: "failed", costUsd: 0, notStarted: true, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, message: "stopped" };
       if (outcome.timedOut) return { status: "uncertain", costUsd: null, message: "the model call timed out" };
       const result = lastResult(outcome.stdout);

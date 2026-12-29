@@ -7,6 +7,7 @@
  * succeeded step is never replaced by unfinished evidence; model attempts are recorded once per
  * attempt (`autopilot/attempts/<id>.json`), reserved before the call.
  */
+import type { VoiceSettings } from "@/types/production";
 import type { LineFootage } from "./footage-choice";
 
 export const RUN_RECORD_VERSION = 1;
@@ -110,6 +111,8 @@ export interface RunRecord {
     choosesFootage?: true;
     /** Whether research reads what is seen as well as what is said, and finds its scenes in a collection longer than one call reads (#537). Set when the run starts. */
     readsSeen?: true;
+    /** Whether an original idea is settled and tested against the footage before research, and research and the script work from it (#585). Set when the run starts: one started before keeps the steps it had. */
+    treats?: true;
     /**
      * Whether a chapter's review reads everything the viewer has met and its repair only corrects the lines that are wrong
      * or unsupported (#580), the script having been read whole before it was committed. Set when the run starts and never
@@ -123,6 +126,23 @@ export interface RunRecord {
      */
     steadySound?: true;
   };
+  /**
+   * The length the video is made to where its treatment found the footage to bear only a clearly shorter one than the brief
+   * asks for (#585), in milliseconds, with the length asked for then: another one the person asks for since wins (`madeTo`).
+   */
+  shorter?: { target: { min: number; max: number }; asked: { min: number; max: number } };
+  /** Whether the finished draft is watched and improved before the video is done (#584). Set when the run starts: one started before is finished once it is rendered. */
+  watches?: true;
+  /**
+   * The draft of a run that watches it (#584). While it is open the video is
+   * narrated with `voice`, one that costs nothing, when the video's own does;
+   * `closed` once it is as good as a few looks make it, and then the video's
+   * own voice is bought; `done` after the last look at what that made. What
+   * is still wrong then is told while the video is the one it was seen in,
+   * by its SHA-256, or the next one made when that look changed it (null);
+   * so is why it was not looked at (`unwatched`).
+   */
+  draft?: { looks: number; voice?: VoiceSettings | null; closed?: true; done?: true; open?: { video: string | null; told: string[]; unwatched?: string } };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
    * exact request (its narrate fingerprint) of a take the narration engine
@@ -165,7 +185,7 @@ export interface RunRecord {
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "find-footage" | "narrate" | "search-footage" | "choose-footage" | "choose-graphics" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "find-footage" | "narrate" | "search-footage" | "choose-footage" | "choose-graphics" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render" | "watch-draft";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);

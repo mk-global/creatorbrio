@@ -7,7 +7,7 @@
  * left alone unless they agreed to have it made again (`replace`).
  */
 import { heldBy, type HistoryStep, type ProductionOp, type ScenePatch } from "@/lib/video/production/changes";
-import { layoutOps, type Layout } from "../autopilot/materialize";
+import { layoutOps, shownLabel, type Layout } from "../autopilot/materialize";
 import type { Clip, Production, Scene, Script, ScriptLine, StoryStructure } from "@/types/production";
 
 export interface Draft {
@@ -123,7 +123,11 @@ export function keptByHand(draft: Draft): string[] {
     if (changed.has(scene.id) || !heldBy(draft.doc, scene)) return [];
     const quoted = scene.scriptLineIds.some((id) => lines.get(id)?.spoken);
     const what = quoted ? (was?.dialogueCaptions !== now.dialogueCaptions ? "the captions" : null) : was?.filmSound !== now.filmSound && !scene.cut?.filmSound ? "the film's sound" : null;
-    return what ? [`${what} in “${flat(scene.title)}” ${what === "the captions" ? "stay" : "stays"} as they were, because you edited it by hand`.replace("stays as they were", "stays as it was")] : [];
+    const label = was?.episodes && !now.episodes ? shownLabel(draft.doc, scene.id)?.text : null;
+    return [
+      ...(what ? [`${what} in “${flat(scene.title)}” ${what === "the captions" ? "stay" : "stays"} as they were, because you edited it by hand`.replace("stays as they were", "stays as it was")] : []),
+      ...(label ? [`“${flat(label)}” stays on screen in “${flat(scene.title)}”, because you edited it by hand; delete it on the timeline to take it off`] : []),
+    ];
   });
 }
 

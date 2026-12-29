@@ -47,7 +47,8 @@ describe("the length a video is asked for (#558)", () => {
   });
 
   it("spreads a length 15% either way inside the format's range", () => {
-    expect(made({ format: "youtube", durationSeconds: 600 })).toEqual({ min: 510_000, max: 600_000 });
+    expect(made({ format: "youtube", durationSeconds: 600 })).toEqual({ min: 510_000, max: 690_000 });
+    expect(made({ format: "youtube", durationSeconds: 1_800 })).toEqual({ min: 1_530_000, max: 1_800_000 });
     expect(made({ format: "youtube", durationSeconds: 180 })).toEqual({ min: 153_000, max: 207_000 });
     expect(made({ format: "instagram-reel", durationSeconds: 90 })).toEqual({ min: 77_000, max: 90_000 });
   });
@@ -61,7 +62,7 @@ describe("the length a video is asked for (#558)", () => {
 
   it("refuses a range outside the format, not around the length, or too narrow, and never the usual spread of any length", () => {
     expect(rangeProblem("youtube", 300, { min: 29, max: 400 })).toBe("format");
-    expect(rangeProblem("youtube", 600, { min: 500, max: 601 })).toBe("format");
+    expect(rangeProblem("youtube", 1_800, { min: 1_500, max: 1_801 })).toBe("format");
     expect(rangeProblem("youtube", 300, { min: 301, max: 400 })).toBe("length");
     expect(rangeProblem("youtube", 300, { min: 200, max: 299 })).toBe("length");
     expect(rangeProblem("youtube", 300, { min: 280, max: 324 })).toBe("narrow");
