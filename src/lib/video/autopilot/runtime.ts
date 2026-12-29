@@ -21,7 +21,7 @@
  *   CLI prints while it is being stopped is not a settled account.
  * A cap that is not a finite amount between a cent and the role's own cap is
  * refused before any process starts.
- * Nothing here retries: the controller decides, within its attempt bound.
+ * Nothing here retries: the pass decides, within its attempt bound.
  */
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -145,7 +145,8 @@ export interface ModelCall {
 
 export type ModelOutcome =
   | { status: "succeeded"; output: unknown; costUsd: number; model: string }
-  | { status: "failed" | "uncertain" | "cancelled"; costUsd: number | null; model: string; message: string };
+  /** `cutOff`: its time limit stopped it, or no answer came whole; not one that answered without saying what it cost (#592). */
+  | { status: "failed" | "uncertain" | "cancelled"; costUsd: number | null; model: string; message: string; cutOff?: true };
 
 export class ModelRuntime {
   constructor(private readonly routes: Record<ModelRole, RoleRoute>) {}
@@ -177,8 +178,8 @@ export class ModelRuntime {
       const reported = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd >= 0 ? result.total_cost_usd : null;
       if (outcome.startError) return { status: "failed", costUsd: 0, model, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, model, message: "stopped" };
-      if (outcome.timedOut) return { status: "uncertain", costUsd: null, model, message: "the model call timed out" };
-      if (!result) return { status: "uncertain", costUsd: null, model, message: "the Claude CLI's answer could not be read" };
+      if (outcome.timedOut) return { status: "uncertain", costUsd: null, model, message: "the model call timed out", cutOff: true };
+      if (!result) return { status: "uncertain", costUsd: null, model, message: "the Claude CLI's answer could not be read", cutOff: true };
       if (outcome.exitCode === 0 && !result.is_error && result.structured_output !== undefined && reported !== null) {
         return { status: "succeeded", output: result.structured_output, costUsd: reported, model };
       }

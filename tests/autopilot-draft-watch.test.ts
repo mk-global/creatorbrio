@@ -34,6 +34,7 @@ import { BRAND, NARRATED_PAGE, NARRATED_RESEARCH, PRODUCTION_ID as ID, autopilot
 let ws: AutopilotWorkspace;
 let control: AutopilotController;
 let engines: Record<NarrationEngineName, StandInNarrationEngine>;
+let kept: string[][] = [];
 let looks: Array<Pick<DraftLook, "free" | "standIn" | "seriousOnly"> & { bought: number }>;
 let n = 0;
 
@@ -94,6 +95,7 @@ async function video(said: Array<(look: DraftLook) => Promise<DraftReview>>, opt
     retrieve: async (urls) => urls.map((url) => ({ url, host: NARRATED_PAGE.host, ok: true as const, title: NARRATED_PAGE.title, text: NARRATED_PAGE.text, truncated: false })),
     narration: () => ({ installation: { elevenlabs: { configured: true }, local: { configured: local } }, engine: (name) => engines[name], transcriber: { ready: async () => ({ ok: false as const, reason: "no check in this test" }), transcribe: async () => "" }, draftVoice: async () => "stand-in" }),
     watchDraft: async (_id, look) => {
+      kept.push([...look.keep]);
       looks.push({ free: look.free, standIn: look.standIn, seriousOnly: look.seriousOnly, bought: engines.elevenlabs.requests.length });
       return (said.shift() ?? (async () => nothing))(look);
     },
@@ -118,6 +120,7 @@ beforeEach(async () => {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
   looks = [];
+  kept = [];
   engines = { elevenlabs: new StandInNarrationEngine({ plan: "creator" }), local: new LocalVoice({ plan: "creator" }) };
   await writeFile(path.join(ws.fakeDir, "output-researcher.json"), JSON.stringify(NARRATED_RESEARCH));
   await ws.create("Explain why morning light helps you sleep");
@@ -166,6 +169,21 @@ describe("a draft watched before the video is done (#584)", { timeout: 60_000 },
     expect(run.state, run.reason ?? "").toBe("idle");
     expect(run.lengthWarning).toBeUndefined();
     expect(engines.elevenlabs.requests).toHaveLength((await doc()).storyboard!.scenes.length);
+  });
+
+  it("is told which lines the person brought back after a correction (#594)", async () => {
+    const answer = (role: string, value: unknown) => writeFile(path.join(ws.fakeDir, `output-${role}.json`), JSON.stringify(value));
+    await answer("critic.1", { findings: [{ line: "L1", rubric: "clarity", severity: "material", problem: "Too vague.", fix: "Say it plainly." }] });
+    await answer("critic", { findings: [] });
+    await answer("repairer", { lines: [{ line: "L1", text: "Light in the morning sets the clock you sleep by.", claims: [] }] });
+    await video([async () => ({ ...nothing, failed: "Not now." })], { engine: "local" });
+    const repair = (await steps()).find((s) => s.kind === "repair-chapter" && s.status === "succeeded")!;
+    const corrected = Object.keys(JSON.parse(repair.outputs.decided) as object);
+    expect(corrected.length).toBeGreaterThan(0);
+    await takenBack(repair.changeSetId!);
+    expect(kept[0]).toEqual([]);
+    expect(kept.at(-1)).toHaveLength(1);
+    expect(corrected).toContain(kept.at(-1)![0]);
   });
 
   it("goes round a few times at most, however much is found", async () => {

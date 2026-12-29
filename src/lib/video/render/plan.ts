@@ -141,6 +141,8 @@ export interface GraphicPlacement {
   pictures?: MediaPicture[];
   /** The frames of the timeline, `[startFrame, endFrame)`, on which nothing under it can be seen (#528). */
   covers?: { startFrame: number; endFrame: number };
+  /** The frames of the timeline on which it is not drawn, though it goes on, in order (#595); absent when it is drawn throughout. */
+  hidden?: Array<{ startFrame: number; endFrame: number }>;
 }
 
 export interface CaptionCue {

@@ -410,9 +410,9 @@ describe("the outline", () => {
     expect((await current()).history.current.storyboard).toBeFalsy();
   });
 
-  it("gives up after three unusable answers, without a fourth call", { timeout: 30_000 }, async () => {
+  it("gives up after three answers it cannot read, two of them in one pass (#592), without a fourth call", { timeout: 30_000 }, async () => {
     await scenario("garbage");
-    for (let i = 0; i < 3; i++) expect((await pass()).run).toMatchObject({ state: "failed", reason: expect.stringMatching(/^the outline could not be made/) });
+    for (let i = 0; i < 2; i++) expect((await pass()).run).toMatchObject({ state: "failed", reason: expect.stringMatching(/^the outline could not be made/) });
     expect((await pass()).run.reason).toBe("the outline was attempted 3 times without being kept; change the instruction to try again");
     expect(await modelCalls()).toBe(3);
   });

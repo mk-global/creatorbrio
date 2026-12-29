@@ -33,7 +33,7 @@ import { speechMs } from "../autopilot/scene-length";
 import { DEFAULT_NARRATION_MODELS, narrationCapabilities } from "../narration/config";
 import { stepLabel } from "../studio/history-labels";
 import { jsonObject, clean } from "../library/understanding/answer";
-import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller } from "../library/understanding/caller";
+import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller, type UnderstandingOutcome, type UnderstandingRequest } from "../library/understanding/caller";
 import { FIND_MOST_USD } from "../library/understanding/find";
 import { sceneAt, sceneRanges } from "../studio/story";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type MusicFile, type Picks, type Refs } from "./changes";
@@ -102,6 +102,8 @@ export interface DraftLook {
   standIn?: boolean;
   /** Only what would lose a viewer is changed: the video is finished otherwise. */
   seriousOnly: boolean;
+  /** Lines the creator brought back after a correction (#594), by id: kept as words of their own. */
+  keep: ReadonlySet<string>;
   /** Stores the improvements as automatic production's own; a conflict when the video changed meanwhile. `scenes` are those they change. */
   commit(change: { id: string; baseRevision: number; summary: string; ops: ProductionOp[]; scenes: string[] }): Promise<"applied" | "conflict" | "refused">;
 }
@@ -622,7 +624,7 @@ export class VideoAssistant {
   }
 
   /** The video as the model reads it, with what its labels stand for. */
-  private async written(productionId: string, turn: StoredTurn, context: AssistantContext, whole = false) {
+  private async written(productionId: string, turn: StoredTurn, context: AssistantContext, whole = false, keep: ReadonlySet<string> = new Set()) {
     const { doc, status, history, last: step } = await this.read(productionId);
     const turns = await this.stored(productionId);
     const own = ownChanges(turns);
@@ -634,16 +636,16 @@ export class VideoAssistant {
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
     const theirs = notTheirs(turns, turn);
-    const input = digest({ doc: madeTo(doc, status.run), askedMs: doc.brief.targetDurationMs, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, theirs), ...typedTitles(history.undo, theirs)]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
+    const input = digest({ doc: madeTo(doc, status.run), askedMs: doc.brief.targetDurationMs, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, theirs), ...typedTitles(history.undo, theirs), ...keep]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
     return { doc, refs, input };
   }
 
   /** The review itself: ideas asked for, their pictures chosen, and each tried alone, so that only what can be made is proposed. */
   private async lookOver(productionId: string, turn: StoredTurn, improve: boolean, signal: AbortSignal, watched: ContentBlock[] | null = null, look: DraftLook | null = null): Promise<string[]> {
-    const { doc, refs, input } = await this.written(productionId, turn, {}, true);
+    const { doc, refs, input } = await this.written(productionId, turn, {}, true, look?.keep);
     const { status, history } = await this.read(productionId);
     const own = notTheirs(await this.stored(productionId), turn);
-    const theirs = new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]);
+    const theirs = new Set([...typedLines(doc, own), ...typedTitles(history.undo, own), ...(look?.keep ?? [])]);
     const most = watched ? REVIEW_LIMITS.watched : REVIEW_LIMITS.ideas;
     /** What was called serious when it was first said: a repair may leave that out. */
     const serious = new Set<string>();
@@ -835,9 +837,19 @@ export class VideoAssistant {
   }
 
   private async call(productionId: string, turn: StoredTurn, input: string, signal: AbortSignal, system = ASSISTANT_PROMPT, { shown = [], ...more }: { effort?: string; capUsd?: number; timeoutMs?: number; shown?: ContentBlock[] } = {}): Promise<string> {
-    const caller = this.deps.caller ?? claudeUnderstandingCaller();
     const request = { system, content: [...shown, { type: "text" as const, text: input }], capUsd: CAP_USD, model: this.deps.model ?? ASSISTANT_MODEL, effort: this.deps.effort ?? ASSISTANT_EFFORT, timeoutMs: TIMEOUT_MS, ...more };
     const allowance = this.allowances.get(productionId);
+    let made = await this.callOnce(productionId, turn, request, signal, allowance);
+    // Nobody is there to ask again during a look for automatic production: a call that was cut off is made once more, from what is set aside for the look (#592).
+    if (made.cutOff && allowance && allowance.usd >= request.capUsd && !signal.aborted) made = await this.callOnce(productionId, turn, request, signal, allowance);
+    if (made.status === "succeeded") return String(made.output);
+    if (signal.aborted) throw new Unable("Stopped.");
+    throw new Unable(made.account ? `Nothing changed: ${made.account}.` : "Claude did not answer, and nothing changed. Check that Claude Code is signed in, then try again.");
+  }
+
+  /** Makes one call and counts what it cost. */
+  private async callOnce(productionId: string, turn: StoredTurn, request: UnderstandingRequest, signal: AbortSignal, allowance: Allowance | undefined): Promise<UnderstandingOutcome> {
+    const caller = this.deps.caller ?? claudeUnderstandingCaller();
     const { usd, known } = allowance ?? { usd: Infinity, known: true };
     if (usd < request.capUsd) throw new Unable("What was set aside for looking at this video is used up.");
     // Its whole cap until it says what it cost.
@@ -845,9 +857,7 @@ export class VideoAssistant {
     const made = await caller(request, signal);
     if (allowance) Object.assign(allowance, { refused: made.account !== undefined || made.notStarted === true, ...(made.costUsd === null ? {} : { usd: usd - made.costUsd, known }) });
     await this.spent(productionId, turn, made.costUsd ?? 0);
-    if (made.status === "succeeded") return String(made.output);
-    if (signal.aborted) throw new Unable("Stopped.");
-    throw new Unable(made.account ? `Nothing changed: ${made.account}.` : "Claude did not answer, and nothing changed. Check that Claude Code is signed in, then try again.");
+    return made;
   }
 
   /** What a change has narrated again; null when nothing, or when the video has no narration. */
@@ -953,7 +963,7 @@ export class VideoAssistant {
       const result: Partial<StoredTurn> = { stage: null, reply: asked.reply || null, changes: [...made.changes, ...(length ? [length] : [])], missed: told, narration, lesson: asked.lesson };
       const byHand = held;
       const own = notTheirs(await this.stored(productionId), turn);
-      const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own)]), asked.owners ? {} : { only: pointedAt(doc, asked, turn.asked), highlighted: asked.words });
+      const typed = typedLost(made.draft, new Set([...typedLines(doc, own), ...typedTitles(history.undo, own), ...(look?.keep ?? [])]), asked.owners ? {} : { only: pointedAt(doc, asked, turn.asked), highlighted: asked.words });
       // A yes given before something else was edited by hand is not a yes to losing that too.
       const asks = agreed && byHand.every((id) => agreed.has(id)) ? null : askFirst(made.draft, asked.changes.some((c) => c.do === "music") && musicByHand(doc), typed, look ? null : narration, (now.run.budget.narrationCapCharacters ?? 0) - now.run.budget.narrationCharacters - (now.run.budget.narrationUncertainCharacters ?? 0));
       if (asks && look) throw new Unable("It would replace what you made by hand, so it waits for you.");

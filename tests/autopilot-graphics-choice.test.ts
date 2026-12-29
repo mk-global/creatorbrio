@@ -263,9 +263,9 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
       expect([asked(CHOOSING), asked(CHECKING)]).toEqual([1, 1]);
     });
 
-    const timeout: ModelOutcome = { status: "uncertain", costUsd: null, model: "opus", message: "the model call timed out" };
+    const timeout: ModelOutcome = { status: "uncertain", costUsd: null, model: "opus", message: "the model call timed out", cutOff: true };
     const error: ModelOutcome = { status: "failed", costUsd: 0.01, model: "opus", message: "the model call did not return a usable answer" };
-    it.each([["it times out", timeout], ["its call fails", error]])("while %s, which refuses nothing for good: the check alone is made again", async (_, outcome) => {
+    it.each([["it times out twice", timeout, 3], ["its call fails", error, 2]])("while %s, which refuses nothing for good: the check alone is made again", async (_, outcome, checks) => {
       instead = (call) => (call.systemPrompt.includes(CHECKING) ? outcome : null);
       const report = await pass();
       expect([entries(await doc()), planned(await doc()), finished(report)]).toEqual([[], [], "ran"]);
@@ -274,7 +274,7 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
       instead = () => null;
       expect(notChosen(await pass())).toEqual([]);
       expect(planned(await doc())).toHaveLength(1);
-      expect([asked(CHOOSING), asked(CHECKING)]).toEqual([1, 2]);
+      expect([asked(CHOOSING), asked(CHECKING)]).toEqual([1, checks]);
     });
 
     it("nor is one ever shown when the check fails every time it may be made", async () => {

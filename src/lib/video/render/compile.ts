@@ -22,6 +22,10 @@
  * - Graphics: front graphics in track order, then by start. A hidden graphics
  *   track is skipped entirely, and `Timeline.captions.hidden` skips every
  *   captions-kind clip, for the picture and the sidecars alike.
+ * - A graphic laid over the whole picture that writes what is being said
+ *   takes the place of the automatic caption that says it (#595): in the
+ *   picture the caption is hidden while the graphic stands (`hidden`). The
+ *   sidecars keep it.
  * - Narration (#345): `captionShown` in `production/narration.ts` is the
  *   rule. A captions clip that automatic production made (stamped `system`,
  *   in a scene of a production with a script) shows what its scene's script
@@ -92,7 +96,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 4;
+export const COMPILER_VERSION = 5;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -118,6 +122,7 @@ export function compile(production: Production, media: ReadonlyMap<string, Media
   c.checkFormat();
   production.timeline.tracks.forEach((track, index) => c.track(track, index));
   if (c.issues.length > 0) return { ok: false, issues: c.issues };
+  c.captionsGiveWay();
 
   const { width, height, fps } = production.format;
   const notices = c.notices();
@@ -168,6 +173,23 @@ interface SceneSpeech {
 function sameCues(definition: CapabilityDefinition, a: unknown, b: unknown): boolean {
   if (!definition.captionCues) return false;
   return JSON.stringify(definition.captionCues(a)) === JSON.stringify(definition.captionCues(b));
+}
+
+/** How long a caption has to stand before or after a graphic that says its words, in seconds, to be worth showing there. */
+const CAPTION_WORTH_SECONDS = 0.6;
+
+/** The words of a text as they are compared: without case and punctuation. */
+const heardWords = (text: string): string[] => text.normalize("NFC").replace(/[’]/g, "'").toLowerCase().split(/\s+/).map((w) => w.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "")).filter(Boolean);
+
+/** Ranges of frames in order, those that meet or overlap as one. */
+function mergedRanges(ranges: ReadonlyArray<{ startFrame: number; endFrame: number }>): Array<{ startFrame: number; endFrame: number }> {
+  const out: Array<{ startFrame: number; endFrame: number }> = [];
+  for (const r of [...ranges].sort((a, b) => a.startFrame - b.startFrame)) {
+    const last = out[out.length - 1];
+    if (last && r.startFrame <= last.endFrame) last.endFrame = Math.max(last.endFrame, r.endFrame);
+    else out.push({ ...r });
+  }
+  return out;
 }
 
 class Compilation {
@@ -512,6 +534,52 @@ class Compilation {
       }
     }
     return counts;
+  }
+
+  /**
+   * Hides each automatic caption while a graphic over the whole picture stands that writes the words it says (#595), so
+   * they are not on screen twice. Words said over two captions hide both, and what would be left of a caption for a
+   * moment only is hidden with it. Only what is drawn changes: the cues the sidecars are written from stay whole, and a
+   * caption a person or an agent wrote stays, as does one under a graphic that hides the film, and the caption with it.
+   */
+  captionsGiveWay(): void {
+    const canvas = { width: this.production.format.width, height: this.production.format.height };
+    const read = ({ capability, durationFrames }: GraphicPlacement) => {
+      const definition = this.options.catalog.get(capability.id, capability.version);
+      const frame = { durationFrames, fps: this.fps, canvas };
+      const parsed = definition?.parse(capability.params, frame);
+      return definition && parsed?.ok ? { definition, value: parsed.value, frame } : null;
+    };
+    const automatic = new Set(this.production.timeline.tracks.flatMap((t) => (t.kind === "graphics" ? t.clips.filter((c) => isAutomaticCaption(this.production, c)).map((c) => c.id) : [])));
+    if (automatic.size === 0) return;
+    const over = this.graphics.flatMap((g) => {
+      if (g.covers) return [];
+      const drawn = read(g);
+      const words = heardWords(drawn?.definition.writesOver?.(drawn.value, drawn.frame) ?? "");
+      return words.length > 0 ? [{ from: g.startFrame, to: g.startFrame + g.durationFrames, words }] : [];
+    });
+    if (over.length === 0) return;
+    const flash = CAPTION_WORTH_SECONDS * this.fps;
+    for (const g of this.graphics) {
+      const caption = automatic.has(g.clipId) ? read(g) : null;
+      const cues = (caption?.definition.captionCues?.(caption.value) ?? []).map((c) => ({ from: g.startFrame + c.startFrame, to: g.startFrame + c.endFrame, text: c.text }));
+      const said = cues.flatMap((cue) => heardWords(cue.text).map((word) => ({ word, cue })));
+      const hidden = cues.flatMap((cue) => {
+        const gaps = over.filter((o) => o.from < cue.to && o.to > cue.from && said.some((_, i) => o.words.every((w, k) => said[i + k]?.word === w) && said.slice(i, i + o.words.length).some((s) => s.cue === cue))).sort((a, b) => a.from - b.from);
+        if (gaps.length === 0) return [];
+        // From one gap to the next, and before the first and after the last, unless the caption would only flash there.
+        const out: Array<{ startFrame: number; endFrame: number }> = [];
+        let shownFrom = cue.from;
+        for (const { from, to } of [...gaps, { from: cue.to, to: cue.to }]) {
+          const start = from - shownFrom >= flash ? from : shownFrom;
+          const end = Math.min(Math.max(to, shownFrom), cue.to);
+          if (end > start) out.push({ startFrame: start, endFrame: end });
+          shownFrom = end;
+        }
+        return out;
+      });
+      if (hidden.length > 0) g.hidden = mergedRanges(hidden);
+    }
   }
 
   private cues(definition: CapabilityDefinition, value: unknown, clip: GraphicsClip, path: string): void {

@@ -578,6 +578,15 @@ describe("what research spends, on every paid path", () => {
   });
   const searchAttempts = async () => (await attempts()).filter((a) => a.role === "research.search");
 
+  it("goes on with what the second search found when the first timed out (#592)", async () => {
+    await ws.create();
+    let made = 0;
+    const once: SearchProvider = { name: "claude", search: async () => (++made === 1 ? { ok: false, code: "web_search_unavailable", costUnknown: true, stopped: "timed_out" } : { ok: true, urls: [PAGE_A.url], costUsd: 0.1 }) };
+    const { run } = await pass({ search: [once] });
+    expect([run.state, made]).toEqual(["idle", 2]);
+    expect(run.budget.uncertainUsd).toBeCloseTo(SEARCH_CAP_USD, 6);
+  });
+
   it("charges a search the person stopped its whole reservation, never the cost it printed while stopping", async () => {
     await ws.create();
     const controller = new AbortController();
@@ -590,18 +599,18 @@ describe("what research spends, on every paid path", () => {
     expect(await ws.modelCalls()).toBe(0);
   });
 
-  it("charges a search that timed out its whole reservation, however much it printed, and goes on to the next search", async () => {
+  it("asks a search that timed out once more (#592), charges each its whole reservation, however much it printed, and goes on to the next search", async () => {
     await ws.create();
     const timedOut = search("claude", { ok: false, code: "web_search_unavailable", costUsd: 0.01, stopped: "timed_out" });
     const { run } = await pass({ search: [timedOut, provider("brave")] });
     expect(run.state).toBe("idle");
-    expect(await searchAttempts()).toMatchObject([{ status: "uncertain", costUsd: null }]);
-    expect(run.budget.uncertainUsd).toBeCloseTo(SEARCH_CAP_USD, 6);
+    expect(await searchAttempts()).toMatchObject([{ status: "uncertain", costUsd: null }, { status: "uncertain", costUsd: null }]);
+    expect(run.budget.uncertainUsd).toBeCloseTo(2 * SEARCH_CAP_USD, 6);
     // Only the model calls are spent; the search's printed cent is not.
     const modelSpend = (await attempts()).filter((a) => a.role !== "research.search").reduce((sum, a) => sum + (a.costUsd ?? 0), 0);
     expect(modelSpend).toBeGreaterThan(0);
     expect(run.budget.spentUsd).toBeCloseTo(modelSpend, 6);
-    expect(searches.map((s) => s.split(":")[0])).toEqual(["claude", "brave"]);
+    expect(searches.map((s) => s.split(":")[0])).toEqual(["claude", "claude", "brave"]);
   });
 
   it("buys no search when the researcher has no attempt left, and says it was the researcher", { timeout: 60_000 }, async () => {

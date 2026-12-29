@@ -800,6 +800,69 @@ describe("a claim that cannot be verified", () => {
   });
 });
 
+describe("a model call that was cut off (#592)", () => {
+  const CUT_OFF: ModelOutcome = { status: "uncertain", costUsd: null, model: "stub", message: "the model call timed out", cutOff: true };
+  const CAP = DEFAULT_ROUTES.verifier.capUsd;
+  const ONE = { ...FIVE, claims: FIVE.claims.slice(0, 1) };
+
+  it("is made once more in the same pass, and the video goes on", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: ONE, verify: (_, n) => (n === 1 ? CUT_OFF : OK()) });
+    const { run, report } = await pass(runtime);
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(seen.verifier).toBe(2);
+    expect(seen.inputs[1]).toBe(seen.inputs[0]);
+    expect((await verifierAttempts()).map((a) => a.status).sort()).toEqual(["succeeded", "uncertain"]);
+    // The first is charged its whole cap, once, and the step says what both cost.
+    expect(run.budget.uncertainUsd).toBeCloseTo(CAP, 6);
+    const steps = report.steps.filter((s) => s.kind === "verify-claim");
+    expect(steps.map((s) => s.outcome)).toEqual(["ran"]);
+    expect(steps[0].costUsd).toBeCloseTo(CAP + 0.04, 6);
+  });
+
+  it("ends the step when the second is cut off too, and Resume tries the one that is left, once", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: ONE, verify: () => CUT_OFF });
+    const { run, report } = await pass(runtime);
+    expect([run.state, run.reason]).toEqual(["failed", expect.stringContaining("the model call timed out; Resume tries again")]);
+    expect(seen.verifier).toBe(2);
+    // The step says what both were charged.
+    expect(report.steps.find((s) => s.kind === "verify-claim" && s.outcome === "failed")!.costUsd).toBeCloseTo(2 * CAP, 6);
+    await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null }));
+    await pass(runtime);
+    expect(seen.verifier).toBe(3);
+    expect(await verifierAttempts()).toHaveLength(3);
+  });
+
+  it("is not made again where the budget does not cover it", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: ONE, researcherCapUsd: 0.3, verify: () => CUT_OFF });
+    // Research costs 0.04, so 0.45 is left: one cap of 0.25, and not two.
+    const { run } = await pass(runtime, 0.49);
+    expect(seen.verifier).toBe(1);
+    expect([run.state, run.reason]).toEqual(["failed", expect.stringContaining("the model call timed out")]);
+  });
+
+  it("is not made again when it answered and only did not say what it cost", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const { runtime, seen } = stubRuntime({ research: ONE, verify: () => ({ status: "uncertain", costUsd: null, model: "stub", message: "the Claude CLI reported no cost" }) });
+    expect((await pass(runtime)).run.state).toBe("failed");
+    expect(seen.verifier).toBe(1);
+  });
+
+  it("is not made again when the person stops, nor is one that answered with something unusable", { timeout: 60_000 }, async () => {
+    await ws.create();
+    const abort = new AbortController();
+    const cut = stubRuntime({ research: ONE, verify: () => (abort.abort(), CUT_OFF) });
+    expect((await pass(cut.runtime, 5, abort.signal)).run.state).toBe("stopped");
+    expect(cut.seen.verifier).toBe(1);
+    await ledger().updateRun((r) => ({ ...r!, state: "running", reason: null }));
+    const failed = stubRuntime({ research: ONE, verify: () => FAILED });
+    expect((await pass(failed.runtime)).run.state).toBe("failed");
+    expect(failed.seen.verifier).toBe(1);
+  });
+});
+
 describe("when work stops", () => {
   it("starts no call for a claim a worker had already picked once a sibling failed", { timeout: 60_000 }, async () => {
     await ws.create();

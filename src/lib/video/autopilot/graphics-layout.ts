@@ -172,7 +172,7 @@ function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas } }: Pic
 
 /** The frames of its scene a graphic can be on screen in: it may begin earlier or end sooner for the others, never outside these. It may outlast its lines. One a person moved begins where they put it, or as much earlier as it takes to be read before the next. */
 export function reachOf(entry: PlannedGraphic, scene: Pick<SceneShown, "said" | "format">): { from: number; to: number } | null {
-  const wanted = wantedAt({ entry, graphic: entry.changed?.graphic ?? entry.graphic }, scene);
+  const wanted = wantedAt({ entry, graphic: entry.graphic }, scene);
   return wanted && { from: entry.changed?.offset === undefined ? wanted.earliest : Math.max(0, wanted.start - wanted.least), to: wanted.start + wanted.length };
 }
 
