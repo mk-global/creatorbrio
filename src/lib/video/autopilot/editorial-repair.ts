@@ -388,9 +388,6 @@ export function withoutOpenLines(view: ChapterView, findings: readonly Editorial
   return cut.size === 0 ? null : { findings: findings.filter((f) => f.lineId !== null && cut.has(f.lineId)), before, sections };
 }
 
-/** The lines a stored repair took out; none when it is not one. */
-export const removedBy = (proposal: unknown): RepairedLine[] => (isChapterRepair(proposal, null) ? repairChanges(proposal).flatMap((c) => (c.kind === "removed" ? [c.was] : [])) : []);
-
 /** Whether a line, as it is worded now, was already before a repair that was asked to correct it, or is what that repair left. */
 export function correctedBefore(view: ChapterView, lineId: string, earlier: readonly ChapterRepair[]): boolean {
   const text = view.lines.find((l) => l.id === lineId)?.text;

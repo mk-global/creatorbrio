@@ -80,7 +80,7 @@ import { DEFAULT_RATE, measuredRate, type VoiceRate } from "./voice-rate";
 import { automaticMayRevise, citesOf, isWrittenLine, judgeLine, LINE_WRITERS, lineMemories, linksDigest, memoryOutputs, type ClaimBases, type LineMemory } from "./line-memory";
 import { parseRevision, REVISE_PROMPT_VERSION, REVISE_SCHEMA, REVISE_SYSTEM_PROMPT, reviseInput, SOURCE_REVISE_PROMPT_VERSION, SOURCE_REVISE_SYSTEM_PROMPT } from "./revise";
 import { chapterViews, CORRECTS_ONLY_CRITIC_SYSTEM_PROMPT, CORRECTS_ONLY_PROMPT_VERSION, CRITIC_SCHEMA, CRITIC_SYSTEM_PROMPT, criticInput, EDITORIAL_PROMPT_VERSION, EDITORIAL_RUBRIC_VERSION, editorialPromptVersion, editorialRubricVersion, previousEditorialPromptVersions, SOURCE_EDITORIAL_PROMPT_VERSION, INTERPRETATION_RUBRIC_VERSION, failsClosed, isStoredFindings, keepsOrder, MAX_REPAIR_ROUNDS, parseFindings, repairChanges, RUBRIC_ITEMS, SOURCE_CRITIC_SCHEMA, SOURCE_CRITIC_SYSTEM_PROMPT, SOURCE_RUBRIC_ITEMS, takenOn, type ChapterRepair, type ChapterView, type EditorialFinding, type RepairedLine } from "./editorial";
-import { canCommit, correctable, correctedBefore, CORRECTION_SCHEMA, CORRECTION_SYSTEM_PROMPT, correctionReport, isChapterRepair, linesWritten, parseCorrection, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, removedBy, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong, withoutOpenLines } from "./editorial-repair";
+import { canCommit, correctable, correctedBefore, CORRECTION_SCHEMA, CORRECTION_SYSTEM_PROMPT, correctionReport, isChapterRepair, linesWritten, parseCorrection, parseRepair, REPAIR_SCHEMA, REPAIR_SYSTEM_PROMPT, repairInput, repairOps, roomMs, sectionsOf, SOURCE_REPAIR_SYSTEM_PROMPT, tooLong, withoutOpenLines } from "./editorial-repair";
 import { chunksByBlob, contextAround, isFootageSource, isSeenWindow, isStoredVerification, isTranscriptSource, locateQuote, MISSING_PLACE, parseVerdict, sameVerification, TRANSCRIPT_LAYOUT_VERSION, transcriptWindow, unsupportedWithoutPassages, verificationOf, VERIFY_CONCURRENCY, VERIFY_PROMPT_VERSION, VERIFY_RUBRIC_VERSION, VERIFY_SCHEMA, verifierPrompt, verifyInput, evidenceSpan, type LocatedPassage, type MissingFrom, type TranscriptWindows } from "./verification";
 import { fit, hasResearch, isResearchProposal, parseResearch, RESEARCH_PROMPT_VERSION, RESEARCH_SCHEMA, RESEARCHER_SYSTEM_PROMPT, researchInput, researchOps, SEARCH_CAP_USD, storableUrl, type ResearchProposal } from "./research";
 import { briefPart, collectionTexts, MAX_TREATED_CLAIMS, parseSourceResearch, readFound, readWhole, SOURCE_RESEARCH_SCHEMA, TREATED_RESEARCH_SCHEMA, sourceResearcherPrompt, sourceResearchInputs, unreadRecord, type SeenDocument, type SourceReading, type Watched } from "./source-research";
@@ -606,7 +606,7 @@ export class Pass {
     const known = new Set(this.state.history.undo.flatMap((s) => s.changeSetIds));
     for (const record of await this.deps.ledger.listSteps()) {
       if (record.status !== "committing") continue;
-      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: this.lineOutputsOf(record, this.knownClaimIds()) });
+      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), ...(record.kind === "repair-chapter" ? { revision: String(this.doc.revision) } : {}) } });
       else if (!record.proposal) await this.deps.ledger.writeStep({ ...record, status: "failed", failure: "not committed before the server stopped" });
     }
     await this.save();
@@ -820,7 +820,11 @@ export class Pass {
     return Number((this.cost - fromUsd).toFixed(6));
   }
 
-  /** One model call for a step through the runtime; every outcome but success stops the pass, reported against the step. */
+  /**
+   * One model call for a step through the runtime; every outcome but success stops the pass, reported against the step.
+   * One that was cut off or whose answer never came whole (`cutOff`) says nothing about what was asked, so it is made
+   * once more where the step's tries and the budget allow (#592): `before` is then what the first was charged.
+   */
   private async callModel(args: {
     role: ModelRole;
     fingerprint: string;
@@ -837,18 +841,20 @@ export class Pass {
     unless?: () => boolean;
     /** The pass goes on without this call's answer, so a call that failed is reported as passed over, with all its step cost since the pass had cost `fromUsd`; its caller catches the `Stop`. */
     optional?: { fromUsd: number };
-  }): Promise<{ output: unknown; costUsd: number; model: string }> {
+  }, before: number | null = null): Promise<{ output: unknown; costUsd: number; model: string }> {
     const route = this.deps.runtime.route(args.role);
     const capUsd = args.capUsd ?? route.capUsd;
     const attempt = await this.reserve({ fingerprint: args.fingerprint, role: args.role, model: route.model, effort: route.effort, capUsd, exhausted: args.exhausted, ...(args.unless ? { unless: args.unless } : {}) });
     const outcome = await this.deps.runtime.call({ role: args.role, systemPrompt: args.systemPrompt, schema: args.schema, input: args.input, capUsd, ...(args.timeoutMs ? { timeoutMs: args.timeoutMs } : {}), signal: this.deps.signal });
     const charged = await this.settle(attempt, { status: outcome.status, costUsd: outcome.costUsd, model: outcome.model });
     if (outcome.status === "cancelled") throw new Stop("stopped", null);
+    const costUsd = Number(((before ?? 0) + charged).toFixed(6));
+    if (outcome.status === "uncertain" && outcome.cutOff && before === null && (await this.canCall(args.role, args.fingerprint, capUsd))) return this.callModel(args, costUsd);
     if (outcome.status !== "succeeded") {
-      this.report(args.step.kind, args.step.unit, args.optional ? "skipped" : "failed", outcome.message, args.step.started, args.optional ? this.costSince(args.optional.fromUsd) : charged, outcome.model);
+      this.report(args.step.kind, args.step.unit, args.optional ? "skipped" : "failed", outcome.message, args.step.started, args.optional ? this.costSince(args.optional.fromUsd) : costUsd, outcome.model);
       throw new Stop("failed", `${args.what} could not be made: ${outcome.message}; Resume tries again`);
     }
-    return { output: outcome.output, costUsd: charged, model: outcome.model };
+    return { output: outcome.output, costUsd, model: outcome.model };
   }
 
   // -- research ------------------------------------------------------------------
@@ -1100,9 +1106,10 @@ export class Pass {
   /**
    * One web search; a Claude web search is a paid call, reserved and charged like a model call. One the
    * person stopped, or that its time limit stopped, is charged its whole reservation, never the figure the
-   * CLI printed while it was being stopped; so is one whose cost could not be read.
+   * CLI printed while it was being stopped; so is one whose cost could not be read. One its time limit stopped is made
+   * once more, as a model call is (#592), where the budget still covers it and the researcher after it.
    */
-  private async search(provider: SearchProvider, query: string, fingerprint: string): Promise<{ outcome: SearchOutcome; charged: number }> {
+  private async search(provider: SearchProvider, query: string, fingerprint: string, again = false): Promise<{ outcome: SearchOutcome; charged: number }> {
     if (provider.name !== "claude") return { outcome: await provider.search(query, this.deps.signal), charged: 0 };
     const attempt = await this.reserve({ fingerprint, role: "research.search", model: "claude-web-search", effort: "default", capUsd: SEARCH_CAP_USD, exhausted: SEARCH_EXHAUSTED });
     const outcome = await provider.search(query, this.deps.signal, { budgetUsd: SEARCH_CAP_USD });
@@ -1117,6 +1124,10 @@ export class Pass {
     // A search that never launched spent nothing; one with no settled account is charged its whole cap.
     const charged = await this.settle(attempt, { status, costUsd: unsettled ? null : (outcome.costUsd ?? 0), model: attempt.model });
     if (cancelled) throw new Stop("stopped", null);
+    if (stopped === "timed_out" && !again && (await this.attemptsMade(fingerprint, "research.search")) < MAX_ATTEMPTS && this.affords(SEARCH_CAP_USD + this.deps.runtime.route("researcher").capUsd)) {
+      const second = await this.search(provider, query, fingerprint, true);
+      return { ...second, charged: charged + second.charged };
+    }
     return { outcome, charged };
   }
 
@@ -2174,15 +2185,17 @@ export class Pass {
       // A finding the report drops (see `takenOn`) buys nothing: what is repaired is what is reported.
       const material = findings.filter((f) => f.severity === "material" && f.title === null && !takenOn(view, f));
       const changeable = this.changeableLines(view, unattributed);
+      const back = await this.broughtBack(view);
+      const open = new Set([...changeable].filter((id) => !back.has(id)));
       // A repair is bought only for a finding it can act on, and may then change every line of the chapter that is its to change: what settles a finding about order or number is often in the lines around the one it names (#386).
-      const actionable = material.some((f) => (f.lineId ? changeable.has(f.lineId) : changeable.size > 0));
+      const actionable = material.some((f) => (f.lineId ? open.has(f.lineId) : open.size > 0));
       // Not in a run that only corrects (#580): the order and number of its lines were settled when the script was read whole, so only the lines the findings name may change, or any of them when none is named.
-      const targets = view.story ? correctable(material, changeable) : changeable;
+      const targets = view.story ? correctable(material, open) : open;
       // Where what stays open is taken out (#584), a line nobody corrected yet, as one a look at the draft wrote, gets its own correction first.
-      const untried = this.run.watches && material.some((f) => f.lineId !== null && changeable.has(f.lineId) && !correctedBefore(view, f.lineId, history.earlier));
+      const untried = this.run.watches && material.some((f) => f.lineId !== null && open.has(f.lineId) && !correctedBefore(view, f.lineId, history.earlier));
       const limit = untried ? 2 * MAX_REPAIR_ROUNDS : MAX_REPAIR_ROUNDS;
       if (!actionable || round >= limit || !(await this.repairChapter(view, material, targets, round + 1, history))) {
-        if (round >= limit && this.run.watches && (await this.takeOutOpenLines(view, material, changeable, round + 1, history))) continue;
+        if (round >= limit && this.run.watches && (await this.takeOutOpenLines(view, material, open, round + 1, history))) continue;
         this.reportEditorial(view, findings, round, changeable, unattributed);
         return;
       }
@@ -2469,25 +2482,11 @@ export class Pass {
    * strict reader finds something new in every rewording, so another round would not end it. The review the chapter has
    * still holds for the lines left, so a cut buys no review and never leads to another cut; that is why the record does
    * not name the lines as `removed` (see `keptReview`). A chapter with a line put back is reviewed as it then reads, unless
-   * it was before. A line the person brought back is never changed again. False when nothing was.
+   * it was before. False when nothing was.
    */
-  private async takeOutOpenLines(view: ChapterView, material: readonly EditorialFinding[], changeable: ReadonlySet<string>, round: number, history: { named: readonly string[] }): Promise<boolean> {
+  private async takeOutOpenLines(view: ChapterView, material: readonly EditorialFinding[], open: ReadonlySet<string>, round: number, history: { named: readonly string[] }): Promise<boolean> {
     const started = Date.now();
     const unit = view.chapter.id;
-    // A line taken out before that is here again was brought back, whatever else changed in the chapter since.
-    const cuts = (await this.cutsMade()).filter((r) => r.unit === unit);
-    const back = new Set(cuts.flatMap((r) => removedBy(r.proposal).map((l) => l.lineId)));
-    // So was one put back that says again what it had said until then, however far back the person went.
-    const texts = new Map(view.lines.map((l) => [l.id, l.text]));
-    const repairs = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "repair-chapter" && r.unit === unit && r.status === "succeeded" && isChapterRepair(r.proposal, null));
-    for (const cut of cuts) {
-      const until = repairs.filter((r) => r.at <= cut.at).flatMap((r) => [...(r.proposal as ChapterRepair).before, ...(r.proposal as ChapterRepair).sections].flatMap((s) => s.lines));
-      for (const c of isChapterRepair(cut.proposal, null) ? repairChanges(cut.proposal) : []) {
-        if (c.kind !== "reworded" || texts.get(c.line.lineId) === c.line.text) continue;
-        if (until.some((l) => l.lineId === c.line.lineId && l.text === texts.get(l.lineId))) back.add(c.line.lineId);
-      }
-    }
-    const open = new Set([...changeable].filter((id) => !back.has(id)));
     const earlier = withoutOpenLines(view, material, open, await this.passedWordings(view));
     // Longer lines could pass the format's length: then what is open is only taken out.
     const repair = earlier && tooLong(this.doc, earlier, (await this.voiceRate()).wpm) === null ? earlier : withoutOpenLines(view, material, open);
@@ -2500,7 +2499,21 @@ export class Pass {
     const changes = repairChanges(repair);
     const [gone, same] = [changes.filter((c) => c.kind === "removed").length, changes.filter((c) => c.kind === "reworded").length];
     const done = [...(same > 0 ? [`${same} put back as a review passed ${same === 1 ? "it" : "them"}`] : []), ...(gone > 0 ? [`${gone} taken out`] : [])].join(" and ");
-    return this.commitRepair(view, record, changeable, history, { why: `of the lines still open after the last correction ${done}; no model call`, started, cost: null, model: null });
+    return this.commitRepair(view, record, open, history, { why: `of the lines still open after the last correction ${done}; no model call`, started, cost: null, model: null });
+  }
+
+  /**
+   * The lines of a chapter the person brought back, which nothing changes again (#594): one a correction or a cut took
+   * out that is here, and one that reads as one of them found it, unless the last of them to change it wrote just that.
+   * They are in the order of the video's own revisions, which no undo and no clock turns back.
+   */
+  private async broughtBack(view: ChapterView): Promise<Set<string>> {
+    const at = (r: StepRecord) => Number(r.outputs.revision) || 0;
+    const steps = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && r.status === "succeeded" && isChapterRepair(r.proposal, null));
+    const changes = steps.sort((a, b) => at(a) - at(b) || (Number(a.outputs.round) || 0) - (Number(b.outputs.round) || 0)).flatMap((r) => repairChanges(r.proposal as ChapterRepair));
+    const last = new Map(changes.flatMap((c) => (c.kind === "reworded" ? [[c.was.lineId, c.line.text] as const] : [])));
+    const texts = new Map(view.lines.map((l) => [l.id, l.text]));
+    return new Set(changes.flatMap((c) => (c.kind === "removed" ? texts.has(c.was.lineId) : c.kind === "reworded" && texts.get(c.was.lineId) === c.was.text && last.get(c.was.lineId) !== c.was.text) ? [(c as { was: RepairedLine }).was.lineId] : []));
   }
 
   /**
@@ -2588,7 +2601,7 @@ export class Pass {
     }
     if (corrections) why = `${why}; ${corrections}`;
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
-    await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), anchor: history.named.join(",") }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), anchor: history.named.join(","), revision: String(this.doc.revision) }, at: this.deps.now() });
     this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }

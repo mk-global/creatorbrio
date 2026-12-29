@@ -111,6 +111,8 @@ export interface CapabilityDefinition<P = unknown> {
   fonts?(params: P): MotionFontId[];
   /** The clip's frames, `[fromFrame, toFrame)`, on which nothing under it can be seen (#528), for the usage report. */
   covers?(params: P, clip: ClipFrame): { fromFrame: number; toFrame: number } | null;
+  /** The words a graphic writes over the whole picture, which a caption under it need not say again (#595); null when it lies over a part of it or writes none. */
+  writesOver?(params: P, clip: ClipFrame): string | null;
   emit(params: P, context: EmitContext): Emitted;
 }
 

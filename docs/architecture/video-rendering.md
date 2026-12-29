@@ -79,7 +79,7 @@ A scene realized with every line held has no captions clip, so a line released t
 In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
-Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), and 4 since graphics from the plan can be withheld (#531).
+Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), 4 since graphics from the plan can be withheld (#531), and 5 since a caption is hidden while a graphic says its words (#595).
 
 **Graphics from the plan (#531).**
 A motion graphic automatic production chose has an entry in the plan (`storyboard.structure.graphics`) and a clip marked `plannedAt`.
@@ -126,6 +126,12 @@ The export keeps the picture at up to twice the canvas's scale when the source h
 - A video clip's own sound can only be silenced today by gain keyframes at -96 dB; a proper mute is tracked in [#146](https://github.com/mk-global/creatorbrio/issues/146).
 
 **Captions.** Caption cues are clipped to their clip, sorted, and written as `captions.srt` and `captions.vtt` (`sidecars.ts`) as well as drawn.
+In the picture, an automatic caption is hidden while a graphic over the whole picture stands that writes the same words, so they are not on screen twice (#595, `captionsGiveWay`).
+What counts is what the graphic says in its largest letters, unless that is only a figure, and words said over two captions hide both.
+Before and after the graphic the caption is there, unless it would stand for less than 0.6 seconds.
+The plan names the frames (`hidden` on the graphic's placement) and the overlay document hides them, so the caption's words keep their times, and preview and export show the same.
+The subtitle files keep every cue whole.
+A caption a person or an agent wrote stays, as does one beside a graphic over a part of the picture, such as a name, and one under a graphic that hides the film, which hides the caption too.
 WebVTT escapes `&`, `<` and `>`; SRT has no escapes, so a run of dashes before `>` is shortened so it cannot read as a timing line.
 
 ## Capabilities

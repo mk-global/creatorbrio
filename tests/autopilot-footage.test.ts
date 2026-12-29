@@ -449,11 +449,11 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
   });
 
   it("counts what the search cost when the editor's call itself fails", async () => {
-    // The stand-in ends without an answer, so the call is charged its whole cap.
+    // The stand-in ends without an answer, so the call is made once more (#592), and each is charged its whole cap.
     await writeFile(path.join(ws.fakeDir, "output-footage-editor.json"), "not an answer");
     const { report } = await pass();
-    expect(bought("footage.editor")).toBe(1);
-    expect(report.steps.find((s) => s.kind === "choose-footage")).toMatchObject({ outcome: "skipped", costUsd: 0.04 + DEFAULT_ROUTES["footage.editor"].capUsd });
+    expect(bought("footage.editor")).toBe(2);
+    expect(report.steps.find((s) => s.kind === "choose-footage")).toMatchObject({ outcome: "skipped", costUsd: expect.closeTo(0.04 + 2 * DEFAULT_ROUTES["footage.editor"].capUsd, 6) });
     expect(notChosen(report)).toMatchObject({ resumable: true });
   });
 
@@ -1036,7 +1036,8 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       await pass({ ...named(), graphics });
       await answer("graphics-check", { checks: [{ graphic: 1, ok: true, problem: "" }] });
       await pass({ ...named(), graphics });
-      expect([CHOOSING, CHECKING].map((what) => calls.filter((c) => c.systemPrompt.includes(what)).length)).toEqual([1, 2]);
+      // The check is asked twice in the pass its answer cannot be read in (#592), and once in the next.
+      expect([CHOOSING, CHECKING].map((what) => calls.filter((c) => c.systemPrompt.includes(what)).length)).toEqual([1, 3]);
     });
   });
 

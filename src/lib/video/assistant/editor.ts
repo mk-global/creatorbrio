@@ -33,7 +33,7 @@ import { speechMs } from "../autopilot/scene-length";
 import { DEFAULT_NARRATION_MODELS, narrationCapabilities } from "../narration/config";
 import { stepLabel } from "../studio/history-labels";
 import { jsonObject, clean } from "../library/understanding/answer";
-import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller } from "../library/understanding/caller";
+import { claudeUnderstandingCaller, type ContentBlock, type UnderstandingCaller, type UnderstandingOutcome, type UnderstandingRequest } from "../library/understanding/caller";
 import { FIND_MOST_USD } from "../library/understanding/find";
 import { sceneAt, sceneRanges } from "../studio/story";
 import { MAX_CHANGES, narrationFor, readChange, work, type Change, type Finder, type FoundFilm, type MusicFile, type Picks, type Refs } from "./changes";
@@ -835,9 +835,19 @@ export class VideoAssistant {
   }
 
   private async call(productionId: string, turn: StoredTurn, input: string, signal: AbortSignal, system = ASSISTANT_PROMPT, { shown = [], ...more }: { effort?: string; capUsd?: number; timeoutMs?: number; shown?: ContentBlock[] } = {}): Promise<string> {
-    const caller = this.deps.caller ?? claudeUnderstandingCaller();
     const request = { system, content: [...shown, { type: "text" as const, text: input }], capUsd: CAP_USD, model: this.deps.model ?? ASSISTANT_MODEL, effort: this.deps.effort ?? ASSISTANT_EFFORT, timeoutMs: TIMEOUT_MS, ...more };
     const allowance = this.allowances.get(productionId);
+    let made = await this.callOnce(productionId, turn, request, signal, allowance);
+    // Nobody is there to ask again during a look for automatic production: a call that was cut off is made once more, from what is set aside for the look (#592).
+    if (made.cutOff && allowance && allowance.usd >= request.capUsd && !signal.aborted) made = await this.callOnce(productionId, turn, request, signal, allowance);
+    if (made.status === "succeeded") return String(made.output);
+    if (signal.aborted) throw new Unable("Stopped.");
+    throw new Unable(made.account ? `Nothing changed: ${made.account}.` : "Claude did not answer, and nothing changed. Check that Claude Code is signed in, then try again.");
+  }
+
+  /** Makes one call and counts what it cost. */
+  private async callOnce(productionId: string, turn: StoredTurn, request: UnderstandingRequest, signal: AbortSignal, allowance: Allowance | undefined): Promise<UnderstandingOutcome> {
+    const caller = this.deps.caller ?? claudeUnderstandingCaller();
     const { usd, known } = allowance ?? { usd: Infinity, known: true };
     if (usd < request.capUsd) throw new Unable("What was set aside for looking at this video is used up.");
     // Its whole cap until it says what it cost.
@@ -845,9 +855,7 @@ export class VideoAssistant {
     const made = await caller(request, signal);
     if (allowance) Object.assign(allowance, { refused: made.account !== undefined || made.notStarted === true, ...(made.costUsd === null ? {} : { usd: usd - made.costUsd, known }) });
     await this.spent(productionId, turn, made.costUsd ?? 0);
-    if (made.status === "succeeded") return String(made.output);
-    if (signal.aborted) throw new Unable("Stopped.");
-    throw new Unable(made.account ? `Nothing changed: ${made.account}.` : "Claude did not answer, and nothing changed. Check that Claude Code is signed in, then try again.");
+    return made;
   }
 
   /** What a change has narrated again; null when nothing, or when the video has no narration. */

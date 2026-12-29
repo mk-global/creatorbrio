@@ -271,6 +271,7 @@ What decides is what can still be read, measured on the design as it is drawn (`
 - In a brand whose pale ground would wash the film out, it keeps its own ground and text and takes the brand's accent and fonts.
 
 So a design that dims the film should use a fixed dark colour and not `$background`, and be lighter where the captions are.
+A caption that says what such a graphic writes is hidden while it stands ([video-rendering.md](video-rendering.md)).
 Four of the starters are for telling a story: a part title, a question, a few decisive words, and a jump in time or place. All four dim the film and leave it in sight.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 

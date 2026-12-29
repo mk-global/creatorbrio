@@ -10,7 +10,7 @@
  * executor feeds FFmpeg. The preview side is what a creator's browser shows:
  * a separate Chromium with default flags, a canvas-sized host page holding
  * `<iframe sandbox="">` whose `srcdoc` is `previewOverlayAt(doc, frame, fps)`.
- * Twenty sampled frames are compared pixel by pixel.
+ * The sampled frames (`FRAMES`) are compared pixel by pixel.
  *
  * Skipped where Chromium is missing, including when HOME is empty, because
  * Puppeteer installs Chromium under HOME; in CI global setup names the
@@ -50,9 +50,10 @@ function graphic(clipId: string, startFrame: number, durationFrames: number, id:
  * - kinetic captions [70, 130): five words over [70, 100), one revealed every
  *   6 frames with a 6-frame pop and the current word in the accent colour,
  *   then four words over [100, 130), one of them `<b>&"'`;
- * - sentence captions [135, 175), centred, fading in over 4 frames;
+ * - sentence captions [135, 175), centred, fading in over 4 frames, hidden on
+ *   [155, 165) as under a graphic that says the same (#595);
  * - the fade to black [180, 200), over the whole picture;
- * - nothing on [130, 135) and [175, 180).
+ * - nothing on [130, 135), [155, 165) and [175, 180).
  */
 const PLAN: RenderPlan = {
   version: PLAN_VERSION,
@@ -81,7 +82,7 @@ const PLAN: RenderPlan = {
       },
       2
     ),
-    graphic("clip-sentence", 135, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#00ccff", cues: [{ start: 0, end: 40, text: "A whole sentence fades in at once" }] }, 2),
+    { ...graphic("clip-sentence", 135, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#00ccff", cues: [{ start: 0, end: 40, text: "A whole sentence fades in at once" }] }, 2), hidden: [{ startFrame: 155, endFrame: 165 }] },
     graphic("clip-episode", 70, 60, "graphics.episode-label", { text: "Season 3, Episode 11" }, 4),
     graphic("clip-fade", 180, 20, "graphics.fade", { to: "black" }, 5),
   ],
@@ -110,6 +111,10 @@ const FRAMES: readonly (readonly [number, string])[] = [
   [132, "nothing visible"],
   [136, "sentence fade, mid"],
   [150, "sentence steady"],
+  [154, "sentence, last frame before it is hidden"],
+  [155, "sentence hidden, first frame"],
+  [164, "sentence hidden, last frame"],
+  [165, "sentence back"],
   [174, "sentence last frame"],
   [178, "nothing visible"],
   [185, "fade to black, early"],
@@ -117,7 +122,7 @@ const FRAMES: readonly (readonly [number, string])[] = [
 ];
 
 /** The sampled frames on which nothing is visible. */
-const EMPTY = new Set([132, 178]);
+const EMPTY = new Set([132, 155, 164, 178]);
 
 /** Negative controls: preview frame N against export frame N + 3, during an animation. */
 const SHIFTED_IN_TIME = [4, 54, 72, 136, 185] as const;

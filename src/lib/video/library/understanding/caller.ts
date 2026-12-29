@@ -31,7 +31,7 @@ export interface UnderstandingRequest {
 }
 
 /** How a call ended. `refused`: Claude would not take this very request, its pictures or words, and charged nothing. `account`: why the person's plan did not carry it, in words for them. `notStarted`: nothing was sent. */
-export type UnderstandingOutcome = CallOutcome & { refused?: true; account?: string; notStarted?: true };
+export type UnderstandingOutcome = CallOutcome & { refused?: true; account?: string; notStarted?: true; cutOff?: true };
 
 /** One call: the Claude CLI by default, a stand-in in tests. A success's `output` is the answer's text. */
 export type UnderstandingCaller = (request: UnderstandingRequest, signal: AbortSignal) => Promise<UnderstandingOutcome>;
@@ -106,10 +106,10 @@ export function claudeUnderstandingCaller(): UnderstandingCaller {
       const { outcome } = made;
       if (outcome.startError) return { status: "failed", costUsd: 0, notStarted: true, message: "the Claude CLI could not be started" };
       if (outcome.cancelled) return { status: "cancelled", costUsd: null, message: "stopped" };
-      if (outcome.timedOut) return { status: "uncertain", costUsd: null, message: "the model call timed out" };
+      if (outcome.timedOut) return { status: "uncertain", costUsd: null, message: "the model call timed out", cutOff: true };
       const result = lastResult(outcome.stdout);
       const cost = result?.total_cost_usd;
-      if (!result || typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return { status: "uncertain", costUsd: null, message: "the Claude CLI reported no cost" };
+      if (!result || typeof cost !== "number" || !Number.isFinite(cost) || cost < 0) return { status: "uncertain", costUsd: null, message: "the Claude CLI reported no cost", ...(!result && { cutOff: true as const }) };
       if (outcome.exitCode === 0 && !result.is_error && typeof result.result === "string") return { status: "succeeded", output: result.result, costUsd: cost };
       // `blocking_limit`: the CLI itself found the request too long and sent nothing.
       const refused = cost === 0 && (result.terminal_reason === "blocking_limit" || (REFUSED_STATUS.includes(result.api_error_status) && !ABOUT_THE_ACCOUNT.test(String(result.result))));

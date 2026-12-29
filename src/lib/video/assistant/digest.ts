@@ -80,10 +80,11 @@ function writtenOn(params: unknown): string[] {
   return [p?.title, p?.subtitle, ...(Array.isArray(p?.cues) ? p.cues.map((c: { text?: unknown }) => c?.text) : [])].filter((t): t is string => typeof t === "string" && t !== "");
 }
 
-/** What a title, a name or a motion graphic of a scene says on screen; nothing for captions, which are the script's. */
+/** What a title, a name, an episode's label or a motion graphic of a scene says on screen; nothing for captions, which are the script's. */
 function wordsShown(clip: GraphicsClip, doc: Production): string {
   const { id, params } = clip.capability;
   if (id === "graphics.title-card" || id === "graphics.lower-third") return writtenOn({ ...(params as object), cues: undefined }).join(", ");
+  if (id === "graphics.episode-label") return String((params as { text?: unknown }).text ?? "");
   if (id !== "graphics.motion") return "";
   const graphic = readMotionGraphic(params);
   return graphic.ok ? drawnWords(graphic.value, doc.format).map((w) => w.lines.join(" ")).join(" / ") : "";

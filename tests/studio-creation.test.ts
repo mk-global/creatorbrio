@@ -611,6 +611,12 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(typed).toContain("at most 5,000 for this video");
   });
 
+  it("says that pictures of the draft go to Claude for a video from footage, which is watched, and not for one about a topic (#593)", () => {
+    const said = "small still pictures of it go to Claude";
+    expect(render({ footage: { status: "ready", title: "Films", films: 1, minutes: 44 } })).toContain(said);
+    expect(render({ footage: null })).not.toContain(said);
+  });
+
   it("states the model spending limit the video starts with beside Generate: the Studio's, or a valid amount typed under Advanced settings", () => {
     expect(render()).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
     const typed = (budgetUsd: string) => render({ values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd, narrationCharacters: "" } });

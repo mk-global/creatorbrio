@@ -126,13 +126,13 @@ function recordingRuntime(): ModelRuntime {
   }) as ModelRuntime;
 }
 
-async function pass(fromCollection = true, watches = false) {
+async function pass(fromCollection = true, watches = false, correctsOnly = false) {
   const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
   let run: RunRecord | null = await l.readRun();
   if (!run) {
     run = l.newRun(5, AT);
     run.pipeline = "narrated";
-    if (fromCollection) run.source = { collectionId: FIXTURE_COLLECTIONS.shorts };
+    if (fromCollection) run.source = { collectionId: FIXTURE_COLLECTIONS.shorts, ...(correctsOnly ? { correctsOnly: true as const } : {}) };
     if (watches) run.watches = true;
   }
   const deps = {
@@ -245,6 +245,15 @@ describe("the critic of a run made from a source collection", () => {
       for (let n = 1; n <= 20 && !(await lineTexts()).includes(text); n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
       expect(await lineTexts()).toContain(text);
     }
+    /** A look at the draft rewrites a line, as automatic production. */
+    async function lookWrites(lineId: string, text: string) {
+      const scene = (await doc()).storyboard!.scenes.find((x) => x.scriptLineIds.includes(lineId))!;
+      const [runId, { state }] = [service.newRunId(), (await ws.store.load(ID)) as Extract<Awaited<ReturnType<typeof ws.store.load>>, { status: "ok" }>];
+      const begun = await service.beginRun(ID, runId, null, state.generation);
+      const opened = await service.apply(ID, { runId, changeSetId: `look-scenes-${runId}`, baseRevision: (begun as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScene", sceneId: scene.id, patch: { title: scene.title } }], scope: { sceneIds: [scene.id] } } as never);
+      expect(await service.apply(ID, { runId, changeSetId: `look-${runId}`, baseRevision: (opened as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScriptLine", lineId, text }] } as never)).toMatchObject({ status: "applied" });
+      await service.keepRun(ID, runId, false);
+    }
     async function goOn() {
       const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
       const { state } = (await ws.store.load(ID)) as Extract<Awaited<ReturnType<typeof ws.store.load>>, { status: "ok" }>;
@@ -290,16 +299,10 @@ describe("the critic of a run made from a source collection", () => {
       await answer("repairer", { lines: [{ line: "L2", text: "The signal came back at dawn.", claims: ["C1"] }] }, 2);
       await pass(true, true);
       // Both rounds are spent. A look at the draft rewrites another line, as automatic production.
-      const at = await doc();
-      const line = at.script!.sections[1].lines[1];
+      const line = (await doc()).script!.sections[1].lines[1];
       const [all, passed] = [await lineTexts(), line.text];
-      const scene = at.storyboard!.scenes.find((s) => s.scriptLineIds.includes(line.id))!;
-      const [runId, { state }] = [service.newRunId(), (await ws.store.load(ID)) as Extract<Awaited<ReturnType<typeof ws.store.load>>, { status: "ok" }>];
-      const begun = await service.beginRun(ID, runId, null, state.generation);
-      const opened = await service.apply(ID, { runId, changeSetId: "look-scenes", baseRevision: (begun as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScene", sceneId: scene.id, patch: { title: scene.title } }], scope: { sceneIds: [scene.id] } } as never);
       const written = "Somebody was out there all along, and both of them knew it before the night was over and the room went quiet again.";
-      expect(await service.apply(ID, { runId, changeSetId: "look", baseRevision: (opened as { production: Production }).production.revision, summary: "Look", ops: [{ op: "editScriptLine", lineId: line.id, text: written }] } as never)).toMatchObject({ status: "applied" });
-      await service.keepRun(ID, runId, false);
+      await lookWrites(line.id, written);
       const before = await roles();
       const nth = before.filter((r) => r === "critic").length;
       for (const n of [1, 2]) await answer("critic", interpretation("L3"), nth + n);
@@ -333,6 +336,75 @@ describe("the critic of a run made from a source collection", () => {
       const further = await pass(true, true);
       expect(await lineTexts()).toContain(written);
       expect([back(further.report), taken(further.report)]).toEqual([[], []]);
+    });
+
+    it.each([["the first", 0], ["the second", 1]])("is not changed again when the person undoes a correction that settled it, back to %s wording (#594)", { timeout: 120_000 }, async (_, to) => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      for (const nth of [1, 2]) await answer("critic", interpretation("L2"), nth);
+      for (const nth of [3, 4]) await answer("critic", { findings: [] }, nth);
+      const settled = "The signal came back at dawn.";
+      await answer("repairer", { lines: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await answer("repairer", { lines: [{ line: "L2", text: settled, claims: ["C1"] }] }, 2);
+      await pass(true, true);
+      expect(await lineTexts()).toContain(settled);
+      const wanted = [READING, FIRST][to];
+      await backTo(wanted);
+      await goOn();
+      const asked = await roles();
+      const { run, report } = await pass(true, true);
+      expect(run.state, run.reason ?? "").toBe("idle");
+      expect(await lineTexts()).toContain(wanted);
+      expect(await lineTexts()).not.toContain(settled);
+      expect([taken(report), (await roles()).slice(asked.length).filter((r) => r === "repairer")]).toEqual([[], []]);
+    });
+
+    it("is not changed again when one correction settled it, nor when its neighbour is corrected after (#594)", { timeout: 120_000 }, async () => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      await answer("critic", interpretation("L2", "material"), 1);
+      for (const nth of [2, 3]) await answer("critic", { findings: [] }, nth);
+      await answer("corrector", { corrections: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await pass(true, true, true);
+      expect(await lineTexts()).toContain(FIRST);
+      await backTo(READING);
+      await goOn();
+      const asked = await roles();
+      await pass(true, true, true);
+      expect(await lineTexts()).toContain(READING);
+      expect((await roles()).slice(asked.length)).not.toContain("corrector");
+
+      // A look at the draft rewrites the line after it, and the review of the chapter names both.
+      const line = (await doc()).script!.sections[1].lines[1];
+      await lookWrites(line.id, "Somebody was out there all along, and both of them knew it.");
+      const critics = (await roles()).filter((r) => r === "critic").length;
+      await answer("critic", { findings: [...interpretation("L2", "material").findings, ...interpretation("L3", "material").findings] }, critics + 1);
+      await answer("critic", interpretation("L2", "material"), critics + 2);
+      // The correction answers for both, though only one is its to change.
+      const corrected = "The room is quiet, and both of them heard the signal.";
+      await answer("corrector", { corrections: [{ line: "L2", text: FIRST, claims: ["C1"] }, { line: "L3", text: corrected, claims: ["C1"] }] }, 2);
+      const { report } = await pass(true, true, true);
+      expect(await lineTexts()).toEqual(expect.arrayContaining([READING, corrected]));
+      expect(await lineTexts()).not.toContain(FIRST);
+      expect(taken(report)).toEqual([]);
+    });
+
+    it("is known whatever the clock said when it was corrected (#594)", { timeout: 120_000 }, async () => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      for (const nth of [1, 2]) await answer("critic", interpretation("L2"), nth);
+      for (const nth of [3, 4]) await answer("critic", { findings: [] }, nth);
+      const settled = "The signal came back at dawn.";
+      await answer("repairer", { lines: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await answer("repairer", { lines: [{ line: "L2", text: settled, claims: ["C1"] }] }, 2);
+      await pass(true, true);
+      const l = new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
+      const repairs = (await l.listSteps()).filter((r) => r.kind === "repair-chapter");
+      expect(repairs.map((r) => r.outputs.round).sort()).toEqual(["1", "2"]);
+      for (const r of repairs) await l.writeStep({ ...r, at: `2020-01-0${3 - Number(r.outputs.round)}T00:00:00.000Z` });
+      await backTo(FIRST);
+      await goOn();
+      const asked = await roles();
+      await pass(true, true);
+      expect(await lineTexts()).toContain(FIRST);
+      expect((await roles()).slice(asked.length)).not.toContain("repairer");
     });
 
     it("never says again what rests on a claim that is not supported any more, though a review passed it", { timeout: 120_000 }, async () => {

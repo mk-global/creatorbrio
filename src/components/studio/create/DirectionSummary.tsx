@@ -197,7 +197,7 @@ export function DirectionSummary({
             {error}
           </p>
         )}
-        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd, usualBudget)} of model spending. CreatorBrio looks over its own draft first, so small still pictures of it go to Claude. You can edit everything after.</p>
+        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd, usualBudget)} of model spending.{footage && " CreatorBrio looks over its own draft first, so small still pictures of it go to Claude."} You can edit everything after.</p>
       </div>
     </aside>
   );

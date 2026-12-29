@@ -16,6 +16,7 @@ import { imagesOf, readMotionGraphic } from "./design";
 import { emitMotion } from "./emit";
 import { MOTION_FONTS, type MotionFontId } from "./fonts";
 import { styleOf, TooHeavy } from "./layout";
+import { drawnWords, fillsCanvas } from "./measure";
 import { REFERENCE, type MotionGraphic } from "./types";
 
 export const MOTION_CAPABILITY = { id: "graphics.motion", version: "1.0.0" } as const;
@@ -45,6 +46,13 @@ export function undrawable(graphic: MotionGraphic): CapabilityIssue[] {
   return (["wide", "tall"] as const).flatMap((layout) => drawnIssues(graphic, context({ durationFrames, fps: 30, canvas: REFERENCE[layout] }))).slice(0, 1);
 }
 
+/** What a graphic says in its largest letters, and not the small line above or under them; null when that is only a figure. */
+function largestWords(graphic: MotionGraphic, canvas: { width: number; height: number }): string | null {
+  const sized = drawnWords(graphic, canvas).map(({ lines, box }) => ({ text: lines.join(" "), height: (box.bottom - box.top) / Math.max(1, lines.length) }));
+  const text = sized.reduce<(typeof sized)[number] | null>((most, t) => (most === null || t.height > most.height ? t : most), null)?.text ?? "";
+  return /\p{L}/u.test(text) ? text : null;
+}
+
 export const MOTION: CapabilityDefinition<MotionGraphic> = {
   ...MOTION_CAPABILITY,
   kind: "graphic",
@@ -59,5 +67,6 @@ export const MOTION: CapabilityDefinition<MotionGraphic> = {
   pictures: (graphic) => imagesOf(graphic).map(({ mediaId, frameUs }) => ({ mediaId, ...(frameUs === undefined ? {} : { frameUs }) })),
   fonts: motionFonts,
   covers: coverage,
+  writesOver: (graphic, { canvas }) => (fillsCanvas(graphic, canvas) ? largestWords(graphic, canvas) : null),
   emit: emitMotion,
 };

@@ -537,6 +537,8 @@ describe("what waits for the creator's yes (#556)", () => {
     ]);
     const off = reply({ do: "episode_labels", show: false });
     const turn = await ask("Leave the episode labels out", off);
+    // It reads what the label says.
+    expect(heard.at(-1)).toMatch(/written on screen: .*"Season 1, Episode 2"/);
     expect(doc().storyboard!.structure!.direction!.episodes).toBeUndefined();
     expect(turn).toMatchObject({ state: "changed", changes: ["The season and episode are no longer named on screen"], missed: ["“Season 1, Episode 2” stays on screen in “The oven”, because you edited it by hand; delete it on the timeline to take it off"] });
     // Any other change to the whole video says nothing of it.
@@ -1295,6 +1297,23 @@ describe("watching a finished draft for automatic production (#584)", () => {
     const said = [{ works: "", ideas: [LAND, { ...SAY, changes: [{ do: "remove_line", line: "L99" }] }], open: [] }];
     deps().caller = async () => (said.length > 0 ? { status: "succeeded", costUsd: 0.4, output: JSON.stringify(said.shift()) } : { status: "cancelled", costUsd: null, message: "stopped" });
     expect((await watch({})).review).toMatchObject({ failed: null, costUsd: null });
+  });
+
+  it("asks once more when a call was cut off, from what is set aside, and never when it answered (#592)", async () => {
+    followsRunning();
+    const cut = { status: "uncertain", costUsd: null, message: "the model call timed out", cutOff: true } as const;
+    let made = 0;
+    deps().caller = async () => (++made === 1 ? cut : { status: "succeeded", costUsd: 0.4, output: JSON.stringify({ works: "", ideas: [], open: [] }) });
+    expect((await watch({})).review).toMatchObject({ failed: null, costUsd: null });
+    expect(made).toBe(2);
+    made = 0;
+    deps().caller = async () => (made++, cut);
+    expect((await watch({})).review).toMatchObject({ failed: expect.any(String) });
+    expect(made).toBe(2);
+    made = 0;
+    deps().caller = async () => (made++, { status: "failed", costUsd: 0.1, message: "no" });
+    expect((await watch({})).review).toMatchObject({ failed: expect.any(String), costUsd: 0.1 });
+    expect(made).toBe(1);
   });
 
   it("begins no call and no search that what is set aside for it may not cover", async () => {
