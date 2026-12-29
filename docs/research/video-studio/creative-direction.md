@@ -124,6 +124,8 @@ The prompts that ran are in the repository and versioned: `autopilot/source-scri
 - **A smaller model for requests.** On the same requests it cost half as much and was no faster. Read side by side, it more often shortened or reworded lines where the larger one opened on the event itself, or left a silence for the picture. One reading, not a measured score.
 - **A fixed gain for music.** Recorded voices measure near -25 LUFS and mastered music near -14, so one gain cannot suit two voices.
 - **Longer videos than ten minutes on YouTube.** Not a creative question: the renderer and the format's limits were sized for ten.
+  Corrected 2026-12-28 for [#576](https://github.com/mk-global/creatorbrio/issues/576): the renderer has made 20 minutes ([#404](https://github.com/mk-global/creatorbrio/issues/404)), and what was sized for ten was how a script is researched and written ([videos worth finishing](videos-worth-finishing.md#the-six-questions)).
+  Since [#586](https://github.com/mk-global/creatorbrio/issues/586) a video can be up to 30 minutes long.
 
 ## Verification and acceptance
 

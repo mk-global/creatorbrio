@@ -20,6 +20,8 @@ The recommendation is based on source-code study of the open-source ecosystem an
 > **Understanding footage:** what was measured, chosen and rejected while the Media Library learned to understand, find and use footage is in the [evidence record](library-intelligence.md) ([#533](https://github.com/mk-global/creatorbrio/issues/533)).
 >
 > **Directing the cut, and editing by conversation:** what was measured, chosen and rejected is in the [evidence record](creative-direction.md) ([#553](https://github.com/mk-global/creatorbrio/issues/553)).
+>
+> **Videos worth finishing:** why accurate automatic videos do not hold a stranger, what was proposed, a film made by hand to test it, what was built and what four videos showed are in the [assessment](videos-worth-finishing.md) ([#576](https://github.com/mk-global/creatorbrio/issues/576)).
 
 ## The recommendation in one paragraph
 
