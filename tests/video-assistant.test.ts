@@ -1195,9 +1195,9 @@ describe("watching a finished draft for automatic production (#584)", () => {
     generation++;
     return "applied" as const;
   };
-  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean }, ...said: unknown[]) => {
+  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string> }, ...said: unknown[]) => {
     answers = said;
-    const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit, ...look }, new AbortController().signal);
+    const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit, ...look }, new AbortController().signal);
     return { review, turn: (await assistant.view(ID)).turns.at(-1)! };
   };
   beforeEach(() => {
@@ -1224,6 +1224,15 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(line("line-3")!.author).not.toBe("user");
     expect(accepted).toEqual([]);
     expect(notified).toEqual([]);
+  });
+
+  it("leaves a line the creator brought back as it is, though automatic production wrote it (#594)", async () => {
+    followsRunning();
+    const was = line("line-3")!.text;
+    const { review } = await watch({ keep: new Set(["line-3"]) }, { works: "The first line.", ideas: [LAND, SAY], open: [] });
+    expect(heard[0]).toMatch(/L3 [^\n]*THE CREATOR'S OWN WORDS/);
+    expect(review.changed.length).toBeGreaterThan(0);
+    expect(line("line-3")!.text).toBe(was);
   });
 
   it("leaves whether episodes are named on screen to the creator, whose own request still changes it", async () => {
@@ -1372,7 +1381,7 @@ describe("watching a finished draft for automatic production (#584)", () => {
 
   it("does not watch a file the video was changed after, also when what the creator asked for changes it while the look waits", async () => {
     followsRunning();
-    const look = { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit };
+    const look = { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit };
     let answer: (value: unknown) => void = () => undefined;
     deps().caller = () => new Promise((resolve) => (answer = (value) => resolve({ status: "succeeded", costUsd: 0.05, output: JSON.stringify(value) })));
     await assistant.ask(ID, "Longer after the first line", { frame: 30 });
@@ -1402,7 +1411,7 @@ describe("watching a finished draft for automatic production (#584)", () => {
     await assistant.ask(ID, "Longer after the first line", { frame: 30 });
     await vi.waitFor(() => expect(theirs).toBeDefined());
     const stopping = new AbortController();
-    const waiting = assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, commit }, stopping.signal);
+    const waiting = assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit }, stopping.signal);
     stopping.abort();
     expect(await waiting).toMatchObject({ failed: "stopped", costUsd: 0 });
     expect(theirs!.aborted).toBe(false);

@@ -1254,7 +1254,9 @@ A line that no correction was asked for as it is worded now, such as one a look 
 The chapter's review holds for the lines left, so a cut buys no review and never leads to another cut.
 An information finding (`editorial_note`) quotes the line and says why, for as long as it is out or reads as it was put back.
 A line the person brings back is never changed again, by a cut or by a correction of its own or of its neighbours (#594, `broughtBack`): one that a correction or a cut took out and that is there, or one that reads as one of them found it, unless the last to change it wrote just that.
-Which was last is told by the video's own revisions, recorded with each repair, and never by a clock.
+Which was last is told by the video's own revisions, recorded with each script, revision and repair, and never by a clock.
+A line automatic production wrote again since is its own, though it says the same: it is known by the order of what was stored and by the line's authorship stamp, which an undo brings back with the words.
+A look at the draft keeps such a line as it keeps words of the creator's own.
 A line that has to stay (the last of its section, one the person holds, one a planned silence depends on) stays, as does a chapter a finding is about as a whole.
 Its finding stays open and holds `review`, but the video is narrated and finished around it.
 
@@ -1394,7 +1396,7 @@ A model call that was cut off at its time limit, or whose answer never came whol
 The first is charged its whole cap as uncertain, as any such call is, and the step reports what both cost.
 A second such call in a row ends the step as a failed one does, and Resume tries again.
 A Claude web search that timed out is made once more in the same way, where the budget still covers it and the researcher after it.
-A look at the draft is one attempt with an amount set aside for it, and a call of it that was cut off is made once more from that amount.
+A look at the draft is one attempt with an amount set aside for it, and a call of it that was cut off is made once more from that amount; its searches for footage are not.
 A call that did answer, also one that did not say what it cost, and paid narration, are never made again by this.
 
 A Claude web search is a paid call too, recorded as an attempt of the role `research.search` with a $0.50 cap: its reported cost is spent, and a search whose cost could not be read is charged its whole cap as uncertain.

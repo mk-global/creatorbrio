@@ -387,6 +387,27 @@ describe("the critic of a run made from a source collection", () => {
       expect(taken(report)).toEqual([]);
     });
 
+    it.each(["a look at the draft", "the script, stored again"])("is corrected again when %s wrote it again in the same words (#594)", { timeout: 120_000 }, async (writer) => {
+      await ws.create("Make a short film essay about waiting for a signal");
+      await answer("critic", interpretation("L2", "material"), 1);
+      await answer("critic", { findings: [] });
+      const settled = "The signal came back at dawn.";
+      await answer("corrector", { corrections: [{ line: "L2", text: FIRST, claims: ["C1"] }] }, 1);
+      await answer("corrector", { corrections: [{ line: "L2", text: settled, claims: ["C1"] }] }, 2);
+      await pass(true, true, true);
+      expect(await lineTexts()).toContain(FIRST);
+      if (writer === "a look at the draft") await lookWrites((await doc()).script!.sections.flatMap((s) => s.lines).find((l) => l.text === FIRST)!.id, READING);
+      else {
+        for (let n = 1; n <= 20 && (await doc()).script; n++) expect((await ws.store.undo(ID, { changeSetId: `u${n}`, at: AT })).status).toBe("applied");
+        await goOn();
+      }
+      const { run } = await pass(true, true, true);
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const said = await lineTexts();
+      expect(said).not.toContain(READING);
+      expect(said.some((t) => t === FIRST || t === settled)).toBe(true);
+    });
+
     it("is known whatever the clock said when it was corrected (#594)", { timeout: 120_000 }, async () => {
       await ws.create("Make a short film essay about waiting for a signal");
       for (const nth of [1, 2]) await answer("critic", interpretation("L2"), nth);

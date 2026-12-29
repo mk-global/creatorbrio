@@ -606,7 +606,7 @@ export class Pass {
     const known = new Set(this.state.history.undo.flatMap((s) => s.changeSetIds));
     for (const record of await this.deps.ledger.listSteps()) {
       if (record.status !== "committing") continue;
-      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), ...(record.kind === "repair-chapter" ? { revision: String(this.doc.revision) } : {}) } });
+      if (record.changeSetId && known.has(record.changeSetId)) await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), ...(["script", "revise-line", "repair-chapter"].includes(record.kind) ? { revision: String(this.doc.revision) } : {}) } });
       else if (!record.proposal) await this.deps.ledger.writeStep({ ...record, status: "failed", failure: "not committed before the server stopped" });
     }
     await this.save();
@@ -1746,7 +1746,7 @@ export class Pass {
     if (claims.length === 0) this.findings.push({ code: "no_narratable_claims", severity: "info", message: "no claim was assessed as supported by its sources, so the script states no facts" });
     // A quoted line's footage is registered as the production's a-roll in the same change set; a commit reads no library (#477).
     await this.commit("Narrated script", [{ id: record!.changeSetId!, ops: scriptOps(proposal, rate.wpm, { fps: this.doc.format.fps, present: new Set(this.doc.media.map((m) => m.mediaId)) }, source ? { ...DEFAULT_DIRECTION, ...(this.run.source?.treats ? { episodes: true as const } : {}) } : undefined, this.plannedMusic()) }]);
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()) }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, scenes: digest(this.sceneIds()), revision: String(this.doc.revision) }, at: this.deps.now() });
     if (source) {
       const { total, dialogue } = storySeconds(proposal, rate.wpm, this.doc.format.fps);
       why = `${why}; about ${total} seconds, ${dialogue} of them the footage's own words${picturesChosen(proposal)}`;
@@ -2111,7 +2111,7 @@ export class Pass {
       // The scene showing the line is named too: a realized scene changes only when its change names it.
       [{ kind: "script-line", lineId: line.id }, ...holders.map((x) => ({ kind: "scene" as const, sceneId: x.id }))]
     );
-    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record!, status: "succeeded", outputs: { ...outputs, revision: String(this.doc.revision) }, at: this.deps.now() });
     this.report("revise-line", line.id, "ran", why, started, cost, model);
   }
 
@@ -2505,15 +2505,29 @@ export class Pass {
   /**
    * The lines of a chapter the person brought back, which nothing changes again (#594): one a correction or a cut took
    * out that is here, and one that reads as one of them found it, unless the last of them to change it wrote just that.
-   * They are in the order of the video's own revisions, which no undo and no clock turns back.
+   * They are in the order of the video's own revisions, which no undo and no clock turns back. A line automatic
+   * production wrote again after them is its own, not brought back, though it says the same: the script or the line's
+   * revision was stored after them, or another change decided it than the one that had when it was corrected (`decided`,
+   * by the line's authorship stamp, which an undo brings back with the words; a record without it is taken for theirs).
    */
   private async broughtBack(view: ChapterView): Promise<Set<string>> {
     const at = (r: StepRecord) => Number(r.outputs.revision) || 0;
-    const steps = (await this.deps.ledger.listSteps()).filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && r.status === "succeeded" && isChapterRepair(r.proposal, null));
-    const changes = steps.sort((a, b) => at(a) - at(b) || (Number(a.outputs.round) || 0) - (Number(b.outputs.round) || 0)).flatMap((r) => repairChanges(r.proposal as ChapterRepair));
+    const steps = (await this.deps.ledger.listSteps()).filter((r) => r.status === "succeeded");
+    const written = (lineId: string) => Math.max(0, ...steps.filter((r) => r.kind === "script" || (r.kind === "revise-line" && r.unit === lineId)).map(at));
+    const stamps = new Map(view.lines.map((l) => [l.id, l.author?.changeSetId]));
+    const changes = steps
+      .filter((r) => r.kind === "repair-chapter" && r.unit === view.chapter.id && isChapterRepair(r.proposal, null))
+      .sort((a, b) => at(a) - at(b) || (Number(a.outputs.round) || 0) - (Number(b.outputs.round) || 0))
+      .flatMap((r) => {
+        const decided = JSON.parse(r.outputs.decided ?? "{}") as Record<string, string>;
+        return repairChanges(r.proposal as ChapterRepair).map((c) => {
+          const id = "was" in c && c.was ? c.was.lineId : null;
+          return { ...c, stands: id !== null && at(r) >= written(id) && (decided[id] === undefined || decided[id] === stamps.get(id)) };
+        });
+      });
     const last = new Map(changes.flatMap((c) => (c.kind === "reworded" ? [[c.was.lineId, c.line.text] as const] : [])));
     const texts = new Map(view.lines.map((l) => [l.id, l.text]));
-    return new Set(changes.flatMap((c) => (c.kind === "removed" ? texts.has(c.was.lineId) : c.kind === "reworded" && texts.get(c.was.lineId) === c.was.text && last.get(c.was.lineId) !== c.was.text) ? [(c as { was: RepairedLine }).was.lineId] : []));
+    return new Set(changes.filter((c) => c.stands).flatMap((c) => (c.kind === "removed" ? texts.has(c.was.lineId) : c.kind === "reworded" && texts.get(c.was.lineId) === c.was.text && last.get(c.was.lineId) !== c.was.text) ? [(c as { was: RepairedLine }).was.lineId] : []));
   }
 
   /**
@@ -2601,7 +2615,7 @@ export class Pass {
     }
     if (corrections) why = `${why}; ${corrections}`;
     // The round is recorded even when nothing changed, with the anchor it followed: the chapter's history counts it (see `repairHistory`).
-    await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), anchor: history.named.join(","), revision: String(this.doc.revision) }, at: this.deps.now() });
+    await this.deps.ledger.writeStep({ ...record, status: "succeeded", outputs: { ...this.lineOutputsOf(record, this.knownClaimIds()), anchor: history.named.join(","), revision: String(this.doc.revision), decided: JSON.stringify(Object.fromEntries(view.lines.flatMap((l) => (l.author ? [[l.id, l.author.changeSetId]] : [])))) }, at: this.deps.now() });
     this.report("repair-chapter", unit, ops.length > 0 ? "ran" : "skipped", why, started, cost, model);
     return true;
   }
@@ -3228,8 +3242,9 @@ export class Pass {
     const engine = this.doc.voice?.engine ?? defaultEngine(this.deps.narration?.installation ?? NO_ENGINES);
     // Paid for is what the video's own voice has said, also where it is not placed yet.
     const paid = !draft.voice && !!engine && NARRATION_ENGINE_CHARGES[engine] && (await this.deps.ledger.listSteps()).some((s) => s.kind === "narrate" && s.status === "succeeded" && s.inputs.engine === digest(engine));
+    const keep = new Set((await Promise.all((await this.editorialState()).views.map((v) => this.broughtBack(v)))).flatMap((ids) => [...ids]));
     const attempt = await this.reserve({ fingerprint: fp.fingerprint, role: "watcher", model: ASSISTANT_MODEL, effort: "high", capUsd: WATCH_CAP_USD, exhausted: "the draft could not be watched" });
-    const review = await this.deps.watchDraft({ file: video.path, revision: this.doc.revision, free: !final && !paid, standIn: !final && !!draft.voice, seriousOnly: final, commit: (change) => this.commitImprovements(change) }, this.deps.signal);
+    const review = await this.deps.watchDraft({ file: video.path, revision: this.doc.revision, free: !final && !paid, standIn: !final && !!draft.voice, seriousOnly: final, keep, commit: (change) => this.commitImprovements(change) }, this.deps.signal);
     // A look that stored nothing never met what was edited or undone while it was made, and the video as it is now was not watched.
     const missed = !final && !review.failed && !review.stopped && review.changed.length === 0 && (await this.differsFrom(watched));
     // One that was stopped or held, or that Claude or the video could not be there for, is no try.
