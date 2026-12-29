@@ -118,6 +118,9 @@ export const partKind = (story: VideoStory, { of, at }: StoryPart): string => (o
 
 /** Nothing but titles, a logo or credits. A scene that plays under its credits is more. */
 export const onlyTitles = (m: Moment) => m.kinds.length > 0 && m.kinds.every((kind) => kind === "titles");
+/** Whether a film prints words of its own over its picture, its credits included, during a stretch of it. */
+export const printedDuring = (moments: ReadonlyArray<Pick<Moment, "printed">>, { inUs, outUs }: { inUs: number; outUs: number }): boolean => moments.some((m) => m.printed.some((p) => p.startUs < outUs && p.endUs > inUs));
+
 /** Whether words are printed over the film where a picture of a moment is. */
 export const wordsOver = (m: Moment, { atUs }: MomentPicture) => m.printed.some((p) => atUs >= p.startUs && atUs < p.endUs);
 

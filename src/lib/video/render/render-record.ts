@@ -42,6 +42,8 @@ export interface RenderRequest {
   productionId: string;
   revision: number;
   profileId: ExportProfileId;
+  /** A draft for looking at the video before it is finished (#603), never an export: smaller, and encoded quickly. Absent on an export. */
+  draft?: true;
   requestedAt: string;
   /** The admitted document at `revision`, exactly as it was compiled when the render was requested. */
   production: Production;
@@ -61,6 +63,8 @@ export interface RenderJob {
   productionId: string;
   revision: number;
   profileId: ExportProfileId;
+  /** As in the request: a draft is never listed, served or reused as an export. */
+  draft?: true;
   /**
    * SHA-256 of the snapshot's production document (its JSON), so a request
    * for the same content finds this render even when a store recovery has

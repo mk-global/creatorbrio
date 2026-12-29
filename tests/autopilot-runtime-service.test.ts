@@ -95,8 +95,9 @@ describe("routing", () => {
   });
 
   it("routes the researcher like any role (#343)", async () => {
+    // An installation's own cap holds for every call of the role, a longer video's too (#601).
     await writeFile(path.join(workdir, "video-models.json"), JSON.stringify({ roles: { researcher: { model: "sonnet", effort: "low", capUsd: 0.4 } } }));
-    expect(await loadRoutes(workdir)).toEqual({ ok: true, routes: { ...DEFAULT_ROUTES, researcher: { ...DEFAULT_ROUTES.researcher, model: "sonnet", effort: "low", capUsd: 0.4 } } });
+    expect(await loadRoutes(workdir)).toEqual({ ok: true, routes: { ...DEFAULT_ROUTES, researcher: { ...DEFAULT_ROUTES.researcher, model: "sonnet", effort: "low", capUsd: 0.4, longUsd: undefined } } });
     await writeFile(path.join(workdir, "video-models.json"), JSON.stringify({ roles: { researcher: { model: "sonnet", effort: "low", capUsd: 25 } } }));
     expect(await loadRoutes(workdir)).toMatchObject({ ok: false });
   });
@@ -247,7 +248,7 @@ describe("production-service authority", () => {
 
   it("has exactly its own members, none of the store's history commands, and no reachable store", () => {
     const members = Object.getOwnPropertyNames(ProductionService.prototype).filter((m) => m !== "constructor").sort();
-    expect(members).toEqual(["apply", "beginRun", "cancelRender", "filmLevels", "finishedRender", "footageName", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "load", "loudness", "mediaFile", "mediaKind", "musicPiece", "narrationAudio", "newRunId", "originalName", "pictureSize", "preview", "previewFile", "readRender", "readSourceText", "readTranscript", "registerGenerated", "removeOwnLabels", "renderAskedAgain", "renderFile", "requestRender", "storeRoot", "writeSourceText", "writeTranscript"]);
+    expect(members).toEqual(["apply", "beginRun", "cancelRender", "clipWords", "filmLevels", "finishedRender", "footageName", "generatedDir", "historySince", "keepInterruptedRun", "keepRun", "label", "levelAt", "load", "loudness", "mediaFile", "mediaKind", "musicPiece", "narrationAudio", "newRunId", "originalName", "pictureSize", "preview", "previewFile", "readRender", "readSourceText", "readTranscript", "registerGenerated", "removeOwnLabels", "renderAskedAgain", "renderFile", "requestRender", "storeRoot", "writeSourceText", "writeTranscript"]);
     for (const forbidden of ["undo", "redo", "restoreLabel", "recover", "removeLabels", "endRun", "resolveInterruptedRun", "create"]) expect(members).not.toContain(forbidden);
     const service = new ProductionService(store, media, renders);
     expect(Object.keys(service)).toEqual([]);

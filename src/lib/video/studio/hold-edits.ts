@@ -37,7 +37,7 @@ const LEAST_MOTION_SECONDS = 0.5;
 /** How far a hold may be stepped from where the motion resumes and still belong to it. */
 const RESUME_SLACK_US = 500_000;
 /** The engine's `MAX_OPS_PER_CHANGE_SET`, stated here so the page does not load the engine. */
-const MAX_OPS = 500;
+const MAX_OPS = 5_000;
 
 const NOT_READ = "This clip's media is still being read. Try again in a moment.";
 

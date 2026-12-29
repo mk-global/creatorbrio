@@ -20,6 +20,9 @@ export const ASSISTANT_LIMITS = { text: 2_000, words: 400, turns: 60 } as const;
 export const ASSISTANT_MODEL = "claude-opus-5-6";
 /** The most one watching of a draft may cost, with the pictures it chooses and one repair (#584). */
 export const WATCH_CAP_USD = 4;
+/** The most the reading of a whole video may cost (#557), which a look begins with, and how long it may take. */
+export const REVIEW_CAP_USD = 2;
+export const REVIEW_TIMEOUT_MS = 600_000;
 
 /** What came of watching a finished draft for automatic production (#584). */
 export interface DraftReview {

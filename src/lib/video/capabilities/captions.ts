@@ -10,8 +10,14 @@
  *             "sentence": the whole cue fades in over 4 frames (or the cue's
  *             length when shorter).
  *   position  "lower": the box sits at the bottom of the safe zone (the
- *             caption band); "center": the box is centred in the safe zone.
+ *             caption band); "center": the box is centred in the safe zone;
+ *             "raised": the box sits on the caption band, clear of what the
+ *             film itself prints low in its picture, as its credits (#602).
  *   accent    optional `#rrggbb`, default `#ffd23f` (warm yellow).
+ *   voice     optional, in a video that tells the film's own words from its
+ *             narrator's (#602): "narrator", drawn as ever, or "film", whose
+ *             sentences are in the accent colour. It also says how the cues
+ *             were phrased (`spoken-phrases.ts`).
  *   wrap      optional "balanced": lines of about the same length, so a last
  *             word is not left alone on one (#554).
  *   cues      at most 500 cues `{ start, end, text }`: `start` a whole frame
@@ -46,21 +52,24 @@ const POP_SECONDS = 0.2;
 
 export interface TimedCaptions {
   preset: "kinetic" | "sentence";
-  position: "lower" | "center";
+  position: "lower" | "raised" | "center";
   accent: string;
   /** Lines of about the same length, so a last word is never left alone on one; absent, a line is filled before the next begins (#554). */
   wrap?: "balanced";
+  /** Who says the words, where a video shows the two apart (#602). */
+  voice?: "narrator" | "film";
   cues: ClipCaptionCue[];
 }
 
 function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
   const r = new Reader();
-  const o = r.object(params, "", ["preset", "position", "cues"], ["accent", "wrap"]);
+  const o = r.object(params, "", ["preset", "position", "cues"], ["accent", "wrap", "voice"]);
   if (!o) return { ok: false, issues: r.issues };
   const preset = "preset" in o ? r.oneOf(o.preset, "/preset", ["kinetic", "sentence"] as const) : null;
-  const position = "position" in o ? r.oneOf(o.position, "/position", ["lower", "center"] as const) : null;
+  const position = "position" in o ? r.oneOf(o.position, "/position", ["lower", "raised", "center"] as const) : null;
   const accent = "accent" in o ? r.color(o.accent, "/accent") : DEFAULT_ACCENT;
   const wrap = "wrap" in o ? r.oneOf(o.wrap, "/wrap", ["balanced"] as const) : null;
+  const voice = "voice" in o ? r.oneOf(o.voice, "/voice", ["narrator", "film"] as const) : null;
   const cues: ClipCaptionCue[] = [];
   const list = "cues" in o ? r.array(o.cues, "/cues", CAPTION_LIMITS.cues) : null;
   let words = 0;
@@ -81,7 +90,7 @@ function parse(params: JsonValue, clip: ClipFrame): ParseResult<TimedCaptions> {
   });
   if (words > CAPTION_LIMITS.words) r.add("/cues", `at most ${CAPTION_LIMITS.words} words in all are allowed`);
   if (!r.ok || preset === null || position === null || accent === null) return { ok: false, issues: r.issues };
-  return { ok: true, value: { preset, position, accent, ...(wrap ? { wrap } : {}), cues } };
+  return { ok: true, value: { preset, position, accent, ...(wrap ? { wrap } : {}), ...(voice ? { voice } : {}), cues } };
 }
 
 /**
@@ -159,8 +168,8 @@ function captionType(canvas: Canvas, safeZone: SafeZone, params: CaptionShape) {
   const size = fitFontSize(longest, CAPTION_LAYOUT.lines, zone.width - 2 * padX, maxPx);
   const lineHeight = Math.ceil(size * CAPTION_LAYOUT.lineHeight);
   const boxHeight = CAPTION_LAYOUT.lines * lineHeight + 2 * padY;
-  // Lower captions sit on the band's bottom edge; centred ones in the middle of the safe zone.
-  const boxTop = params.position === "lower" ? captionBand(canvas, safeZone).bottom - boxHeight : safeZone.top + Math.floor((zone.height - boxHeight) / 2);
+  // Lower captions sit on the band's bottom edge, raised ones a whole box above it; centred ones in the middle of the safe zone.
+  const boxTop = params.position !== "center" ? captionBand(canvas, safeZone).bottom - boxHeight * (params.position === "raised" ? 2 : 1) : safeZone.top + Math.floor((zone.height - boxHeight) / 2);
   return { padX, padY, size, weight: kinetic ? 800 : 700, lineHeight, boxHeight, boxTop, inner: zone.width - 2 * padX };
 }
 
@@ -176,7 +185,7 @@ export function captionBox(canvas: Canvas, params: CaptionShape, cues: readonly 
   const { padY, size, weight, lineHeight, boxHeight, boxTop, inner } = captionType(canvas, zone, params);
   const lines = Math.max(...cues.map((cue) => setText(cue.text, { font: "sans", weight, tracking: 0 }, { width: inner, maxLines: CAPTION_LAYOUT.lines, lineHeight: CAPTION_LAYOUT.lineHeight, size, minSize: size }).lines.length));
   const height = lines * lineHeight + 2 * padY;
-  const top = boxTop + (params.position === "lower" ? boxHeight - height : Math.floor((boxHeight - height) / 2));
+  const top = boxTop + (params.position !== "center" ? boxHeight - height : Math.floor((boxHeight - height) / 2));
   return { left: zone.left, top, right: zone.right, bottom: top + height };
 }
 
@@ -185,13 +194,13 @@ function emit(params: TimedCaptions, ctx: EmitContext): Emitted {
   const zone = zoneSize(ctx.safeZone);
   const kinetic = params.preset === "kinetic";
   const { padX, padY, size, weight, lineHeight, boxHeight, boxTop } = captionType(ctx.canvas, ctx.safeZone, params);
-  const box = `top: ${boxTop}px; height: ${boxHeight}px; justify-content: ${params.position === "lower" ? "flex-end" : "center"}`;
+  const box = `top: ${boxTop}px; height: ${boxHeight}px; justify-content: ${params.position !== "center" ? "flex-end" : "center"}`;
 
   const css: string[] = [
     showKeyframes(`${c}-show`),
     `.${c} { position: absolute; left: 0; top: 0; width: ${ctx.canvas.width}px; height: ${ctx.canvas.height}px; visibility: hidden; animation: ${showWindow(`${c}-show`, startFrame, ctx.durationFrames, fps)} }`,
     `.${c}-q { position: absolute; left: ${ctx.safeZone.left}px; width: ${zone.width}px; ${box}; box-sizing: border-box; padding: ${padY}px ${padX}px; display: flex; flex-direction: column; align-items: center; visibility: hidden }`,
-    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${weight}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere;${params.wrap ? " text-wrap: balance;" : ""} ${OUTLINED_TEXT} }`,
+    `.${c}-l { max-height: ${CAPTION_LAYOUT.lines * lineHeight}px; overflow: hidden; width: 100%; text-align: center; font-family: ${ctx.fontFamily}; font-weight: ${weight}; font-size: ${size}px; line-height: ${lineHeight}px; overflow-wrap: anywhere;${params.wrap ? " text-wrap: balance;" : ""} ${OUTLINED_TEXT}${params.voice === "film" && !kinetic ? `; color: ${params.accent}` : ""} }`,
   ];
   if (kinetic) {
     css.push(
@@ -240,7 +249,7 @@ export const TIMED_CAPTIONS: CapabilityDefinition<TimedCaptions> = {
   describe: "Captions from timed cues of text, word by word (kinetic) or a sentence at a time, inside the safe zone.",
   parse,
   captionCues: (params) => params.cues.map((cue) => ({ ...cue })),
-  recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), cues: cuesOfText(text, durationFrames) }),
-  retime: (params, cues) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) }),
+  recaption: (params, text, durationFrames) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), ...(params.voice ? { voice: params.voice } : {}), cues: cuesOfText(text, durationFrames) }),
+  retime: (params, cues) => ({ preset: params.preset, position: params.position, accent: params.accent, ...(params.wrap ? { wrap: params.wrap } : {}), ...(params.voice ? { voice: params.voice } : {}), cues: cues.map((c) => ({ start: c.start, end: c.end, text: c.text })) }),
   emit,
 };

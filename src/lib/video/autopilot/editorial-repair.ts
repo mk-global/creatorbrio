@@ -207,7 +207,7 @@ export function repairInput(view: ChapterView, findings: readonly EditorialFindi
     ...afterChapter(view),
     "",
     `Findings to resolve (${findings.length}):`,
-    ...findings.flatMap((f) => ["", `About: ${f.lineId ? labels.get(f.lineId) : "the whole chapter"}`, `Rubric: ${f.rubric}`, "Problem:", untrustedBlock(f.problem), "Suggested fix:", untrustedBlock(f.fix)]),
+    ...findings.flatMap((f) => ["", `About: ${f.lineId ? labels.get(f.lineId) : "the whole chapter"}`, `Rubric: ${f.rubric}`, ...(f.ground ? [`Ground: ${f.ground}`] : []), "Problem:", untrustedBlock(f.problem), "Suggested fix:", untrustedBlock(f.fix)]),
     "",
     `Claims you may cite (${claims.length}), each under its label:`,
     ...claims.flatMap((c) => ["", `Label: ${c.ref}`, ...(c.basis === "person" ? ["Note: the person's own statement"] : []), untrustedBlock(c.text), ...(more.source ? observationPassages(more.source.claims.get(c.id), more.source.passages.get(c.id)) : [])]),
@@ -254,7 +254,7 @@ function refusal(view: ChapterView, changeable: ReadonlySet<string>, sections: r
 }
 
 /** The line of the chapter a label names, if any. */
-function labelled(view: ChapterView, label: unknown): ScriptLine | undefined {
+export function labelled(view: ChapterView, label: unknown): ScriptLine | undefined {
   const match = typeof label === "string" ? /^L([1-9][0-9]*)$/.exec(label.trim()) : null;
   return match ? view.lines[Number(match[1]) - 1] : undefined;
 }

@@ -15,13 +15,15 @@
  * already queued or running for that revision and profile is returned (200,
  * `existing`). Files are served only once the render succeeded and passed
  * verification; a render that failed verification keeps its files on disk
- * for inspection but never serves them. Views never contain paths or owners.
+ * for inspection but never serves them. A draft automatic production made to
+ * look at (#603) is not an export and is not found here. Views never contain paths or owners.
  */
 import { createReadStream } from "node:fs";
 import { stat } from "node:fs/promises";
 import { Readable } from "node:stream";
 
 import { EXPORT_PROFILES, profileFor, type ExportProfileId } from "../../render/profile";
+import type { RenderJobs } from "../../render/jobs";
 import { RENDER_FILES, type RenderFileName, type RenderJob } from "../../render/render-record";
 import { ID_PATTERN } from "../primitives";
 import { compileForExport } from "./compiled";
@@ -54,12 +56,19 @@ function renderId(raw: string): string {
   return raw;
 }
 
+/** A render a person may see: a draft (#603) is only what a review looks at, so for them there is none with its id. */
+async function exportOf(renders: RenderJobs, productionId: string, id: string): Promise<RenderJob> {
+  const job = await renders.read(productionId, id);
+  if (!job || job.draft) throw notFound();
+  return job;
+}
+
 const notFound = () => new HttpFailure(errorResponse(404, { code: "render_not_found", message: "this production has no render with this id" }));
 
 export function listRenders(request: Request, productionId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    const renders = await ctx.renders.list(productionId);
+    const renders = (await ctx.renders.list(productionId)).filter((job) => !job.draft);
     return okResponse({ renders: renders.map((job) => renderView(job, ctx.renders.cancelPending(job.renderId))) });
   });
 }
@@ -96,8 +105,7 @@ export function requestRender(request: Request, productionId: string): Promise<R
 export function getRender(request: Request, productionId: string, rawRenderId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    const job = await ctx.renders.read(productionId, renderId(rawRenderId));
-    if (!job) throw notFound();
+    const job = await exportOf(ctx.renders, productionId, renderId(rawRenderId));
     return okResponse(renderView(job, ctx.renders.cancelPending(job.renderId)));
   });
 }
@@ -111,6 +119,7 @@ export function getRender(request: Request, productionId: string, rawRenderId: s
 export function cancelRender(request: Request, productionId: string, rawRenderId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
+    await exportOf(ctx.renders, productionId, renderId(rawRenderId));
     const result = await ctx.renders.cancel(productionId, renderId(rawRenderId));
     if (result.ok) return okResponse({ status: result.pending ? "cancelling" : "cancelled", render: renderView(result.job, result.pending) }, 202);
     if (result.code === "not_found") throw notFound();
@@ -126,6 +135,7 @@ export function cancelRender(request: Request, productionId: string, rawRenderId
 export function retryRender(request: Request, productionId: string, rawRenderId: string): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
+    await exportOf(ctx.renders, productionId, renderId(rawRenderId));
     const result = await ctx.renders.retry(productionId, renderId(rawRenderId));
     if (result.ok) return okResponse({ status: "queued", render: renderView(result.job) }, 202);
     if (result.code === "not_found") throw notFound();
@@ -143,8 +153,7 @@ export function readRenderFile(request: Request, productionId: string, rawRender
       throw new HttpFailure(errorResponse(404, { code: "file_not_found", message: `renders have these files: ${Object.keys(RENDER_FILES).join(", ")}` }));
     }
     const name = rawName as RenderFileName;
-    const job = await ctx.renders.read(productionId, id);
-    if (!job) throw notFound();
+    const job = await exportOf(ctx.renders, productionId, id);
     const notReady = () => errorResponse(409, { code: "not_ready", message: "this file is served once the render has succeeded; see the render's state", render: renderView(job) });
     if (job.state !== "succeeded" || !job.outputs?.some((o) => o.name === name)) return notReady();
     const file = ctx.renders.filePath(productionId, id, name);

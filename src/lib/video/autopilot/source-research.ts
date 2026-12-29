@@ -54,6 +54,9 @@ const MAX_NAMED = 40;
 /** The shortest passage the quote check keeps, on the stored text and on the passage as normalized. */
 const MIN_PASSAGE_CHARS = Math.max(MIN_QUOTE_CHARS, LIMITS.text.quoteMin);
 
+/** Raised when what the researcher is told, or how its answer is read, changes for a video whose treatment is made by the rules of story (#601). */
+const CRAFT_RESEARCH_VERSION = "craft.1";
+
 /** The most observations kept for a video with a treatment (#585): three or four for each of its events, where a video without one keeps the twenty web research does. */
 export const MAX_TREATED_CLAIMS = 45;
 
@@ -85,13 +88,13 @@ const MOMENTS_ADDENDUM = `The collection is longer than you can read at once, so
 - "${NOTES_IN_ORDER}", before the documents, lists the notes in the order they matter to this video. It is not a document and is never cited. Where more observations are worth a claim than you may return, or two show the same thing, prefer the one from the earlier note.
 - Say nothing about the collection as a whole. Look for what connects the moments of different films or episodes, and keep both sides of such a connection as claims of their own.`;
 
-/** The researcher's instructions for what it reads: a reading of transcripts alone is given exactly the instructions it always was. `treated` when a treatment is printed before the documents (#585). */
-export function sourceResearcherPrompt(reading: Pick<Extract<SourceReading, { ok: true }>, "seen" | "found">, treated = false): string {
+/** The researcher's instructions for what it reads: a reading of transcripts alone is given exactly the instructions it always was. `treated` when a treatment is printed before the documents (#585); `most` for a run told its own number of observations (#601), which is told of its treatment elsewhere. */
+export function sourceResearcherPrompt(reading: Pick<Extract<SourceReading, { ok: true }>, "seen" | "found">, treated = false, most?: number): string {
   const found = reading.found === "moments" ? [MOMENTS_ADDENDUM] : reading.found === "scenes" ? [FOUND_ADDENDUM] : [];
-  return [treated ? researcherPrompt(MAX_TREATED_CLAIMS) : SOURCE_RESEARCHER_SYSTEM_PROMPT, ...(reading.seen.length > 0 ? [SEEN_RESEARCH_ADDENDUM] : []), ...found, ...(treated ? [TREATMENT_RESEARCH_ADDENDUM] : [])].join("\n\n");
+  return [most !== undefined ? researcherPrompt(most) : treated ? researcherPrompt(MAX_TREATED_CLAIMS) : SOURCE_RESEARCHER_SYSTEM_PROMPT, ...(reading.seen.length > 0 ? [SEEN_RESEARCH_ADDENDUM] : []), ...found, ...(treated ? [TREATMENT_RESEARCH_ADDENDUM] : [])].join("\n\n");
 }
 
-const researchSchema = (most: number) => ({
+export const researchSchema = (most: number) => ({
   type: "object",
   additionalProperties: false,
   required: ["claims"],
@@ -235,6 +238,8 @@ export type SourceReading =
       unread?: UnreadMoments;
       documents: string;
       input: string;
+      /** The calls it is read in, where one does not hold it (#601): each a reading of its own, with labels of its own. */
+      calls?: Array<Extract<SourceReading, { ok: true }>>;
     }
   | { ok: false; reason: string; tooLarge?: true };
 
@@ -423,15 +428,15 @@ function stretchesOf(chunk: TranscriptChunk, { sentenceOf }: SceneIndex, wanted:
 
 /** What one call is given to read. */
 type Laid = Pick<Extract<SourceReading, { ok: true }>, "chunks" | "seen" | "documents" | "input">;
-const fits = (laid: Laid): boolean => laid.input.length <= MAX_SOURCE_RESEARCH_CHARS;
+const fits = (laid: Laid, most: number): boolean => laid.input.length <= most;
 
 /** As many of the items as fit in one call, the first first; one too long to fit gives its place to the next. */
-function asManyAsFit<T>(items: Iterable<T>, layOut: (chosen: readonly T[]) => Laid): { read: T[]; laid: Laid | null } {
+function asManyAsFit<T>(items: Iterable<T>, layOut: (chosen: readonly T[]) => Laid, most: number): { read: T[]; laid: Laid | null } {
   let read: T[] = [];
   let laid: Laid | null = null;
   for (const item of items) {
     const next = layOut([...read, item]);
-    if (!fits(next)) continue;
+    if (!fits(next, most)) continue;
     read = [...read, item];
     laid = next;
   }
@@ -449,9 +454,10 @@ function asManyAsFit<T>(items: Iterable<T>, layOut: (chosen: readonly T[]) => La
  * the same moments fit. Before #579 it was always whole scenes, the most important first until the call was full, and a
  * choice made then is still read so, character for character: research bought for it is compared with this text.
  *
- * Where nothing chosen fits, the transcripts alone, when those do. What was chosen and is not read is in `unread`.
+ * Where nothing chosen fits, the transcripts alone, when those do. What was chosen and is not read is in `unread`. `most` is
+ * what the call may hold, where something else is read beside it (#601).
  */
-export function readFound(doc: Production, library: SourceLibrary, collectionId: string, known: Watched, found: readonly FoundScene[], reads?: string): SourceReading {
+export function readFound(doc: Production, library: SourceLibrary, collectionId: string, known: Watched, found: readonly FoundScene[], reads?: string, most: number = MAX_SOURCE_RESEARCH_CHARS): SourceReading {
   const collection = library.collection(collectionId);
   if (!collection) return { ok: false, reason: "the source collection this run researches is not in the source library; start a new production from a collection the library holds" };
   const byMedia = new Map(known.watched.map((u) => [u.mediaId, u]));
@@ -500,7 +506,7 @@ export function readFound(doc: Production, library: SourceLibrary, collectionId:
   const result = (as: "scenes" | "moments", laid: Laid, left: readonly HeldMoment[] = []): SourceReading => ({ ok: true, collection, found: as, ...unreadOf(left, gone, found.length), ...laid });
   if (held.length > 0 && reads === READS_MOMENTS) {
     const whole = wholeScenes([...units.values()]);
-    if (fits(whole)) return result("scenes", whole);
+    if (fits(whole, most)) return result("scenes", whole);
     const media = new Map(
       [...wanted].map((id) => {
         const analysis = library.analysis(id)!;
@@ -521,21 +527,21 @@ export function readFound(doc: Production, library: SourceLibrary, collectionId:
     };
     for (const around of SENTENCES_AROUND) {
       const laid = momentsOnly(near(around));
-      if (fits(laid)) return result("moments", laid);
+      if (fits(laid, most)) return result("moments", laid);
     }
     const fewest = near(SENTENCES_AROUND[SENTENCES_AROUND.length - 1]);
-    const { read, laid } = asManyAsFit(fewest, momentsOnly);
+    const { read, laid } = asManyAsFit(fewest, momentsOnly, most);
     if (laid) {
       const left = fewest.filter((h) => !read.includes(h));
       // One very long moment left out can free most of the call: those that are read get the most sentences that fit, still the same number for all.
       for (const around of SENTENCES_AROUND.slice(0, -1)) {
         const more = momentsOnly(near(around).filter((_, i) => read.includes(fewest[i])));
-        if (fits(more)) return result("moments", more, left);
+        if (fits(more, most)) return result("moments", more, left);
       }
       return result("moments", laid, left);
     }
   } else {
-    const { read, laid } = asManyAsFit(units.values(), wholeScenes);
+    const { read, laid } = asManyAsFit(units.values(), wholeScenes, most);
     // A moment that reaches into a scene read beside its own can have its note there.
     const noted = (h: HeldMoment) => laid?.seen.some((v) => v.mediaId === h.unit.mediaId && v.momentIds.includes(h.moment.id));
     if (laid) return result("scenes", laid, held.filter((h) => !read.includes(h.unit) && !noted(h)));
@@ -667,7 +673,7 @@ const titleOf = ({ chunk, name }: LabelledChunk): string => (name ? `${name}: ${
  * keeps its fingerprint.
  */
 export function sourceResearchInputs(doc: Production, collectionId: string, reading: Pick<Extract<SourceReading, { ok: true }>, "documents" | "seen">, treatment: Treatment | null = null): Record<string, unknown> {
-  return { instruction: doc.brief.objective?.value ?? "", questions: doc.research?.questions ?? [], collectionId, documents: reading.documents, prompt: SOURCE_RESEARCH_PROMPT_VERSION, ...(reading.seen.length > 0 ? { seen: SEEN_LAYOUT_VERSION } : {}), ...(doc.brief.playbook ? { playbook: doc.brief.playbook } : {}), ...(treatment ? { treatment: [TREATMENT_VERSION, treatment] } : {}) };
+  return { instruction: doc.brief.objective?.value ?? "", questions: doc.research?.questions ?? [], collectionId, documents: reading.documents, prompt: SOURCE_RESEARCH_PROMPT_VERSION, ...(reading.seen.length > 0 ? { seen: SEEN_LAYOUT_VERSION } : {}), ...(doc.brief.playbook ? { playbook: doc.brief.playbook } : {}), ...(treatment ? { treatment: [TREATMENT_VERSION, treatment] } : {}), ...(treatment?.room ? { craft: CRAFT_RESEARCH_VERSION } : {}) };
 }
 
 /**

@@ -15,7 +15,8 @@ import { usesDialogue } from "@/lib/video/narration/models";
 import { normalizedText, pronunciationsUsed, spokenText } from "@/lib/video/narration/words";
 import type { NarrationTake, SectionDirection } from "@/lib/video/narration/types";
 import { LIMITS } from "@/lib/video/production/limits";
-import type { TakePiece } from "./take-pieces";
+import { quietIn, type TakePiece } from "./take-pieces";
+import { heardTimes } from "./take-times";
 import { lineNarratable } from "@/lib/video/production/claims";
 import { NARRATION_GENERATOR_ID, spokenWords, type TakeWord } from "@/lib/video/production/narration";
 import { isSafePronunciationKey, isSafePronunciationText } from "@/lib/video/production/shape-narration";
@@ -34,6 +35,12 @@ export const NARRATION_TAIL_MS = 400;
  */
 export const JOIN_TAIL_MS = { runsOn: 150, dialogue: 250, chapter: 500, end: 600 } as const;
 
+/**
+ * The whole silence heard at the same joins in a run made by the rules of #600, whichever voice speaks: about what an
+ * Eleven v4 take's own closing silence and `JOIN_TAIL_MS` come to, so a draft in another voice keeps the video's rhythm.
+ */
+export const JOIN_HEARD_MS = { runsOn: 600, dialogue: 650, chapter: 950, end: 1_050 } as const;
+
 /** A scene's take as the pass found or made it: the media, how long it plays and when each word is said. */
 export interface SceneNarration {
   mediaId: string;
@@ -46,26 +53,32 @@ export interface SceneNarration {
   pieces?: readonly TakePiece[];
   /** It says lines the scene no longer has (#556): `words` are those of the lines it still does, and only they are played. */
   shortened?: true;
+  /** How far the narrator is turned down to stand beside the film's own quotations, in dB (#600). */
+  downDb?: number;
 }
 
-/** The silence after a scene's Eleven v4 take, by what the viewer hears next (`JOIN_TAIL_MS`). */
-export function joinTailMs(doc: Production, sceneId: string): number {
+/** What the viewer hears after a narrated scene. */
+export function joinOf(doc: Production, sceneId: string): keyof typeof JOIN_TAIL_MS {
   const scenes = doc.storyboard?.scenes ?? [];
   const at = scenes.findIndex((s) => s.id === sceneId);
   const next = scenes[at + 1];
-  if (at < 0 || !next) return JOIN_TAIL_MS.end;
-  if (hasQuotedLine(doc, next) || momentOf(next)) return JOIN_TAIL_MS.dialogue;
+  if (at < 0 || !next) return "end";
+  if (hasQuotedLine(doc, next) || momentOf(next)) return "dialogue";
   const chapterOf = (scene: Scene) => {
     const section = (doc.script?.sections ?? []).find((s) => s.lines.some((l) => scene.scriptLineIds.includes(l.id)));
     return section && doc.script?.chapters?.find((c) => c.sectionIds.includes(section.id))?.id;
   };
   const here = chapterOf(scenes[at]);
-  return here !== undefined && here === chapterOf(next) ? JOIN_TAIL_MS.runsOn : JOIN_TAIL_MS.chapter;
+  return here !== undefined && here === chapterOf(next) ? "runsOn" : "chapter";
 }
 
-/** A take's word timings as the transcript kept beside the production. */
+/** The silence after a scene's Eleven v4 take, by what the viewer hears next (`JOIN_TAIL_MS`). */
+export const joinTailMs = (doc: Production, sceneId: string): number => JOIN_TAIL_MS[joinOf(doc, sceneId)];
+
+/** A take's words as the transcript kept beside the production: at the times its own silences say (#600), which the engine's can miss by half a second. */
 export function takeTranscript(mediaId: string, take: NarrationTake): Transcript {
-  const words = take.words.map((w, i) => ({ id: `w-${i + 1}`, text: w.word, startUs: w.startMs * 1000, endUs: w.endMs * 1000, kind: "word" as const }));
+  const timed = take.words.map((w) => ({ text: w.word, startUs: w.startMs * 1000, endUs: w.endMs * 1000 }));
+  const words = heardTimes(timed, quietIn(take.wav), take.durationMs * 1000).map((w, i) => ({ id: `w-${i + 1}`, ...w, kind: "word" as const }));
   return { mediaId, engine: take.provenance.engine, language: "und", words, utterances: [{ id: "u-1", wordIds: words.map((w) => w.id) }], corrections: [] };
 }
 
@@ -190,14 +203,19 @@ export function narrateInputs(engine: NarrationEngineName, voice: VoiceSettings,
 }
 
 /**
- * The inputs an Eleven v4 take was bought under before #510, through text to
- * speech, or null when there can be none: another model, or a direction with
- * a tone, which was never sent. The same voice said the same words, so a take
- * recorded under them is kept, never bought again because the way of asking
- * for it changed.
+ * The inputs an Eleven v4 take was bought under before the way of asking for
+ * it changed, or null for another model: with a tone, the same without the
+ * version of its cue's words (#601); without one, those of text to speech,
+ * before #510, which sent none. The same voice said the same words, so a take
+ * recorded under them is kept, and never bought again.
  */
 export function earlierNarrateInputs(engine: NarrationEngineName, voice: VoiceSettings, direction: SectionDirection, text: string): Record<string, unknown> | null {
-  if (engine !== "elevenlabs" || !usesDialogue(voice.model) || tonesOf(direction).length > 0) return null;
+  if (engine !== "elevenlabs" || !usesDialogue(voice.model)) return null;
+  if (tonesOf(direction).length > 0) {
+    const { cues: _cues, ...sent } = deliverySent(engine, direction, voice.model);
+    void _cues;
+    return { ...narrateInputs(engine, voice, direction, text), direction: sent };
+  }
   const { pronunciations } = deliverySent(engine, direction, voice.model) as { pronunciations?: Record<string, string> };
   return { ...narrateInputs(engine, voice, direction, text), engineVersion: NARRATION_ENGINE_VERSIONS[engine], direction: { ...elevenLabsDelivery(direction), ...(pronunciations ? { pronunciations } : {}) } };
 }

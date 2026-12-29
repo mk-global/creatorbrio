@@ -96,14 +96,14 @@ afterEach(async () => {
 });
 
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
-interface PassOptions { characters?: number | null; graphics?: PassDeps["graphics"]; choosing?: boolean; capUsd?: number; state?: string; look?: PassDeps["brand"]["look"] }
-async function pass({ characters = 100_000, graphics = async () => starters(), choosing = true, capUsd = 8, state = "idle", look = LOOK }: PassOptions = {}) {
+interface PassOptions { characters?: number | null; graphics?: PassDeps["graphics"]; choosing?: boolean; craft?: boolean; capUsd?: number; state?: string; look?: PassDeps["brand"]["look"] }
+async function pass({ characters = 100_000, graphics = async () => starters(), choosing = true, craft = false, capUsd = 8, state = "idle", look = LOOK }: PassOptions = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
     run = l.newRun(capUsd, AT, characters ?? undefined);
     run.pipeline = "narrated";
-    run.source = { collectionId: FIXTURE_COLLECTIONS.shorts };
+    run.source = { collectionId: FIXTURE_COLLECTIONS.shorts, ...(craft ? { craft: true as const } : {}) };
     if (choosing) run.choosesGraphics = true;
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
@@ -189,6 +189,14 @@ describe("motion graphics chosen for what the narrator says", { timeout: 120_000
     expect(again.committedChangeSets).toBe(0);
     expect(step(again)).toEqual([expect.objectContaining({ outcome: "reused", why: "unchanged" })]);
     expect((await ledger().readRun())!.budget.spentUsd).toBe(spent);
+  });
+
+  it("never puts a light page beside the film in a run made since #602, whatever the brand's own background is", async () => {
+    await pass({ craft: true });
+    const [clip] = planned(await doc());
+    const { palette } = (clip.capability.params as unknown as MotionGraphic).style;
+    expect([palette!.background, palette!.text]).toEqual([LOOK.colors.primary, LOOK.colors.background]);
+    expect(await read("graphics-editor")).not.toContain("light page");
   });
 
   it("chooses none in a run started before they were chosen, which makes the video it always made", async () => {

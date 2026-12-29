@@ -42,3 +42,15 @@ export function narrationEstimate(seconds: number): number {
 export function defaultNarrationCharacters(seconds: number): number {
   return Math.min(MAX_NARRATION_CHARACTERS, narrationEstimate(seconds) * NARRATIONS_ALLOWED);
 }
+
+/** The pictures of a finished video a look at it was measured with: a video of about eight minutes. */
+const PICTURES_MEASURED = 325;
+
+/**
+ * What a look at a finished video may cost (#601), from what one of the usual length may (`capUsd`): it reads a picture
+ * every second or two, so its cost follows how many it is shown, and a longer video looked at under the same limit would
+ * be read half-way. Never less than the limit it grows from.
+ */
+export function lookCapUsd(capUsd: number, pictures: number): number {
+  return Math.round(capUsd * Math.max(1, pictures / PICTURES_MEASURED) * 100) / 100;
+}

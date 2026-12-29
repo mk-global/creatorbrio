@@ -422,6 +422,9 @@ export const DIALOGUE_LIMITS = {
   /** At most this long from the first line's start to the last line's end. */
   stretchUs: 20_000_000,
 } as const;
+/** How far a dialogue section may go: `DIALOGUE_LIMITS`, or more for an exchange a treatment lets the viewer hear to its end (#601). */
+export type DialogueBounds = Readonly<Record<"linesPerSection" | "minWords" | "gapUs" | "stretchUs", number>>;
+export const HEARD_DIALOGUE_LIMITS: DialogueBounds = { ...DIALOGUE_LIMITS, linesPerSection: 8, gapUs: 8_000_000, stretchUs: 45_000_000 };
 
 /** The silences and wordless film a source script can ask for (#555), in milliseconds. */
 export const SPACE_LIMITS = { pauseMs: { min: 600, max: 4_000 }, roomMs: { min: 0, max: 3_000 }, momentMs: { min: 1_500, max: 10_000 } } as const;
@@ -430,15 +433,15 @@ export const SPACE_LIMITS = { pauseMs: { min: 600, max: 4_000 }, roomMs: { min: 
 const sectionPausesMs = (section: ScriptSectionProposal): number => section.lines.reduce((sum, l) => sum + Math.max(0, (l.pauseMs ?? 0) - NARRATION_TAIL_MS), 0);
 
 /** Why a dialogue section's quoted lines break its bounds, or null when they keep them: one media, in order, without overlap, within one bounded stretch. */
-export function dialogueBoundsBroken(quotes: ReadonlyArray<Pick<QuotedLine, "range">>): string | null {
+export function dialogueBoundsBroken(quotes: ReadonlyArray<Pick<QuotedLine, "range">>, bounds: DialogueBounds = DIALOGUE_LIMITS): string | null {
   for (let i = 1; i < quotes.length; i++) {
     const prev = quotes[i - 1].range;
     const next = quotes[i].range;
     if (next.mediaId !== prev.mediaId) return "its lines quote two different footage files";
     if (next.inUs < prev.outUs) return "its lines are not in the order they are said, or overlap";
-    if (next.inUs - prev.outUs > DIALOGUE_LIMITS.gapUs) return `its lines are more than ${DIALOGUE_LIMITS.gapUs / 1_000_000} seconds apart in the footage`;
+    if (next.inUs - prev.outUs > bounds.gapUs) return `its lines are more than ${bounds.gapUs / 1_000_000} seconds apart in the footage`;
   }
-  if (quotes.length > 0 && quotes[quotes.length - 1].range.outUs - quotes[0].range.inUs > DIALOGUE_LIMITS.stretchUs) return `it plays more than ${DIALOGUE_LIMITS.stretchUs / 1_000_000} seconds of the footage`;
+  if (quotes.length > 0 && quotes[quotes.length - 1].range.outUs - quotes[0].range.inUs > bounds.stretchUs) return `it plays more than ${bounds.stretchUs / 1_000_000} seconds of the footage`;
   return null;
 }
 
@@ -743,7 +746,7 @@ export function isScriptProposal(
         !(SECTION_ROLES as readonly string[]).includes(sec.role as string) ||
         !Array.isArray(sec.lines) ||
         sec.lines.length < 1 ||
-        sec.lines.length > (dialogue ? DIALOGUE_LIMITS.linesPerSection : SCRIPT_LIMITS.linesPerSection)
+        sec.lines.length > (dialogue ? HEARD_DIALOGUE_LIMITS.linesPerSection : SCRIPT_LIMITS.linesPerSection)
       )
         return false;
       for (const l of sec.lines) {
@@ -755,7 +758,7 @@ export function isScriptProposal(
         if (l.pauseMs !== undefined && (dialogue || !isWithin(l.pauseMs, SPACE_LIMITS.pauseMs))) return false;
       }
       if (sec.moment !== undefined || (sec.roomMs !== undefined && (!dialogue || !isWithin(sec.roomMs, SPACE_LIMITS.roomMs))) || (sec.playsMs !== undefined && (!dialogue || !isWithin(sec.playsMs, { min: 1, max: MAX_PLAYS_MS })))) return false;
-      if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!)) !== null) return false;
+      if (dialogue && dialogueBoundsBroken((sec.lines as ScriptLineProposal[]).map((l) => l.quote!), HEARD_DIALOGUE_LIMITS) !== null) return false;
     }
     if (!c.sections.some((sec) => (sec as ScriptSectionProposal).lines.length > 0)) return false;
   }

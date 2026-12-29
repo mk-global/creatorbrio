@@ -177,18 +177,21 @@ A voice whose model is `eleven_v4` is narrated through Text to Dialogue (#510), 
 - **Length.** ElevenLabs advises at most 2,000 characters of input in one request for reliable speech, so a longer section, its cues included, is refused as `text_too_long` before anything is sent.
 - **Tone.** A script line's delivery, a scene's voice direction or the voice's default may hold one of seven tones (`NARRATION_TONES`): curious, warm, amused, dry, reflective, serious, tense.
   Each is sent as one audio tag before the first word it applies to and holds until the next one; a tone that repeats the one before it is not sent again.
+  A tag is a short description of the voice with its pace, such as `[dry, deadpan, unhurried]` (#601), because v4 has no speed to set and reads directions in plain language.
+  The version of those words (`TONE_CUES_VERSION`) is part of what names a take directed by one, and a take bought under the words before is still its scene's take, so a video already narrated is narrated again only where a scene's words, voice or tones change.
   Tags are never part of the script's words, the captions, the take's word timings or what the transcription check expects to hear.
   A square bracket in the script's own words would be read as a tag, so it is sent as a round one.
 - **Timings.** Whether v4's `alignment` includes the tags is not documented, so an answer with them and one without them are both read, ignoring spaces; any other text is `alignment_mismatch`.
+  Every stored v4 take was read this way.
 - **Continuity.** The neighbouring sections' text is sent as `previous_text` and `future_text`, at most 100 characters each, the documented limit.
-  ElevenLabs says not every model supports them and does not say whether v4 does, so when a request that carried them is refused without charge as one ElevenLabs does not accept or as an unsupported model, the same request is sent once more without them, and the take's provenance says the text before and after was not applied.
+  ElevenLabs says not every model supports them and does not say so of v4, but v4 accepts them: all 39 v4 takes stored by 2026-12-29 were made with them and name nothing as not applied.
+  Should that change, when a request that carried them is refused without charge as one ElevenLabs does not accept or as an unsupported model, the same request is sent once more without them, and the take's provenance says the text before and after was not applied.
   Nothing else about a request is ever changed: a model or voice the account may not use is an error the person reads, never another model, voice or engine.
 - **Characters.** The tags count towards the characters a take is expected to cost and reserves, because whether they are billed is not documented; the take is settled at the `character-cost` header when there is one.
 - **Takes made before #510.** `eleven_v4` was first narrated through text to speech.
   A take recorded that way for the same voice, words and direction, with no tone, is still the scene's take (`earlierNarrateInputs`), so nothing already paid for is bought again.
 
-Not established, because no paid request has been made with this adapter: how v4 sounds, whether tags appear in its timings or its bill, and whether it accepts the neighbouring text.
-The first audition or narration the person authorizes shows them.
+Not established: whether v4 bills the tags, and how much the pace in a tag changes what is heard, which only a person listening to one passage in both can say.
 
 Sources: ElevenLabs' [model guide](https://elevenlabs.io/docs/eleven-api/choosing-the-right-model), [Eleven v4](https://elevenlabs.io/docs/overview/capabilities/text-to-speech/eleven-v4) and [Text to Dialogue with timestamps](https://elevenlabs.io/docs/api-reference/text-to-dialogue/convert-with-timestamps).
 

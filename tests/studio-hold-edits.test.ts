@@ -11,7 +11,7 @@ import { describe, expect, it } from "vitest";
 import { layoutOps } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { applyToHistory, createHistory, realizationDigest, undo } from "@/lib/video/production/changes";
+import { applyToHistory, createHistory, MAX_OPS_PER_CHANGE_SET, realizationDigest, undo } from "@/lib/video/production/changes";
 import type { InvariantContext } from "@/lib/video/production/invariants";
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
@@ -270,9 +270,10 @@ describe("freezing a clip that is heard", () => {
   });
 
   it("refuses a change set the store would find too long, rather than half of it", () => {
-    const many = Array.from({ length: 501 }, (_, i) => photo(`pic-${i}`, 100 + i, 1));
-    const p = production({ footage: [film("talk", 0, 200, 0)], images: many });
-    expect(reasonOf(planFreeze(p, "talk", 90, LIBRARY))).toMatch(/Too many clips would move/);
+    const withPictures = (count: number) => production({ footage: [film("talk", 0, 200, 0)], images: Array.from({ length: count }, (_, i) => photo(`pic-${i}`, 100 + i, 1)) });
+    expect(reasonOf(planFreeze(withPictures(MAX_OPS_PER_CHANGE_SET + 1), "talk", 90, LIBRARY))).toMatch(/Too many clips would move/);
+    // A long video's clips all fit in one.
+    expect(planFreeze(withPictures(1_200), "talk", 90, LIBRARY).ok).toBe(true);
   });
 });
 

@@ -13,7 +13,7 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 6. **Research** a subject: have successful channels found, and original graphics made from the techniques they share, to keep or discard ([below](#researching-a-subject)).
 7. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
 
-Eleven starters come with the app.
+Twelve starters come with the app.
 They are ordinary graphics: they can be changed, varied and deleted, and one that was deleted does not come back.
 When the app puts a starter's own design right, a library gets it once, only in a starter nobody has changed (`STARTERS_VERSION`, `refresh()` in `store.ts`).
 
@@ -273,6 +273,14 @@ What decides is what can still be read, measured on the design as it is drawn (`
 So a design that dims the film should use a fixed dark colour and not `$background`, and be lighter where the captions are.
 A caption that says what such a graphic writes is hidden while it stands ([video-rendering.md](video-rendering.md)).
 Four of the starters are for telling a story: a part title, a question, a few decisive words, and a jump in time or place. All four dim the film and leave it in sight.
+A fifth sets two events side by side (#602): two pictures of the film, each with a few words and, if wanted, what came of it, one entering after the other.
+Only a video started since #602 is offered it, because only there are the pictures of the events a line cites offered too.
+
+**Beside film** (`film-look.ts`, #602).
+Between two shots of film a pale page is a flash of white.
+In a video started since #602 a brand whose own background is light therefore has its graphics on its darkest readable colour, with its light one for the words and its accent as it is; a brand that is dark already is as it was.
+What dims the film is tinted with that dark, and a design with a light half has none.
+Only the video's copies are made this way: the library, the brand and every video made before stay as they are.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 
 ## In the usage report

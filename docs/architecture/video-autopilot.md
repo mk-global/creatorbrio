@@ -284,6 +284,7 @@ Page text, titles and quotes are never logged; the step logs counts only.
 A script written from chosen scenes tends to report them.
 So a run made from a collection with watched videos settles what the video argues before it chooses any footage (`treatment.ts`, #585).
 Each run made since carries the mark `source.treats`; a run started before it keeps the steps it was started with.
+Runs started since #601 settle and tell it by the rules in [Told by the rules of story](#told-by-the-rules-of-story).
 
 1. **The idea.**
    One call reads what every watched video is about, writes down the video anybody would make, and proposes two to four ideas somebody who knows the footage could disagree with.
@@ -307,6 +308,50 @@ The treatment also says how long a video the footage bears.
 Where all of the usual range around that length (15% either way) is shorter than the length asked for, the video is made to that range and never filled up: the script's words, its chapters, its cost and the playbook's balance follow it (`madeTo()` in `narration-length.ts`), and a script is refused only when it is shorter than that range or longer than what was asked for.
 The run keeps that length (`shorter`), so the checks of the narrated length and the assistant hold the video to it too, and every pass says so as information (`footage_bears_less`); nothing waits for the person.
 It stands for the length it was found for: another target the person sets afterwards is theirs, and holds.
+
+### Told by the rules of story
+
+A run started since #601 carries the mark `source.craft`.
+It is set at the start and never added later, and every rule in this section is for runs with it: any other run keeps its prompts, versions, inputs and fingerprints to the letter, pinned in `tests/autopilot-prompts-unchanged.test.ts`.
+A marked prompt is made from the usual one by exact replacements (`edited()` in `prompt-edits.ts`), which fail loudly when the passage they replace changes.
+
+**The treatment** (`treatment-craft.ts`) is built from few situations and not from a number of events: who wants what, what stands in the way, what is done and what it costs or changes.
+An event says how it came out and names the moment that shows it, one case is told over at least two visits, and holding back what will happen never means hiding who somebody is.
+A video longer than ten minutes is told in movements, each with its own question, tone and place to come to rest, and with what is planted in one event to come back in another.
+How much is searched, read and claimed grows with the length (`storyRoom()`): 12 to 30 searches, 60 to 180 moments and 45 to 135 claims.
+
+**What is read** (`treatment-reading.ts`) starts with the opening, the ending and what is heard, then takes each event's first moment, how it came out and who is in it, before any event's second moment (`readingOrder()`).
+Where one call does not hold the treatment's moments and the treatment has movements, each movement is read in a call of its own.
+Whatever is still left out is named by `moments_not_read`.
+
+**Who is who, and how a thing came out** (`who-is-who.ts`) is read from the accounts of the watched films: the people, relationships and stories of the treatment's moments, printed as documents of their own (`W1`, `W2`, ...).
+Claims made from them come on top of the others and are assessed by the same verifier, which is told what such an account can never establish: why somebody did something, or what they feel, want or mean.
+
+**A scene shown as a memory** is something that happened (`remembered.ts`).
+A film often shows what came before as somebody's memory, so where a note that is read says so, the researcher, the verifier, the writer and the chapter reviews are told that it may be told plainly, as past.
+A dream, something imagined, a recap, a performance and what is on a screen in the scene stay what they are, and so does a memory the note, or words cited beside it, say is made up or wrong.
+
+**The script** (`script-craft.ts`) tells an event plainly until it matters and then gives one thought about it, carries one image through the whole argument, names only who comes back, and plays what two people say to each other instead of reporting it.
+An exchange that is heard may have eight lines and run 45 seconds, with up to 8 between two lines (`HEARD_DIALOGUE_LIMITS`).
+Each movement begins a chapter of its own; a long one may take two or three, because a chapter holds eight sections.
+The writer is asked for no picture: whoever chooses the footage has looked at it, and a card of words is a motion graphic's work.
+
+**The story editor** (`story-review-craft.ts`) is also told who the narrator names and in how many sections, and the longest stretches without a rest, as facts and never as limits.
+The first rewrite is asked for whenever it notes anything; a second only while something would lose the viewer.
+
+**The chapter reviews** (`editorial-craft.ts`, on top of [a run that only corrects](#a-run-that-only-corrects)) tell a view from a fact.
+The critic and the corrector read the question, the thesis and each event's insight as what the narrator argues: an opinion, which needs no claim and is no evidence.
+A line is a finding when the footage contradicts it, or when it gives as shown a deed, words or knowledge that no claim shows, and the finding says which (`ground`: `contradicted` or `not_shown`).
+Facts still fail closed, whatever severity the critic gives them.
+
+For what nothing shows, the corrector is given up to 30,000 characters of the footage of that chapter's events, and may support the line with a new claim that quotes it.
+The server checks the quote as research's are checked, commits the claim to the dossier and has the verifier assess it in a call of its own; only a claim found supported is cited.
+Otherwise the line says what the corrector gave to fall back to, or comes out; so does a line that already cites as many claims as a line may.
+The answer is kept before its claims are committed, with the claims it added, so a stop or an edit in between never buys the same correction again.
+Nothing is looked for where the footage contradicts the line.
+The corrector reads the claims of its chapter and of the events that chapter tells, not the whole dossier, which was most of what a correction cost.
+It also reads what the narrator says later, so what a later line leans on is said as what it looks like instead of being taken out.
+The log line `correction_support` counts the claims asked for, found and supported.
 
 ## Claim verification
 
@@ -527,7 +572,7 @@ A quote that resolves is offered for quotation when it has the four words a quot
 A claim whose quotes are all shorter is still one the narrator may cite, with no passage to quote.
 The director sees each offered passage under its claim as the transcript's words inside an untrusted-content block, with the footage it is in (F1, F2, ...) and the seconds its words are said at, which the server prints outside the block.
 
-A dialogue section has one to three lines, each naming a claim and quoting part of one of its offered passages.
+A dialogue section has one to three lines, each naming a claim and quoting part of one of its offered passages (more in a run [told by the rules of story](#told-by-the-rules-of-story)).
 The server resolves each quotation inside that passage's span, never on its own: the first place inside the span where the collection's transcript says it as whole words (`quotationIn`), so a phrase said more than once resolves to the place the evidence cites.
 The model never supplies a word, a word id or an anchor.
 A quoted line is `speaker: "on-camera"` (the transcript does not say who speaks), its text is the resolved words, its `spoken` anchor names them, and it cites the claim it quotes.
@@ -632,6 +677,23 @@ It comes from a dream, a memory or a recap only when the evidence itself does, o
 It repeats film only when every kind of film near has been shown.
 Held frames and cards ([Pictures](#pictures)) keep their places, with chosen footage around them.
 None of it is black or empty ([Film without a picture](#film-without-a-picture)).
+
+**Shots on words.**
+A run started since #602 (`source.craft`) cuts on what is said, not on a clock (`word-layout.ts`, `word-editor.ts`).
+Where shots shared a line's time evenly, a person was seen seconds after their name, and a shot chosen for the end of a sentence stood under its beginning.
+
+- The editor copies, for each shot, the first words of the line it belongs to, or none for the line's start.
+  It is told each line's length and how long each picture can be shown, and no number of shots: one strong shot may carry a line, and several belong where the line lists, contrasts or turns.
+  It shows a person as they are first named, and for a figure of speech the person it is about.
+- The layout cuts at those words by the take's word timings.
+  A shot whose words are not in the line begins at the sentence or clause nearest to its even share of the line.
+- When a shot runs out, the same moment goes on, then the chosen shot beside it lasts longer, then its last picture is held.
+  Film from elsewhere is the last resort, and never lies under the last words of a line.
+- When the picture a scene should begin with was shown just before, as by a quotation of the same moment, that moment goes on from where it stopped and is then held: a later picture never comes in long before its words.
+- No shot is stretched or cut to reach a length, and a picture is never held for only a blink between two shots.
+- A picture a person or the assistant pinned to a line obeys the same rules, and `pinnedShown` says how long each is really seen, for the review.
+- In a collection of episodes only files that carry an episode code are offered.
+  Film clearly softer than the rest at the video's size, or with bars at its sides, is left out while there is better (`unfitFilms`).
 
 **What is kept.**
 The choice is one step record per scene, for the text of its narrator lines and `FOOTAGE_CHOICE_VERSION` only.
@@ -740,6 +802,11 @@ The numbers are read from the names the files were imported with, and only from 
 When the video's footage is from more than one series, a label names the series too, and a file whose series is not known has none.
 A scene edited by hand keeps the label it shows, which counts as shown and is never a reason to ask the person anything.
 
+In a run started since #602 a label belongs to a stretch of film and not to a scene (`episode-runs.ts`).
+It comes as the film changes to another episode, or at the first moment of the same stretch that is free of titles and graphics, and is gone before the film leaves that episode, so it never lies over a picture of another.
+A stretch counts from five seconds, or when it is most of its scene, and labels are at least eight seconds apart.
+It says the episode's title too when the file's name has one, over the season and episode.
+
 **Footage placed on a line** is always what that line shows.
 It is taken clear of what the video shows elsewhere where that can be done, and is shown again where it cannot, because a story that goes back to a moment means to.
 Only titles and printed words are still left out.
@@ -747,6 +814,13 @@ Only titles and printed words are still left out.
 **Pauses buy nothing.**
 A take covers a scene, and a pause is made by playing it in pieces (`take-pieces.ts`), cut in the quiet the voice itself left between two lines, which is found in the audio.
 A pause longer than that quiet opens a gap, and a shorter one leaves some of it out.
+A take is cut only inside a silence of at least 120 ms that was measured in it, never at a time an engine or a transcription named: those are off by up to half a second, and a cut there took the end off a word (#600).
+A shorter one counts only where the voice's own times name the very same gap.
+Where the voice left no silence between two lines the pause is not made, and a line is not taken out of a take there: the scene is narrated again.
+All of this is for a run made by the rules of #600 (`source.craft`): in any other, a take is still cut where it was, so a video started before keeps every pause it has.
+When a new take's words are written down they are corrected the same way (`take-times.ts`): each sentence's end is matched, in order, to one of the take's silences, and its last word ends and the next begins at that silence's edges.
+Takes made before keep the times they were written with.
+In a run made by the rules of #600 (`source.craft`) a pause is the silence heard: at a scene's end too, where the voice's own closing silence and the next take's opening one are part of it (`withHeardEnd`), so a slow local voice and the video's own leave the same silence (`JOIN_HEARD_MS`).
 The words keep their times inside the pieces, so captions follow, and no caption stands through a silence, also one in the middle of a sentence: what comes after it has a caption of its own.
 The quiet is read from the audio, so the scene's realization keeps where each piece was laid (`realization.take`).
 Captions therefore follow a take that is moved, also when its clips were trimmed or split, and a time a person gave a caption stays theirs.
@@ -787,6 +861,34 @@ A silence of 1.2 seconds or more is left to the film with all its sound: a song'
 A held frame such a silence begins over is let go there: the film moves on from that very frame, with its sound, so the silence is the film's and not a stopped picture without any.
 It is held longer where the film ahead has no picture, so that what plays ends before that ([Film without a picture](#film-without-a-picture)), and it stays held when its shot or its picture ends too soon to be worth it.
 
+**Film that plays with its own sound** is cut and levelled by what is heard in it, in a run made by the rules of #600 (`source.craft`; `film-edges.ts`, `film-cut.ts`).
+A run without the mark never listens to a film and keeps its clips.
+
+- **What was said** is taken from the film's own subtitles where they can be read (`film-words-read.ts`): once for a run, before anything is researched, in the whole scenes the treatment's moments are in.
+  Their words correct the transcript for this video only, in its times, so research, claims, quotations, captions and cuts all say the same.
+  The library, its version and every other video keep the transcript as it was.
+  What changed is one step record of kind `find-footage`, which every later pass, the controller and the assistant read through `libraryOf`.
+  Scenes that follow one another are read together for up to five minutes at a time.
+  Where a film's subtitles cannot be read, around one line of it, in one stretch or in all, the transcript is kept there, with one information finding for the video (`subtitles_not_read`).
+  Subtitles that match less than a quarter of the words heard in what was read of a film, such as a track for what is foreign only or one of another cut, say nothing about what is not said: no word is taken out for them, and the finding counts that film.
+- **A quotation** plays whole sentences.
+  Its edges lie in the quiet found between the words, never in one of them, with a fade as long as the quiet allows (`quotationEdges`).
+  Its captions show everything said in it, unless a person worded one of its lines.
+- **A moment** always has the picture it was chosen for in it, or it is left out (`stretchHolding`).
+  Directly after a quotation from the same film it goes on from the very frame the quotation ended on, without a gap or a fade.
+  It begins a little before a blow it shows, which is never faded in.
+- **Music that belongs to the film's score** is not played: such a moment keeps its picture and is given the steady sound of its place.
+- **One level for each stretch.**
+  A quotation plays as loud as the narrator, and a moment 2 dB under.
+  Nothing is turned up above its file: where a quotation is quieter than the narrator, the narrator and all that is laid beside it are turned down instead, by at most 4 dB, for the whole video.
+  That is worked out once for the first draft's voice and once for the video's own, and kept.
+- **No cut is a switch.**
+  Up to 0.9 seconds of the film are heard before its picture comes, under the narrated scene before it, and up to 1.3 seconds after it is gone, under the scene after it, where nobody speaks or sings and no score plays.
+  They are clips of the scene they lie under, on a track of their own (`t-beside`, shown as Film sound at cuts).
+  The compiler takes that track as the sign that a quotation's captions are all that is said in it.
+- Each stretch is measured once, on this computer, and kept as a step record, so a scene never moves by itself.
+  A film that cannot be listened to now is cut by its transcript at its own level, with an information finding (`film_not_heard`), and is measured by a later pass.
+
 **Room around quoted words** never reaches into the words before or after them, and never starts or ends on a flash of another shot (`withRoom`).
 In a new script it also ends before a fade to black or white ([Film without a picture](#film-without-a-picture)).
 Film a dialogue scene or a moment plays is not shown again in the scenes beside it.
@@ -799,6 +901,19 @@ A scene that would lie on a clip a person placed by hand, or push one onto anoth
 **Captions** of a scene cut the new way are phrased as thoughts (`caption-phrases.ts`): up to 60 characters, broken at a breath or before a new part of the sentence, with no word or two left alone.
 The film's own words are captioned from the first one said and are gone soon after the last, so none stands through its silence.
 Where a person put a caption of their own over a dialogue scene, theirs stays, and the film's words are captioned beside it.
+
+In a run started since #602 each captions clip also says who speaks (`voice`), and that decides two things.
+
+- The film's own words are in a light tint of the brand's accent, everywhere in the video, and the narrator's stay white.
+- The phrases follow speech (`spoken-phrases.ts`).
+  Two speakers are never in one caption: who speaks is read from the library's notes where they are sure (`film-turns.ts`), and else every sentence of the film stands alone.
+  An answer is shown when it is said and not with its question, "Dr." ends no sentence, and one word of a sentence is left alone only after a silence of more than a second and a half.
+
+The parameter is stored with the clip, so the compiler makes such captions again in the same way, and every caption made before is phrased as it was.
+
+**One look.**
+In a run started since #602 episode labels and title cards take the brand's typefaces, its dark, its light and its accent (`filmStyle`, `film-look.ts`), as the motion graphics beside them do.
+The look is written into each clip, so a video keeps it when the brand changes until its scenes are made again.
 
 ### Music
 
@@ -853,6 +968,21 @@ In a moment with others in it, even the picture kept of one person's face often 
 A name several people share is that of the one seen most, and somebody who is only described has none.
 At most sixteen are offered, four of one person, the weightiest moments first and from different films where there are some.
 The film a picture is from is listed among the video's media, so its rights and credits reach the export.
+
+In a run started since #602 who is seen is known shot by shot and not by moment (`people-on-screen.ts`).
+A moment holds several people as a rule, so asking for one with a single person in it left few pictures, and a name could come over whoever was on screen.
+A shot shows a person alone when a picture inside it is described, and the description names them and nobody else.
+Read against twenty such pictures of real films, it was right in all of them.
+
+- A name over the film comes with the first shot long enough to read it in that shows its person alone, and leaves with it. One whose person is not seen alone within six seconds after its lines is left out: by then it introduces nobody.
+  Without such a shot it is left out and reported.
+- Pictures of people are offered by the same rule.
+- Both readers are told what each shot shows, one after another.
+- The pictures of the moments a line cites are offered as well, for that line's graphics only (`eventsOffered`), so two events can be set side by side.
+- The pictures the treatment had in mind are told to the editor as what was intended, never as evidence.
+- What a graphic is for is said around what a listener cannot hold (`LISTENER_GRAPHICS_ADDENDUM`): who somebody is to somebody, two events against each other, a jump in time, and the question or the thesis with its return.
+  It copies an unbroken run of the line's words, so the caption gives way, and never covers the face or the evidence the line is about.
+  An empty answer is still a good one.
 
 **What is allowed.**
 The server fills the design from nothing, so its examples never stand for content, and refuses what breaks a rule (`graphics-rules.ts`, `figures.ts`): every figure drawn is in the lines, the claims they cite or the quotes under those, with the same value and decimals, and a percentage only for a percentage; a shape shows a number as a part of a whole, or beside others, only when a source does; a quotation is the evidence's words exactly, and whoever is named beside it has no word that one source does not have; and the words fit, can be seen and can be read in the time there is.
@@ -1237,12 +1367,33 @@ Only the file of the video as it is now is looked at: one edited since it was ma
 2. The video's own voice is bought once and the video rendered.
 3. One last look at that file changes only serious things that cost no narration.
 
+In a run marked `craft` (#603) what is looked at each time is a small, quick [draft](video-rendering.md#render-jobs), and the video itself is rendered once the looks are done.
+Before a draft is rendered, pictures that could not be chosen for the lines are asked for once more, so a look does not judge pictures nobody chose.
+Problems a look left open are told of the video itself, never of a draft.
+Where the budget does not reach a look, the video is made without it and says so.
+A look whose changes the engine refuses changed nothing and is counted as a look, so it is not paid for again; the serious problems it found are told.
+A clip a look takes out of a scene that lists it is taken out first, with the scene's record of its clips, because automatic production's own records are never stored together with what is planned (`clipsTakenFirst`).
+
 A look that finds nothing to change ends the rounds early, and a draft that needed no other voice is then the finished video, which the next pass advances to `review`.
 A look that fails before the voice is bought stops the run and says that Resume tries again; after three such tries the video goes on without it and says so (`draft_not_watched`).
 Claude that could not be started or that the person's plan did not carry, a Stop, an undo (which pauses the run as always) and a video edited meanwhile are no tries and no looks, however often they happen, and no narration is bought because of them.
 What a look had already cost is charged all the same.
 Naming a version changes nothing, so it does not make a look be repeated.
 Problems a look found and could not mend are reported as `watched_open` and shown in the Studio and in the conversation; they never hold the video, and nothing waits for the person.
+
+**The finished file is measured.**
+Nobody looks at what the last look changed, so a run marked `craft` measures the video itself after its export check, with FFmpeg and whisper.cpp and no model call (`last-file.ts`, #603).
+It looks for:
+- a join inside one narration take with the voice above -40 dB in the 50 ms on both sides of it (`voiced_join`);
+- a quotation whose first or last word is not heard, each heard in its own clip because whisper.cpp passes over film dialogue in a whole mix (`word_cut`);
+- a moment of film that never shows the picture it was described by (`picture_missed`), or that is a song at full level (`song_played`);
+- a scene 7 dB or more away from what was said before it, and a moment of film that much louder than it (`level_jump`).
+
+Each is told as `watched_open` and in the conversation, with its time, and holds nothing.
+What could not be measured, because a tool, a model or a drive is not there, is named once (`last_file_not_measured`) and measured by a later pass that can.
+
+When a scene the last look changed came out with a fault it did not have in the draft before, the look's change to that scene is taken back and the video is rendered once more.
+That happens at most once in a run, never where somebody changed the scene since, and is said with what is left open.
 
 **A line no correction settles is put back as it was, or taken out.**
 A strict reader of an essay finds something new in every rewording, so a finding can outlive both repair rounds, and elsewhere such a finding keeps the narration waiting for a person ([Narration](#narration)).
@@ -1466,7 +1617,8 @@ An intended length (`durationSeconds`, whole seconds inside the format's range: 
 A `durationRange` (`{ min, max }`, #558) is the target in place of that spread, and since the brief holds only the target, the script is written to its middle, not to the length sent with it.
 The longest YouTube length is one constant, `YOUTUBE_LONGEST_SECONDS` in `new-production.ts`: 30 minutes (#586).
 A script for up to ten minutes has at most eight chapters of four sections, and a longer one up to sixteen of eight (`scriptShape()`); either is written in one call, and one of 20 minutes, 13 chapters and about 3,400 words, was written so in eight minutes.
-The API's default budget is $8, and the Studio starts a video at $30, and $5 more for every five minutes beyond ten (`studioBudgetUsd()`), because a narrated run reserves each call's whole cap before it starts (the idea and the treatment, research and its search, a verification per claim, the script and its rewrites, a review per chapter and up to two repairs each, the looks at the draft), and a ten-minute video from footage spends about half of it.
+The API's default budget is $8, and the Studio starts a video at $3.50 for each minute of it, never less than $30 or more than the most a run may have (`studioBudgetUsd()`, #601), because a narrated run reserves each call's whole cap before it starts (the idea and the treatment, research and its search, a verification per claim, the script and its rewrites, a review per chapter and up to two repairs each, the looks at the draft), and videos from footage spent about $2.20 to $3.20 a minute at API prices.
+What one look at a finished video may cost grows with the pictures it is shown (`lookCapUsd()` in `budget-limits.ts`).
 The narration budget, in characters, has no default through the API: left empty, the video is silent, and the panel sets one later; `narration: true` without one derives it from the length, which is what the Studio sends when narration is on.
 With `narration: true` (what the Studio sends when narration is on) the server sets it from the length: three narrations of the target at 150 words a minute (`defaultNarrationCharacters()` in `budget-limits.ts`), 13,500 characters for 5 minutes; a local engine is never billed for them.
 While a pass runs, the run view's `progress` lists the steps it has done so far and names the phase it is in (`current`, the kind of step under way, set as `execute` enters each phase), so the Studio's progress view shows the stage under way rather than the last one that ended, without waiting for the report.
@@ -1490,7 +1642,7 @@ If the run cannot be started after the production was created (its run record ca
 - In the silent version, and in a scene with no take heard, a scene's length and its caption timing are estimates at the voice's rate when its lines were written ([Length](#length)), not measured speech.
 - The voice's rate is one median per engine, voice and model; it does not separate takes bought at another delivery rate (only those of a voice that stood in for a draft, which are measured without the speed they were asked for), so a voice narrated often at a rate other than 1 is measured at the mix of its rates.
 - A pause can follow a line, not a sentence inside one, because a line is the smallest part a plan names.
-- Pieces of a take are cut in the quiet between its words; where the voice left none, the cut is at the next word's reported start, which can be a few hundredths of a second off.
+- Pieces of a take are cut in the quiet between its words; where the voice left none, a pause asked for there is not made.
 - A take covers a whole scene, so a line's own rate, energy and pitch, and a scene's own `audio.pauses` and emphasis, are not applied; ElevenLabs applies no pauses or emphasis at all and names them in the take's provenance.
 - A take's media stays in the production's media list after the scene is narrated again, unused, so an undo can bring it back.
 - Editorial review and repair spend model budget per chapter.

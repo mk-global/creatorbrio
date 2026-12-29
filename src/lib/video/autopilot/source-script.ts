@@ -39,6 +39,7 @@ import type { SourceLibrary, TranscriptChunk, WordSpan } from "@/types/source-li
 import {
   DIALOGUE_LIMITS,
   dialogueBoundsBroken,
+  type DialogueBounds,
   HOLD_MOVES,
   isLinePicture,
   isScriptProposal,
@@ -62,7 +63,7 @@ import {
 } from "./script";
 import { momentsOf } from "./held-frames";
 import { NARRATION_TAIL_MS } from "./narration";
-import { afterWordsMs, DEFAULT_DIRECTION, DEFAULT_ROOM, holdOf, quotedFilm, wordlessAround } from "./scene-cut";
+import { afterWordsMs, DEFAULT_DIRECTION, DEFAULT_ROOM, holdOf, quotedFilm, stretchHolding, wordlessAround } from "./scene-cut";
 import { dialogueSceneMs } from "./scene-length";
 import { edges, wholeWords } from "./source-research";
 import { heldPictures, noteHolds, pictureRange, SEEN_LAYOUT_VERSION, SEEN_SCRIPT_ADDENDUM, type SeenMoment } from "./seen";
@@ -212,11 +213,11 @@ function picturesShown(moment: SeenMoment["moment"]): string[] {
 /** The writer's instructions for what it is offered: exactly the ones above, and those for what is seen when a claim rests on it (#537). */
 export const sourceScriptPrompt = (offer: SourceOffer, base: string = SOURCE_SCRIPT_SYSTEM_PROMPT, treated = false): string => [base, ...(offer.seen.size > 0 ? [SEEN_SCRIPT_ADDENDUM] : []), ...(treated ? [TREATMENT_SCRIPT_ADDENDUM] : [])].join("\n\n");
 
-/** The claims whose footage an event of a treatment rests on, by label (#585): said or seen in its moments, or within a few sentences of them. */
+/** The claims whose footage an event of a treatment rests on, by label (#585): said or seen in its moments, or within a few sentences of them; or about somebody in them, or what happens over them (#601). */
 export function claimsOf(event: Pick<TreatmentEvent, "moments">, claims: readonly NarratableClaim[], offer: SourceOffer): string[] {
   const near = (mediaId: string, startUs: number, endUs: number) => belongsTo(event, { mediaId, startUs: startUs - NEAR_EVENT_US, endUs: endUs + NEAR_EVENT_US });
   const said = new Map(offer.evidence.map((e) => [e.claimId, e.passages]));
-  return claims.flatMap((c) => ((said.get(c.id) ?? []).some((p) => p.span && near(p.span.mediaId, p.span.range.inUs, p.span.range.outUs)) || (offer.seen.get(c.id) ?? []).some((s) => near(s.mediaId, s.moment.startUs, s.moment.endUs)) ? [c.ref] : []));
+  return claims.flatMap((c) => ((said.get(c.id) ?? []).some((p) => p.span && near(p.span.mediaId, p.span.range.inUs, p.span.range.outUs)) || (offer.seen.get(c.id) ?? []).some((s) => (s.across ?? [s.moment]).some((m) => near(s.mediaId, m.startUs, m.endUs))) ? [c.ref] : []));
 }
 
 const NARRATOR_SECTION = SCRIPT_SCHEMA.properties.chapters.items.properties.sections.items;
@@ -401,14 +402,14 @@ export function quotedSpan(library: SourceLibrary, line: Pick<ScriptLine, "text"
 }
 
 /**
- * One dialogue section of an answer, checked and resolved: 1 to 3 lines, each naming a claim it may quote and a
+ * One dialogue section of an answer, checked and resolved: as many lines as `bounds` allows, each naming a claim it may quote and a
  * quotation resolved inside one of that claim's offered passages, of at least four words, together in one media, in
  * order, without overlap and within one bounded stretch. `film` is what it plays, and `askedMs` the time the writer leaves
  * for it: the whole sentences and all the room, which the film gives less of where other words are near (#555).
  */
-export function parseDialogueSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number): { ok: true; section: ScriptSectionProposal; film: SourceRange; askedMs: number } | { ok: false; message: string } {
-  if (!(SECTION_ROLES as readonly string[]).includes(s.role as string) || !Array.isArray(s.lines) || s.lines.length < 1 || s.lines.length > DIALOGUE_LIMITS.linesPerSection) {
-    return { ok: false, message: `a dialogue section is not { role, lines } with 1 to ${DIALOGUE_LIMITS.linesPerSection} lines` };
+export function parseDialogueSection(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number, bounds: DialogueBounds = DIALOGUE_LIMITS): { ok: true; section: ScriptSectionProposal; film: SourceRange; askedMs: number } | { ok: false; message: string } {
+  if (!(SECTION_ROLES as readonly string[]).includes(s.role as string) || !Array.isArray(s.lines) || s.lines.length < 1 || s.lines.length > bounds.linesPerSection) {
+    return { ok: false, message: `a dialogue section is not { role, lines } with 1 to ${bounds.linesPerSection} lines` };
   }
   const lines: Array<{ text: string; claimIds: string[]; quote: QuotedLine }> = [];
   for (const l of s.lines) {
@@ -430,7 +431,7 @@ export function parseDialogueSection(s: Record<string, unknown>, byRef: Readonly
     if (found.text.length > SCRIPT_LIMITS.line) return { ok: false, message: `a quotation for ${ref} is too long` };
     lines.push({ text: found.text, claimIds: [claimId], quote: { quotation, spoken: found.anchor, range: found.range } });
   }
-  const broken = dialogueBoundsBroken(lines.map((l) => l.quote));
+  const broken = dialogueBoundsBroken(lines.map((l) => l.quote), bounds);
   if (broken) return { ok: false, message: `a dialogue section breaks its bounds: ${broken}` };
   const roomMs = lengthFrom(s.room, SPACE_LIMITS.roomMs);
   const said = { ...lines[0].quote.range, outUs: lines[lines.length - 1].quote.range.outUs };
@@ -460,16 +461,18 @@ function pictureNamed<P extends { shows: string; note: string }>(pictures: reado
 /**
  * A moment of an answer (#555), resolved to the stretch of the film it plays: around the picture its words choose, inside
  * the moment that is seen, where nobody speaks and nothing of `played` plays. Null when there is no such stretch, or it
- * names nothing that is seen: a moment never refuses a script, and is left out.
+ * names nothing that is seen: a moment never refuses a script, and is left out. With `holding` (#600) the stretch always has
+ * that picture in it, so a moment whose picture cannot play by itself is left out rather than shown as something else.
  */
-export function parseMoment(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, played: readonly SourceRange[]): ScriptSectionProposal | null {
+export function parseMoment(s: Record<string, unknown>, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, played: readonly SourceRange[], holding = false): ScriptSectionProposal | null {
   const text = (v: unknown) => (typeof v === "string" ? v.trim() : "");
   const chosen = pictureNamed(picturesOffered(offer, byRef.get(text(s.claim)) ?? ""), text(s.words));
   const analysis = chosen && library.analysis(chosen.mediaId);
   const lengthMs = lengthFrom(s.seconds, SPACE_LIMITS.momentMs);
   if (!chosen || !analysis || lengthMs === null || !(SECTION_ROLES as readonly unknown[]).includes(s.role)) return null;
   const { startUs: inUs, endUs: outUs } = chosen.moment;
-  const source = wordlessAround(analysis, { inUs, outUs }, chosen.atUs, lengthMs * 1000, SPACE_LIMITS.momentMs.min * 1000, played.filter((r) => r.mediaId === chosen.mediaId));
+  const args = [analysis, { inUs, outUs }, chosen.atUs, lengthMs * 1000, SPACE_LIMITS.momentMs.min * 1000, played.filter((r) => r.mediaId === chosen.mediaId)] as const;
+  const source = holding ? stretchHolding(...args).source : wordlessAround(...args);
   // Its purpose is only a note, so one that cannot be kept is replaced and never refuses the script either.
   const purpose = text(s.purpose);
   return source && { role: s.role as (typeof SECTION_ROLES)[number], kind: "moment", lines: [], moment: { source, purpose: usable(purpose, PICTURE_LIMITS.purpose) ? purpose : "Lets the footage speak" } };
@@ -526,10 +529,10 @@ function parseDirectedSection(s: Record<string, unknown>, byRef: ReadonlyMap<str
 }
 
 /** The film every dialogue section of an answer plays, wherever it stands in it, so a moment before one never shows it. */
-function quotedIn(output: unknown, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number): SourceRange[] {
+function quotedIn(output: unknown, byRef: ReadonlyMap<string, string>, offer: SourceOffer, library: SourceLibrary, collectionId: string, fps: number, bounds: DialogueBounds): SourceRange[] {
   const chapters = isRecord(output) && Array.isArray(output.chapters) ? output.chapters : [];
   return chapters.flatMap((c) => (isRecord(c) && Array.isArray(c.sections) ? c.sections : [])).flatMap((s): SourceRange[] => {
-    const parsed = isRecord(s) && s.kind === "dialogue" ? parseDialogueSection(s, byRef, offer, library, collectionId, fps) : null;
+    const parsed = isRecord(s) && s.kind === "dialogue" ? parseDialogueSection(s, byRef, offer, library, collectionId, fps, bounds) : null;
     return parsed?.ok ? [parsed.film] : [];
   });
 }
@@ -540,6 +543,7 @@ function quotedIn(output: unknown, byRef: ReadonlyMap<string, string>, offer: So
  * whose quotations resolve, or a moment that plays alone. Anything unusable refuses the whole script; nothing is recorded or committed.
  * In a script written from a treatment (`treated`) a frame to hold is left out: whoever chooses the footage knows what the
  * shots show, the writer does not, and a frame held for a line would be shown in place of the footage chosen for it (#585).
+ * `bounds` is how far a dialogue section may go.
  */
 export function parseSourceScript(
   output: unknown,
@@ -550,14 +554,16 @@ export function parseSourceScript(
   budget: Pick<ScriptBudget, "wpm" | "targetMs" | "mostMs" | "holdMs">,
   format: { maxDurationMs: number; fps: number },
   treated = false,
+  bounds: DialogueBounds = DIALOGUE_LIMITS,
+  holding = false,
 ): ParsedScript {
   const byRef = new Map(claims.map((c) => [c.ref, c.id]));
-  const played = quotedIn(output, byRef, offer, library, collectionId, format.fps);
+  const played = quotedIn(output, byRef, offer, library, collectionId, format.fps, bounds);
   const parsed = parseScriptWith(
     output,
     (s) => {
       if (isRecord(s) && s.kind === "moment") {
-        const section = parseMoment(s, byRef, offer, library, played);
+        const section = parseMoment(s, byRef, offer, library, played, holding);
         const source = section?.moment?.source;
         if (source) played.push(source);
         // What the film could not give of the time the writer left for it (#555).
@@ -566,7 +572,7 @@ export function parseSourceScript(
       }
       if (!isRecord(s) || (s.kind !== "narrator" && s.kind !== "dialogue")) return { ok: false, message: "a section is not a narrator section, a dialogue section or a moment" };
       if (s.kind === "narrator") return parseDirectedSection(s, byRef, (value) => (treated && isRecord(value) && value.kind === "hold" ? null : pictureFrom(value, byRef, offer, library, collectionId)));
-      const dialogue = parseDialogueSection(s, byRef, offer, library, collectionId, format.fps);
+      const dialogue = parseDialogueSection(s, byRef, offer, library, collectionId, format.fps, bounds);
       const analysis = dialogue.ok && library.analysis(dialogue.film.mediaId);
       if (!dialogue.ok) return dialogue;
       return { ok: true, section: dialogue.section, lostMs: Math.max(0, dialogue.askedMs - dialogue.section.playsMs!), keptMs: (analysis && afterWordsMs(analysis, dialogue.film)) || 0 };

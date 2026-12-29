@@ -122,6 +122,7 @@ The export keeps the picture at up to twice the canvas's scale when the source h
   A keyframe's `ease` shapes the segment arriving at it from the previous keyframe; before the first keyframe and after the last the gain is constant.
 - Ducking lowers music, sfx and ambience under merged voice intervals by `Timeline.audio.ducking`: a linear ramp in dB over the attack, and a release from whatever depth was reached.
   Where a release overlaps the next attack, the deeper reduction applies.
+  An ambience clip that goes on from a voice clip, or up to one, in the same file and without a gap (#600) is the same sound and is not lowered by it, so nothing is heard to change at the cut; a room under film that is silent is not lowered by that film either.
 - The envelope is within 0.1 dB of the exact curve wherever the gain is at least -60 dB.
 - A video clip's own sound can only be silenced today by gain keyframes at -96 dB; a proper mute is tracked in [#146](https://github.com/mk-global/creatorbrio/issues/146).
 
@@ -141,10 +142,10 @@ A capability validates its parameters strictly and emits the CSS and markup of o
 
 | Capability | Parameters | Drawing |
 |---|---|---|
-| `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower` or `center`), `accent?` (`#rrggbb`), `wrap?` (`balanced`: its lines come out about equally long, so no word is left alone on one), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
+| `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower`, `center`, or `raised`, #602: a whole caption above `lower`, where the film's own printed words would be under it), `accent?` (`#rrggbb`), `wrap?` (`balanced`: its lines come out about equally long, so no word is left alone on one), `voice?` (`narrator` or `film`, #602: a `film` sentence is in the accent colour, and either says that its phrases follow speech), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
 | `graphics.lower-third@1.0.0` | `title` (1 to 60), `subtitle?` (up to 80), `accent?` | Slides in over 10 frames and out over the last 8, bottom left, above the caption band |
-| `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim` | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone |
-| `graphics.episode-label@1.0.0` | `text` (1 to 60 characters) | The season and episode the picture is from, small at the top left of the safe zone (#587); it fades in and out |
+| `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim`, `look?` (#602) | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone; with a look it is in the brand's typefaces over a short bar of the accent |
+| `graphics.episode-label@1.0.0` | `text` (1 to 60 characters), `title?` (1 to 48) and `look?` (#602: `ground`, `text`, `accent` as `#rrggbb`, `heading`, `body` as ids of the bundled typefaces) | The season and episode the picture is from, small at the top left of the safe zone (#587); it fades in and out. With a look it stands on the brand's dark beside a bar of its accent, under the episode's title when it has one |
 | `graphics.fade@1.0.0` | `to` (`black`) | The whole canvas goes to black over the clip, above everything else (#554); the film's own sound goes with it, by its clip's fade |
 | `graphics.motion@1.0.0` | `design`, `values?`, `style?`, `speed?`, `place?`, `from?`: a whole motion graphic, read by `src/lib/video/motion/design.ts` | A graphic a person made by describing it, laid out for the canvas and stretched to the clip ([video-motion-graphics.md](video-motion-graphics.md)) |
 
@@ -196,6 +197,9 @@ Each browser:
 - is killed as a whole process group, as the export browser is, and the render waits until no process of the group is left: on Linux a child of Chrome, such as its network service, does not exit with the browser (#142).
 
 Frames outside the plan's active graphics ranges are known to be transparent and are not captured.
+A frame on which no animation of the document has moved since the frame before it is that frame again, and is written without being drawn (#603): a caption is active for as long as it is shown and moves for only a moment of it.
+The output is the same to the byte, which `tests/overlay-frames-kept.test.ts` holds for the first-party capabilities.
+Chromium does not draw a motion graphic the same twice, so while one is shown an export draws every frame, as it always did (`overlayDrawAlways`).
 Frames are captured in chunks of 15, each on a freshly loaded document with the page's animation timeline paused, and written in order; the output is byte-identical at any worker count and across runs.
 The pause was needed because Chromium otherwise advanced animations while a document sat loaded, and it is measured behaviour rather than a documented Chromium guarantee, so it must be checked again whenever Chromium is upgraded.
 
@@ -260,6 +264,14 @@ A render whose media belong to [source library collections](video-source-library
 - **When it is read.** Credits are read by each attempt, so a render queued or retried after its media were put in a collection carries them; a new request joins only a render still queued or running, never a finished one.
 
 ## Render jobs
+
+**Drafts.** Automatic production asks for a draft where a video is only going to be looked at ([Watching the draft](video-autopilot.md#watching-the-draft), #603).
+It is a render job like any other, with `draft: true` in its request and its record, so it is durable, cancelled and recovered in the same way.
+`draft.ts` draws the same plan a third as wide and as high and encodes it quickly; its cut, its timing, its captions and its sound are the video's.
+The overlay is laid out at the export's size and captured smaller, so its lines break where the video's do.
+Its document is loaded afresh every 150 captured frames in place of every 15, because no draft is compared with another.
+Measured on an eight minute video on a busy computer, a draft took 4.5 minutes and the video 13.3, with about two and four minutes of them for the sound, which is made the same way in both.
+A draft is never an export: it is not listed, a person cannot read, cancel, retry or download it (404 `render_not_found`), and a request for the video never joins one.
 
 ```text
 data/video-renders/

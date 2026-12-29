@@ -12,8 +12,8 @@ const AIM = 42;
 /** A phrase shorter than this, when it is not a whole sentence, is a stray. */
 const STRAY_CHARS = 14;
 /** The longest two short sentences may be together, and the longest silence between them, in seconds, for them to share a caption. */
-const TOGETHER_CHARS = 44;
-const TOGETHER_SECONDS = 0.7;
+export const TOGETHER_CHARS = 44;
+export const TOGETHER_SECONDS = 0.7;
 const SHORT_WORDS = 2;
 
 /** Words that lead into what follows, so a phrase does not end on one. */
@@ -34,7 +34,7 @@ function breakCost(word: string, next: string): number {
 }
 
 /** One sentence's words as phrases, by the cheapest way to break it. */
-function breakSentence<W extends { text: string }>(words: readonly W[]): W[][] {
+export function breakSentence<W extends { text: string }>(words: readonly W[]): W[][] {
   const text = (from: number, to: number) => textLength(words.slice(from, to).map((w) => w.text).join(" "));
   if (text(0, words.length) <= PHRASE_LIMIT) return [[...words]];
   const best: Array<{ cost: number; from: number }> = [{ cost: 0, from: 0 }];

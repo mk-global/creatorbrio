@@ -132,9 +132,9 @@ export function planFootageInput(brief: string, watched: readonly MediaUnderstan
 }
 
 /** The plan's searches; null when it has none that can be made. */
-export function parseFootagePlan(output: unknown): FootageSearch[] | null {
+export function parseFootagePlan(output: unknown, most: number = MAX_SEARCHES): FootageSearch[] | null {
   if (!isRecord(output) || !Array.isArray(output.searches)) return null;
-  const searches = output.searches.slice(0, MAX_SEARCHES).flatMap((s): FootageSearch[] => {
+  const searches = output.searches.slice(0, most).flatMap((s): FootageSearch[] => {
     if (!isRecord(s) || typeof s.for !== "string") return [];
     const query = [s.for, ...strings(s.notes), ...strings(s.words)].join(" ").trim();
     return query ? [{ for: fit(s.for, 400), query: fit(query, 4_000) }] : [];

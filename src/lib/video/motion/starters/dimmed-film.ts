@@ -2,7 +2,7 @@ import type { Key, Layer } from "../types";
 
 /** What stands on dimmed film is light in every brand: a pale ground of a brand's own would wash out the captions. Its accent and typefaces make it the brand's. */
 export const ON_FILM = "#f8f6f1";
-const DARK = "#0b0d12";
+export const DARK = "#0b0d12";
 
 /**
  * Film dimmed enough for words to be read over any of it, down to where

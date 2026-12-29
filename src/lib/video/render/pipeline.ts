@@ -10,7 +10,9 @@
  *   2. `compile` the snapshot against them and the export profile; a snapshot
  *      that no longer compiles (a media record gone, a capability this build
  *      does not know) fails permanently as `snapshot_invalid`;
- *   3. `buildOverlay` for the export target with the bundled fonts;
+ *   3. `buildOverlay` for the export target with the bundled fonts; for a
+ *      draft (#603, `draft.ts`) the plan is then drawn smaller and encoded
+ *      quickly, with the same overlay laid out at the export's size;
  *   4. `executeRender` with the originals, in a sub-folder of the work folder
  *      (it starts the overlay browsers and FFmpeg, and stops them when the
  *      job's signal aborts);
@@ -34,6 +36,7 @@ import path from "node:path";
 import type { Production } from "@/types/production";
 import { DEFAULT_CATALOG } from "../capabilities/catalog";
 import type { CapabilityCatalog } from "../capabilities/types";
+import { MOTION_CAPABILITY } from "../motion/capability";
 import { CollectionStore } from "../media/collections";
 import { hashFile, SourceUnavailable, type MediaRecord, type MediaRegistry } from "../media/registry";
 import { takeWordsOf } from "../narration/transcripts";
@@ -42,6 +45,7 @@ import { compile, COMPILER_VERSION } from "./compile";
 import { creditsFor, creditsText } from "./credits";
 import { executeRender } from "./execute";
 import { RenderFailure, type ExecuteOptions } from "./execute-types";
+import { draftPlan, draftProfile } from "./draft";
 import { buildManifest, type RenderOutput } from "./manifest";
 import { buildOverlay, overlayFonts } from "./overlay";
 import { loadPictures, picturesOf } from "./pictures";
@@ -102,11 +106,11 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
   const now = options.now ?? (() => new Date().toISOString());
   return {
     async run({ request, workDir, signal, onProgress }) {
-      const profile = EXPORT_PROFILES[request.profileId];
+      const exported = EXPORT_PROFILES[request.profileId];
       const production = currentSnapshot(request.production);
       const records = await registeredMedia(options.media);
       const narration = options.storeRoot ? await takeWordsOf(options.storeRoot, production) : undefined;
-      const compiled = compile(production, records, { profile, catalog, ...(narration ? { narration } : {}) });
+      const compiled = compile(production, records, { profile: exported, catalog, ...(narration ? { narration } : {}) });
       if (!compiled.ok) {
         const codes = [...new Set(compiled.issues.map((issue) => issue.code))];
         const message = codes.includes("media_not_registered")
@@ -114,7 +118,12 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
           : `the production snapshot no longer compiles (${codes.join(", ")})`;
         throw new RenderFailure("permanent", "snapshot_invalid", message);
       }
-      const plan = compiled.plan;
+      // A draft (#603) is the same plan and overlay, drawn at a third of the size and encoded quickly.
+      const [plan, profile] = request.draft ? [draftPlan(compiled.plan), draftProfile(exported)] : [compiled.plan, exported];
+      const { width, height } = compiled.plan.canvas;
+      const small = request.draft
+        ? { overlayLayout: { width, height } }
+        : { overlayDrawAlways: plan.graphics.filter((g) => g.capability.id === MOTION_CAPABILITY.id).map((g) => ({ startFrame: g.startFrame, endFrame: g.startFrame + g.durationFrames })) };
       for (const input of plan.inputs) {
         const record = records.get(input.mediaId);
         if (record) records.set(input.mediaId, await originalAt(options.media, record, signal));
@@ -122,8 +131,8 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       // The store is opened only when a media names a collection, so a render of no collection's media reads nothing more.
       let collections: CollectionStore | null = null;
       const credits = await creditsFor(plan, records, (id) => (collections ??= new CollectionStore(options.media)).read(id));
-      const fonts = await overlayFonts(plan, catalog);
-      const overlay = buildOverlay(plan, { catalog, fonts, target: "export", pictures: await loadPictures(options.media, records, picturesOf(plan), "export", signal) });
+      const fonts = await overlayFonts(compiled.plan, catalog);
+      const overlay = buildOverlay(compiled.plan, { catalog, fonts, target: "export", pictures: await loadPictures(options.media, records, picturesOf(plan), "export", signal) });
       const media: ExecuteOptions["media"] = new Map(
         plan.inputs.map((input) => {
           const record = records.get(input.mediaId);
@@ -135,7 +144,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       // The executor's scratch files live apart from the outputs, and go as soon as the video is out.
       const executeDir = path.join(/*turbopackIgnore: true*/ workDir, "execute");
       await mkdir(executeDir);
-      const execution = await executeRender({ plan, profile, overlay, fonts, media, workDir: executeDir, workers, signal, onProgress });
+      const execution = await executeRender({ plan, profile, overlay, ...small, fonts, media, workDir: executeDir, workers, signal, onProgress });
       const video = path.join(/*turbopackIgnore: true*/ workDir, "video.mp4");
       await rename(execution.videoFile, video);
       await rm(executeDir, { recursive: true, force: true });

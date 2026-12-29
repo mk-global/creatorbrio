@@ -288,6 +288,29 @@ describe("authority", () => {
   });
 });
 
+describe("a draft automatic production looks at (#603)", () => {
+  it("is not found by anyone, whatever is asked of it, and an export of the same document is made anew", async () => {
+    const ctx = usePipeline(fakePipeline());
+    await createProduction();
+    const loaded = await ctx.store.load(PRODUCTION_ID);
+    if (loaded.status !== "ok") throw new Error("not loaded");
+    const { job } = await ctx.renders.request(loaded.state.history.current, "instagram", true);
+    await ctx.renders.idle();
+    expect((await ctx.renders.read(PRODUCTION_ID, job.renderId))?.state).toBe("succeeded");
+    expect((await send(renders.GET, { human: true }, params())).body.renders).toEqual([]);
+    const asked = [
+      await send(one.GET, { human: true }, params(job.renderId)),
+      await send(cancel.POST, { human: true, body: {} }, params(job.renderId)),
+      await send(retry.POST, { human: true, body: {} }, params(job.renderId)),
+      await send(files.GET, { human: true }, params(job.renderId, "video.mp4")),
+    ];
+    expect(asked.map((a) => [a.status, a.body.error.code])).toEqual(Array(4).fill([404, "render_not_found"]));
+    const exported = await requestRender();
+    expect([exported.status, exported.body.render.renderId === job.renderId]).toEqual([202, false]);
+    await ctx.renders.idle();
+  });
+});
+
 describe("files", () => {
   it("serves nothing before success, then the files as downloads with Range and HEAD for the video", async () => {
     const gate = deferred();
@@ -515,6 +538,15 @@ describe.skipIf(E2E_MISSING)(`the real pipeline through the API${E2E_MISSING ? `
     const video = await readFile(ctx.renders.filePath(PRODUCTION_ID, id, "video.mp4"));
     expect(manifest.outputs).toContainEqual(expect.objectContaining({ name: "video.mp4", bytes: video.length }));
     expect((await send(files.GET, { human: true }, params(id, "captions.srt"))).buffer.toString()).toContain("Agents plan");
+
+    // The same document as a draft (#603): a third of the size, the same frames and sound, and the verifier passes it too.
+    const loaded = await ctx.store.load(PRODUCTION_ID);
+    if (loaded.status !== "ok") throw new Error("not loaded");
+    const { job } = await ctx.renders.request(loaded.state.history.current, "instagram", true);
+    await ctx.renders.idle();
+    expect(await ctx.renders.read(PRODUCTION_ID, job.renderId)).toMatchObject({ state: "succeeded", draft: true, verification: { ok: true, failedChecks: [] } });
+    const draft = JSON.parse(await readFile(ctx.renders.filePath(PRODUCTION_ID, job.renderId, "manifest.json"), "utf-8"));
+    expect(draft).toMatchObject({ canvas: { width: 360, height: 640, fps: 30 }, durationFrames: 45, overlay: { sha256: manifest.overlay.sha256 }, loudness: manifest.loudness });
   });
 });
 

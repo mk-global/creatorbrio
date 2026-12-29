@@ -19,6 +19,7 @@ import { quote } from "./quote";
 import { statistic } from "./statistic";
 import { timeJump } from "./time-jump";
 import { timeline } from "./timeline";
+import { twoEvents } from "./two-events";
 
 export interface Starter {
   id: string;
@@ -33,4 +34,4 @@ export interface Starter {
 /** Raised when the starters' own designs are put right, so a library that took them as they were gets them once more. */
 export const STARTERS_VERSION = 2;
 
-export const STARTERS: readonly Starter[] = [characterIntro, timeline, beforeAfter, breathing, lowerThird, quote, statistic, partTitle, question, decisiveWords, timeJump];
+export const STARTERS: readonly Starter[] = [characterIntro, timeline, beforeAfter, breathing, lowerThird, quote, statistic, partTitle, question, decisiveWords, timeJump, twoEvents];

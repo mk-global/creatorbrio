@@ -27,8 +27,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { chromeExecutable } from "@/lib/video/render/chrome";
 import type { FontAsset } from "@/lib/video/render/execute-types";
-import { bundledFonts } from "@/lib/video/render/fonts";
-import { buildOverlay, previewOverlayAt } from "@/lib/video/render/overlay";
+import { buildOverlay, overlayFonts, previewOverlayAt } from "@/lib/video/render/overlay";
 import { OverlayRenderer } from "@/lib/video/render/overlay-renderer";
 import { PLAN_VERSION, type GraphicPlacement, type RenderPlan } from "@/lib/video/render/plan";
 import type { JsonValue } from "@/types/production";
@@ -39,6 +38,7 @@ const W = 1080;
 const H = 1920;
 const FPS = 30;
 const DURATION = 200;
+const LOOK = { ground: "#142337", text: "#faf8f2", accent: "#ffb24b", heading: "elegant", body: "sans" };
 
 function graphic(clipId: string, startFrame: number, durationFrames: number, id: string, params: unknown, trackIndex: number): GraphicPlacement {
   return { clipId, trackId: `track-${trackIndex}`, trackIndex, capability: { id, version: "1.0.0", params: params as JsonValue }, startFrame, durationFrames };
@@ -52,6 +52,7 @@ function graphic(clipId: string, startFrame: number, durationFrames: number, id:
  *   then four words over [100, 130), one of them `<b>&"'`;
  * - sentence captions [135, 175), centred, fading in over 4 frames, hidden on
  *   [155, 165) as under a graphic that says the same (#595);
+ * - in a brand's look (#602), a label with a title [0, 60), a title card [60, 90) and the film's own words [60, 100);
  * - the fade to black [180, 200), over the whole picture;
  * - nothing on [130, 135), [155, 165) and [175, 180).
  */
@@ -83,6 +84,10 @@ const PLAN: RenderPlan = {
       2
     ),
     { ...graphic("clip-sentence", 135, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#00ccff", cues: [{ start: 0, end: 40, text: "A whole sentence fades in at once" }] }, 2), hidden: [{ startFrame: 155, endFrame: 165 }] },
+    // In a brand's look (#602).
+    graphic("clip-episode-look", 0, 60, "graphics.episode-label", { text: "Season 3, Episode 11", title: "The Long Pier", look: LOOK }, 5),
+    graphic("clip-card-look", 60, 30, "graphics.title-card", { title: "What the keeper knew", align: "center", scrim: false, look: LOOK }, 6),
+    graphic("clip-film-words", 60, 40, "captions.timed", { preset: "sentence", position: "center", accent: "#ffd193", voice: "film", wrap: "balanced", cues: [{ start: 0, end: 40, text: "I never said the boat was safe." }] }, 7),
     graphic("clip-episode", 70, 60, "graphics.episode-label", { text: "Season 3, Episode 11" }, 4),
     graphic("clip-fade", 180, 20, "graphics.fade", { to: "black" }, 5),
   ],
@@ -279,11 +284,11 @@ const boxText = (b: Box | null) => (b ? `${b.left},${b.top}-${b.right},${b.botto
 
 describe.skipIf(CHROME_MISSING)(`overlay preview and export parity${CHROME_MISSING ? ` (skipped: ${CHROME_MISSING})` : ""}`, () => {
   let root: string;
-  let fonts: FontAsset[];
+  let fonts: readonly FontAsset[];
 
   beforeAll(async () => {
     root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-overlay-parity-")));
-    fonts = await bundledFonts();
+    fonts = await overlayFonts(PLAN, DEFAULT_CATALOG);
   });
 
   afterAll(async () => {

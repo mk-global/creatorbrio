@@ -20,7 +20,8 @@ export interface ExportProfile {
     /** ffprobe's `profile` value the output must have. */
     profile: "High";
     pixelFormat: "yuv420p";
-    preset: "medium";
+    /** `veryfast` only for a draft (`draft.ts`), which is never an export. */
+    preset: "medium" | "veryfast";
     crf: number;
     /** VBV cap so a busy scene cannot exceed what the platform re-encodes well. */
     maxrateKbps: number;

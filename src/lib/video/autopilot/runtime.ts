@@ -46,8 +46,8 @@ export interface RoleRoute {
 /** Shipped routing; an installation may override it in `data/video-models.json`. */
 export const DEFAULT_ROUTES: Record<ModelRole, RoleRoute> = {
   "director.outline": { model: "opus", effort: "medium", capUsd: 0.5, timeoutMs: 300_000 },
-  // Reads up to five pages of about 12,000 characters each (#343).
-  researcher: { model: "opus", effort: "medium", capUsd: 1, timeoutMs: 420_000 },
+  // Reads up to five pages of about 12,000 characters each (#343). A treatment by the rules of story asks for more observations the longer the video (#601).
+  researcher: { model: "opus", effort: "medium", capUsd: 1, longUsd: 3, timeoutMs: 420_000 },
   // One claim and its passages per call, in a fresh context (#344).
   verifier: { model: "opus", effort: "low", capUsd: 0.25, timeoutMs: 180_000 },
   // The chaptered script and one-line revisions (#345).

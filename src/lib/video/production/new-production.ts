@@ -30,6 +30,8 @@ export const STUDIO_TRACKS = {
   labels: "t-labels",
   /** Added by automatic production beside the narration, for the steady sound of the film's place under it (#582). */
   room: "t-room",
+  /** Added by automatic production beside that one, for film heard a little before its picture comes and after it is gone (#600). */
+  beside: "t-beside",
 } as const;
 
 /**

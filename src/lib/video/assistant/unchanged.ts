@@ -37,6 +37,10 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     // Where it is and who moved it last is not what it is.
     return clip ? JSON.stringify({ ...clip, start: undefined, provenance: undefined }) : null;
   }
+  if (change.do === "graphic") {
+    const entry = doc.storyboard?.structure?.graphics?.find((g) => g.id === refs.graphics?.get(change.graphic) && !g.removed);
+    return entry ? JSON.stringify(entry) : null;
+  }
   if (change.do === "ending") return JSON.stringify(direction?.ending ?? null);
   if (change.do === "episode_labels") return JSON.stringify(direction?.episodes ?? false);
   if (change.do === "music") return JSON.stringify([doc.storyboard?.structure?.music ?? null, handMusic(doc).map((c) => ({ ...c, start: undefined, provenance: undefined }))]);
@@ -46,7 +50,7 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     if (!line || !scene) return null;
     const picture = [of(scene.cut?.footage, line.id), of(scene.visual.pictures, line.id)];
     const pause = of(scene.cut?.pauses, line.id);
-    const own = { pause, tone: line.delivery ?? null, rewrite: line.delivery ?? null, footage: picture, card: picture, plain_picture: picture, remove_line: [picture, pause, line.delivery ?? null], add_line: null }[change.do];
+    const own = { pause, tone: line.delivery ?? null, rewrite: line.delivery ?? null, footage: picture, card: picture, plain_picture: picture, remove_line: [picture, pause, line.delivery ?? null], add_line: null, caption_words: line.spoken ?? null }[change.do];
     return JSON.stringify([line.text, own]);
   }
   const scene = scenes.find((s) => s.id === (change.scene === null ? null : refs.scenes.get(change.scene)));

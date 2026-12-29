@@ -14,7 +14,7 @@ import { describe, expect, it } from "vitest";
 import { DirectionSummary } from "@/components/studio/create/DirectionSummary";
 import { EditorialDecision } from "@/components/studio/create/EditorialDecision";
 import { readinessOf } from "@/components/studio/create/useLibrary";
-import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { defaultNarrationCharacters, lookCapUsd, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
 import { MAX_SOURCE_RESEARCH_CHARS } from "@/lib/video/autopilot/research-limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
@@ -624,7 +624,9 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(typed("abc")).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
     // A longer video takes more calls, so it starts with more, and what is shown is what is sent (#586).
     const long = render({ values: { format: "youtube", seconds: 1_800, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "" } });
-    expect([600, 1_200, 1_800].map(studioBudgetUsd)).toEqual([STUDIO_BUDGET_USD, STUDIO_BUDGET_USD + 10, STUDIO_BUDGET_USD + 20]);
+    expect([null, 300, 600, 1_200, 1_800].map(studioBudgetUsd)).toEqual([STUDIO_BUDGET_USD, STUDIO_BUDGET_USD, 35, 70, 100]);
+    // What a look at the finished video may cost grows with the pictures it reads, and never shrinks.
+    expect([0, 325, 650].map((pictures) => lookCapUsd(4, pictures))).toEqual([4, 4, 8]);
     expect(long).toContain(`up to $${studioBudgetUsd(1_800).toFixed(2)} of model spending`);
     expect(buildStartRequest(choices({ seconds: 1_800 }))).toMatchObject({ ok: true, request: { budgetUsd: studioBudgetUsd(1_800) } });
   });

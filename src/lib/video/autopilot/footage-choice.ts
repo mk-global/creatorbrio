@@ -45,6 +45,8 @@ const MAX_CITED = 4;
 const CITES_CHARS = 36;
 const MAX_MOMENTS_PER_LINE = 5;
 const WHY_CHARS = 200;
+/** The most of the words a shot comes in on that are kept (#602): enough to find them in its line. */
+const FROM_CHARS = 80;
 /** The shortest time a chosen moment is on screen: a shorter line shares its picture with the next. */
 const LEAST_SECONDS = 2;
 
@@ -89,6 +91,8 @@ export interface ChosenMoment {
   atUs: number;
   /** The picture itself is shown, held, in place of the shot around it. */
   hold?: true;
+  /** The first words of its line it comes in on (#602), as they are answered; absent for one there from the line's start, or without words of its own. */
+  from?: string;
   /** How the moment is told, when it is anything but an event of the story here and now. */
   told?: Exclude<Told, "now">;
 }
@@ -182,8 +186,8 @@ function labelled(scenes: readonly FootageScene[]): Array<{ label: string; scene
 /** How many moments a line is shown with: about one for every three seconds, which is as long as most shots of a film last (#584). */
 const shotsFor = (seconds: number): number => Math.max(1, Math.min(MAX_MOMENTS_PER_LINE, Math.round(seconds / 3)));
 
-/** The script in order. `cites` says, for a line to choose for, which numbered moments it cites. */
-function scriptPart(scenes: readonly FootageScene[], instruction: string, cites: (lineId: string) => readonly number[] = () => []): string {
+/** The script in order. `cites` says, for a line to choose for, which numbered moments it cites. With `onWords` (#602) no line is told how many shots it needs. */
+function scriptPart(scenes: readonly FootageScene[], instruction: string, cites: (lineId: string) => readonly number[] = () => [], onWords = false): string {
   let n = 0;
   const lines = [`What the video is for: ${instruction}`];
   for (const scene of scenes) {
@@ -193,7 +197,7 @@ function scriptPart(scenes: readonly FootageScene[], instruction: string, cites:
       else {
         const { id, seconds, shown } = line as FootageLine;
         const cited = cites(id);
-        lines.push(`  L${++n}${scene.wanted ? ` [find, shots: ${shotsFor(seconds)}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(0)} s: ${oneLine(line.text)}${shown ? ` [already shows: ${oneLine(shown)}]` : ""}`);
+        lines.push(`  L${++n}${scene.wanted ? ` [find${onWords ? "" : `, shots: ${shotsFor(seconds)}`}${cited.length > 0 ? `, cites moments ${cited.join(", ")}` : ""}]` : ""} narrator, ${seconds.toFixed(onWords ? 1 : 0)} s: ${oneLine(line.text)}${shown ? ` [already shows: ${oneLine(shown)}]` : ""}`);
       }
     }
   }
@@ -258,13 +262,17 @@ export const aroundEvidence = (items: Iterable<Findable>, evidence: readonly Sou
 export const inTurn = (cited: readonly Findable[], proposed: readonly Findable[]): Findable[] =>
   Array.from({ length: Math.max(cited.length, proposed.length) }, (_, i) => [cited[i], proposed[i]]).flat().filter((item) => item !== undefined);
 
-/** A moment as the editor reads it, after its number: its note, with the names of everyone in it, and the pictures it may choose with the length of the shot around each. */
-function noteOf({ item, pictures }: Candidate, shotsOf: ShotsOf): string {
+/** A moment as the editor reads it, after its number: its note, with the names of everyone in it, and the pictures it may choose with the length of the shot around each, or, `onWords`, how long each can play. */
+function noteOf({ item, pictures }: Candidate, shotsOf: ShotsOf, onWords = false): string {
   const [m] = item.moments;
   const seconds = (us: number) => us / MICROSECONDS_PER_SECOND;
   const shots = shotsOf(item.mediaId);
   const can = pictures.map((n) => {
     const shot = shotAt(shots, m.pictures[n - 1].atUs);
+    if (onWords && shot) {
+      const [own, all] = [shot.endUs - shot.startUs, Math.max(shot.endUs, m.endUs) - shot.startUs].map((us) => seconds(us).toFixed(1));
+      return `picture ${n} (plays ${own} s${all === own ? "" : `, ${all} s with what follows in its moment`})`;
+    }
     return `picture ${n}${shot ? ` (shot of ${seconds(shot.endUs - shot.startUs).toFixed(1)} s)` : ""}`;
   });
   return `[${Math.round(seconds(m.endUs - m.startUs))} s] ${item.text} Can be shown: ${can.join(", ")}.`;
@@ -276,7 +284,7 @@ const NUMBER_CHARS = 6;
  * The moments the editor reads: the first of what each line is offered, then their others in turn, each once, until the
  * next no longer fits in `chars`. Only those with a picture that may be shown (`left`) are among them.
  */
-export function editorCandidates(offered: ReadonlyArray<readonly Findable[]>, left: ReadonlyMap<Findable, readonly number[]>, shotsOf: ShotsOf, chars = MAX_EDITOR_CHARS): Candidate[] {
+export function editorCandidates(offered: ReadonlyArray<readonly Findable[]>, left: ReadonlyMap<Findable, readonly number[]>, shotsOf: ShotsOf, chars = MAX_EDITOR_CHARS, onWords = false): Candidate[] {
   const out = new Map<Findable, Candidate>();
   let room = chars;
   for (let rank = 0; rank < Math.max(0, ...offered.map((o) => o.length)); rank++) {
@@ -285,7 +293,7 @@ export function editorCandidates(offered: ReadonlyArray<readonly Findable[]>, le
       const pictures = item && left.get(item);
       if (!pictures?.length || out.has(item) || out.size >= MAX_CANDIDATES || room <= 0) continue;
       const candidate = { item, pictures };
-      const length = noteOf(candidate, shotsOf).length + NUMBER_CHARS;
+      const length = noteOf(candidate, shotsOf, onWords).length + NUMBER_CHARS;
       // The first that does not fit ends the list, so no line is given more by its notes being short.
       room = length <= room ? room - length : 0;
       if (room > 0) out.set(item, candidate);
@@ -299,15 +307,15 @@ export function editorCandidates(offered: ReadonlyArray<readonly Findable[]>, le
 export const stillsWish = (percent: number | undefined): string => (percent === undefined ? "" : ` This creator likes about ${percent}% of a video's pictures to be frames held still: a preference between holding and playing where both serve the line, never a share to reach.`);
 
 /** What the editor reads. `cites` is what each line cites, by line id: those it can choose from are named beside the line. */
-export function footageEditorInput(scenes: readonly FootageScene[], instruction: string, candidates: readonly Candidate[], cites: ReadonlyMap<string, readonly Findable[]>, shotsOf: ShotsOf): string {
+export function footageEditorInput(scenes: readonly FootageScene[], instruction: string, candidates: readonly Candidate[], cites: ReadonlyMap<string, readonly Findable[]>, shotsOf: ShotsOf, onWords = false): string {
   const numbers = new Map(candidates.map((c, i) => [c.item, i + 1]));
-  const notes = candidates.map((c, i) => `${i + 1}. ${noteOf(c, shotsOf)}`);
-  const script = scriptPart(scenes, instruction, (lineId) => (cites.get(lineId) ?? []).flatMap((item) => numbers.get(item) ?? []));
+  const notes = candidates.map((c, i) => `${i + 1}. ${noteOf(c, shotsOf, onWords)}`);
+  const script = scriptPart(scenes, instruction, (lineId) => (cites.get(lineId) ?? []).flatMap((item) => numbers.get(item) ?? []), onWords);
   return `${script}\n\nMoments (${candidates.length}):\n${untrustedPageContent({ title: "Moments", text: notes.join("\n"), truncated: false })}`;
 }
 
 /** The characters left for the moments' notes beside this script. */
-export const roomForNotes = (scenes: readonly FootageScene[], instruction: string): number => MAX_EDITOR_CHARS - footageEditorInput(scenes, instruction, [], new Map(), () => []).length - labelled(scenes).length * CITES_CHARS;
+export const roomForNotes = (scenes: readonly FootageScene[], instruction: string, onWords = false): number => MAX_EDITOR_CHARS - footageEditorInput(scenes, instruction, [], new Map(), () => [], onWords).length - labelled(scenes).length * CITES_CHARS;
 
 /**
  * The moments chosen for each line, by scene, each with its picture. A number that names nothing, a picture that was not
@@ -326,13 +334,13 @@ export function parseFootageChoice(output: unknown, scenes: readonly FootageScen
     const answer = byLabel.get(label);
     const shots: unknown[] | null = Array.isArray(answer?.shots) ? answer.shots : null;
     const moments = (shots ?? []).flatMap((shot): ChosenMoment[] => {
-      const { moment, picture, hold } = (shot ?? {}) as Record<string, unknown>;
+      const { moment, picture, hold, from } = (shot ?? {}) as Record<string, unknown>;
       const candidate = Number.isInteger(moment) ? candidates[(moment as number) - 1] : undefined;
       const key = `${moment} ${picture}`;
       if (!candidate || !candidate.pictures.includes(picture as number) || used.has(key)) return [];
       used.add(key);
       const { mediaId, moments: [m] } = candidate.item;
-      return [{ mediaId, momentId: m.id, inUs: m.startUs, outUs: m.endUs, picture: picture as number, atUs: m.pictures[(picture as number) - 1].atUs, ...(hold === true ? { hold } : {}), ...(m.told === "now" ? {} : { told: m.told }) }];
+      return [{ mediaId, momentId: m.id, inUs: m.startUs, outUs: m.endUs, picture: picture as number, atUs: m.pictures[(picture as number) - 1].atUs, ...(hold === true ? { hold } : {}), ...(typeof from === "string" && from.trim() ? { from: fit(from, FROM_CHARS) } : {}), ...(m.told === "now" ? {} : { told: m.told }) }];
     });
     if (shots && (shots.length === 0 || moments.length > 0)) named.add(sceneId);
     out.set(sceneId, [...(out.get(sceneId) ?? []), { lineId: line.id, moments: moments.slice(0, MAX_MOMENTS_PER_LINE), why: typeof answer?.why === "string" ? fit(answer.why, WHY_CHARS) : "" }]);

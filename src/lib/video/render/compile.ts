@@ -69,7 +69,8 @@
  */
 import type { CapabilityCatalog, CapabilityDefinition, MediaPicture } from "@/lib/video/capabilities/types";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { captionShown, directsCut, isAutomaticCaption, NARRATION_GENERATOR_ID, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
+import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { captionShown, directsCut, isAutomaticCaption, NARRATION_GENERATOR_ID, phrasedAs, playedWords, sceneLines, takeSaysOnly, wordCues, type CaptionShown, type TakeWord, type TakeWords, type TimedWord } from "@/lib/video/production/narration";
 import { narratableClaimIds } from "@/lib/video/production/claims";
 import { graphicShown } from "@/lib/video/production/planned-graphics";
 import { isPlanned } from "@/lib/video/production/scene-span";
@@ -116,6 +117,10 @@ interface Sound extends Omit<AudioSource, "envelope"> {
   fadeInFrames?: number;
   fadeOutFrames?: number;
 }
+
+/** Whether a sound is never heard, as the film of a moment that holds only a score (#600): the room under it is then not lowered for it. */
+const isSilent = ({ gainDb }: Sound) => gainDb.length > 0 && gainDb.every((k) => k.value <= SILENT_DB);
+const SILENT_DB = -90;
 
 export function compile(production: Production, media: ReadonlyMap<string, MediaRecord>, options: CompileOptions): CompileResult {
   const c = new Compilation(production, media, options);
@@ -358,7 +363,7 @@ class Compilation {
       if (!definition.captionCues || !definition.retime) return;
       const words = this.remadeFrom(clip, definition.captionCues(value), said);
       if (words) {
-        const timed = wordCues(words, clip.start, clip.start + clip.duration, said.phrased);
+        const timed = wordCues(words, clip.start, clip.start + clip.duration, phrasedAs(clip, said.phrased));
         if (timed === null || timed.length === 0) return;
         const again = { ...clip.capability, params: definition.retime(value, timed) };
         const reparsed = definition.parse(again.params, frame);
@@ -451,7 +456,7 @@ class Compilation {
     const whole = realizedAt(0);
     const origins = [{ origin: clip.start, first: said.take[0] }, ...startsIn(whole).filter((i) => i > 0).map((i) => ({ origin: clip.start - whole[i].frame, first: whole[i].from }))];
     const own = JSON.stringify(cues.map((c) => ({ start: c.startFrame, end: c.endFrame, text: c.text })));
-    const phrased = laid ? { fps: this.fps } : null;
+    const phrased = phrasedAs(clip, laid ? { fps: this.fps } : null);
     const realized = origins.find(({ origin }) => JSON.stringify(wordCues(realizedAt(origin), clip.start, end, phrased)) === own);
     if (!realized) return null;
     // This clip's words are where that word is played now; when it no longer begins them, the place said nearest the clip's start.
@@ -651,11 +656,17 @@ class Compilation {
     });
   }
 
+  /** Whether two sounds are one stretch of film cut in two (#600): heard before its picture comes, or after it is gone. Neither is lowered for the other, or the film would drop at the cut. */
+  private goesOn(a: Omit<Sound, "gainDb" | "fadeInFrames" | "fadeOutFrames">, b: Sound): boolean {
+    const then = (first: typeof a, second: typeof a) => first.startFrame + first.durationFrames === second.startFrame && first.sourceInUs + framesToSourceSpanUs(first.durationFrames, this.fps) === second.sourceInUs;
+    return a.mediaId === b.mediaId && (then(a, b) || then(b, a));
+  }
+
   /** Every sound with its envelope; ducked roles are lowered under the union of the voice sources. */
   mix(): AudioSource[] {
-    const voice: Interval[] = this.sounds
+    const voice: Array<Interval & { sound: Sound }> = this.sounds
       .filter((s) => s.role === "voice")
-      .map((s) => ({ startUs: framesToSourceSpanUs(s.startFrame, this.fps), endUs: framesToSourceSpanUs(s.startFrame + s.durationFrames, this.fps) }));
+      .map((s) => ({ sound: s, startUs: framesToSourceSpanUs(s.startFrame, this.fps), endUs: framesToSourceSpanUs(s.startFrame + s.durationFrames, this.fps) }));
     const policy = this.production.timeline.audio.ducking;
     return this.sounds.map(({ gainDb, fadeInFrames, fadeOutFrames, ...source }) => ({
       ...source,
@@ -666,7 +677,7 @@ class Compilation {
         gainDb,
         fadeInFrames,
         fadeOutFrames,
-        ...(DUCKED_ROLES.has(source.role) ? { ducking: { ...policy, voice } } : {}),
+        ...(DUCKED_ROLES.has(source.role) ? { ducking: { ...policy, voice: voice.filter((v) => !this.goesOn(source, v.sound) && !(source.trackId === STUDIO_TRACKS.room && isSilent(v.sound))) } } : {}),
       }),
     }));
   }

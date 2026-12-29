@@ -17,7 +17,7 @@ import { NARRATION_TONES } from "@/types/production";
 
 const TEXT = "Nobody lies for nothing. Except, maybe, a friend.";
 const TONES = [{ atWordIndex: 0, tone: "curious" as const }, { atWordIndex: 4, tone: "dry" as const }];
-const CUED = "[curious] Nobody lies for nothing. [dry, deadpan] Except, maybe, a friend.";
+const CUED = "[curious, light, a little quicker] Nobody lies for nothing. [dry, deadpan, unhurried] Except, maybe, a friend.";
 
 function request(overrides: Partial<NarrationRequest> = {}): NarrationRequest {
   return { text: TEXT, voiceId: "voice-abc", model: "eleven_v4", direction: { rate: 1, tones: TONES }, usage: "commercial", previousText: null, nextText: null, ...overrides };
@@ -68,7 +68,8 @@ describe("Eleven v4", () => {
     expect(take.provenance).toEqual({ engine: "elevenlabs", model: "eleven_v4", voiceId: "voice-abc", plan: "creator", requestId: "req_4", characters: 61, notApplied: ["rate 1.1 (Eleven v4 has no speed setting)"] });
     // The words are the script's own: no cue among them, each timed where it is said after the cue.
     expect(take.words.map((w) => w.word)).toEqual(TEXT.split(" "));
-    expect(take.words[0]).toEqual({ word: "Nobody", startMs: 1000, endMs: 1600 });
+    const nobody = [...CUED].join("").indexOf("Nobody") * 100;
+    expect(take.words[0]).toEqual({ word: "Nobody", startMs: nobody, endMs: nobody + 600 });
     expect(take.words[4].startMs).toBe([...CUED].join("").indexOf("Except") * 100);
   });
 
@@ -134,7 +135,7 @@ describe("Eleven v4", () => {
 
 describe("tones and cues", () => {
   it("has one cue for every tone, all about the voice, and drops a tone that repeats the one before it", () => {
-    for (const tone of NARRATION_TONES) expect(TONE_CUES[tone]).toMatch(/^\[[a-z, ]+\]$/);
+    for (const tone of NARRATION_TONES) expect(TONE_CUES[tone]).toMatch(/^\[[a-z]+(, [a-z ]+)+\]$/);
     expect(tonesOf({ rate: 1, tone: "warm" })).toEqual([{ atWordIndex: 0, tone: "warm" }]);
     expect(tonesOf({ rate: 1, tones: [{ atWordIndex: 0, tone: "dry" }, { atWordIndex: 3, tone: "dry" }, { atWordIndex: 5, tone: "warm" }] })).toEqual([{ atWordIndex: 0, tone: "dry" }, { atWordIndex: 5, tone: "warm" }]);
     expect(tonesOf({ rate: 1 })).toEqual([]);
@@ -173,9 +174,13 @@ describe("what a voice's model decides", () => {
     expect(requestChanges("elevenlabs", "eleven_v4")).toBe("the scene's lines, its tone or energy, or the voice");
   });
 
-  it("recognises the take a v4 voice was bought before #510, exactly as it was named then, and only without a tone", () => {
+  it("recognises the take a v4 voice was bought before #510, exactly as it was named then, and one with a tone under the words its cue had before #601", () => {
     expect(earlierNarrateInputs("elevenlabs", voice, { rate: 1.1, energy: "calm", pronunciations: { a: "b" } }, TEXT)).toMatchObject({ engineVersion: "1", model: "eleven_v4", voiceId: "voice-abc", direction: { speed: 1.1, stability: 0.7, pronunciations: { a: "b" } }, text: TEXT });
-    expect(earlierNarrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT)).toBeNull();
+    const now = narrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT);
+    expect(now).toMatchObject({ direction: { stability: 0.5, tones: TONES, cues: 2 } });
+    expect(earlierNarrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT)).toEqual({ ...now, direction: { stability: 0.5, tones: TONES } });
+    // A take without a tone is asked for as it was, so it is named as it was.
+    expect(narrateInputs("elevenlabs", voice, { rate: 1 }, TEXT).direction).toEqual({ stability: 0.5 });
     expect(earlierNarrateInputs("elevenlabs", { ...voice, model: "eleven_multilingual_v2" }, { rate: 1 }, TEXT)).toBeNull();
     expect(earlierNarrateInputs("local", voice, { rate: 1 }, TEXT)).toBeNull();
   });
