@@ -13,7 +13,7 @@ import type { Change, Finder } from "@/lib/video/assistant/changes";
 import { refsOf } from "@/lib/video/assistant/digest";
 import { measuresOf } from "@/lib/video/assistant/measures";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
-import { lookLimits, WATCH_CAP_USD, type AssistantTurn, type LookLimits } from "@/lib/video/assistant/types";
+import { lookLimits, REVIEW_CAP_USD, WATCH_CAP_USD, type AssistantTurn, type LookLimits } from "@/lib/video/assistant/types";
 import { REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE } from "@/lib/video/assistant/prompt";
 import { filmFinder } from "@/lib/video/assistant/film";
 import { FIND_MOST_USD, FindFailed } from "@/lib/video/library/understanding/find";
@@ -1286,18 +1286,6 @@ describe("a review of the whole video (#557)", () => {
 });
 
 describe("watching a finished draft for automatic production (#584)", () => {
-  it("never may cost more than the four dollars the person agreed to, however long the video is (#603)", () => {
-    for (const pictures of [0, 40, 325, 560, 640, 5_000]) {
-      const { lookUsd, callUsd, callMs } = lookLimits(pictures);
-      expect(lookUsd).toBe(4);
-      expect(callUsd).toBeLessThanOrEqual(lookUsd);
-      expect(callUsd).toBeGreaterThanOrEqual(2);
-      expect(callMs).toBe(callUsd * 300_000);
-    }
-    // Its reading of the pictures may use more of that the more there are.
-    expect(lookLimits(560).callUsd).toBeGreaterThan(lookLimits(325).callUsd);
-  });
-
   const LAND = { title: "Let it land", scene: "S1", serious: true, problem: "It is over before it is felt, at 0:06.", fix: "Give it time.", changes: [{ do: "pause", line: "L2", seconds: 2 }] };
   const NAME = { title: "A better title", scene: "S1", serious: false, problem: "It says little.", fix: "Name it.", changes: [{ do: "title", scene: "S1", text: "Before dawn" }] };
   const SAY = { title: "Say it plainly", scene: "S2", serious: true, problem: "Nobody knows whose oven it is.", fix: "Name the owner.", changes: [{ do: "rewrite", line: "L3", text: "Then Anna's oven fails.", tone: null }] };
@@ -1470,6 +1458,19 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(made).toBe(1);
   });
 
+  it.each([40, 325, 326, 560, 640])("costs four dollars at most and its first reading half, so one cut off is made once more, for a video shown in %i pictures (#603)", async (pictures) => {
+    followsRunning();
+    expect(WATCH_CAP_USD).toBe(4);
+    const caps: number[] = [];
+    const times: number[] = [];
+    deps().caller = async ({ capUsd, timeoutMs }) => (caps.push(capUsd), times.push(timeoutMs!), { status: "uncertain", costUsd: null, message: "the model call timed out", cutOff: true });
+    expect((await watch({ limits: lookLimits(pictures) })).review).toMatchObject({ failed: expect.any(String), costUsd: null });
+    expect(caps).toEqual([REVIEW_CAP_USD, REVIEW_CAP_USD]);
+    expect(caps[0] + caps[1]).toBeLessThanOrEqual(4);
+    // Only the time grows, with the pictures.
+    expect(times[0]).toBe(Math.round(600_000 * Math.max(1, pictures / 325)));
+  });
+
   it("begins no call and no search that what is set aside for it may not cover", async () => {
     followsRunning();
     let spent = 0;
@@ -1513,13 +1514,13 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(searches.spent!()).toEqual({ usd: 0.1 + FIND_MOST_USD, known: false });
   });
 
-  it("spends what the video's length allows, and tells what is measured on the file afterwards in place of what was (#603)", async () => {
+  it("takes the time the video's length allows, and tells what is measured on the file afterwards in place of what was (#603)", async () => {
     followsRunning();
     const caps: Array<[number, number]> = [];
     const real = deps().caller;
     deps().caller = (request, signal) => (caps.push([request.capUsd, request.timeoutMs!]), real!(request, signal));
-    const { turn } = await watch({ limits: { lookUsd: 7, callUsd: 3.5, callMs: 1_050_000 } }, { works: "The first line.", ideas: [], open: ["The film is too dark at 0:12."] });
-    expect(caps).toEqual([[3.5, 1_050_000]]);
+    const { turn } = await watch({ limits: { callMs: 1_050_000 } }, { works: "The first line.", ideas: [], open: ["The film is too dark at 0:12."] });
+    expect(caps).toEqual([[2, 1_050_000]]);
     await assistant.measured(ID, ["At 0:20 a word is not heard."]);
     await assistant.measured(ID, [...turn.review!.open!, "At 0:31 it is suddenly louder."]);
     const now = (await assistant.view(ID)).turns.at(-1)!;

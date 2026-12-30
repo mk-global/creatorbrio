@@ -158,7 +158,7 @@ describe("the end of a run that is watched (#603)", { timeout: 120_000 }, () => 
     expect(looks).toHaveLength(1);
     const [draft, video] = (await ws.renders.list(ID)).reverse();
     expect(looks[0].file).toBe(ws.renders.filePath(ID, draft.renderId, "video.mp4"));
-    expect([looks[0].file.includes(video.renderId), looks[0].limits]).toEqual([false, { lookUsd: 4, callUsd: 2, callMs: 600_000 }]);
+    expect([looks[0].file.includes(video.renderId), looks[0].limits]).toEqual([false, { callMs: 600_000 }]);
     expect(report.findings.filter((f) => f.code === "watched_open").map((f) => [f.severity, f.sceneId, f.message])).toEqual([["info", "scene-2", fact.message]]);
     expect(told).toEqual([[fact.message]]);
     // It holds nothing: the video is finished.

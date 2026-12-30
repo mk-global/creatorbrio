@@ -3403,7 +3403,7 @@ export class Pass {
     return this.craft && this.run.watches === true && this.deps.watchDraft !== undefined && !this.run.draft?.done;
   }
 
-  /** What a look at the video may cost, which is the same for every video, and its first call, for as many pictures as it is shown in (#603). */
+  /** How long the first reading of a look at the video may take, for as many pictures as it is shown in (#603). */
   private lookLimits(): LookLimits | undefined {
     if (!this.craft) return undefined;
     const end = Math.max(0, ...this.doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
@@ -3489,7 +3489,7 @@ export class Pass {
       if (final && !this.craft) this.tellOpen(open);
     };
     const limits = this.lookLimits();
-    const capUsd = limits?.lookUsd ?? WATCH_CAP_USD;
+    const capUsd = WATCH_CAP_USD;
     // Its draft is no video anyone is shown (#603), so a video whose looks cost too much is made without them, never left there.
     if ((final || this.craft) && !this.affords(capUsd)) {
       await endUnwatched("too little of this video's budget is left");

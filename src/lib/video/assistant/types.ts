@@ -24,10 +24,8 @@ export const WATCH_CAP_USD = 4;
 export const REVIEW_CAP_USD = 2;
 export const REVIEW_TIMEOUT_MS = 600_000;
 
-/** What a look may cost in all, and its first call, which is shown every picture. */
+/** What an automatic look at a draft may take beyond one of the usual length: only time (#603). */
 export interface LookLimits {
-  lookUsd: number;
-  callUsd: number;
   callMs: number;
 }
 
@@ -35,13 +33,13 @@ export interface LookLimits {
 const PICTURES_MEASURED = 325;
 
 /**
- * What an automatic look at a draft may use, for as many pictures as it is shown (#603). Its reading of them may use more
- * of the look the more there are, so a longer video is not read half-way; the look itself never costs more than
- * `WATCH_CAP_USD`, whatever the video's length: that is what the person agreed to, and only they can raise it.
+ * How long the first reading of an automatic look may take, for as many pictures as it is shown (#603). What it may cost
+ * is the same for every video: `WATCH_CAP_USD` for the look, which the person agreed to and only they can raise, and
+ * `REVIEW_CAP_USD` for its reading, half of that, so one that was cut off can always be made once more (#592). Whole
+ * looks at a video of 14 minutes cost less than one reading may.
  */
 export function lookLimits(pictures: number): LookLimits {
-  const callUsd = Math.min(WATCH_CAP_USD, Math.round(REVIEW_CAP_USD * Math.max(1, pictures / PICTURES_MEASURED) * 100) / 100);
-  return { lookUsd: WATCH_CAP_USD, callUsd, callMs: Math.round((REVIEW_TIMEOUT_MS * callUsd) / REVIEW_CAP_USD) };
+  return { callMs: Math.round(REVIEW_TIMEOUT_MS * Math.max(1, pictures / PICTURES_MEASURED)) };
 }
 
 /** What came of watching a finished draft for automatic production (#584). */

@@ -115,6 +115,9 @@ function asRealized(doc: Production, scene: Scene): boolean {
  *   or changed since the pass made them, or none ever realized), the caption
  *   keeps its words while they are still a run of consecutive words of
  *   `text`, so no word of a line held, deleted or rewritten is shown by it.
+ *   In a quotation laid by the rules of #600 it also keeps them while it
+ *   shows every line the scene still quotes: its film is not laid again, so
+ *   what it says of a line taken out since is still heard.
  *   When they are not, because a line it shows changed or is held, it is made
  *   again from `text` if it is the scene's only captions clip (which can bring
  *   back words a trim cut away), and shows nothing if the scene has several.

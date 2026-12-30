@@ -112,7 +112,7 @@ export interface DraftLook {
   keep: ReadonlySet<string>;
   /** What automatic production's reviews corrected since the script was written, so a wording that did not last is not asked for again (#603). */
   corrections?: readonly Correction[];
-  /** What it may cost and how long its reading of the pictures may take, for the pictures this video is shown in (#603); absent, what a look at a video of the usual length may. */
+  /** How long its reading of the pictures may take, for as many as this video is shown in (#603); absent, as long as for a video of the usual length. What it may cost is the same for every video. */
   limits?: LookLimits;
   /** Stores the improvements as automatic production's own; a conflict when the video changed meanwhile. `scenes` are those they change. */
   commit(change: { id: string; baseRevision: number; summary: string; ops: ProductionOp[]; scenes: string[] }): Promise<"applied" | "conflict" | "refused">;
@@ -398,7 +398,7 @@ export class VideoAssistant {
   async improveDraft(productionId: string, look: DraftLook, signal: AbortSignal): Promise<DraftReview> {
     const review: DraftReview = { failed: null, stopped: false, changed: [], open: [], costUsd: 0 };
     let stopped = false;
-    const allowance: Allowance = { usd: look.limits?.lookUsd ?? WATCH_CAP_USD, known: true, refused: false };
+    const allowance: Allowance = { usd: WATCH_CAP_USD, known: true, refused: false };
     const changedSince = async () => (await this.read(productionId)).doc.revision !== look.revision;
     const work = async (turn: StoredTurn, own: AbortSignal) => {
       this.allowances.set(productionId, allowance);
@@ -733,7 +733,7 @@ export class VideoAssistant {
       let said: string;
       try {
         // The pictures are shown once: a repair is about how a change is written.
-        said = await this.call(productionId, turn, ask, signal, watched && attempt === 0 ? prompts.watched : prompts.review, attempt === 0 ? { ...REVIEW_CALL, ...(look?.limits ? { capUsd: look.limits.callUsd, timeoutMs: look.limits.callMs } : {}), ...(watched ? { shown: watched } : {}) } : {});
+        said = await this.call(productionId, turn, ask, signal, watched && attempt === 0 ? prompts.watched : prompts.review, attempt === 0 ? { ...REVIEW_CALL, ...(look?.limits ? { timeoutMs: look.limits.callMs } : {}), ...(watched ? { shown: watched } : {}) } : {});
       } catch (error) {
         // The ideas there are already stay when the rest could not be asked for again.
         if (signal.aborted || ideas.length === 0) throw error;
