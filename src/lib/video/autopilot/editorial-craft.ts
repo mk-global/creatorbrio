@@ -21,7 +21,7 @@ import { SCRIPT_LIMITS, untrustedBlock } from "./script";
 import type { Treatment, TreatmentEvent } from "./treatment";
 
 /** The version of the correcting review's prompts a run with the mark names, in place of `CORRECTS_ONLY_PROMPT_VERSION`: raised when what either model here is told, or how its answer is used, changes. */
-export const CRAFT_CORRECTS_VERSION = 2;
+export const CRAFT_CORRECTS_VERSION = 3;
 /** The most of the footage a correction is given to look for support in: some of the chapter's events, never what research read whole. */
 export const SUPPORT_CHARS = 30_000;
 
@@ -132,13 +132,13 @@ export interface BoughtCorrection {
 export const isBoughtCorrection = (v: unknown): v is BoughtCorrection =>
   isRecord(v) && typeof v.fingerprint === "string" && "output" in v && typeof v.costUsd === "number" && typeof v.model === "string" && Array.isArray(v.added) && v.added.every((id) => typeof id === "string");
 
-/** A correction as it was asked for: with the claim that would support it, if it gives one that may be looked for. */
+/** A correction as it was asked for: with the claim that would support it, null when it gives none and "refused" when it gives one that may not be looked for. */
 interface Asked {
   line: unknown;
   text: unknown;
   claims: unknown;
   otherwise: unknown;
-  support: Record<string, unknown> | null;
+  support: Record<string, unknown> | "refused" | null;
 }
 
 /**
@@ -155,20 +155,24 @@ export function askedSupport(output: unknown, findings: readonly EditorialFindin
   };
   const asked = corrections.map((c): Asked => {
     const { line = null, text = null, claims = [], otherwise = null, support = null } = isRecord(c) ? c : {};
-    return { line, text, claims, otherwise, support: isRecord(support) && mayLook(lineIdOf(line)) ? support : isRecord(support) ? {} : null };
+    return { line, text, claims, otherwise, support: !isRecord(support) ? null : mayLook(lineIdOf(line)) ? support : "refused" };
   });
-  return { asked, claims: asked.flatMap((a) => (a.support && Object.keys(a.support).length > 0 ? [a.support] : [])) };
+  return { asked, claims: asked.flatMap((a) => (isRecord(a.support) ? [a.support] : [])) };
 }
 
 /**
  * The answer as `parseCorrection` reads one, once each claim asked for was judged: a line whose claim was accepted says
- * what it was to say and cites it; one whose claim was not says what it falls back to. `accepted` gives the label a claim
- * may be cited under, or null.
+ * what it was to say and cites it; one whose claim was not says what it falls back to, or comes out where that is null.
+ * Words that lean on a claim nobody may look for are never said for want of others: such a line says what it falls back to
+ * too, and with nothing to fall back to it stays as it is, its finding still open, because taking it out was the answer to
+ * a claim that was looked for and not found. `accepted` gives the label a claim may be cited under, or null.
  */
 export function settledCorrections(asked: readonly Asked[], accepted: (support: Record<string, unknown>) => string | null): { corrections: Array<Record<string, unknown>> } {
   return {
     corrections: asked.map(({ line, text, claims, otherwise, support }) => {
       if (support === null) return { line, text, claims };
+      // `parseCorrection` counts a correction without a line as one it left out.
+      if (support === "refused") return { line: otherwise === null ? null : line, text: otherwise, claims };
       const ref = accepted(support);
       // One claim more than a line may cite would lose every correction of the answer: such a line says what it falls back to.
       if (ref === null || (Array.isArray(claims) && claims.length >= SCRIPT_LIMITS.claimsPerLine)) return { line, text: otherwise, claims };

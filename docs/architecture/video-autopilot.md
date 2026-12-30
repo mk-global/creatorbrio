@@ -349,6 +349,7 @@ The server checks the quote as research's are checked, commits the claim to the 
 Otherwise the line says what the corrector gave to fall back to, or comes out; so does a line that already cites as many claims as a line may.
 The answer is kept before its claims are committed, with the claims it added, so a stop or an edit in between never buys the same correction again.
 Nothing is looked for where the footage contradicts the line.
+A correction that gives a claim there all the same never says the words that lean on it: the line says what the corrector gave to fall back to, and with nothing given it stays as it is with its finding open.
 The corrector reads the claims of its chapter and of the events that chapter tells, not the whole dossier, which was most of what a correction cost.
 It also reads what the narrator says later, so what a later line leans on is said as what it looks like instead of being taken out.
 The log line `correction_support` counts the claims asked for, found and supported.
@@ -692,7 +693,7 @@ Where shots shared a line's time evenly, a person was seen seconds after their n
   Film from elsewhere is the last resort, and never lies under the last words of a line.
 - When the picture a scene should begin with was shown just before, as by a quotation of the same moment, that moment goes on from where it stopped and is then held: a later picture never comes in long before its words.
 - No shot is stretched or cut to reach a length, and a picture is never held for only a blink between two shots.
-- A picture a person or the assistant pinned to a line obeys the same rules, and `pinnedShown` says how long each is really seen, for the review.
+- A picture a person or the assistant pinned to a line obeys the same rules.
 - In a collection of episodes only files that carry an episode code are offered.
   Film clearly softer than the rest at the video's size, or with bars at its sides, is left out while there is better (`unfitFilms`).
 

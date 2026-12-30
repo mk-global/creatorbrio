@@ -306,7 +306,7 @@ interface Made {
   /** The clips placed by hand outside the scenes that have nowhere to go when the scenes move. */
   blocked: Clip[];
   failed: number[];
-  idle: number[];
+  idle: Array<{ at: number; said: string }>;
   undone: Array<{ by: number; of: number }>;
 }
 
@@ -759,7 +759,7 @@ export class VideoAssistant {
         const { picks, fix } = chosen[i];
         if (watched && raw[i].serious === true) serious.add(idea.title);
         const made = await this.make(doc, idea.changes, picks, refs, finder, "all", source?.craft === true, true);
-        const why = [...idea.problems, ...made.problems, ...made.idle.map((at) => `${told(idea.changes[at])} leaves the video as it already is: leave it out, or ask for something a viewer would notice`)];
+        const why = [...idea.problems, ...made.problems, ...made.idle.map(({ at }) => `${told(idea.changes[at])} leaves the video as it already is: leave it out, or ask for something a viewer would notice`)];
         if (made.blocked.length > 0) why.push(`${clipInWords(made.blocked[0])}, which the creator placed by hand, would then lie on something else on its track`);
         if (idea.title === "" || idea.problem === "") why.push("an idea has a title and a problem");
         // What a person placed is theirs to take away; a review clears only what nobody wrote.
@@ -1012,7 +1012,9 @@ export class VideoAssistant {
       const last = giveUp !== null || agreed !== null;
       if (made.problems.length > 0 && !last) return made.problems;
       const unfit = live.owners ? await this.unfit(productionId, turn, live.owners, unfitting, stale) : made.problems;
-      const told = [...missed, ...unfit, ...keptByHand(made.draft)].map((p) => sentence(p));
+      // Beside changes that were made, one that changed nothing would otherwise be passed over in silence. An idea of a review that another one already did is there all the same.
+      const already = live.owners ? [] : made.idle.map(({ said }) => `${said}: it was so already, so nothing changed there`);
+      const told = [...missed, ...unfit, ...already, ...keptByHand(made.draft)].map((p) => sentence(p));
       if (made.ops.length === 0) {
         if (!last) return ["the changes leave the video exactly as it is"];
         await this.update(productionId, turn.id, { state: "answered", stage: null, reply: "I could not do that with this video, so nothing changed.", missed: told, proposal: undefined });

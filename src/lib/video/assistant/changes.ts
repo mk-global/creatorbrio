@@ -233,8 +233,8 @@ export interface Worked {
   problems: string[];
   /** The changes that could not be made, by their place in the list. */
   failed: number[];
-  /** The changes that leave the video as it already is, by their place in the list: nothing is said of them (#603). */
-  idle: number[];
+  /** The changes that leave the video as it already is, by their place in the list, with what each would have done: never told as done (#603). */
+  idle: Array<{ at: number; said: string }>;
   /** Which later change took away what an earlier one was made on, both by their place in the list. */
   undone: Array<{ by: number; of: number }>;
 }
@@ -266,8 +266,8 @@ const HIDES = 0.6;
 const stateOf = ({ sections, chapters, scenes, structure, clips, media }: Draft): string => JSON.stringify([sections, chapters, scenes, structure, [...clips], [...media]]);
 const label = (refs: ReadonlyMap<string, string> | undefined, id: string): string => [...(refs ?? [])].find(([, v]) => v === id)?.[0] ?? "there";
 
-/** The motion graphic of the plan that hides the film while a line is said, by its id; null when none does. */
-function graphicOver(draft: Draft, line: ScriptLine): string | null {
+/** The motion graphic of the plan that hides the film for most of the time a line is said, `lineMs`, by its id; null when none does. */
+function graphicOver(draft: Draft, line: ScriptLine, lineMs: number): string | null {
   const { doc } = draft;
   const ids = draft.scenes.find((s) => s.scriptLineIds.includes(line.id))?.scriptLineIds ?? [];
   for (const entry of draft.structure?.graphics ?? []) {
@@ -277,7 +277,7 @@ function graphicOver(draft: Draft, line: ScriptLine): string | null {
     const graphic = clip?.kind === "graphics" ? readMotionGraphic(clip.capability.params) : null;
     if (!clip || !graphic?.ok) continue;
     const hidden = coverage(graphic.value, { durationFrames: clip.duration, fps: doc.format.fps, canvas: doc.format });
-    if (hidden && hidden.toFrame - hidden.fromFrame >= (HIDES * (line.estimatedMs ?? 0) * doc.format.fps) / 1000) return entry.id;
+    if (hidden && hidden.toFrame - hidden.fromFrame >= (HIDES * lineMs * doc.format.fps) / 1000) return entry.id;
   }
   return null;
 }
@@ -297,7 +297,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
   const done: string[] = [];
   const problems: string[] = [];
   const failed: number[] = [];
-  const idle: number[] = [];
+  const idle: Worked["idle"] = [];
   const undone: Worked["undone"] = [];
   /** The lines and scenes each change was made on, while they are in the draft. */
   let madeOn: Array<{ at: number; id: string }> = [];
@@ -506,7 +506,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           bad(`that picture is under ${change.line} already, so nothing would change: ask for another one, hold it with "still", or leave it`);
           break;
         }
-        const over = graphicOver(draft, line!);
+        const over = graphicOver(draft, line!, line!.estimatedMs || speechMs(line!.text));
         if (over) {
           bad(`the motion graphic ${label(refs.graphics, over)} fills the picture while ${change.line} is said, so nobody would see the footage: take the graphic away with it, or leave the picture`);
           break;
@@ -570,12 +570,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           bad(`no moment without talking, not shown already, answers "${short(change.find, 80)}"; describe another, or leave it out`);
           break;
         }
-        used.push(source);
         // Film without the picture it was chosen for is another moment than the one asked for (#603).
         if (source.mediaId !== found.source.mediaId || found.atUs < source.inUs || found.atUs >= source.outUs) {
           bad(`the film cannot play by itself where this is seen: ${short(found.shows, 110)}. People speak or sing there, or the video shows it already; put it under a line as footage, describe another moment, or leave it out`);
           break;
         }
+        used.push(source);
         const sound = (await finder.heard?.(source)) ?? null;
         const lengthMs = Math.round((source.outUs - source.inUs) / 1000);
         place(at, newScene("A moment of film", [], lengthMs, { cut: { moment: source } }), scene, []);
@@ -762,8 +762,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     }
     // Asked for again though it is there: nothing would be seen or heard of it, so it is not told as done (#603).
     if (done.length > said && stateOf(draft) === before) {
-      done.length = said;
-      idle.push(at);
+      idle.push({ at, said: done.splice(said).join(", ") });
     }
   }
   tookAway(changes.length - 1);

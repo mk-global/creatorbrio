@@ -422,13 +422,63 @@ describe("what is told of a change is what a viewer gets (#603)", () => {
     expect([scenes().length, line("line-2")]).toEqual([2, expect.anything()]);
   });
 
-  it("does not put a picture where it is already, nor under a motion graphic that hides it", async () => {
+  it("does not put a picture where it is already", async () => {
     const wish = { do: "footage", line: "L3", find: "a cold oven, smoking", still: false };
     await ask("Show it", reply(wish), { reply: "Now we see it fail.", picks: { "1": 2 } });
     const pinned = structuredClone(scenes()[1].cut);
     await ask("Show it better", reply(wish), { reply: "Again.", picks: { "1": 2 } }, reply(), {});
     expect(heard.at(-1)).toContain("that picture is under L3 already");
     expect(scenes()[1].cut).toEqual(pinned);
+  });
+
+  it.each([
+    ["for all of a line", 3_000, null, true],
+    ["for a moment of it", 3_000, 0.5, false],
+    ["for all of a line nobody has timed", undefined, null, true],
+    ["for a moment of a line nobody has timed", undefined, 0.5, false],
+  ] as const)("puts no picture under a motion graphic that hides it %s, and only then", async (_, estimatedMs, seconds, refused) => {
+    withGraphic();
+    const planned = structuredClone(doc());
+    const said = planned.script!.sections.flatMap((s) => s.lines).find((l) => l.id === "line-1")!;
+    if (estimatedMs === undefined) delete said.estimatedMs;
+    else said.estimatedMs = estimatedMs;
+    const { design } = (planned.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.motion)!.clips[0] as unknown as { capability: { params: { design: { layers: Array<{ bleed?: boolean }> } } } }).capability.params;
+    const ground = { type: "rect", bleed: true, fill: "$background", ...(seconds === null ? {} : { tracks: [{ prop: "opacity", keys: [[0, 1], [seconds, 1], [seconds + 0.1, 0]] }] }) };
+    design.layers = [ground, ...design.layers.filter((l) => !l.bleed)];
+    history = { ...history, current: planned };
+    const was = structuredClone(scenes()[0].cut);
+    const turn = await ask("Show it", reply({ do: "footage", line: "L1", find: "a cold oven, smoking", still: false }), { reply: "The oven.", picks: { "1": 2 } }, reply());
+    if (refused) {
+      expect(turn.state).toBe("answered");
+      expect(heard.at(-1)).toContain("the motion graphic G1 fills the picture while L1 is said, so nobody would see the footage");
+      expect(scenes()[0].cut).toEqual(was);
+    } else {
+      // The graphic was laid by hand here, so a yes is asked for first.
+      expect(turn, JSON.stringify(turn)).toMatchObject({ state: "asking", changes: ["New footage under “The bakery opens at four, before anyone is awake.”: Smoke over a cold oven"], missed: [] });
+    }
+  });
+
+  it("leaves film it refused free for the next change of the same answer", async () => {
+    const given: Array<ReadonlyArray<{ inUs: number }>> = [];
+    film = {
+      ...film,
+      wordless: async (found, ms, used) => {
+        given.push(structuredClone(used));
+        const inUs = given.length === 1 ? 45_000_000 : found.source.inUs;
+        return { ...found.source, inUs, outUs: inUs + ms * 1000 };
+      },
+    };
+    const moment = (scene: string) => ({ do: "moment", scene, find: "an empty street at dawn", seconds: 3 });
+    await ask("Two looks at the street", reply(moment("S1"), moment("S2")), { reply: "The street.", picks: { "1": 1, "2": 1 } }, reply());
+    expect(heard.at(-1)).toContain("the film cannot play by itself where this is seen");
+    expect(given).toHaveLength(2);
+    expect(given[1]).toEqual(given[0]);
+  });
+
+  it("names what was so already beside what it changed", async () => {
+    await ask("A pause", reply({ do: "pause", line: "L1", seconds: 1 }));
+    const turn = await ask("A pause after both", reply({ do: "pause", line: "L1", seconds: 1 }, { do: "pause", line: "L2", seconds: 1 }));
+    expect(turn).toMatchObject({ state: "changed", changes: ["1 second of quiet after “Its owner has not slept in through a winter yet.”"], missed: ["1 second of quiet after “The bakery opens at four, before anyone is awake.”: it was so already, so nothing changed there"] });
   });
 
   it("tells the room the film leaves, and refuses one that would change nothing", async () => {

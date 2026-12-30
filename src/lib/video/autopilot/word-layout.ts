@@ -16,7 +16,7 @@
 import { footageCandidates, MIN_SHOT_PIECE_US } from "@/lib/video/library/composition";
 import { spokenWords } from "@/lib/video/production/narration";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
-import type { Clip, FrameRate, Production, Scene, SourceRange } from "@/types/production";
+import type { FrameRate, SourceRange } from "@/types/production";
 import type { Shot, SourceLibrary } from "@/types/source-library";
 import type { ChosenMoment, LineFootage } from "./footage-choice";
 import { shotRanges, type LineTime, type SceneShot } from "./picture-layout";
@@ -339,28 +339,4 @@ export function filmOnWords(lines: readonly WordsLine[], chosen: readonly LineFo
     next = at + shot.frames;
     return shot;
   };
-}
-
-/** How long a picture placed on a line is really seen. */
-export interface PictureShown {
-  lineId: string;
-  /** In seconds, moving and held together, and how much of that it is held. */
-  seconds: number;
-  heldSeconds: number;
-}
-
-/**
- * How long the film a scene's plan puts on its lines is on screen in the finished cut (#602), for whoever reviews it: a
- * moment asked for and seen for half a second was not shown. Zero for one that is not there.
- */
-export function pinnedShown(doc: Production, scene: Pick<Scene, "id" | "cut">): PictureShown[] {
-  const { fps } = doc.format;
-  const clips = doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === scene.id));
-  return (scene.cut?.footage ?? []).map(({ lineId, source }) => {
-    const inIt = (mediaId: string, inUs: number, outUs: number) => (mediaId === source.mediaId ? Math.max(0, Math.min(outUs, source.outUs) - Math.max(inUs, source.inUs)) / MICROSECONDS_PER_SECOND : 0);
-    const moving = clips.reduce((sum, c) => sum + (c.kind === "video" ? inIt(c.source.mediaId, c.source.inUs, c.source.outUs) : 0), 0);
-    const held = clips.reduce((sum, c) => sum + (c.kind === "still" && c.frameUs !== undefined && inIt(c.mediaId, c.frameUs, c.frameUs + 1) > 0 ? c.duration / fps : 0), 0);
-    const round = (seconds: number) => Math.round(seconds * 10) / 10;
-    return { lineId, seconds: round(moving + held), heldSeconds: round(held) };
-  });
 }

@@ -21,6 +21,7 @@ The code is `src/lib/video/assistant/` on the server and `src/components/studio/
 
 What is listed as changed is written by the server from the change itself, never by the model, and from what a viewer gets of it rather than from what was asked (#603).
 So the room around a quotation is told as the film leaves it, and a change that would leave the video as it is, a picture that is there already, a moment of film that cannot play where its picture is, and footage under a motion graphic that hides it are refused with the reason, which the model gets once to put right.
+When a person asked for several things and one of them was so already, the answer names it as not done beside what was.
 
 What is read is what is delivered (`delivered.ts`, #603): the room the film really leaves around a quotation and whether somebody speaks at once beside it, what the film says where it is shown and within four seconds of it, for how much of its line a chosen picture is seen, when each line really begins, what is heard in a moment of film where this computer can tell, and who the narrator names in which scenes.
 An answer that wrote words which are not in the video any more is told what the line says now and why (`lasted.ts`).

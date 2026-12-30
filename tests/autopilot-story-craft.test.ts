@@ -9,8 +9,8 @@ vi.mock("@/lib/claude-path", () => ({ isClaudeAvailable: () => true, getClaudePa
 
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex, type Findable } from "@/lib/video/library/understanding/moment-index";
-import { parseFindings, SOURCE_RUBRIC_ITEMS } from "@/lib/video/autopilot/editorial";
-import { chapterClaims, CRAFT_CORRECTION_SYSTEM_PROMPT, CRAFT_CRITIC_SYSTEM_PROMPT } from "@/lib/video/autopilot/editorial-craft";
+import { parseFindings, SOURCE_RUBRIC_ITEMS, type EditorialFinding } from "@/lib/video/autopilot/editorial";
+import { askedSupport, chapterClaims, CRAFT_CORRECTION_SYSTEM_PROMPT, CRAFT_CRITIC_SYSTEM_PROMPT, settledCorrections } from "@/lib/video/autopilot/editorial-craft";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
 import { edited } from "@/lib/video/autopilot/prompt-edits";
@@ -506,6 +506,45 @@ describe("a run with the mark", () => {
     expect(await lineTwo()).toMatchObject({ text: LESS, claimIds: [] });
     expect(await stdins("verifier")).toHaveLength(2);
     expect((await stdins("corrector"))[0]).toContain("No footage is given here");
+  });
+
+  it("keeps a line whose correction leans on support that may not be looked for and gives nothing to fall back to, and never says those words", async () => {
+    await criticOnce({ ground: "contradicted", problem: "The letter is hidden before anybody speaks, not after." });
+    await correct({ otherwise: null });
+    // The finding is still open after it, so the next correction settles it.
+    await writeFile(path.join(ws.fakeDir, "output-critic.2.json"), await readFile(path.join(ws.fakeDir, "output-critic.1.json"), "utf8"));
+    const seenTexts: string[] = [];
+    const apply = ws.store.apply.bind(ws.store);
+    vi.spyOn(ws.store, "apply").mockImplementation(async (...args: Parameters<typeof apply>) => {
+      const out = await apply(...args);
+      seenTexts.push(...((await doc()).script?.sections.flatMap((x) => x.lines.map((l) => l.text)) ?? []));
+      return out;
+    });
+    await pass();
+    expect((await lineTwo()).text).toBe(LINE_TWO);
+    expect(seenTexts).not.toContain(KEPT);
+    expect(await stdins("verifier")).toHaveLength(2);
+  });
+
+  it("tells a claim nobody may look for from one that was looked for and not found (#601)", () => {
+    const claim = { text: "He keeps the letter.", sensitive: false, evidence: [{ document: "V1", quote: "puts the letter in his coat" }] };
+    const correction = (line: string, otherwise: string | null, support: unknown = claim) => ({ line, text: "He keeps it.", claims: ["C1"], support, otherwise });
+    const finding = (lineId: string, ground: "contradicted" | "not_shown") => ({ lineId, title: null, severity: "material", rubric: "interpretation", problem: "P", suggestion: "F", ground }) as unknown as EditorialFinding;
+    const findings = [finding("l1", "not_shown"), finding("l2", "contradicted"), finding("l3", "contradicted"), finding("l3", "not_shown")];
+    const settle = (corrections: unknown[], accepts: boolean) => {
+      const { asked, claims } = askedSupport({ corrections }, findings, (label) => String(label).toLowerCase())!;
+      return { looked: claims.length, said: settledCorrections(asked, () => (accepts ? "S1" : null)).corrections };
+    };
+    // Looked for: what was found is cited, and what was not is said otherwise, or the line comes out where that was the answer.
+    expect(settle([correction("L1", "Less.")], true)).toEqual({ looked: 1, said: [{ line: "L1", text: "He keeps it.", claims: ["C1", "S1"] }] });
+    expect(settle([correction("L1", null)], false)).toEqual({ looked: 1, said: [{ line: "L1", text: null, claims: ["C1"] }] });
+    // Not looked for, though another finding of the line would allow it, or none names it: said otherwise, or left as it is.
+    for (const line of ["L2", "L3", "L4"]) {
+      expect(settle([correction(line, "Less.")], true)).toEqual({ looked: 0, said: [{ line, text: "Less.", claims: ["C1"] }] });
+      expect(settle([correction(line, null)], true)).toEqual({ looked: 0, said: [{ line: null, text: null, claims: ["C1"] }] });
+    }
+    // A correction that asks for no support says what it says, or takes the line out.
+    expect(settle([{ ...correction("L2", null, null), text: null }], true).said).toEqual([{ line: "L2", text: null, claims: ["C1"] }]);
   });
 
   it("holds a statement of fact as material whatever severity its critic gives it, and no opinion's ground is kept", () => {

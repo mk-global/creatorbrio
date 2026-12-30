@@ -7,8 +7,8 @@ import type { ChosenMoment, LineFootage } from "@/lib/video/autopilot/footage-ch
 import type { SceneShot } from "@/lib/video/autopilot/picture-layout";
 import { shotRanges, wordTimes } from "@/lib/video/autopilot/picture-layout";
 import { unfitFilms } from "@/lib/video/autopilot/word-editor";
-import { filmOnWords, layOnWords, pinnedShown, placeOfWords, slotsOnWords, type WordFilm, type WordsLine } from "@/lib/video/autopilot/word-layout";
-import type { Production, SourceRange } from "@/types/production";
+import { filmOnWords, layOnWords, placeOfWords, slotsOnWords, type WordFilm, type WordsLine } from "@/lib/video/autopilot/word-layout";
+import type { SourceRange } from "@/types/production";
 import type { Shot } from "@/types/source-library";
 import { FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 
@@ -186,17 +186,6 @@ describe("what is seen until the next shot comes in", () => {
     const first = ask(frames, [], 0, [])!;
     expect([first.frames, ask(frames - first.frames, [], first.frames, [])!.frames]).toEqual([30, 90]);
   });
-});
-
-it("says how long a picture placed on a line is really seen (#602)", () => {
-  const source = { mediaId: FILM, inUs: 9 * S, outUs: 20 * S };
-  const doc = { format: { fps: FPS }, timeline: { tracks: [{ clips: [
-    { id: "a", kind: "video", sceneId: "s", start: 0, duration: 15, source: { mediaId: FILM, inUs: 19.5 * S, outUs: 20 * S } },
-    { id: "b", kind: "still", sceneId: "s", start: 15, duration: 45, mediaId: FILM, frameUs: 19.9 * S },
-    { id: "c", kind: "video", sceneId: "other", start: 60, duration: 60, source: { mediaId: FILM, inUs: 10 * S, outUs: 12 * S } },
-  ] }] } } as unknown as Production;
-  const scene = { id: "s", cut: { footage: [{ lineId: "l1", source, atUs: 12 * S }, { lineId: "l2", source: { ...source, inUs: 40 * S, outUs: 50 * S }, atUs: 45 * S }] } };
-  expect(pinnedShown(doc, scene)).toEqual([{ lineId: "l1", seconds: 2, heldSeconds: 1.5 }, { lineId: "l2", seconds: 0, heldSeconds: 0 }]);
 });
 
 describe("films no footage is chosen from", () => {
