@@ -17,7 +17,7 @@ const ON_SHEET = 16;
 /** Large enough to read a face and a caption, four across. */
 const BOX = { w: 380, h: 380 } as const;
 
-/** How many pictures a watching of a video this long holds: what it costs follows them (`lookCapUsd`). */
+/** How many pictures a watching of a video this long holds: what its reading may use follows them (`lookLimits`). */
 export const picturesShown = (seconds: number): number => Math.min(PICTURES, Math.ceil(seconds / EVERY_S));
 
 const RATE = 8_000;

@@ -23,12 +23,11 @@ import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
-import type { DraftLook, LookLimits } from "@/lib/video/assistant/editor";
-import { ASSISTANT_MODEL, REVIEW_CAP_USD, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type DraftReview } from "@/lib/video/assistant/types";
+import type { DraftLook } from "@/lib/video/assistant/editor";
+import { ASSISTANT_MODEL, lookLimits, WATCH_CAP_USD, type DraftReview, type LookLimits } from "@/lib/video/assistant/types";
 import { loudnessOf, picturesShown } from "@/lib/video/assistant/watch";
 import { DRAFT_VERSION } from "@/lib/video/render/draft";
 import { LAST_FILE, lastFacts, MEASURED_BY, takenBack, type LastFact, type Unmeasured } from "./last-file";
-import { lookCapUsd } from "./budget-limits";
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
@@ -3404,13 +3403,11 @@ export class Pass {
     return this.craft && this.run.watches === true && this.deps.watchDraft !== undefined && !this.run.draft?.done;
   }
 
-  /** What a look at the video may cost, and its first call, for as many pictures as it is shown in (#603). */
+  /** What a look at the video may cost, which is the same for every video, and its first call, for as many pictures as it is shown in (#603). */
   private lookLimits(): LookLimits | undefined {
     if (!this.craft) return undefined;
     const end = Math.max(0, ...this.doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => c.start + c.duration)));
-    const pictures = picturesShown(end / this.doc.format.fps);
-    const callUsd = lookCapUsd(REVIEW_CAP_USD, pictures);
-    return { lookUsd: lookCapUsd(WATCH_CAP_USD, pictures), callUsd, callMs: Math.round((REVIEW_TIMEOUT_MS * callUsd) / REVIEW_CAP_USD) };
+    return lookLimits(picturesShown(end / this.doc.format.fps));
   }
 
   /** Whether the draft of a run that watches it is still being worked on (#584). */
@@ -4509,7 +4506,7 @@ export class Pass {
     for (const picture of picturesOffered(about.flatMap((l) => [l.text, ...l.claims.map((c) => c.text)]), this.seen?.watched ?? [], new Set(plan.asks.flatMap((a) => film.get(a.sceneId)?.films ?? [])), this.aloneIn)) if ((await this.deps.service.mediaKind(picture.value.mediaId)) === "video") pictures.push(picture);
     if (this.craft) {
       const evidence = this.library && this.run.source ? this.evidenceIn(this.library, this.run.source.collectionId) : () => [];
-      for (const picture of eventsOffered(about.map((l) => ({ lineId: l.id, ranges: l.claims.flatMap((c) => evidence(c.id)) })), this.seen?.watched ?? [], pictures.length)) if ((await this.deps.service.mediaKind(picture.value.mediaId)) === "video") pictures.push(picture);
+      for (const picture of eventsOffered(about.map((l) => ({ lineId: l.id, ranges: l.claims.flatMap((c) => evidence(c.id)) })), this.seen?.watched ?? [], pictures)) if ((await this.deps.service.mediaKind(picture.value.mediaId)) === "video") pictures.push(picture);
     }
     let offered: OfferedGraphic[];
     try {

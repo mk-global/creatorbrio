@@ -139,23 +139,29 @@ async function readPictures(file: string, track: SubtitleTrack, range: SourceRan
 /** What FFmpeg's `select` keeps some frames by. */
 export const choosing = (frames: readonly number[]): string => frames.map((n) => `eq(n\\,${n})`).join("+");
 
+/**
+ * Which lines have a picture of their own, in the order FFmpeg writes the pictures: by frame, which is not always the order
+ * the lines begin in. Two on screen within a tenth of a second would be one picture, and nobody knows which is which.
+ */
+export const drawnAlone = (frames: readonly number[]): number[] => frames.map((_, i) => i).filter((i) => frames.indexOf(frames[i]) === frames.lastIndexOf(frames[i])).sort((a, b) => frames[a] - frames[b]);
+
 /** The text of some lines: each drawn once on black, a moment after it appears, and all of them read in one run. */
 async function drawnAndRead(file: string, track: SubtitleTrack, cues: ReadonlyArray<{ startUs: number; endUs: number }>, { width, height }: { width: number; height: number }, signal?: AbortSignal): Promise<FilmCue[]> {
   const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-cues-"));
   try {
     const from = Math.max(0, cues[0].startUs - S);
-    const seconds = (cues[cues.length - 1].endUs - from) / S;
+    const seconds = (Math.max(...cues.map((c) => c.endUs)) - from) / S;
     const frames = cues.map((c) => Math.round(((c.startUs + Math.min(S / 2, (c.endUs - c.startUs) / 2) - from) / S) * DRAWN_FPS));
-    const graph = `color=black:s=${width}x${height}:r=${DRAWN_FPS}:d=${seconds.toFixed(3)}[b];[b][0:s:${track.index}]overlay=eof_action=pass,select='${choosing(frames)}',format=gray,negate[v]`;
+    const alone = drawnAlone(frames);
+    if (alone.length === 0) return cues.map((c) => ({ ...c, text: null }));
+    const graph = `color=black:s=${width}x${height}:r=${DRAWN_FPS}:d=${seconds.toFixed(3)}[b];[b][0:s:${track.index}]overlay=eof_action=pass,select='${choosing(alone.map((i) => frames[i]))}',format=gray,negate[v]`;
     const options = { timeoutMs: TIMEOUT_MS + cues.length * 500, maxStdout: 4 * 1024 * 1024, ...(signal ? { signal } : {}) };
     await runTool("ffmpeg", ["-nostdin", "-v", "error", "-ss", `${from}us`, "-i", fileUrl(file), "-filter_complex", graph, "-map", "[v]", "-fps_mode", "passthrough", path.join(dir, "%04d.png")], options);
-    // Two lines on screen within a tenth of a second would be one picture; then nobody knows which is which.
-    if (new Set(frames).size !== frames.length) throw new Error("two lines share a picture");
     const list = path.join(dir, "list.txt");
-    await writeFile(list, cues.map((_, i) => path.join(dir, `${String(i + 1).padStart(4, "0")}.png`)).join("\n"));
+    await writeFile(list, alone.map((_, i) => path.join(dir, `${String(i + 1).padStart(4, "0")}.png`)).join("\n"));
     const { stdout } = await runTool("tesseract", [list, "stdout", "--psm", "6", "-l", "eng"], options);
     const pages = stdout.split("\f");
-    return cues.map((c, i) => ({ ...c, ...cueText(pages[i] ?? "") }));
+    return cues.map((c, i) => ({ ...c, ...(alone.includes(i) ? cueText(pages[alone.indexOf(i)] ?? "") : { text: null }) }));
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

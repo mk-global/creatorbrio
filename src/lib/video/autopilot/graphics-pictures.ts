@@ -114,8 +114,8 @@ const EVENTS = { most: 24, moment: 2, line: 6 } as const;
 /** What a picture is kept for that shows an event best, the best first. */
 const EVENT_USE: readonly MomentPicture["use"][number][] = ["freeze", "hook", "symbol", "reaction"];
 
-/** Pictures of the events some lines cite (#602), for a graphic that sets two of them side by side: of the moments their evidence is in, and of nothing else. `from`: the number their labels go on from. */
-export function eventsOffered(cited: ReadonlyArray<{ lineId: string; ranges: readonly SourceRange[] }>, watched: ReadonlyArray<Pick<MediaUnderstanding, "mediaId" | "moments">>, from: number): OfferedPicture[] {
+/** Pictures of the events some lines cite (#602), for a graphic that sets two of them side by side: of the moments their evidence is in, and of nothing else. `before`: those offered already, whose labels these go on from. */
+export function eventsOffered(cited: ReadonlyArray<{ lineId: string; ranges: readonly SourceRange[] }>, watched: ReadonlyArray<Pick<MediaUnderstanding, "mediaId" | "moments">>, before: ReadonlyArray<Pick<OfferedPicture, "label">>): OfferedPicture[] {
   const found = new Map<string, { value: ImageValue; who: string; shows: string; lineIds: string[] }>();
   for (const { lineId, ranges } of cited) {
     let own = 0;
@@ -134,6 +134,8 @@ export function eventsOffered(cited: ReadonlyArray<{ lineId: string; ranges: rea
       }
     }
   }
+  // After the highest label, not the count: one of those before can have been left out.
+  const from = Math.max(0, ...before.map((p) => Number(p.label.slice(1))));
   return [...found.values()].map((p, i) => ({ label: `P${from + i + 1}`, ...p }));
 }
 

@@ -5,7 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 // How a film is listened to and its own subtitles are read (#600): what is worked out from what the tools print, on
 // synthetic text and sound, and, where FFmpeg is installed, one small film made here.
-import { chooseTrack, choosing, createFilmHearing, CUES_AT_ONCE, cueText, cueTimes, levelsOf, onsetsIn, soundOf, withoutRumble } from "@/lib/video/media/film-listener";
+import { chooseTrack, choosing, createFilmHearing, CUES_AT_ONCE, cueText, cueTimes, drawnAlone, levelsOf, onsetsIn, soundOf, withoutRumble } from "@/lib/video/media/film-listener";
 import { runTool } from "@/lib/video/media/tools";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
@@ -31,6 +31,15 @@ describe("the film's own subtitles (#600)", () => {
       { startUs: 5 * S, endUs: 6 * S },
       { startUs: 6 * S, endUs: 18 * S },
     ]);
+  });
+
+  it("reads the lines that have a picture of their own, in the order the pictures are drawn", () => {
+    expect(drawnAlone([5, 20, 31])).toEqual([0, 1, 2]);
+    // Two that share one are not read, and the others still are.
+    expect(drawnAlone([5, 20, 20, 31])).toEqual([0, 3]);
+    // A short line over a longer one that began before it is drawn first.
+    expect(drawnAlone([15, 13, 31])).toEqual([1, 0, 2]);
+    expect(drawnAlone([7, 7])).toEqual([]);
   });
 
   it("keeps what is said, and knows what is sung and what is only heard", () => {

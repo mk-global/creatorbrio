@@ -12,8 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Change, Finder } from "@/lib/video/assistant/changes";
 import { refsOf } from "@/lib/video/assistant/digest";
 import { measuresOf } from "@/lib/video/assistant/measures";
-import { VideoAssistant, type AssistantDeps, type LookLimits } from "@/lib/video/assistant/editor";
-import { WATCH_CAP_USD, type AssistantTurn } from "@/lib/video/assistant/types";
+import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
+import { lookLimits, WATCH_CAP_USD, type AssistantTurn, type LookLimits } from "@/lib/video/assistant/types";
 import { REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE } from "@/lib/video/assistant/prompt";
 import { filmFinder } from "@/lib/video/assistant/film";
 import { FIND_MOST_USD, FindFailed } from "@/lib/video/library/understanding/find";
@@ -1286,6 +1286,18 @@ describe("a review of the whole video (#557)", () => {
 });
 
 describe("watching a finished draft for automatic production (#584)", () => {
+  it("never may cost more than the four dollars the person agreed to, however long the video is (#603)", () => {
+    for (const pictures of [0, 40, 325, 560, 640, 5_000]) {
+      const { lookUsd, callUsd, callMs } = lookLimits(pictures);
+      expect(lookUsd).toBe(4);
+      expect(callUsd).toBeLessThanOrEqual(lookUsd);
+      expect(callUsd).toBeGreaterThanOrEqual(2);
+      expect(callMs).toBe(callUsd * 300_000);
+    }
+    // Its reading of the pictures may use more of that the more there are.
+    expect(lookLimits(560).callUsd).toBeGreaterThan(lookLimits(325).callUsd);
+  });
+
   const LAND = { title: "Let it land", scene: "S1", serious: true, problem: "It is over before it is felt, at 0:06.", fix: "Give it time.", changes: [{ do: "pause", line: "L2", seconds: 2 }] };
   const NAME = { title: "A better title", scene: "S1", serious: false, problem: "It says little.", fix: "Name it.", changes: [{ do: "title", scene: "S1", text: "Before dawn" }] };
   const SAY = { title: "Say it plainly", scene: "S2", serious: true, problem: "Nobody knows whose oven it is.", fix: "Name the owner.", changes: [{ do: "rewrite", line: "L3", text: "Then Anna's oven fails.", tone: null }] };

@@ -103,7 +103,7 @@ While a stand-in voice speaks a draft that is being [watched](video-autopilot.md
 A change with words to speak says how many are spoken again, and, when the video is then outside the length it was asked to be, that length too, which is accepted with it for just those words; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds, and US$2 and 600 seconds for the reading of the whole video a review begins with.
-In a video started since #603 that automatic production watches, what a look and its first reading may use grows with the pictures it is shown (`lookLimits()` in `pass.ts`): one every second and a half in a video of up to about a quarter of an hour, and at most 640 in a longer one.
+In a video started since #603 that automatic production watches, the first reading of a look may use more of the look's US$4 the more pictures it is shown, and the look itself never more than that (`lookLimits()` in `types.ts`): one every second and a half in a video of up to about a quarter of an hour, and at most 640 in a longer one.
 What a turn used is kept with the conversation and does not count against the video's own production budget.
 Measured on a five minute video, an answer took 3 to 20 seconds and about US$0.05 to US$0.09 at API prices, a whole new opening with new footage under a minute, and the preview followed two to four seconds later.
 

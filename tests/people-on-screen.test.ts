@@ -101,8 +101,10 @@ describe("the pictures a graphic may show, by the shot", () => {
   });
 
   it("are of the events a line cites, for that line only, with who may be in them", () => {
-    const events = eventsOffered([{ lineId: "l1", ranges: [{ mediaId: "film", inUs: 0, outUs: 3 * S }] }, { lineId: "l2", ranges: [{ mediaId: "film", inUs: 17 * S, outUs: 18 * S }] }], [TALK], 2);
+    const events = eventsOffered([{ lineId: "l1", ranges: [{ mediaId: "film", inUs: 0, outUs: 3 * S }] }, { lineId: "l2", ranges: [{ mediaId: "film", inUs: 17 * S, outUs: 18 * S }] }], [TALK], [{ label: "P2" }]);
     expect(events.map((p) => [p.label, p.value.frameUs! / S, p.lineIds])).toEqual([["P3", 6, ["l1"]], ["P4", 2, ["l1"]], ["P5", 18, ["l2"]]]);
+    // One left out before leaves a gap in the labels, and none is given twice.
+    expect(eventsOffered([{ lineId: "l1", ranges: [{ mediaId: "film", inUs: 0, outUs: 3 * S }] }], [TALK], [{ label: "P1" }, { label: "P3" }]).map((p) => p.label)).toEqual(["P4", "P5"]);
     const line = (id: string) => ({ id, text: "It is said.", seconds: 4, claims: [], asked: true });
     const input = graphicsEditorInput({ instruction: "", scenes: [{ kind: "narrator", sceneId: "s", title: "The pier", lines: [line("l1"), line("l2")], lineIds: ["l1", "l2"], has: [] }], graphics: [], pictures: events, planned: ["contrast: the lamp, lit and unlit"], taken: new Set(), fromFootage: true });
     expect(input).toContain("P5, for L2: Ada rowing, calm (from a moment with Ada Voss)");

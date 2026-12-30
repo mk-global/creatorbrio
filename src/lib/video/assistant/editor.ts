@@ -48,7 +48,7 @@ import { changesGone, oftenCorrected, type Correction } from "./lasted";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
 import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, REVIEW_ASK, REVIEW_PICK_PROMPT, REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, reviewRepairInput, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE } from "./prompt";
-import { ASSISTANT_LIMITS, ASSISTANT_MODEL, REVIEW_CAP_USD, REVIEW_LIMITS, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type AssistantContext, type DraftReview, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
+import { ASSISTANT_LIMITS, ASSISTANT_MODEL, REVIEW_CAP_USD, REVIEW_LIMITS, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type LookLimits, type AssistantContext, type DraftReview, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
 import { replacedBy, unchanged } from "./unchanged";
 
 export { ASSISTANT_MODEL };
@@ -116,12 +116,6 @@ export interface DraftLook {
   limits?: LookLimits;
   /** Stores the improvements as automatic production's own; a conflict when the video changed meanwhile. `scenes` are those they change. */
   commit(change: { id: string; baseRevision: number; summary: string; ops: ProductionOp[]; scenes: string[] }): Promise<"applied" | "conflict" | "refused">;
-}
-/** What a look may cost in all, and its first call, which is shown every picture. */
-export interface LookLimits {
-  lookUsd: number;
-  callUsd: number;
-  callMs: number;
 }
 type StoredTurn = AssistantTurn & {
   pid: number;
