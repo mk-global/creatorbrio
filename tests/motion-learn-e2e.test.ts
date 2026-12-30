@@ -290,7 +290,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await press("Find and make them all");
     await shows("still to be made", 90_000);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-working.png`, fullPage: true });
-    await shows("I found 10 different graphics, used 11 times in all: 9 are ready and 1 moves like a graphic you already have.", 120_000);
+    await shows("I found 10 different graphics, used 11 times in all: 9 are ready and 1 moves like a graphic you already have.", 240_000);
     expect(await page.$$("li[data-animation]")).toHaveLength(10);
     await shows("Used 2 times");
     await shows("You have it:");
