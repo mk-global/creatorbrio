@@ -34,4 +34,14 @@ describe("the animations kept of one video", () => {
     expect(ids(reference)).not.toContain("animation-1");
     expect(ids(reference)).not.toContain("animation-3");
   });
+
+  it("never lets go of anything a search for all graphics found, because it is its report (#606)", () => {
+    const found = Array.from({ length: KEPT + 20 }, (_, n) => animation(n, null));
+    const reference = holding([]);
+    reference.search = { count: null, ask: "", brandId: null, looked: true, found: found.map((a) => a.id) };
+    addAnimations(reference, found);
+    reference.animations[1].problem = { code: "failed", message: "It could not be made." };
+    addAnimations(reference, [animation(100, null)]);
+    expect(reference.animations).toHaveLength(KEPT + 21);
+  });
 });

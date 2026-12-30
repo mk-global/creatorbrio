@@ -149,9 +149,11 @@ export const lookEvery = (durationUs: number): number => {
   const seconds = durationUs / 1e6;
   return Math.max(seconds / LOOK.pictures, Math.min(2, Math.max(0.5, seconds / 120)));
 };
-export async function lookSheets(file: ReferenceFile, signal: AbortSignal): Promise<{ sheets: Sheet[]; every: number }> {
-  const every = lookEvery(file.durationUs);
-  return { sheets: await videoSheets(file, { every, most: LOOK.pictures, onSheet: LOOK.onSheet, box: { w: 316, h: 316 }, label: (s) => `${s.toFixed(1)} s` }, signal), every };
+/** Seconds between two pictures when every graphic is wanted (#606): the same for any length, so a longer video takes more looks and not coarser ones. */
+export const lookEveryForAll = (durationUs: number): number => Math.min(1, lookEvery(durationUs));
+export async function lookSheets(file: ReferenceFile, signal: AbortSignal, all = false): Promise<{ sheets: Sheet[]; every: number }> {
+  const every = all ? lookEveryForAll(file.durationUs) : lookEvery(file.durationUs);
+  return { sheets: await videoSheets(file, { every, most: all ? Number.MAX_SAFE_INTEGER : LOOK.pictures, onSheet: LOOK.onSheet, box: { w: 316, h: 316 }, label: (s) => `${s.toFixed(1)} s` }, signal), every };
 }
 
 /** A whole video on sheets, a picture `every` so many seconds and `most` at the most; `from` is the time of a sheet's first. */

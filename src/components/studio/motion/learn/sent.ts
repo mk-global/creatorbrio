@@ -4,7 +4,7 @@
  * stands beside every button that sends some; the privacy notes in Settings and
  * the README say the same in general.
  */
-import { makeCalls, mostCalls, watchCalls } from "@/lib/video/motion/reference-types";
+import { CALLS_FOR_EACH, makeCalls, mostCalls, watchCalls } from "@/lib/video/motion/reference-types";
 import { RESEARCH_LIMITS, researchCalls, researchWatches } from "@/lib/video/motion/research-types";
 
 export const COMPARED = "Very small grey pictures of the original go to Claude too, to compare the two.";
@@ -21,8 +21,15 @@ export const watchedAgain = `Asked again, the video's address, what you asked fo
 export const webLookedThrough = (left: number, looked = false): string =>
   `Google's Gemini watches the video on YouTube, in at most ${watchCalls(left, looked)} requests, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes the graphics, in at most ${makeCalls(left)} calls on your subscription.`;
 
-/** What looking through a video, or going on with it, sends. */
-export const searchSends = (web: boolean, count: number): string => (web ? webLookedThrough(count) : lookedThrough(mostCalls(count)));
+/** Looking for every graphic of a video, or going on with it (#606): how much it takes follows from the video, and no total is set. */
+export const allLookedThrough = (web: boolean): string =>
+  web
+    ? `Google's Gemini watches the video on YouTube, in one request and one more for each graphic found, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes each graphic, in at most ${CALLS_FOR_EACH - 1} calls on your subscription. ${NONE_TWICE}`
+    : `Small pictures of the whole video are sent to Claude on your subscription: at least one call for every six minutes of it, and at most ${CALLS_FOR_EACH} for each graphic found. ${NONE_TWICE}`;
+const NONE_TWICE = "Claude is told the names and descriptions of your graphics, to make none twice. There is no total, so a long video can use much of your plan; what is done is kept, and you can go on when the plan resets.";
+
+/** What looking through a video, or going on with it, sends; `count` is null for every graphic in it. */
+export const searchSends = (web: boolean, count: number | null): string => (count === null ? allLookedThrough(web) : web ? webLookedThrough(count) : lookedThrough(mostCalls(count)));
 
 export const researched = (count: number): string =>
   `Claude searches the web for your subject, chooses, and makes the graphics, in at most ${researchCalls(count)} calls on your subscription. It is told the names and descriptions of your graphics, to make none twice. YouTube is asked for the title and channel of the videos found. Google's Gemini watches up to ${RESEARCH_LIMITS.videos} videos on YouTube, in at most ${researchWatches(count)} requests, asked again when it is overloaded, and is sent only their addresses, the seconds to look at and what it saw there before. ${GOOGLE}`;

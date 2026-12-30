@@ -72,7 +72,8 @@ export interface MotionAsk {
   animationId?: string;
   startUs?: number;
   endUs?: number;
-  count?: number;
+  /** How many graphics a search makes at most, or every different one. */
+  count?: number | "all";
   resume?: true;
 }
 

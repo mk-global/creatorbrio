@@ -27,6 +27,8 @@ interface Props {
   animation: ReferenceAnimation;
   /** The graphic made from it, when it is still in the library. */
   graphic: GraphicSummary | null;
+  /** The graphic that already moves this way, when it is still in the library. */
+  coveredBy: GraphicSummary | null;
   /** Something about this animation is being worked on. */
   working: boolean;
   /** A search will come to it by itself. */
@@ -43,10 +45,10 @@ interface Props {
 const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const same = (a: TechniqueWords, b: TechniqueWords) => a.summary === b.summary && a.steps.join("\n") === b.steps.join("\n");
 
-export function AnimationCard({ reference, animation, graphic, working, waiting, open, onToggle, onAsk, onCorrected, onReload, onOpenGraphic }: Props) {
+export function AnimationCard({ reference, animation, graphic, coveredBy, working, waiting, open, onToggle, onAsk, onCorrected, onReload, onOpenGraphic }: Props) {
   const api = useStudioApi();
   const id = useId();
-  const { technique, problem } = animation;
+  const { technique, problem, covered, alsoUs = [] } = animation;
   // What is typed belongs to the reading it was typed over: a new study shows its own words.
   const [typed, setTyped] = useState<{ over: number; words: TechniqueWords } | null>(null);
   const words = typed?.over === animation.revision ? typed.words : null;
@@ -93,7 +95,8 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
             <span className="block text-[15px] font-semibold break-words text-ink">{name}</span>
             <span className="mt-0.5 block text-[13px] text-graphite">
               {clock(animation.startUs)} to {clock(animation.endUs)}
-              {graphic ? ` · Made: ${graphic.name}` : technique ? " · No graphic made yet" : ""}
+              {alsoUs.length > 0 && ` · Used ${alsoUs.length + 1} times`}
+              {graphic ? ` · Made: ${graphic.name}` : covered ? ` · You have it: ${coveredBy?.name ?? covered.name}` : technique ? " · No graphic made yet" : ""}
             </span>
           </span>
           <ChevronDown className={cn("size-5 shrink-0 text-graphite transition-transform", open && "rotate-180")} aria-hidden />
@@ -102,6 +105,19 @@ export function AnimationCard({ reference, animation, graphic, working, waiting,
       {open && (
         <div id={id} className="border-t border-rule p-5">
           {animation.why && <p className="mb-4 max-w-[80ch] text-[14px] text-graphite">{animation.why}</p>}
+          {alsoUs.length > 0 && <p className="mb-4 max-w-[80ch] text-[14px] text-graphite">Also at {alsoUs.map(clock).join(", ")}.</p>}
+          {covered && !graphic && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[10px] bg-ground px-4 py-3 text-[14px] text-ink">
+              <span className="min-w-0 flex-1 basis-[240px]">
+                {coveredBy ? `\u201c${coveredBy.name}\u201d in your library already moves this way, so no second one was made.` : `\u201c${covered.name}\u201d moved this way when this was looked at. It is not in your library any more.`} You can still make one below.
+              </span>
+              {coveredBy && (
+                <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenGraphic(coveredBy.id)}>
+                  Open it
+                </button>
+              )}
+            </div>
+          )}
           <div className={cn("grid items-start gap-5", graphic && "lg:grid-cols-2")}>
             <figure className={cn(!graphic && "max-w-[640px]")}>
               <figcaption className="mb-2 text-[13px] font-medium text-graphite">The original</figcaption>

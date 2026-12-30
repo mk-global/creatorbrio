@@ -257,7 +257,7 @@ export default function SettingsPage() {
           <p>
             When you describe or change a motion graphic, your words, the graphic, drawings of it, and the name, style words, colours and fonts of the brand you
             chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
-            corrected go to Claude too. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
+            corrected go to Claude too; when you ask for all unique graphics of a video, the names and descriptions of the graphics you have go with them, so that none is made twice. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
             again, to compare the two. The video file, its sound, its name and its place on this computer are never sent.
           </p>
           <p>

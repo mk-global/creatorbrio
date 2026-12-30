@@ -16,6 +16,9 @@
  *   through a whole video and then studies and makes each graphic it found, one
  *   after the other, keeping what is done with the reference: asked again after
  *   it stopped, it goes on and repeats no call whose result was kept.
+ * - A search for every graphic of a video (#606) has no total: it looks through
+ *   the video in as many parts as it is long, and makes each technique that the
+ *   library does not have yet. `ROW` failures one after the other stop it.
  * - A public video on the web (#530) is studied and searched the same way, with
  *   Gemini watching it (`gemini.ts`). That can take long, so requests that wait
  *   for it are worked on one at a time and never hold back the others.
@@ -33,13 +36,13 @@ import { geminiWatcher, WATCH_STOPS, WatchFailure, type WatchCode, type Watcher 
 import type { JobKind, JobStage, LibraryGraphic, MakeKind, MonthUsage, MotionContent, MotionJob, MotionUsage } from "./library-types";
 import { comparisonSheet, ReferenceFailure } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, getReference, newAnimation, ReferenceNotFound, webReference, type StoredReference } from "./reference-store";
-import { REFERENCE_LIMITS } from "./reference-types";
+import { foundReport, REFERENCE_LIMITS } from "./reference-types";
 import { chooseTechniques, findVideos } from "./research";
 import { changeResearch, getResearch, ResearchNotFound, type StoredResearch } from "./research-store";
 import { nothingMade, type ResearchPick } from "./research-types";
 import type { LearnedFrom, LeftOut, Technique } from "./reference-types";
-import { type Seen, bestOf, findGraphics, lookThroughWeb, stretchAround, studyTechnique, studyWebTechnique, WEB_LOOK_SECONDS, type Found, type Watching } from "./technique";
-import { createGraphic, getGraphic, GraphicNotFound, listGraphics, polishContent, saveContent } from "./store";
+import { type Seen, bestOf, coveredBy, everyOf, findEvery, findGraphics, isOwnFailure, lookThroughWeb, stretchAround, studyTechnique, studyWebTechnique, WEB_LOOK_SECONDS, type Found, type Watching } from "./technique";
+import { createGraphic, getGraphic, GraphicNotFound, libraryGraphics, listGraphics, polishContent, saveContent } from "./store";
 import { publicVideo, WebVideoFailure, type WebVideo } from "./youtube";
 
 const FILE = "motion-jobs.json";
@@ -48,6 +51,8 @@ const WAITING = 10;
 const KEPT = 30;
 /** Longer than any step of a job takes: one that got no further for so long was left by a server that is gone, even when its process id is in use again. */
 const LOST_MS = 3 * 3_600_000;
+/** Graphics in a row that fail for no reason of their own before a search for all of them stops: more would only fail the same way. */
+const ROW = 3;
 
 /** The technique as it stood when a graphic was asked for: correcting it later, or forgetting the video, does not change what is being made. */
 interface Learning {
@@ -85,6 +90,8 @@ export interface JobRequest {
   graphicId: string | null;
   reference?: MotionJob["reference"];
   researchId?: string;
+  /** A search for every graphic of the video. */
+  all?: true;
 }
 
 /** Failures that would meet every further call too: a search stops at them and can go on later. */
@@ -337,7 +344,7 @@ export class MotionJobs {
     await this.update(job.id, { stage: "studying" });
     // The subject of a research is not said to the one who watches: only the person's words about this video are.
     const ask = job.kind === "research" ? "" : job.kind === "search" ? (search?.ask ?? "") : job.instruction;
-    const about = { ask, seen: animation.why };
+    const about = { ask, seen: animation.why, only: job.all === true };
     const study = file ? await studyTechnique(file, animation, about, this.looking(job.id), signal) : await studyWebTechnique(web!, animation, about, this.watcher, this.watching(job.id, signal));
     await changeAnimation(referenceId, animationId, (a) => {
       // What the person wrote meanwhile stays.
@@ -358,11 +365,20 @@ export class MotionJobs {
       await this.update(job.id, { stage: "finding" });
       const { file, web, search, seen: looked } = reference;
       let found: Found[];
-      if (file) found = await findGraphics(file, { ...search, looked }, this.looking(job.id), signal, (seen) => changeReference(referenceId, (r) => void (r.seen = [...(r.seen ?? []), seen])));
+      if (file && search.count === null) {
+        found = await findEvery(file, { ask: search.ask, looked }, this.looking(job.id), signal, {
+          keep: (seen, missed) =>
+            changeReference(referenceId, (r) => {
+              r.seen = [...(r.seen ?? []), seen];
+              if (missed) r.search!.missed = [...(r.search!.missed ?? []), missed];
+            }),
+          onPart: (done, total) => this.update(job.id, { progress: { done, total, of: "parts" } }),
+        });
+      } else if (file) found = await findGraphics(file, { ask: search.ask, count: search.count!, looked }, this.looking(job.id), signal, (seen) => changeReference(referenceId, (r) => void (r.seen = [...(r.seen ?? []), seen])));
       else {
         const look = await lookThroughWeb(web!, search, this.watcher, this.watching(job.id, signal));
         await changeReference(referenceId, (r) => void (r.web!.durationUs = look.durationUs));
-        found = bestOf(look.seen, WEB_LOOK_SECONDS, look.durationUs, search.count);
+        found = search.count === null ? everyOf([look.seen], WEB_LOOK_SECONDS, look.durationUs) : bestOf(look.seen, WEB_LOOK_SECONDS, look.durationUs, search.count);
       }
       reference = await changeReference(referenceId, (r) => {
         const added = found.map((f) => newAnimation(f, f.why));
@@ -374,6 +390,7 @@ export class MotionJobs {
       console.info("[video motion] search_found", { jobId: job.id, count: found.length });
     }
     const { ask, count: wanted, found = [] } = reference.search!;
+    if (wanted === null) return this.makeAll(job, referenceId, found, signal);
     if (found.length === 0) return ask ? "I looked through the whole video and did not find what you described. Go to its moment and study that instead." : "I looked through the whole video and found no motion graphic worth learning from.";
     let finished = 0;
     let count = 0;
@@ -391,6 +408,44 @@ export class MotionJobs {
       ...(found.length < wanted ? [ask ? "I found no more of what you described in this video." : "I found no more worth learning from in this video."] : []),
       ...(unseen > 0 ? [`${unseen === 1 ? "One" : unseen} could not be looked at after being made, so check ${unseen === 1 ? "it" : "them"} yourself.`] : []),
     ].join(" ");
+  }
+
+  /** Studies every graphic that was found and makes those the library does not have, then says what came of all of them. */
+  private async makeAll(job: StoredJob, referenceId: string, found: readonly string[], signal: AbortSignal): Promise<string> {
+    let unseen = 0;
+    let row: string[] = [];
+    for (const [done, animationId] of found.entries()) {
+      await this.update(job.id, { progress: { done, total: found.length } });
+      let failure: unknown = null;
+      const made = await this.learn(job, referenceId, animationId, signal, { compare: true, onFailed: (error) => (failure = error) });
+      if (made === "unseen") unseen++;
+      row = isOwnFailure(failure) ? [...row, animationId] : [];
+      if (row.length < ROW) continue;
+      // It was not about these graphics, so they are left to be made when the search goes on; once, so that it always gets further.
+      await changeReference(referenceId, (r) => r.animations.filter((a) => row.includes(a.id) && !a.again).forEach((a) => Object.assign(a, { problem: null, again: true })));
+      throw failure;
+    }
+    await this.update(job.id, { progress: { done: found.length, total: found.length } });
+    const { search, animations } = await getReference(referenceId);
+    return [foundReport(search!, animations), ...(unseen > 0 ? [`${unseen === 1 ? "One" : unseen} could not be looked at after being made, so check ${unseen === 1 ? "it" : "them"} yourself.`] : [])].join(" ");
+  }
+
+  /** Whether the library already has what was read of an animation, which is then noted with it. A comparison that fails is no reason not to make it. */
+  private async covered(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal): Promise<boolean> {
+    await this.update(job.id, { stage: "comparing" });
+    const reference = await getReference(referenceId);
+    const { technique } = animationOf(reference, animationId);
+    if (!technique) return false;
+    // What was read of the graphics made from this video says more of how they move than their own few words.
+    const read = new Map(reference.animations.flatMap((a) => (a.graphicId && a.technique ? [[a.graphicId, `${a.technique.summary} ${a.technique.look}`] as const] : [])));
+    const theirs = (await libraryGraphics()).filter((g) => g.brandId === null || g.brandId === job.brandId).map(({ id, name, description }) => ({ id, name, description: [description, read.get(id)].filter(Boolean).join(" ") }));
+    const there = await coveredBy(technique, theirs, this.looking(job.id), signal).catch((error: unknown) => {
+      if (signal.aborted || !isOwnFailure(error)) throw error;
+      console.warn("[video motion] not_compared", { jobId: job.id, code: error.code });
+      return null;
+    });
+    if (there) await changeAnimation(referenceId, animationId, (a) => void (a.covered = { graphicId: there.id, name: there.name }));
+    return there !== null;
   }
 
   /** Researches a subject, a step at a time. What is done already is not done again. */
@@ -483,15 +538,16 @@ export class MotionJobs {
   }
 
   /** One graphic of a search: whether there is one in the end, and whether it was looked at. A failure that is only its own is kept with it and stops nothing. */
-  private async learn(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal, { collection, onMade }: { collection?: string; onMade?: (graphicId: string) => Promise<unknown> } = {}): Promise<boolean | "unseen"> {
+  private async learn(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal, { collection, onMade, compare, onFailed }: { collection?: string; onMade?: (graphicId: string) => Promise<unknown>; /** Not when the library has it already. */ compare?: true; onFailed?: (error: unknown) => void } = {}): Promise<boolean | "unseen"> {
     try {
       const before = (await getReference(referenceId)).animations.find((a) => a.id === animationId);
-      if (!before || before.problem) return false;
+      if (!before || before.problem || before.covered) return false;
       if (before.graphicId) {
         await onMade?.(before.graphicId);
         return true;
       }
       if (!before.technique && (await this.study(job, referenceId, animationId, signal)) !== null) return false;
+      if (compare && (await this.covered(job, referenceId, animationId, signal))) return false;
       const learning: Learning = { ...(await learningOf(referenceId, animationId)), ...(collection ? { collection } : {}) };
       const one: StoredJob = { ...job, kind: "create", instruction: "Make a reusable graphic with this technique.", learning };
       const saved: Saved = { graphic: null, from: null, now: null };
@@ -515,6 +571,7 @@ export class MotionJobs {
       return unseen ? "unseen" : true;
     } catch (error) {
       if (signal.aborted || error instanceof ReferenceNotFound || (error instanceof ReferenceFailure && error.code !== "unreadable_stretch") || ((error instanceof MotionFailure || error instanceof WatchFailure) && STOPS.includes(error.code))) throw error;
+      onFailed?.(error);
       const known = isTold(error);
       console.warn("[video motion] find_failed", { jobId: job.id, code: known ? error.code : "internal_error", name: (error as Error)?.name });
       await changeAnimation(referenceId, animationId, (a) => void (a.problem = { code: "failed", message: known ? error.message : "Something went wrong while this was being made. Try again." }));

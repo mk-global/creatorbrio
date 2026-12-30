@@ -25,7 +25,7 @@ export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVide
     if (job.compared) return COMPARED_IF_THERE;
     if (job.kind === "research") return goingOn ?? researched(RESEARCH_LIMITS.graphics);
     if (!job.reference) return null;
-    if (job.kind === "search") return goingOn ?? searchSends(job.web === true, REFERENCE_LIMITS.finds);
+    if (job.kind === "search") return goingOn ?? searchSends(job.web === true, job.all ? null : REFERENCE_LIMITS.finds);
     // Making a graphic of what was read in a video on the web sends nothing of it.
     if (job.web) return job.kind === "create" ? null : watchedAgain;
     return "Asked again, it sends small pictures of the video to Claude again.";

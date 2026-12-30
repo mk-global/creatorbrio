@@ -34,6 +34,7 @@ const STAGES: Record<JobStage, string> = {
   choosing: "Choosing the techniques worth having",
   finding: "Looking through the whole video",
   studying: "Looking closely at how it moves",
+  comparing: "Comparing it with the graphics you have",
   designing: "Designing the animation",
   checking: "Checking that it draws",
   looking: "Watching it back and putting right what is off",
@@ -41,7 +42,7 @@ const STAGES: Record<JobStage, string> = {
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
 export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" | "resultId" | "progress">): string =>
-  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `${progress.of === "videos" ? "Video" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
+  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `${progress.of === "videos" ? "Video" : progress.of === "parts" ? "Part" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
 
 /** The request that asks for a job once more: the same, or for a search or a research the rest of it. */
 export function againOf({ kind, instruction, brandId, graphicId, reference, researchId }: MotionJob): MotionAsk {

@@ -56,9 +56,9 @@ let originalCwd: string;
 const calls: MotionCall[] = [];
 /** How the stand-in answers each kind of call. */
 type Answer = (call: MotionCall) => unknown;
-let answers: { study: Answer; find: Answer; design: Answer; look: Answer };
+let answers: { study: Answer; find: Answer; design: Answer; look: Answer; compare: Answer };
 
-const kindOf = (c: MotionCall): keyof typeof answers => (c.input.includes("YOUR DESIGN:") ? "look" : c.files.size === 0 ? "design" : c.input.includes("Give at most") ? "find" : "study");
+const kindOf = (c: MotionCall): keyof typeof answers => (c.input.includes("YOUR DESIGN:") ? "look" : c.input.includes("THE LIBRARY HAS:") ? "compare" : c.files.size === 0 ? "design" : /Give (at most|every)/.test(c.input) ? "find" : "study");
 const made = (kind: keyof typeof answers) => calls.filter((c) => kindOf(c) === kind);
 const codes = (c: MotionCall) => Promise.all([...c.files.values()].map(codeOn));
 
@@ -136,7 +136,7 @@ const fresh = async () => {
 };
 beforeEach(async () => {
   calls.length = 0;
-  answers = { study: studied, find: () => ({ sheets: [], found: [] }), design: () => designed(), look: () => ({ good: true }) };
+  answers = { study: studied, find: () => ({ sheets: [], found: [] }), design: () => designed(), look: () => ({ good: true }), compare: () => ({ same: "" }) };
   await fresh();
 });
 
@@ -684,6 +684,147 @@ describe.skipIf(FFMPEG_MISSING)("finding the best graphics of a whole video", ()
     expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "assistant_failed" } });
     expect(await read(id)).toMatchObject({ animations: [], search: { looked: false } });
   });
+});
+
+describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
+  const seen = (first: number, last: number, kind: string, more: Record<string, unknown> = {}) => ({ first, last, kind, why: `It is ${kind}.`, worth: 3, again: [], same: 0, ...more });
+  const all = (found: unknown[]): Answer => async (c) => ({ sheets: await codes(c), found });
+  const long = async (seconds: number) => {
+    const file = await makeReferenceClip(clips, `every ${++copies}.mp4`, { seconds, at: [2], rate: seconds > 100 ? 2 : 30 });
+    return add(file);
+  };
+  /** Which part of the video a look is of. */
+  const part = (c: MotionCall) => Number(/part (\d+) of/.exec(c.input)?.[1] ?? 1);
+  const failing = () => {
+    throw new MotionFailure("assistant_failed", "Claude did not finish its answer. Try again.");
+  };
+
+  it("makes all of them however many there are, and none that the library already has", async () => {
+    const kinds = Array.from({ length: 14 }, (_, i) => seen(1 + i * 2.5, 2.5 + i * 2.5, `kind ${i + 1}`, { worth: i === 13 ? 5 : 3 }));
+    // Two that are there at the same time are two, and one used again is one.
+    kinds.push(seen(1, 2, "a corner note"), seen(36, 36.5, "kind 1 once more", { again: [39.5] }));
+    answers.find = all(kinds);
+    // The one described as already there is the first graphic this search made.
+    answers.compare = (c) => ({ same: made("compare").length === 16 ? /- (g\d+): A label that drops in/.exec(c.input)![1] : "" });
+    const { id } = await long(40);
+    expect((await ask({ kind: "search", referenceId: id, count: "all" })).body.job).toMatchObject({ kind: "search", all: true });
+    const [job] = await settled();
+    expect(job).toMatchObject({ status: "done", progress: { done: 16, total: 16 } });
+    expect(job.note).toBe("I found 16 different graphics, used 17 times in all: 15 are ready and 1 moves like a graphic you already have.");
+    expect(made("study")).toHaveLength(16);
+    expect(made("design")).toHaveLength(15);
+    const { search, animations } = await read(id);
+    expect(search).toMatchObject({ count: null, looked: true });
+    expect(animations.map((a) => a.why)).toContain("It is a corner note.");
+    expect(animations[0].why).toBe("It is kind 14.");
+    const [covered] = animations.filter((a) => a.covered);
+    expect(covered).toMatchObject({ graphicId: null, covered: { name: "A label that drops in" }, technique: { name: expect.any(String) }, alsoUs: [39_500_000] });
+    expect(animations.map((a) => a.graphicId)).toContain(covered.covered!.graphicId);
+    // Each study is told which of several it is about, and the comparison is told how the ones made here move.
+    expect(made("study")[0].input).toContain("Describe the one the quick look saw, and only that.");
+    expect(made("compare").at(-1)!.input).toMatch(/A label that drops in\. It appears low on the left\. A label for/);
+
+    // The person can still have their own made of it.
+    expect((await ask({ kind: "create", instruction: "Mine", referenceId: id, animationId: covered.id })).status).toBe(202);
+    await settled();
+    expect((await read(id)).animations.find((a) => a.id === covered.id)!.graphicId).not.toBeNull();
+  }, 300_000);
+
+  it("looks at every second of a long video in parts, tells each what was seen, and repeats no part after a stop", async () => {
+    let stop = true;
+    answers.find = async (c) => {
+      if (part(c) === 3 && stop) throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
+      const found = { 1: [seen(100, 102, "a label", { again: [200] })], 2: [seen(400, 402, "a label again", { same: 1 }), seen(718, 719.9, "a map", { worth: 5 })], 3: [seen(900, 901, "a chart"), seen(950, 951, "a label", { same: 2 })], 4: [] }[part(c)];
+      return { sheets: await codes(c), found };
+    };
+    const { id } = await long(1_100);
+    await ask({ kind: "search", referenceId: id, count: "all", instruction: "all of them" });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "plan_limit" }, progress: { done: 2, total: 4, of: "parts" } });
+    expect(made("find")[0].files.size).toBe(10);
+    expect(made("find")[0].input).toContain("one picture every 1.0 seconds, part 1 of 4 of the video, from 0 to 360 seconds");
+    expect(made("find")[0].input).toContain("all of them");
+
+    calls.length = 0;
+    stop = false;
+    await fresh();
+    expect((await ask({ kind: "search", referenceId: id, resume: true })).body.job.all).toBe(true);
+    const [job] = await settled();
+    expect(made("find").map(part)).toEqual([3, 4]);
+    // A repeat is not listed again, and one of a repeat is one of the first.
+    expect(made("find")[0].input).toMatch(/ALREADY SEEN in earlier parts:\n- 1: a label\. It is a label\.\n- 3: a map\. It is a map\.$/);
+    expect(job.note).toBe("I found 3 different graphics that fit what you described, used 6 times in all: 3 are ready.");
+    const { animations } = await read(id);
+    expect(animations.map((a) => [a.why, a.alsoUs ?? []])).toEqual([["It is a map.", []], ["It is a label.", [200e6, 400e6, 950e6]], ["It is a chart.", []]]);
+    // One still there where a part ends is studied into the next.
+    expect(animations[0].endUs).toBeGreaterThan(724e6);
+  }, 300_000);
+
+  it("says which stretch it could not look through, and stops when two in a row fail", async () => {
+    let failingParts = [2];
+    answers.find = async (c) => (failingParts.includes(part(c)) ? failing() : { sheets: await codes(c), found: part(c) === 1 ? [seen(100, 102, "a label")] : [] });
+    const { id } = await long(1_100);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0].note).toBe("I found one graphic: 1 is ready. I could not look through 6:00.0 to 12:00.0, so graphics there may be missing.");
+    expect(made("find").map(part)).toEqual([1, 2, 2, 3, 4]);
+
+    failingParts = [2, 3];
+    calls.length = 0;
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "assistant_failed" } });
+    expect(made("find").map(part)).toEqual([1, 2, 2, 3, 3]);
+    expect((await read(id)).search).toMatchObject({ looked: false, missed: [{ startUs: 360e6, endUs: 720e6 }] });
+    calls.length = 0;
+    failingParts = [];
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0].status).toBe("done");
+    expect(made("find").map(part)).toEqual([3, 4]);
+  }, 300_000);
+
+  it("stops at three failures in a row, tries those once more when it goes on, and then gets past them", async () => {
+    answers.find = all([1, 6, 11, 16, 21].map((at) => seen(at, at + 1, `kind ${at}`)));
+    let studies = 0;
+    answers.study = (c) => (++studies <= 6 ? failing() : studied(c));
+    const { id } = await long(40);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "assistant_failed" } });
+    expect(studies).toBe(3);
+    expect((await read(id)).animations.map((a) => a.problem)).toEqual([null, null, null, null, null]);
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0].status).toBe("failed");
+    expect(studies).toBe(6);
+    expect((await read(id)).animations.map((a) => a.problem?.code)).toEqual(["failed", "failed", "failed", undefined, undefined]);
+    expect(JSON.stringify(await read(id))).not.toContain('"again"');
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0].note).toBe("I found 5 different graphics: 2 are ready and 3 could not be made and say why.");
+    expect(made("find")).toHaveLength(1);
+  }, 300_000);
+
+  it("makes a graphic when it could not be compared, and stops there when the plan is used up", async () => {
+    answers.find = all([seen(1, 2, "a label"), seen(10, 11, "a map")]);
+    answers.compare = () => {
+      if (made("compare").length === 1) failing();
+      throw new MotionFailure("plan_limit", "Your Claude plan is at its limit. Try again when it resets.");
+    };
+    const { id } = await long(40);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "plan_limit" } });
+    expect((await read(id)).animations.map((a) => a.graphicId !== null)).toEqual([true, false]);
+    // The study it was compared from is kept.
+    answers.compare = () => ({ same: "" });
+    calls.length = 0;
+    await ask({ kind: "search", referenceId: id, resume: true });
+    await settled();
+    expect(calls.map(kindOf)).toEqual(["compare", "design", "look"]);
+  }, 300_000);
+
+  it("keeps the limit on a number, and says when there is nothing", async () => {
+    answers.find = all([]);
+    const { id } = await long(40);
+    for (const count of [9, 0, "every", null]) expect((await ask({ kind: "search", referenceId: id, count })).status, String(count)).toBe(count === null ? 202 : 400);
+    await settled();
+    await ask({ kind: "search", referenceId: id, count: "all", instruction: "maps" });
+    expect((await settled())[0].note).toBe("I looked through the video and did not find what you described. Go to its moment and study that instead.");
+  }, 300_000);
 });
 
 describe("the call that looks", () => {

@@ -8,7 +8,7 @@ export const REFERENCE_LIMITS = {
   /** The longest stretch one examination looks at. It limits an examination, never the video. */
   stretchUs: 8_000_000,
   shortestUs: 300_000,
-  /** The most graphics one search makes. */
+  /** The most graphics a search for a number of them makes. One for all of them has no total (#606). */
   finds: 8,
   steps: 16,
   step: 300,
@@ -62,11 +62,15 @@ export interface ReferenceAnimation {
   problem: { code: StudyProblem; message: string } | null;
   /** The latest graphic made from it. */
   graphicId: string | null;
+  /** Other moments of the video where a search for all graphics saw the same animation (#606). */
+  alsoUs?: number[];
+  /** The graphic of the library that already moves this way, so that none was made (#606). */
+  covered?: { graphicId: string; name: string };
 }
 
 export interface ReferenceSearch {
-  /** How many graphics to make at most. */
-  count: number;
+  /** How many graphics to make at most; null for every different one there is (#606). */
+  count: number | null;
   /** What the person asked to look for; empty for the best ones. */
   ask: string;
   /** The brand its graphics are for; null for every brand. */
@@ -75,7 +79,16 @@ export interface ReferenceSearch {
   looked: boolean;
   /** The animations it found, the best first. */
   found?: string[];
+  /** Stretches of the video that could not be looked through, though it was tried twice. */
+  missed?: Stretch[];
 }
+export interface Stretch {
+  startUs: number;
+  endUs: number;
+}
+
+/** Whether a search has still to come to an animation it found. */
+export const isLeft = (a: Pick<ReferenceAnimation, "graphicId" | "problem" | "covered">): boolean => !a.graphicId && !a.problem && !a.covered;
 
 /** A reference as the page sees it. */
 export interface ReferenceView {
@@ -110,8 +123,10 @@ export interface LearnedFrom {
 /** The most calls to Claude one search can make, what it makes included: two to look, and one study and five for each graphic. */
 export const SEARCH_CALLS = 2;
 export const mostCalls = (count: number): number => SEARCH_CALLS + count * 6;
-/** The most a search that stopped can still make, with `left` of what it found not made yet. */
-export const callsLeft = (search: Pick<ReferenceSearch, "count" | "looked">, left: number): number => mostCalls(search.looked ? left : search.count) - (search.looked ? SEARCH_CALLS : 0);
+/** The most a search for a number of graphics that stopped can still make, with `left` of what it found not made yet. */
+export const callsLeft = (search: { count: number; looked: boolean }, left: number): number => mostCalls(search.looked ? left : search.count) - (search.looked ? SEARCH_CALLS : 0);
+/** The most calls for each graphic when all are wanted: a study, a comparison with the library, and five to make it. */
+export const CALLS_FOR_EACH = 7;
 
 /** The most requests to Gemini: one to look through a public video, and one for each graphic found. An overloaded Gemini may be asked each of them again. */
 export const watchCalls = (count: number, looked = false): number => count + (looked ? 0 : 1);
@@ -123,4 +138,27 @@ export function clock(us: number): string {
   const tenths = Math.round(us / 1e5);
   const [h, m, s] = [Math.floor(tenths / 36_000), Math.floor(tenths / 600) % 60, (tenths % 600) / 10];
   return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s.toFixed(1).padStart(4, "0")}`;
+}
+
+/** What came of a search for every graphic of a video (#606), in words for the person. */
+export function foundReport({ ask, found = [], missed = [] }: Pick<ReferenceSearch, "ask" | "found" | "missed">, animations: readonly Pick<ReferenceAnimation, "id" | "graphicId" | "problem" | "covered" | "alsoUs">[]): string {
+  const all = animations.filter((a) => found.includes(a.id));
+  const n = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
+  const count = (is: (a: (typeof all)[number]) => boolean) => all.filter(is).length;
+  const problem = (a: (typeof all)[number]) => (a.graphicId || a.covered ? null : (a.problem?.code ?? null));
+  const parts = [
+    ...n(count((a) => a.graphicId !== null), "is ready", "are ready"),
+    ...n(count((a) => !a.graphicId && a.covered !== undefined), "moves like a graphic you already have", "move like graphics you already have"),
+    ...n(count((a) => problem(a) === "no_graphic"), "was only footage on a closer look", "were only footage on a closer look"),
+    ...n(count((a) => problem(a) !== null && problem(a) !== "no_graphic"), "could not be made and says why", "could not be made and say why"),
+    ...n(count(isLeft), "is still to be made", "are still to be made"),
+  ];
+  const again = all.reduce((sum, a) => sum + (a.alsoUs?.length ?? 0), 0);
+  const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
+  return [
+    all.length === 0
+      ? ask ? "I looked through the video and did not find what you described. Go to its moment and study that instead." : "I looked through the video and found no motion graphic."
+      : `I found ${all.length === 1 ? "one graphic" : `${all.length} different graphics`}${ask ? " that fit what you described" : ""}${again > 0 ? `, used ${all.length + again} times in all` : ""}: ${listed}.`,
+    ...(missed.length > 0 ? [`I could not look through ${missed.map((m) => `${clock(m.startUs)} to ${clock(m.endUs)}`).join(", ")}, so graphics there may be missing.`] : []),
+  ].join(" ");
 }

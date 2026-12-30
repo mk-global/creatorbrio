@@ -137,6 +137,21 @@ The words, names, faces, marks and artwork of the video are its own.
 2. **Studying** (`studyTechnique`, one call): at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch. Eight seconds limit one examination, not the video: every graphic a search finds has its own. The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
 3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read. A change or a variation asked for later is compared in the same way, for as long as the video is kept among the studied ones, and the page says so where it is asked.
 
+### All unique graphics
+
+A search can be asked for every different graphic of the video instead of a number of them (`count: "all"`, kept as `null`, #606).
+It is meant to be started and left, and has no total on what it finds or makes.
+
+- **Looking** (`findEvery`): a picture for every second, or closer in a video under two minutes, whatever its length, in parts of six minutes with one call each. A part is told what was seen before it, names repeats with their times, and leaves nothing out for being plain. When the person described something, everything that fits it is given.
+- **A part that fails** is tried once more and then told as a stretch that could not be looked through. Two in a row stop the search.
+- **Not twice** (`coveredBy`, one call): after its study, and before anything is designed, a technique is compared with the graphics of the library that are for every brand or for the search's own, those made earlier in the same search included. Two are one when other words, numbers, pictures, colours or lengths would turn one into the other. In doubt both are made. One that is there already is named on the page, and the person can still have their own made.
+- **Failures in a row**: three graphics that fail one after the other for no reason of their own stop the search and are left to be made when it goes on, once.
+- **The report** (`foundReport`) is worked out from what is kept with the video, so it can be read at any time: how many were found and how often they are used, made, there already, only footage on a closer look, not possible, and still to be made, with the stretches not looked through.
+
+Each graphic takes at most seven calls: the study, the comparison and five to make it.
+What bounds a search is the length of the video, what is in it, and the rules above; the limits on one call and on one graphic are the usual ones.
+A public video on the web is looked through by Gemini in one request, as for a number of graphics, and its techniques are compared in the same way.
+
 An animation is described before it is made, instead of giving the designer the pictures, for two reasons.
 The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.
 
@@ -156,7 +171,7 @@ Its place on this computer and its file name are never sent to Claude, and its p
 A video that was moved or changed is refused, and the page says so when it is opened, until it is back or chosen again.
 One the browser cannot play is shown as pictures and studied all the same.
 
-**What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts.
+**What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts. One for all unique graphics has no such number, and the page says that too.
 They run one after the other, on the subscription, under the rules above.
 What is done is kept as it is done: a search that was stopped, or whose server was, goes on when the person says so, for the brand it was begun for, and repeats no call whose result was kept, the two halves of a long look included.
 One search looks through a video at a time, and a request that is refused changes nothing that was there.
@@ -297,7 +312,10 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 - A graphic learned from a video on the web needs a closer look before it is used than one learned from a file ([above](#public-videos-on-youtube)). Its times are Gemini's, and the length of a video is what Gemini said it is.
 - Gemini's free plan limits how much can be watched in a day, and Google changes the limits. A video that is too long to be looked through at once can still have a moment of it studied.
 - Only YouTube's addresses can be named.
-- A search sees one picture every half second to two seconds, and fewer in a video over 36 minutes: a graphic that is there for less can be missed. Going to its moment finds it.
+- A search for a number of graphics sees one picture every half second to two seconds, and fewer in a video over 36 minutes: a graphic that is there for less can be missed. Going to its moment finds it.
+  A search for all of them sees one every second, so one that is there for less than that can still be missed.
+- Whether two graphics are one technique is Claude's judgement from descriptions; in doubt it keeps both.
+- A search that stopped because the plan was used up does not go on by itself when it resets: the person presses **Go on**.
 - A graphic longer than eight seconds is studied in its first eight.
 - What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.
 - An export of full-screen graphics takes a few seconds for each second of video.
