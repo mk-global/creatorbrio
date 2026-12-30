@@ -21,12 +21,22 @@ export const watchedAgain = `Asked again, the video's address, what you asked fo
 export const webLookedThrough = (left: number, looked = false): string =>
   `Google's Gemini watches the video on YouTube, in at most ${watchCalls(left, looked)} requests, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes the graphics, in at most ${makeCalls(left)} calls on your subscription.`;
 
-/** Looking for every graphic of a video, or going on with it (#606): how much it takes follows from the video, and no total is set. */
-export const allLookedThrough = (web: boolean): string =>
-  web
-    ? `Google's Gemini watches the video on YouTube, in one request and one more for each graphic found, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes each graphic, in at most ${CALLS_FOR_EACH - 1} calls on your subscription. ${NONE_TWICE}`
-    : `Small pictures of the whole video are sent to Claude on your subscription: at least one call for every six minutes of it, and at most ${CALLS_FOR_EACH} for each graphic found. ${NONE_TWICE}`;
-const NONE_TWICE = "Claude is told the names and descriptions of your graphics, to make none twice. There is no total, so a long video can use much of your plan; what is done is kept, and you can go on when the plan resets.";
+const NONE_TWICE = "Claude is told the names and descriptions of your graphics, to make none twice.";
+/**
+ * Looking for every graphic of a video, or going on with it (#606): how much it
+ * takes follows from the video, and no total is set. `left` is how many were
+ * found and are still to be made, null while the video is not looked through.
+ */
+export function allLookedThrough(web: boolean, left: number | null = null): string {
+  if (left !== null)
+    return web
+      ? `Google's Gemini watches the seconds of each on YouTube, in at most ${watchCalls(left, true)} requests, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes the graphics, in at most ${left * (CALLS_FOR_EACH - 1)} calls on your subscription. ${NONE_TWICE}`
+      : `Small pictures of the seconds that hold them are sent to Claude, in at most ${left * CALLS_FOR_EACH} calls on your subscription. ${NONE_TWICE}`;
+  const total = "There is no total, so a long video can use much of your plan; what is done is kept, and you can go on when the plan resets.";
+  return web
+    ? `Google's Gemini watches the video on YouTube, in one request and one more for each graphic found, asked again when it is overloaded. It is sent the video's address, what you write here and what it saw there before. ${GOOGLE} Claude makes each graphic, in at most ${CALLS_FOR_EACH - 1} calls on your subscription. ${NONE_TWICE} ${total}`
+    : `Small pictures of the whole video are sent to Claude on your subscription: at least one call for every six minutes of it, and at most ${CALLS_FOR_EACH} for each graphic found. ${NONE_TWICE} ${total}`;
+}
 
 /** What looking through a video, or going on with it, sends; `count` is null for every graphic in it. */
 export const searchSends = (web: boolean, count: number | null): string => (count === null ? allLookedThrough(web) : web ? webLookedThrough(count) : lookedThrough(mostCalls(count)));

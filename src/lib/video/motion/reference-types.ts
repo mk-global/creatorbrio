@@ -66,6 +66,8 @@ export interface ReferenceAnimation {
   alsoUs?: number[];
   /** The graphic of the library that already moves this way, so that none was made (#606). */
   covered?: { graphicId: string; name: string };
+  /** Its graphic could not be looked at after it was made (#606). */
+  unseen?: true;
 }
 
 export interface ReferenceSearch {
@@ -141,7 +143,7 @@ export function clock(us: number): string {
 }
 
 /** What came of a search for every graphic of a video (#606), in words for the person. */
-export function foundReport({ ask, found = [], missed = [] }: Pick<ReferenceSearch, "ask" | "found" | "missed">, animations: readonly Pick<ReferenceAnimation, "id" | "graphicId" | "problem" | "covered" | "alsoUs">[]): string {
+export function foundReport({ ask, found = [], missed = [] }: Pick<ReferenceSearch, "ask" | "found" | "missed">, animations: readonly Pick<ReferenceAnimation, "id" | "graphicId" | "problem" | "covered" | "alsoUs" | "unseen">[]): string {
   const all = animations.filter((a) => found.includes(a.id));
   const n = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
   const count = (is: (a: (typeof all)[number]) => boolean) => all.filter(is).length;
@@ -153,12 +155,14 @@ export function foundReport({ ask, found = [], missed = [] }: Pick<ReferenceSear
     ...n(count((a) => problem(a) !== null && problem(a) !== "no_graphic"), "could not be made and says why", "could not be made and say why"),
     ...n(count(isLeft), "is still to be made", "are still to be made"),
   ];
+  const unseen = count((a) => a.graphicId !== null && a.unseen === true);
   const again = all.reduce((sum, a) => sum + (a.alsoUs?.length ?? 0), 0);
   const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
   return [
     all.length === 0
       ? ask ? "I looked through the video and did not find what you described. Go to its moment and study that instead." : "I looked through the video and found no motion graphic."
       : `I found ${all.length === 1 ? "one graphic" : `${all.length} different graphics`}${ask ? " that fit what you described" : ""}${again > 0 ? `, used ${all.length + again} times in all` : ""}: ${listed}.`,
+    ...(unseen > 0 ? [`${unseen === 1 ? "One" : unseen} could not be looked at after being made, so check ${unseen === 1 ? "it" : "them"} yourself.`] : []),
     ...(missed.length > 0 ? [`I could not look through ${missed.map((m) => `${clock(m.startUs)} to ${clock(m.endUs)}`).join(", ")}, so graphics there may be missing.`] : []),
   ].join(" ");
 }

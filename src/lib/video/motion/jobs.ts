@@ -381,7 +381,7 @@ export class MotionJobs {
         found = search.count === null ? everyOf([look.seen], WEB_LOOK_SECONDS, look.durationUs) : bestOf(look.seen, WEB_LOOK_SECONDS, look.durationUs, search.count);
       }
       reference = await changeReference(referenceId, (r) => {
-        const added = found.map((f) => newAnimation(f, f.why));
+        const added = found.map((f) => ({ ...newAnimation(f, f.why), ...(r.search!.count === null ? { ofAll: true as const } : {}) }));
         addAnimations(r, added);
         r.search = { ...r.search!, looked: true, found: added.map((a) => a.id) };
         delete r.seen;
@@ -412,13 +412,12 @@ export class MotionJobs {
 
   /** Studies every graphic that was found and makes those the library does not have, then says what came of all of them. */
   private async makeAll(job: StoredJob, referenceId: string, found: readonly string[], signal: AbortSignal): Promise<string> {
-    let unseen = 0;
     let row: string[] = [];
     for (const [done, animationId] of found.entries()) {
       await this.update(job.id, { progress: { done, total: found.length } });
       let failure: unknown = null;
       const made = await this.learn(job, referenceId, animationId, signal, { compare: true, onFailed: (error) => (failure = error) });
-      if (made === "unseen") unseen++;
+      if (made === "unseen") await changeAnimation(referenceId, animationId, (a) => void (a.unseen = true));
       row = isOwnFailure(failure) ? [...row, animationId] : [];
       if (row.length < ROW) continue;
       // It was not about these graphics, so they are left to be made when the search goes on; once, so that it always gets further.
@@ -427,7 +426,7 @@ export class MotionJobs {
     }
     await this.update(job.id, { progress: { done: found.length, total: found.length } });
     const { search, animations } = await getReference(referenceId);
-    return [foundReport(search!, animations), ...(unseen > 0 ? [`${unseen === 1 ? "One" : unseen} could not be looked at after being made, so check ${unseen === 1 ? "it" : "them"} yourself.`] : [])].join(" ");
+    return foundReport(search!, animations);
   }
 
   /** Whether the library already has what was read of an animation, which is then noted with it. A comparison that fails is no reason not to make it. */

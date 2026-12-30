@@ -799,6 +799,42 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     expect(made("find")).toHaveLength(1);
   }, 300_000);
 
+  it("finds every graphic of a public video the same way, and stops when Gemini fails three in a row", async () => {
+    const { MotionJobs } = await import("@/lib/video/motion/jobs");
+    const { createReference, changeReference } = await import("@/lib/video/motion/reference-store");
+    const { WatchFailure } = await import("@/lib/video/motion/gemini");
+    const { sheets, ...answer } = { sheets: [], verdict: "graphic", why: "A label.", technique: TECHNIQUE };
+    void sheets;
+    let studies = 0;
+    const watched: { system: string; input: string }[] = [];
+    const jobs = new MotionJobs({
+      caller: async (c) => {
+        calls.push(c);
+        return answers[kindOf(c)](c);
+      },
+      sheet: async () => Buffer.from("png"),
+      watcher: async (w) => {
+        watched.push(w);
+        if (!w.stretch) return { length: 600, found: Array.from({ length: 9 }, (_, i) => seen(10 + i * 60, 12 + i * 60, `kind ${i}`, i === 0 ? { again: [300] } : {})) };
+        if (++studies <= 3) throw new WatchFailure("watch_failed");
+        return answer;
+      },
+    });
+    (globalThis as { __creatorbrioMotionJobs?: unknown }).__creatorbrioMotionJobs = jobs;
+    const { id } = await createReference({ web: { videoId: "abcDEF_12-3", title: "Maps", channel: "A Channel", width: 1920, height: 1080, durationUs: null } });
+    const request = { kind: "search", instruction: "", brandId: null, graphicId: null, reference: { id, animationId: null }, all: true } as const;
+    await jobs.start(request, () => changeReference(id, (r) => void (r.search = { count: null, ask: "", brandId: null, looked: false })));
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "watch_failed" } });
+    expect(studies).toBe(3);
+    expect(watched[0].input).toContain("Give every different graphic");
+    expect(watched[1].input).toContain("only that");
+    await jobs.start(request);
+    expect((await settled())[0].note).toBe("I found 9 different graphics, used 10 times in all: 9 are ready.");
+    // What the library has is told to Claude and never to Gemini.
+    expect(made("compare")).toHaveLength(9);
+    expect(JSON.stringify(watched)).not.toContain("THE LIBRARY HAS");
+  }, 300_000);
+
   it("makes a graphic when it could not be compared, and stops there when the plan is used up", async () => {
     answers.find = all([seen(1, 2, "a label"), seen(10, 11, "a map")]);
     answers.compare = () => {

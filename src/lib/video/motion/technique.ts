@@ -331,7 +331,7 @@ export async function findGraphics(file: ReferenceFile, { count, ask, looked = [
 /** Sheets in one part of a look for every graphic: six minutes at a picture a second. */
 export const PART_SHEETS = 10;
 /** Failures of one answer, which the next may not have. */
-export const isOwnFailure = (error: unknown): error is MotionFailure => error instanceof MotionFailure && (error.code === "assistant_failed" || error.code === "timed_out");
+export const isOwnFailure = (error: unknown): error is MotionFailure | WatchFailure => (error instanceof MotionFailure && (error.code === "assistant_failed" || error.code === "timed_out")) || (error instanceof WatchFailure && error.code === "watch_failed");
 
 /**
  * Looks through a whole video for every different graphic (#606), a part at a

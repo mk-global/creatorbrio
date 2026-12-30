@@ -98,11 +98,11 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
   const left = animations.filter((a) => found.includes(a.id) && isLeft(a));
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
-  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : search.count === null ? allLookedThrough(reference.web !== null) : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft({ count: search.count, looked: search.looked }, left.length));
+  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : search.count === null ? allLookedThrough(reference.web !== null, search.looked ? left.length : null) : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft({ count: search.count, looked: search.looked }, left.length));
   // How the last search ended, for a person who was not here when it did.
   const ended = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
   // A search for all of them says how far it is at any time, also when its request is no longer kept.
-  const closing = search?.count === null && found.length > 0 ? ((left.length === 0 && ended) || foundReport(search, reference.animations)) : ended;
+  const closing = search?.count === null && found.length > 0 ? foundReport(search, reference.animations) : ended;
   const nothing = search?.looked === true && found.length === 0 && !searching;
   const changing = library.jobs.filter((j) => j.kind === "change" && j.status !== "done" && j.status !== "cancelled" && animations.some((a) => a.graphicId === j.graphicId));
   const told = [...jobs, ...changing.filter((j) => !jobs.includes(j))].filter((j) => j.status === "running" || j.status === "failed");

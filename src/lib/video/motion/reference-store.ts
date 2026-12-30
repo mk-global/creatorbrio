@@ -18,7 +18,7 @@ const ID = /^reference-[0-9a-f-]{36}$/;
 export const KEPT = 40;
 
 /** `ask` is what the person asked to look at, for when it is studied again. */
-export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** It failed among others in a row and is tried once more (#606). */ again?: true };
+export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it (#606): it is part of that report, and takes no other's place. */ ofAll?: true; /** It failed among others in a row and is tried once more. */ again?: true };
 export interface StoredReference {
   format: 1;
   id: string;
@@ -57,8 +57,8 @@ export function referenceView({ id, file, web, search, animations, createdAt, up
     id,
     ...(file ? { name: file.name, web: null, durationUs: file.durationUs, ...displaySize(file.video) } : { name: web!.title, web: { videoId: web!.videoId, channel: web!.channel }, durationUs: web!.durationUs, width: web!.width, height: web!.height }),
     search,
-    animations: animations.map(({ leftOut, ask, again, ...animation }) => {
-      void [leftOut, ask, again];
+    animations: animations.map(({ leftOut, ask, ofAll, again, ...animation }) => {
+      void [leftOut, ask, ofAll, again];
       return animation;
     }),
     createdAt, updatedAt,
@@ -124,13 +124,14 @@ export const newAnimation = (stretch: { startUs: number; endUs: number; alsoUs?:
  * Adds animations, and lets go of the oldest that nothing was made from when
  * there are too many. A graphic never loses what it was learned from, and what
  * a search found stays until it was made or could not be. What a search for all
- * graphics found stays altogether, because it is that search's report.
+ * graphics found stays altogether and is not counted, so it neither goes nor
+ * pushes out what the person studied.
  */
 export function addAnimations(reference: StoredReference, added: StoredAnimation[]): void {
   reference.animations.push(...added);
   const coming = new Set(reference.search?.found);
-  for (let over = reference.animations.length - KEPT; over > 0; over--) {
-    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && (!coming.has(a.id) || (a.problem !== null && reference.search?.count !== null)));
+  for (let over = reference.animations.filter((a) => !a.ofAll).length - KEPT; over > 0; over--) {
+    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && !a.ofAll && (a.problem !== null || !coming.has(a.id)));
     if (at === -1) return;
     reference.animations.splice(at, 1);
   }
