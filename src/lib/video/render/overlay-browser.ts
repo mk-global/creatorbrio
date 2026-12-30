@@ -175,6 +175,8 @@ export interface BrowserSettings {
   executablePath: string;
   profileDir: string;
   canvas: { width: number; height: number };
+  /** The size the document is laid out at, when it is drawn smaller than that (#603). */
+  layout?: { width: number; height: number };
   fps: number;
   frameDeadlineMs: number;
   loadDeadlineMs: number;
@@ -285,7 +287,8 @@ export class OverlayBrowser {
     const animation = await page.createCDPSession();
     await animation.send("Animation.enable");
     await animation.send("Animation.setPlaybackRate", { playbackRate: 0 });
-    await page.setViewport({ width: this.settings.canvas.width, height: this.settings.canvas.height, deviceScaleFactor: 1 });
+    const { canvas, layout = canvas } = this.settings;
+    await page.setViewport({ width: layout.width, height: layout.height, deviceScaleFactor: canvas.width / layout.width });
     await this.load();
     this.ready = true;
   }
@@ -390,21 +393,49 @@ export class OverlayBrowser {
     if (state.pictures > 0) throw new RenderFailure("permanent", "overlay_picture_failed", "a motion graphic's picture could not be drawn");
   }
 
-  /** Seeks the document to a frame and captures it, under the frame deadline. */
-  async capture(frame: number): Promise<Buffer> {
+  /**
+   * Seeks the document to a frame and captures it, under the frame deadline. With `reuse` it answers null, and draws
+   * nothing, when the document looks as it did at the frame captured before: nothing in it changes but by its animations,
+   * so it does when each of them has come as far as then, or gives everything it animates the value it had.
+   */
+  async capture(frame: number, reuse?: false): Promise<Buffer>;
+  async capture(frame: number, reuse: boolean): Promise<Buffer | null>;
+  async capture(frame: number, reuse = false): Promise<Buffer | null> {
     this.fresh = false;
     const ms = overlayTimeSeconds(frame, this.settings.fps) * 1000;
     const page = this.page;
     const work = (async () => {
-      await page.evaluate((at: number) => {
-        for (const animation of document.getAnimations()) {
+      const changed = await page.evaluate((at: number) => {
+        type Seen = { came: string; properties: string[]; values: string };
+        const kept = window as unknown as { overlaySeen?: Map<Animation, Seen> };
+        const first = kept.overlaySeen === undefined;
+        const seen: Map<Animation, Seen> = (kept.overlaySeen ??= new Map());
+        const all = document.getAnimations();
+        for (const animation of all) {
           animation.pause();
           animation.currentTime = at;
         }
+        let changed = first;
+        for (const animation of all) {
+          const effect = animation.effect as KeyframeEffect | null;
+          const timing = effect?.getComputedTiming();
+          const came = `${timing?.progress} ${timing?.currentIteration}`;
+          const last = seen.get(animation);
+          if (last?.came === came) continue;
+          const properties: string[] = last?.properties ?? [...new Set((effect?.getKeyframes() ?? []).flatMap((k) => Object.keys(k)))].filter((p) => !["offset", "computedOffset", "easing", "composite"].includes(p));
+          const style = effect?.target ? getComputedStyle(effect.target, effect.pseudoElement) : null;
+          // What cannot be read counts as changed.
+          const read = style ? properties.map((p) => style.getPropertyValue(p.startsWith("--") ? p : p.replace(/[A-Z]/g, (c) => `-${c.toLowerCase()}`))) : [""];
+          const values = read.includes("") ? `at ${at}` : read.join("|");
+          if (last?.values !== values) changed = true;
+          seen.set(animation, { came, properties, values });
+        }
+        return changed;
       }, ms);
+      if (reuse && !changed) return null;
       return page.screenshot({ type: "png", omitBackground: true });
     })();
-    let outcome: Outcome<Uint8Array>;
+    let outcome: Outcome<Uint8Array | null>;
     try {
       outcome = await within(work, this.settings.frameDeadlineMs);
     } catch (error) {
@@ -416,6 +447,7 @@ export class OverlayBrowser {
     }
     this.check();
     const png = outcome.value;
+    if (png === null) return null;
     return Buffer.from(png.buffer, png.byteOffset, png.byteLength);
   }
 

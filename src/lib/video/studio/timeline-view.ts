@@ -25,6 +25,7 @@ const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.narration]: "Narration",
   [STUDIO_TRACKS.sounds]: "Sounds",
   [STUDIO_TRACKS.room]: "Film sound",
+  [STUDIO_TRACKS.beside]: "Film sound at cuts",
 };
 
 const ROLE_LABELS: Record<string, string> = {

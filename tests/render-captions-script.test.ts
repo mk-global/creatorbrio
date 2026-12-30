@@ -493,3 +493,23 @@ describe("an automatic caption in a narrated scene", () => {
     }
   });
 });
+
+describe("all that is said in a quotation's film (#600)", () => {
+  const line = { id: "line-1", text: "He never sent it.", author: { by: "system" }, spoken: { mediaId: "m", fromWordId: "w1", toWordId: "w4" } };
+  /** A quotation of one line of what its film says, laid with a track for the film's sound at cuts or without one. */
+  const quotation = (stored: string, { laid = true, author = "system" } = {}) => {
+    const doc = production({ stored, lines: [["line-1", line.text, []]], realized: true });
+    Object.assign(doc.script!.sections[0].lines[0], { spoken: line.spoken, author: { by: author } });
+    doc.storyboard!.scenes[0].cut = {};
+    if (laid) doc.timeline.tracks.push({ id: "t-beside", kind: "audio", role: "ambience", muted: false, clips: [] });
+    const clip = doc.timeline.tracks.flatMap((t): readonly { id: string }[] => t.clips).find((c) => c.id === "scene-1-cap")!;
+    return captionShown(doc, clip as GraphicsClip, 1).kind;
+  };
+  it("stays as it was laid while it holds the quoted line, and not in a video made before it", () => {
+    expect(quotation("Look at me. He never sent it. Did he?")).toBe("stored");
+    expect(quotation("Look at me. He never sent it. Did he?", { laid: false })).toBe("derived");
+    expect(quotation("Look at me. He never sent the letter.")).toBe("derived");
+    // Also where a person had a word of it put right: the line is what they made it, and the film says it.
+    expect(quotation("Look at me. He never sent it.", { author: "user" })).toBe("stored");
+  });
+});

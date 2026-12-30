@@ -19,6 +19,7 @@ import type { MediaUnderstanding, Moment, MomentPicture, Said } from "@/types/un
 import { onlyTitles, speakersNote, TOLD_AS, toWhom, wordsOver } from "@/lib/video/library/understanding/moment-index";
 import { LIMITS } from "@/lib/video/production/limits";
 import { fit } from "./research";
+import { ACCOUNT_EDITOR_ADDENDUM, accountOf, accountTitle, isAccount } from "./who-is-who";
 
 /**
  * Raised when a note's words, or what any model is told about one, change. Which notes research is given is not part of it:
@@ -61,6 +62,8 @@ export interface SeenMoment {
   mediaId: string;
   moment: Moment;
   note: string;
+  /** For what an account of the whole film says (#601): every moment it rests on, the one shown for it first. */
+  across?: readonly Moment[];
 }
 
 export const seenRange = ({ mediaId, moment }: SeenMoment): SourceRange => ({ mediaId, inUs: moment.startUs, outUs: moment.endUs });
@@ -103,13 +106,15 @@ export function noteHolds(note: string, words: string): boolean {
 /** The notes of some moments, to trace passages in. */
 export class SeenNotes {
   private readonly notes: Array<SeenMoment & { title: string; folded: string }>;
-  constructor(watched: ReadonlyArray<Pick<MediaUnderstanding, "mediaId" | "moments">>, nameOf: (mediaId: string) => string) {
-    this.notes = watched.flatMap(({ mediaId, moments }) =>
-      moments.filter(hasNote).map((moment) => {
+  constructor(watched: ReadonlyArray<Pick<MediaUnderstanding, "mediaId" | "moments"> & Partial<Pick<MediaUnderstanding, "story">>>, nameOf: (mediaId: string) => string) {
+    this.notes = watched.flatMap(({ mediaId, moments, story }) => [
+      ...moments.filter(hasNote).map((moment) => {
         const note = noteText(moment);
         return { mediaId, moment, note, title: seenTitle(nameOf(mediaId)), folded: normalizeForQuote(note) };
-      })
-    );
+      }),
+      // What is said of the film as a whole (#601) has a title of its own, so a passage from a moment's note is never looked for there.
+      ...accountOf({ moments, story }, hasNote).map((e) => ({ mediaId, moment: e.moments[0], note: e.text, across: e.moments, title: accountTitle(nameOf(mediaId)), folded: normalizeForQuote(e.text) })),
+    ]);
   }
 
   /** The one moment whose note holds a passage as whole words, in the video the source's title names; null when none does, or more than one. */
@@ -117,7 +122,9 @@ export class SeenNotes {
     const needle = normalizeForQuote(passage);
     if (needle.length < MIN_QUOTE_CHARS) return null;
     const found = this.notes.filter((n) => n.title === title && holds(n.folded, needle));
-    return found.length === 1 ? { mediaId: found[0].mediaId, moment: found[0].moment, note: found[0].note } : null;
+    if (found.length !== 1) return null;
+    const { mediaId, moment, note, across } = found[0];
+    return { mediaId, moment, note, ...(across ? { across } : {}) };
   }
 }
 
@@ -168,6 +175,6 @@ export const SEEN_EDITOR_ADDENDUM = `Some observations rest on what is seen in t
 
 /** A prompt with the instructions for what is seen, when any observation it goes with is shown with a note; the prompt itself otherwise. */
 export function withSeenRule(prompt: string, windows: Iterable<ReadonlyArray<object | string | null> | null> | null): string {
-  const seen = [...(windows ?? [])].some((of) => (of ?? []).some((w) => typeof w === "object" && w !== null && "note" in w));
-  return seen ? `${prompt}\n\n${SEEN_EDITOR_ADDENDUM}` : prompt;
+  const notes = [...(windows ?? [])].flatMap((of) => (of ?? []).flatMap((w) => (typeof w === "object" && w !== null && "note" in w ? [String(w.note)] : [])));
+  return [prompt, ...(notes.length > 0 ? [SEEN_EDITOR_ADDENDUM] : []), ...(notes.some(isAccount) ? [ACCOUNT_EDITOR_ADDENDUM] : [])].join("\n\n");
 }

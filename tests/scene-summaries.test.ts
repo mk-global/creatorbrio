@@ -564,4 +564,12 @@ describe("a video in production", () => {
     await writeFile(file, JSON.stringify(old));
     expect(await scenesAt("2026-12-01T00:00:00.000Z")).toBe(2);
   });
+
+  it("is read once by all that read the same footage, and again when that has changed", async () => {
+    await films(1);
+    const [one, other] = [await readCollectionLibrary(registry(), "film"), await readCollectionLibrary(registry(), "film")];
+    expect(other).toBe(one);
+    await look(server(stub().caller));
+    expect(await readCollectionLibrary(registry(), "film")).not.toBe(one);
+  });
 });

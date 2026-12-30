@@ -240,6 +240,8 @@ export interface EditorialFinding {
   severity: "material" | "minor";
   problem: string;
   fix: string;
+  /** What is wrong with a fact (#601): what the footage shows says otherwise, or nothing shows it. Only in a run that is asked for it. */
+  ground?: "contradicted" | "not_shown";
 }
 
 /** A title the chapter shows on screen, and the scenes that show it. */
@@ -691,10 +693,12 @@ export function parseFindings(output: unknown, view: ChapterView, items: readonl
       title = shown?.text ?? null;
     }
     const material = failsClosed(f.rubric as RubricItem) || (f.severity === "material" && title === null && view.story === null);
-    findings.push({ lineId, title, rubric: f.rubric as RubricItem, severity: material ? "material" : "minor", problem: (f.problem as string).trim(), fix: (f.fix as string).trim() });
+    findings.push({ lineId, title, rubric: f.rubric as RubricItem, severity: material ? "material" : "minor", problem: (f.problem as string).trim(), fix: (f.fix as string).trim(), ...(failsClosed(f.rubric as RubricItem) && isGround(f.ground) ? { ground: f.ground } : {}) });
   }
   return { ok: true, findings };
 }
+
+const isGround = (v: unknown): v is NonNullable<EditorialFinding["ground"]> => v === "contradicted" || v === "not_shown";
 
 /**
  * Whether stored findings can be used again: the shape and limits `parseFindings` enforces on an answer, so a damaged
@@ -713,6 +717,7 @@ export function isStoredFindings(value: unknown): value is EditorialFinding[] {
         // A source-driven run's findings may name interpretation (#409); a generated run's critic is never offered it.
         (SOURCE_RUBRIC_ITEMS as readonly unknown[]).includes(f.rubric) &&
         (f.severity === "material" || f.severity === "minor") &&
+        (f.ground === undefined || isGround(f.ground)) &&
         usable(f.problem, FINDING_TEXT) &&
         usable(f.fix, FINDING_TEXT)
     )

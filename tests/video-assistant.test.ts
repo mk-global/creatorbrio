@@ -3,6 +3,7 @@
  * what its changes do to a video's plan, what is told of them, when it asks
  * first, and that one press takes a request back whole.
  */
+import { createHash } from "node:crypto";
 import { mkdtemp, mkdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,7 +13,8 @@ import type { Change, Finder } from "@/lib/video/assistant/changes";
 import { refsOf } from "@/lib/video/assistant/digest";
 import { measuresOf } from "@/lib/video/assistant/measures";
 import { VideoAssistant, type AssistantDeps } from "@/lib/video/assistant/editor";
-import { WATCH_CAP_USD, type AssistantTurn } from "@/lib/video/assistant/types";
+import { lookLimits, REVIEW_CAP_USD, WATCH_CAP_USD, type AssistantTurn, type LookLimits } from "@/lib/video/assistant/types";
+import { REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE } from "@/lib/video/assistant/prompt";
 import { filmFinder } from "@/lib/video/assistant/film";
 import { FIND_MOST_USD, FindFailed } from "@/lib/video/library/understanding/find";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
@@ -24,6 +26,8 @@ import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { narrationLabel } from "@/lib/video/studio/assistant";
 import { stepLabel } from "@/lib/video/studio/history-labels";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { graphicBasis } from "@/lib/video/production/planned-graphics";
+import { STARTERS } from "@/lib/video/motion/starters";
 import type { Production, Scene } from "@/types/production";
 
 const ID = "prod-bakery";
@@ -55,6 +59,7 @@ let accepted: Record<string, string>[];
 let beforeUndo: (() => unknown) | null;
 let warning: { accepted: boolean } | undefined;
 let shorter: RunRecord["shorter"];
+let craft: boolean;
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -78,6 +83,16 @@ async function ask(text: string, ...said: unknown[]): Promise<AssistantTurn> {
 }
 const reply = (...changes: unknown[]) => ({ reply: "Done.", question: null, changes, lesson: null });
 
+/** A motion graphic automatic production chose for the first line, as it lies in the video. */
+function withGraphic(): void {
+  const design = structuredClone(STARTERS.find((s) => s.id === "starter-statistic")!.design);
+  const graphic = { design, values: { value: 4, label: "hours" }, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 }, from: { id: "starter-statistic", name: "Counting percentage" } };
+  const planned = structuredClone(doc());
+  planned.storyboard!.structure!.graphics = [{ id: "graphic-1", fromLineId: "line-1", toLineId: "line-1", basis: graphicBasis(planned, "line-1", "line-1")!, kind: "statistic", graphic, why: "The hour." }] as never;
+  planned.timeline.tracks.push({ id: STUDIO_TRACKS.motion, kind: "graphics", hidden: false, clips: [{ kind: "graphics", id: "graphic-1", start: 0, duration: 90, layer: "front", sceneId: "scene-1", plannedAt: 0, capability: { id: "graphics.motion", version: "1.0.0", params: graphic }, provenance: { by: "system", changeSetId: "cs-0" } }] } as never);
+  history = { ...history, current: planned };
+}
+
 beforeEach(async () => {
   workdir = await mkdtemp(path.join(tmpdir(), "assistant-"));
   await mkdir(path.join(workdir, "data"));
@@ -97,6 +112,7 @@ beforeEach(async () => {
   beforeUndo = null;
   warning = undefined;
   shorter = undefined;
+  craft = false;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
     { op: "initScript", origin: "generated" },
@@ -149,7 +165,7 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films" }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
@@ -388,6 +404,129 @@ describe("a request changes the video's plan (#556)", () => {
     expect(oven.scriptLineIds).toHaveLength(3);
     expect(line(oven.scriptLineIds[1])!.text).toBe("It is a small street.");
     expect(doc().storyboard!.structure).toMatchObject({ hookSceneId: "scene-2", direction: { ending: { holdMs: 3_000, fadeMs: 1_500 }, filmSound: "quiet" } });
+  });
+});
+
+describe("what is told of a change is what a viewer gets (#603)", () => {
+  const quote = async () => {
+    await ask("Let them say it", reply({ do: "quote", scene: "S1", words: "We have no bread today" }));
+    return scenes()[1].scriptLineIds[0];
+  };
+
+  it("does not play film without the picture it was chosen for, and takes the words with it that made room for it", async () => {
+    film = { ...film, wordless: async (found, ms) => ({ ...found.source, inUs: 45_000_000, outUs: 45_000_000 + ms * 1000 }) };
+    const list = [{ do: "remove_line", line: "L2" }, { do: "moment", scene: "S1", find: "an empty street at dawn", seconds: 3 }];
+    const turn = await ask("Show the street instead", reply(...list), { reply: "The street.", picks: { "1": 1 } }, reply(), {});
+    expect(heard[2]).toContain("the film cannot play by itself where this is seen: A closed shop front");
+    expect(turn.state).toBe("answered");
+    expect([scenes().length, line("line-2")]).toEqual([2, expect.anything()]);
+  });
+
+  it("does not put a picture where it is already", async () => {
+    const wish = { do: "footage", line: "L3", find: "a cold oven, smoking", still: false };
+    await ask("Show it", reply(wish), { reply: "Now we see it fail.", picks: { "1": 2 } });
+    const pinned = structuredClone(scenes()[1].cut);
+    await ask("Show it better", reply(wish), { reply: "Again.", picks: { "1": 2 } }, reply(), {});
+    expect(heard.at(-1)).toContain("that picture is under L3 already");
+    expect(scenes()[1].cut).toEqual(pinned);
+  });
+
+  it.each([
+    ["for all of a line", 3_000, null, true],
+    ["for a moment of it", 3_000, 0.5, false],
+    ["for all of a line nobody has timed", undefined, null, true],
+    ["for a moment of a line nobody has timed", undefined, 0.5, false],
+  ] as const)("puts no picture under a motion graphic that hides it %s, and only then", async (_, estimatedMs, seconds, refused) => {
+    withGraphic();
+    const planned = structuredClone(doc());
+    const said = planned.script!.sections.flatMap((s) => s.lines).find((l) => l.id === "line-1")!;
+    if (estimatedMs === undefined) delete said.estimatedMs;
+    else said.estimatedMs = estimatedMs;
+    const { design } = (planned.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.motion)!.clips[0] as unknown as { capability: { params: { design: { layers: Array<{ bleed?: boolean }> } } } }).capability.params;
+    const ground = { type: "rect", bleed: true, fill: "$background", ...(seconds === null ? {} : { tracks: [{ prop: "opacity", keys: [[0, 1], [seconds, 1], [seconds + 0.1, 0]] }] }) };
+    design.layers = [ground, ...design.layers.filter((l) => !l.bleed)];
+    history = { ...history, current: planned };
+    const was = structuredClone(scenes()[0].cut);
+    const turn = await ask("Show it", reply({ do: "footage", line: "L1", find: "a cold oven, smoking", still: false }), { reply: "The oven.", picks: { "1": 2 } }, reply());
+    if (refused) {
+      expect(turn.state).toBe("answered");
+      expect(heard.at(-1)).toContain("the motion graphic G1 fills the picture while L1 is said, so nobody would see the footage");
+      expect(scenes()[0].cut).toEqual(was);
+    } else {
+      // The graphic was laid by hand here, so a yes is asked for first.
+      expect(turn, JSON.stringify(turn)).toMatchObject({ state: "asking", changes: ["New footage under “The bakery opens at four, before anyone is awake.”: Smoke over a cold oven"], missed: [] });
+    }
+  });
+
+  it("leaves film it refused free for the next change of the same answer", async () => {
+    const given: Array<ReadonlyArray<{ inUs: number }>> = [];
+    film = {
+      ...film,
+      wordless: async (found, ms, used) => {
+        given.push(structuredClone(used));
+        const inUs = given.length === 1 ? 45_000_000 : found.source.inUs;
+        return { ...found.source, inUs, outUs: inUs + ms * 1000 };
+      },
+    };
+    const moment = (scene: string) => ({ do: "moment", scene, find: "an empty street at dawn", seconds: 3 });
+    await ask("Two looks at the street", reply(moment("S1"), moment("S2")), { reply: "The street.", picks: { "1": 1, "2": 1 } }, reply());
+    expect(heard.at(-1)).toContain("the film cannot play by itself where this is seen");
+    expect(given).toHaveLength(2);
+    expect(given[1]).toEqual(given[0]);
+  });
+
+  it("names what was so already beside what it changed", async () => {
+    await ask("A pause", reply({ do: "pause", line: "L1", seconds: 1 }));
+    const turn = await ask("A pause after both", reply({ do: "pause", line: "L1", seconds: 1 }, { do: "pause", line: "L2", seconds: 1 }));
+    expect(turn).toMatchObject({ state: "changed", changes: ["1 second of quiet after “Its owner has not slept in through a winter yet.”"], missed: ["1 second of quiet after “The bakery opens at four, before anyone is awake.”: it was so already, so nothing changed there"] });
+  });
+
+  it("tells the room the film leaves, and refuses one that would change nothing", async () => {
+    await quote();
+    let most = 700;
+    film = { ...film, room: async (_quoted, { afterMs }) => ({ beforeMs: 120, afterMs: Math.min(afterMs, most), nextMs: most, previousMs: null, alsoBefore: "", alsoAfter: "" }) };
+    const turn = await ask("Let it land", reply({ do: "room", scene: "S2", before: null, after: 3 }), reply());
+    expect(turn.state).toBe("answered");
+    expect(heard.at(-1)).toContain("nothing would change: the film really plays 0.1 s before and 0.7 s after the quoted words");
+    most = 2_200;
+    expect((await ask("Let it land", reply({ do: "room", scene: "S2", before: null, after: 3 }))).changes![0]).toMatch(/^The film plays 0\.1 seconds? before and 2\.2 seconds after .*, as far as nobody else speaks$/);
+  });
+
+  it("corrects what the caption of a film's line shows, when that is what is said, and nothing else of the line", async () => {
+    const id = await quote();
+    const was = structuredClone(line(id)!);
+    film = { ...film, misheard: async (_spoken, text) => (text.includes("bred") ? null : "that is not close enough to the sound of what was heard there") };
+    await ask("She says something else", reply({ do: "caption_words", line: "L3", text: "Close the bakery." }), reply());
+    expect(heard.at(-1)).toContain("not close enough to the sound");
+    expect(line(id)!.text).toBe(was.text);
+    const turn = await ask("It is misspelt", reply({ do: "caption_words", line: "L3", text: "We have no bred today, Anna." }));
+    expect(turn).toMatchObject({ state: "changed", narration: null, changes: [expect.stringContaining("The caption of the film's words")] });
+    expect(line(id)).toMatchObject({ text: "We have no bred today, Anna.", spoken: was.spoken, claimIds: was.claimIds });
+    await ask("And the first line", reply({ do: "caption_words", line: "L1", text: "The bakery opens at five." }), reply());
+    expect(heard.at(-1)).toContain("L1 is the narrator's");
+  });
+
+  it("does not set a sound that is never heard", async () => {
+    await quote();
+    await ask("Louder", reply({ do: "film_sound", scene: "S2", level: "present" }), reply());
+    expect(heard.at(-1)).toContain("S2 is the film's own words, which are heard as they are");
+    await ask("The street", reply({ do: "moment", scene: "S1", find: "an empty street at dawn", seconds: 3 }), { reply: "The street.", picks: { "1": 1 } });
+    await ask("Without its song", reply({ do: "film_sound", scene: "S2", level: "off" }), reply());
+    expect(heard.at(-1)).toContain("S2 is film by itself, which plays with its own sound in this video");
+    craft = true;
+    expect(await ask("Without its song", reply({ do: "film_sound", scene: "S2", level: "off" }))).toMatchObject({ state: "changed", changes: ["The moment of film plays without its own sound"] });
+    expect(scenes()[1].cut).toMatchObject({ filmSound: "off", moment: { mediaId: FILM } });
+  });
+
+  it("takes a motion graphic of the plan away, by the label it is printed with", async () => {
+    withGraphic();
+    const turn = await ask("I don't need the number", reply({ do: "graphic", graphic: "G1" }));
+    expect(heard[0]).toContain("a motion graphic G1: ");
+    expect(turn, JSON.stringify(turn)).toMatchObject({ state: "changed", changes: [expect.stringMatching(/^The motion graphic under “The bakery opens/)] });
+    expect(doc().storyboard!.structure!.graphics![0]).toMatchObject({ id: "graphic-1", removed: true });
+    expect(doc().timeline.tracks.find((t) => t.id === STUDIO_TRACKS.motion)!.clips).toEqual([]);
+    await ask("And the number", reply({ do: "graphic", graphic: "G1" }), reply());
+    expect(heard.at(-1)).toContain("there is no motion graphic G1");
   });
 });
 
@@ -908,6 +1047,24 @@ describe("a review of the whole video (#557)", () => {
     expect(JSON.stringify(turn)).not.toMatch(/"work"|"from"|"picks"|costUsd/);
   });
 
+  it("has the film say only what is said where the scene is, and is told what that is (#603)", async () => {
+    edit([{ op: "addScene", scene: { ...scene("scene-film", "The street", []), cut: { moment: { mediaId: FILM, inUs: 1_000_000, outUs: 4_000_000 } } }, afterSceneId: "scene-1" } as ProductionOp]);
+    const looked: unknown[] = [];
+    const { words } = film;
+    film = { ...film, words: async (said, near, there) => (looked.push(there), there?.only ? null : words(said, near)), saidThere: async (at) => at.map(() => "“There is none left, Anna.”") };
+    const wrong = idea("Let him say it", { do: "quote", scene: "S1", words: "We have no bread today" });
+    const turn = await review(false, { works: "The first line.", ideas: [LAND, wrong] }, { ideas: [] });
+    expect(turn.review!.ideas.map((i) => i.title)).toEqual(["Let it land"]);
+    // The scene after it is where the quotation would lead.
+    expect(looked).toEqual([{ film: [{ mediaId: FILM, inUs: 1_000_000, outUs: 4_000_000 }], only: true }]);
+    expect(heard[1]).toContain("in the film this scene shows");
+    expect(heard[1]).toContain("What is said there: “There is none left, Anna.”");
+    // A person who asks for it may have it from anywhere.
+    looked.length = 0;
+    expect((await ask("Let them say it", reply({ do: "quote", scene: "S1", words: "We have no bread today" }))).state).toBe("changed");
+    expect(looked).toContainEqual(expect.objectContaining({ only: false }));
+  });
+
   it("makes one idea alone and the others later, each as one step, and offers a made one again once it is taken back", async () => {
     const { id } = await review(false, { works: "The first line.", ideas: [LAND, NAME] });
     const before = plan();
@@ -1124,7 +1281,7 @@ describe("a review of the whole video (#557)", () => {
     const same = idea("As it is", { do: "title", scene: "S1", text: "Four o'clock" });
     const turn = await review(false, { works: "The first line.", ideas: [same, NAME] }, { ideas: [] });
     expect(turn.review!.ideas.map((i) => i.title)).toEqual(["A better title"]);
-    expect(heard[1]).toContain("leave the video exactly as it is");
+    expect(heard[1]).toContain("leaves the video as it already is");
     // A scene the creator turned down stays so: nothing about the change itself says that, only the rules of a video.
     edit([{ op: "setSceneStatus", sceneId: "scene-1", status: "rejected" }]);
     const next = await review(false, { works: "The first line.", ideas: [LAND] }, { ideas: [] });
@@ -1195,7 +1352,7 @@ describe("watching a finished draft for automatic production (#584)", () => {
     generation++;
     return "applied" as const;
   };
-  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string> }, ...said: unknown[]) => {
+  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string>; limits?: LookLimits }, ...said: unknown[]) => {
     answers = said;
     const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit, ...look }, new AbortController().signal);
     return { review, turn: (await assistant.view(ID)).turns.at(-1)! };
@@ -1224,6 +1381,32 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(line("line-3")!.author).not.toBe("user");
     expect(accepted).toEqual([]);
     expect(notified).toEqual([]);
+  });
+
+  it("reads what is really delivered and by the new rules only in a video started by them (#603)", async () => {
+    followsRunning();
+    const systems: string[] = [];
+    const caller = deps().caller!;
+    deps().caller = (request, signal) => (systems.push(request.system), caller(request, signal));
+    deps().loudness = async () => ({ db: [-20], everyS: 0.5 });
+    const ideas = { works: "", ideas: [{ ...LAND, changes: [{ do: "pause", line: "L9", seconds: 2 }] }] };
+    await watch({}, ideas, { works: "", ideas: [] });
+    craft = true;
+    await watch({}, ideas, { works: "", ideas: [] });
+    expect(systems).toEqual([WATCHED_REVIEW_PROMPT_BEFORE, REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT, REVIEW_PROMPT]);
+    // Its instructions are what was asked of it before: a word of them changed would ask an older video something new.
+    expect(createHash("sha256").update(WATCHED_REVIEW_PROMPT_BEFORE + REVIEW_PROMPT_BEFORE).digest("hex")).toBe("b1b51aba99966c35f7517af7948db1b909a6303e64c5ea1599b40abc7d05de4b");
+    for (const rule of ["measured in this cut: believe it", "corrected twice already", '"do":"caption_words"', '"do":"graphic"']) expect(WATCHED_REVIEW_PROMPT).toContain(rule);
+  });
+
+  it("leaves a motion graphic in a scene the creator holds, and still makes its other ideas (#603)", async () => {
+    followsRunning();
+    withGraphic();
+    craft = true;
+    const { turn } = await watch({}, { works: "", ideas: [{ ...LAND, title: "No number", changes: [{ do: "graphic", graphic: "G1" }] }, SAY], open: [] }, { works: "", ideas: [] });
+    expect(heard[1]).toContain('"No number": G1 lies in a scene the creator made or changed by hand, so it stays');
+    expect(turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["Say it plainly", true]]);
+    expect(doc().storyboard!.structure!.graphics![0].removed).toBeUndefined();
   });
 
   it("leaves a line the creator brought back as it is, though automatic production wrote it (#594)", async () => {
@@ -1325,6 +1508,19 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(made).toBe(1);
   });
 
+  it.each([40, 325, 326, 560, 640])("costs four dollars at most and its first reading half, so one cut off is made once more, for a video shown in %i pictures (#603)", async (pictures) => {
+    followsRunning();
+    expect(WATCH_CAP_USD).toBe(4);
+    const caps: number[] = [];
+    const times: number[] = [];
+    deps().caller = async ({ capUsd, timeoutMs }) => (caps.push(capUsd), times.push(timeoutMs!), { status: "uncertain", costUsd: null, message: "the model call timed out", cutOff: true });
+    expect((await watch({ limits: lookLimits(pictures) })).review).toMatchObject({ failed: expect.any(String), costUsd: null });
+    expect(caps).toEqual([REVIEW_CAP_USD, REVIEW_CAP_USD]);
+    expect(caps[0] + caps[1]).toBeLessThanOrEqual(4);
+    // Only the time grows, with the pictures.
+    expect(times[0]).toBe(Math.round(600_000 * Math.max(1, pictures / 325)));
+  });
+
   it("begins no call and no search that what is set aside for it may not cover", async () => {
     followsRunning();
     let spent = 0;
@@ -1366,6 +1562,22 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(searches.spent!()).toEqual({ usd: 0.1, known: true });
     await expect(searches.film("a street")).rejects.toBeInstanceOf(FindFailed);
     expect(searches.spent!()).toEqual({ usd: 0.1 + FIND_MOST_USD, known: false });
+  });
+
+  it("takes the time the video's length allows, and tells what is measured on the file afterwards in place of what was (#603)", async () => {
+    followsRunning();
+    const caps: Array<[number, number]> = [];
+    const real = deps().caller;
+    deps().caller = (request, signal) => (caps.push([request.capUsd, request.timeoutMs!]), real!(request, signal));
+    const { turn } = await watch({ limits: { callMs: 1_050_000 } }, { works: "The first line.", ideas: [], open: ["The film is too dark at 0:12."] });
+    expect(caps).toEqual([[2, 1_050_000]]);
+    await assistant.measured(ID, ["At 0:20 a word is not heard."]);
+    await assistant.measured(ID, [...turn.review!.open!, "At 0:31 it is suddenly louder."]);
+    const now = (await assistant.view(ID)).turns.at(-1)!;
+    expect(now.review!.open).toEqual([...turn.review!.open!, "At 0:31 it is suddenly louder."]);
+    expect(now).not.toHaveProperty("measured");
+    await assistant.measured(ID, []);
+    expect((await assistant.view(ID)).turns.at(-1)!.review!.open).toEqual(turn.review!.open);
   });
 
   it("does not count when Claude could not be started or the plan did not carry it, and does when it was asked and did not answer", async () => {

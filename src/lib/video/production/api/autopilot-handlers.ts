@@ -36,7 +36,7 @@ import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject
 const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f]/;
 
 export function autopilotFor(ctx: ApiContext) {
-  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now, renderIdleMs: RENDER_IDLE_MS, watchDraft: async (productionId, look, signal) => (await import("../../assistant/api")).assistantFor(ctx).improveDraft(productionId, look, signal) });
+  return autopilotController({ dataDir: ctx.dataDir, store: ctx.store, media: ctx.media, renders: ctx.renders, moments: ctx.finder, now: ctx.now, renderIdleMs: RENDER_IDLE_MS, watchDraft: async (productionId, look, signal) => (await import("../../assistant/api")).assistantFor(ctx).improveDraft(productionId, look, signal), tellMeasured: async (productionId, facts) => (await import("../../assistant/api")).assistantFor(ctx).measured(productionId, facts) });
 }
 
 /** Called after a change set, history command or run end someone applied; a production without a run is left alone. */
@@ -228,7 +228,7 @@ export function startAutopilot(request: Request): Promise<Response> {
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
     // A new run researches, checks and scripts (#345); a run started before keeps its own pipeline.
-    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, treats: true as const, correctsOnly: true as const, steadySound: true as const, ...(mediaIds ? { mediaIds } : {}) }, watches: true as const }) });
+    const started = await autopilotFor(ctx).start(productionId, (budget as number | undefined) ?? undefined, { pipeline: "narrated", choosesGraphics: true, ...(narrationCharacters === undefined ? {} : { narrationCapCharacters: narrationCharacters }), ...(collectionId === undefined ? {} : { source: { collectionId: collectionId as string, choosesFootage: true as const, readsSeen: true as const, treats: true as const, correctsOnly: true as const, steadySound: true as const, craft: true as const, ...(mediaIds ? { mediaIds } : {}) }, watches: true as const }) });
     if (!started.ok) return controlResponse(started);
     return okResponse({ status: "started", productionId, run: runView(started.status) }, 201);
   });

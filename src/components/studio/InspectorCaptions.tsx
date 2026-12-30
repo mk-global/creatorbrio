@@ -55,6 +55,7 @@ export function InspectorCaptions({ draft, change, submit, errors, durationFrame
         value={draft.position}
         options={[
           { value: "lower", label: "Lower" },
+          { value: "raised", label: "Raised" },
           { value: "center", label: "Centre" },
         ]}
         onChange={(position) => change({ ...draft, position })}

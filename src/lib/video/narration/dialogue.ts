@@ -22,16 +22,21 @@ export const DIALOGUE_MAX_CHARS = 2_000;
 /** The most of the text before and after that a dialogue request may carry. */
 export const DIALOGUE_CONTEXT_CHARS = 100;
 
-/** Each tone as the cue v4 reads. Cues are plain-language directions, not an enumeration; these are short and about the voice only. */
+/**
+ * Each tone as the cue v4 reads: plain-language directions, short and about the voice only. v4 has no speed to set, so
+ * the pace a tone is said at is part of its cue (#601); one word alone left a joke and a loss to the same tempo.
+ */
 export const TONE_CUES: Readonly<Record<NarrationTone, string>> = {
-  curious: "[curious]",
-  warm: "[warmly]",
-  amused: "[amused]",
-  dry: "[dry, deadpan]",
-  reflective: "[reflective]",
-  serious: "[serious]",
-  tense: "[tense]",
+  curious: "[curious, light, a little quicker]",
+  warm: "[warm, gentle, unhurried]",
+  amused: "[amused, light, quick]",
+  dry: "[dry, deadpan, unhurried]",
+  reflective: "[quiet, reflective, slower]",
+  serious: "[serious, plain, steady pace]",
+  tense: "[low, tense, measured pace]",
 };
+/** Raised when a cue's words change: a take directed by one names it (`dialogueDelivery`), and one bought under the words before is still its scene's take (`earlierNarrateInputs`). The first, before #601, named none. */
+export const TONE_CUES_VERSION = 2;
 
 /** The tones a section is spoken in, by the word each starts at: its lines' own, or one for all of it. A tone that repeats the one before it is left out. */
 export function tonesOf(direction: SectionDirection | NarrationDirection): Array<{ atWordIndex: number; tone: NarrationTone }> {

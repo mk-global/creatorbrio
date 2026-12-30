@@ -10,9 +10,10 @@
  * spawn without a shell.
  *
  * Discovery: `CREATORBRIO_FFMPEG` / `CREATORBRIO_FFPROBE` /
- * `CREATORBRIO_WHISPER_CLI` when set (an absolute path), else the usual
+ * `CREATORBRIO_WHISPER_CLI` / `CREATORBRIO_TESSERACT` when set (an absolute path), else the usual
  * install locations, else the absolute folders on `PATH`. Tools always run by
- * absolute path. whisper.cpp's `whisper-cli` checks narration (#348).
+ * absolute path. whisper.cpp's `whisper-cli` checks narration (#348), and
+ * Tesseract, which nothing needs, reads subtitles kept as pictures (#600).
  * A tool runs with the server's environment less the provider keys
  * (`withoutProviderSecrets`).
  */
@@ -22,9 +23,9 @@ import type { Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
 import { withoutProviderSecrets } from "@/lib/provider-secrets";
 
-export type Tool = "ffmpeg" | "ffprobe" | "whisper-cli";
+export type Tool = "ffmpeg" | "ffprobe" | "whisper-cli" | "tesseract";
 
-const ENV: Record<Tool, string> = { ffmpeg: "CREATORBRIO_FFMPEG", ffprobe: "CREATORBRIO_FFPROBE", "whisper-cli": "CREATORBRIO_WHISPER_CLI" };
+const ENV: Record<Tool, string> = { ffmpeg: "CREATORBRIO_FFMPEG", ffprobe: "CREATORBRIO_FFPROBE", "whisper-cli": "CREATORBRIO_WHISPER_CLI", tesseract: "CREATORBRIO_TESSERACT" };
 const DIRS = ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin"];
 const resolved = new Map<Tool, string | null>();
 
@@ -38,7 +39,7 @@ export function toolPath(tool: Tool): string | null {
   for (const candidate of candidates) {
     // Runtime lookups, not build input: the ignore comments stop Next.js tracing the whole project.
     if (!existsSync(/*turbopackIgnore: true*/ candidate)) continue;
-    const probe = crossSpawn.sync(candidate, ["-version"], { stdio: "ignore", timeout: 5000 });
+    const probe = crossSpawn.sync(candidate, [tool === "tesseract" ? "--version" : "-version"], { stdio: "ignore", timeout: 5000 });
     if (probe.status === 0) {
       found = candidate;
       break;

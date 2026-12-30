@@ -214,6 +214,8 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
       overlay: options.overlay,
       fonts: options.fonts,
       canvas: { width: plan.canvas.width, height: plan.canvas.height },
+      ...(options.overlayLayout ? { layout: options.overlayLayout } : {}),
+      ...(options.overlayDrawAlways ? { drawAlways: options.overlayDrawAlways } : {}),
       fps,
       durationFrames: plan.durationFrames,
       workers: options.workers,

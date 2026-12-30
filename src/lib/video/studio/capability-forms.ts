@@ -79,6 +79,8 @@ export interface TitleCardDraft {
   subtitle: string;
   align: "center" | "top";
   scrim: boolean;
+  /** The look automatic production gave it (#602): no field of the form, and kept by a Save. */
+  look?: JsonValue;
 }
 
 export interface LowerThirdDraft {
@@ -98,10 +100,12 @@ export interface CueDraft {
 export interface CaptionsDraft {
   kind: "captions";
   preset: "kinetic" | "sentence";
-  position: "lower" | "center";
+  position: "lower" | "raised" | "center";
   accent: string;
   /** How automatic production wraps its lines: no field of the form, and kept by a Save. */
   wrap?: JsonValue;
+  /** Who says its words (#602), kept the same way. */
+  voice?: JsonValue;
   cues: CueDraft[];
 }
 
@@ -135,7 +139,7 @@ export function draftFromParams(kind: GraphicKind, params: JsonValue): GraphicDr
       const align = oneOf(params.align, ["center", "top"] as const);
       const scrim = typeof params.scrim === "boolean" ? params.scrim : null;
       if (title === null || subtitle === null || align === null || scrim === null) return null;
-      return { kind, title, subtitle, align, scrim };
+      return { kind, title, subtitle, align, scrim, ...(params.look === undefined ? {} : { look: params.look }) };
     }
     case "lower-third": {
       const title = str(params.title, "");
@@ -146,7 +150,7 @@ export function draftFromParams(kind: GraphicKind, params: JsonValue): GraphicDr
     }
     case "captions": {
       const preset = oneOf(params.preset, ["kinetic", "sentence"] as const);
-      const position = oneOf(params.position, ["lower", "center"] as const);
+      const position = oneOf(params.position, ["lower", "raised", "center"] as const);
       const accent = str(params.accent, DEFAULT_ACCENT);
       if (preset === null || position === null || accent === null || !Array.isArray(params.cues)) return null;
       const cues: CueDraft[] = [];
@@ -154,7 +158,7 @@ export function draftFromParams(kind: GraphicKind, params: JsonValue): GraphicDr
         if (!isObj(cue) || typeof cue.text !== "string") return null;
         cues.push({ start: frameText(cue.start), end: frameText(cue.end), text: cue.text });
       }
-      return { kind, preset, position, accent, ...(params.wrap === undefined ? {} : { wrap: params.wrap }), cues };
+      return { kind, preset, position, accent, ...(params.wrap === undefined ? {} : { wrap: params.wrap }), ...(params.voice === undefined ? {} : { voice: params.voice }), cues };
     }
   }
 }
@@ -173,7 +177,7 @@ export function frameValue(text: string): JsonValue {
 export function paramsFromDraft(draft: GraphicDraft): JsonValue {
   switch (draft.kind) {
     case "title-card":
-      return { title: draft.title, subtitle: draft.subtitle, align: draft.align, scrim: draft.scrim };
+      return { title: draft.title, subtitle: draft.subtitle, align: draft.align, scrim: draft.scrim, ...(draft.look === undefined ? {} : { look: draft.look }) };
     case "lower-third":
       return { title: draft.title, subtitle: draft.subtitle, accent: draft.accent };
     case "captions":
@@ -182,6 +186,7 @@ export function paramsFromDraft(draft: GraphicDraft): JsonValue {
         position: draft.position,
         accent: draft.accent,
         ...(draft.wrap === undefined ? {} : { wrap: draft.wrap }),
+        ...(draft.voice === undefined ? {} : { voice: draft.voice }),
         cues: draft.cues.map((cue) => ({ start: frameValue(cue.start), end: frameValue(cue.end), text: cue.text })),
       };
   }

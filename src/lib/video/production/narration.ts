@@ -11,10 +11,12 @@
  * (`captionShown`). Pure, and reading only the production and what it is
  * given, so it holds whether or not a run is going.
  */
+import { STUDIO_TRACKS } from "./new-production";
 import type { Clip, Production, Scene } from "@/types/production";
 import { CAPTION_LIMITS, PHRASE_CHARS, captionWords } from "@/lib/video/capabilities/captions";
 import { textLength } from "@/lib/video/capabilities/params";
 import { captionPhrases } from "./caption-phrases";
+import { spokenPhrases } from "./spoken-phrases";
 import { captionTexts, isAutomaticCaption } from "./caption-source";
 import { realizationDigest } from "./changes/realization";
 import { lineNarratable, narratableClaimIds } from "./claims";
@@ -72,6 +74,23 @@ function isRun(part: string, whole: string): boolean {
 }
 
 /**
+ * Whether captions show all that a scene's film says (#600): every line it quotes, in the film's own words and in order,
+ * and what is said around them. Only in a video whose film is laid that way, which its track for the film's sound at cuts
+ * tells: in any other, more words than the script's are those of a line deleted since.
+ */
+function saysMore(doc: Production, scene: Scene, words: string): boolean {
+  if (!doc.timeline.tracks.some((t) => t.id === STUDIO_TRACKS.beside)) return false;
+  const lines = (doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => scene.scriptLineIds.includes(l.id));
+  let at = 0;
+  return lines.every((l) => {
+    const said = ` ${captionWords(l.text)} `;
+    const found = ` ${words} `.indexOf(said, at);
+    at = found + said.length - 1;
+    return found >= 0;
+  });
+}
+
+/**
  * Whether the scene's clips are exactly what its realization made, decided
  * from content as `heldBy` does, never from the stored `diverged` flag: no
  * one has trimmed, split, nudged, re-timed or edited any of them since.
@@ -96,6 +115,9 @@ function asRealized(doc: Production, scene: Scene): boolean {
  *   or changed since the pass made them, or none ever realized), the caption
  *   keeps its words while they are still a run of consecutive words of
  *   `text`, so no word of a line held, deleted or rewritten is shown by it.
+ *   In a quotation laid by the rules of #600 it also keeps them while it
+ *   shows every line the scene still quotes: its film is not laid again, so
+ *   what it says of a line taken out since is still heard.
  *   When they are not, because a line it shows changed or is held, it is made
  *   again from `text` if it is the scene's only captions clip (which can bring
  *   back words a trim cut away), and shows nothing if the scene has several.
@@ -130,7 +152,7 @@ export function captionShown(doc: Production, clip: Clip, siblings: number, ok: 
   }
   if (words === null || words === wanted) return stored;
   // A quotation's captions are the film's words as they are said (#554): beside a person's own caption, those said in what it leaves free.
-  if (directsCut(doc, scene) && quotesFilm(doc, scene) && isRun(words, wanted)) return stored;
+  if (directsCut(doc, scene) && quotesFilm(doc, scene) && (isRun(words, wanted) || (held === 0 && saysMore(doc, scene, words)))) return stored;
   if (asRealized(doc, scene)) return { kind: "derived", text, alone };
   return isRun(words, wanted) ? stored : { kind: "derived", text, alone };
 }
@@ -146,6 +168,8 @@ export interface TakeWord {
   text: string;
   startUs: number;
   endUs: number;
+  /** Whose turn of a conversation it is said in (#602), for words of a film that are captioned as said by somebody. */
+  turn?: string;
 }
 
 /** Each take's words by media id, as the compiler is given them from the transcripts kept beside the production. */
@@ -157,6 +181,19 @@ export interface TimedWord {
   frame: number;
   /** The frame its caption is gone by, when what says it ends well before the next words (#554). */
   until?: number;
+  turn?: string;
+}
+
+/** How a scene's captions are broken into phrases: as thoughts, at the video's frame rate, and with `spoken` as somebody follows speech (#602). */
+export interface Phrased {
+  fps: number;
+  spoken?: true;
+}
+
+/** How a stored captions clip's phrases were made: one that says who speaks (#602) is made again the same way. */
+export function phrasedAs(clip: Clip, phrased: Phrased | null): Phrased | null {
+  const params = clip.kind === "graphics" ? clip.capability.params : null;
+  return phrased && typeof params === "object" && params !== null && "voice" in params ? { ...phrased, spoken: true } : phrased;
 }
 
 /** How long a caption stays after what says it has ended, in seconds: longer than any silence between scenes a take keeps by itself. */
@@ -242,12 +279,12 @@ function evenPhrases(words: readonly TimedWord[]): TimedWord[][] {
  * the video's frame rate. Realization and the compiler both use it, so a scene
  * as realization left it compiles exactly as stored.
  */
-export function wordCues(words: readonly TimedWord[], start: number, end: number, phrased: { fps: number } | null = null, asSaid = false): Array<{ start: number; end: number; text: string }> | null {
+export function wordCues(words: readonly TimedWord[], start: number, end: number, phrased: Phrased | null = null, asSaid = false): Array<{ start: number; end: number; text: string }> | null {
   const length = end - start;
   const inside = words.filter((w) => w.frame >= start && w.frame < end);
   if (inside.length === 0 || length <= 0) return [];
   const breath = (a: TimedWord, b: TimedWord) => (b.frame - a.frame) / phrased!.fps - SAID_SECONDS;
-  const phrases = phrased ? captionPhrases(sentencesOf(inside).flatMap((s) => betweenSilences(s, breath)), breath) : evenPhrases(inside);
+  const phrases = phrased?.spoken ? spokenPhrases(inside, breath) : phrased ? captionPhrases(sentencesOf(inside).flatMap((s) => betweenSilences(s, breath)), breath) : evenPhrases(inside);
   if (phrases.length > CAPTION_LIMITS.cues || phrases.length > length || inside.length > CAPTION_LIMITS.words) return null;
   const cues: Array<{ start: number; end: number; text: string }> = [];
   for (let i = 0; i < phrases.length; i++) {
@@ -271,5 +308,5 @@ export function wordCues(words: readonly TimedWord[], start: number, end: number
 export function playedWords(clip: { start: number; source: { inUs: number; outUs: number } }, words: readonly TakeWord[], fps: number, until: "clip" | "word" | null = null): TimedWord[] {
   const at = (us: number) => clip.start + Math.round(((us - clip.source.inUs) * fps) / 1_000_000);
   const stays = Math.round(CAPTION_STAYS_SECONDS * fps);
-  return words.filter((w) => w.startUs >= clip.source.inUs && w.startUs < clip.source.outUs).map((w) => ({ text: w.text, frame: at(w.startUs), ...(until ? { until: at(until === "word" ? Math.min(w.endUs, clip.source.outUs) : clip.source.outUs) + stays } : {}) }));
+  return words.filter((w) => w.startUs >= clip.source.inUs && w.startUs < clip.source.outUs).map((w) => ({ text: w.text, frame: at(w.startUs), ...(w.turn !== undefined ? { turn: w.turn } : {}), ...(until ? { until: at(until === "word" ? Math.min(w.endUs, clip.source.outUs) : clip.source.outUs) + stays } : {}) }));
 }

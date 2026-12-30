@@ -19,11 +19,24 @@ The code is `src/lib/video/assistant/` on the server and `src/components/studio/
    A change that cannot be made goes back to the model with the reason, twice at most; after that what can be done is done, and the rest is told.
 6. Automatic production follows at once and does again only what the change touches.
 
-What is listed as changed is written by the server from the change itself, never by the model.
+What is listed as changed is written by the server from the change itself, never by the model, and from what a viewer gets of it rather than from what was asked (#603).
+So the room around a quotation is told as the film leaves it, and a change that would leave the video as it is, a picture that is there already, a moment of film that cannot play where its picture is, and footage under a motion graphic that hides it are refused with the reason, which the model gets once to put right.
+When a person asked for several things and one of them was so already, the answer names it as not done beside what was.
+
+What is read is what is delivered (`delivered.ts`, #603): the room the film really leaves around a quotation and whether somebody speaks at once beside it, what the film says where it is shown and within four seconds of it, for how much of its line a chosen picture is seen, when each line really begins, what is heard in a moment of film where this computer can tell, and who the narrator names in which scenes.
+An answer that wrote words which are not in the video any more is told what the line says now and why (`lasted.ts`).
+What cannot be read is left out, and never stops an answer.
 
 ## What it can change
 
-Pauses, the room around a quotation, film that plays by itself, quotations from the film, the words of a line and how it is said, lines and scenes added, removed or moved, footage and cards under a line, titles, captions, the level of the narrator and of the film's sound, the creator's own music (#559), and how the video ends.
+Pauses, the room around a quotation, film that plays by itself, quotations from the film, the words of a line and how it is said, lines and scenes added, removed or moved, footage and cards under a line, titles, captions, the level of the narrator and of the film's sound, the creator's own music (#559), a motion graphic automatic production chose taken away, and how the video ends.
+The caption of the film's own words can be put right when the transcript misheard them (`caption_words`, #603).
+A quotation (`quote`) is taken from the place nearest the film its scene, or the one after it, shows, because common words are said in many scenes (#603).
+A review may take it from nowhere else, and a refusal tells what is said there, so its second answer can use the words themselves; a person may still ask for words from anywhere in the source.
+Only what is shown changes, over the picture and in the subtitle files: the place in the film and what a claim quotes stay as they are.
+It is taken only when it sounds nearly the same as what was heard there (`captionFits()` in `caption-words.ts`) and the film's own subtitles, where they can be read, do not say what the caption already says.
+One that would say the opposite, or another number, is taken only when those subtitles say it (`changesMeaning()`).
+In a video started since #600 a moment of film can also play quieter or without its own sound.
 
 Everything is a change to the plan, never to clips, so a scene stays one that automatic production can cut again.
 Clips placed by hand outside scenes can be removed, and are otherwise never changed.
@@ -55,7 +68,7 @@ They are one change, made like any request, with the same questions first, and i
 An improvement is left out and told when the words, scene, picture or setting it would replace was changed since the review, so nothing is put over newer work.
 One with more than ten changes counts as one that cannot be made, never as its first ten.
 An improvement is made whole or not at all: one that no longer fits with the others, because something it changes was removed or replaced by an earlier one, or because it would take away or set anew what an earlier one is made on, is left out with every part of it, is told by its title and stays on offer.
-It reads the words of title cards and lower thirds; of a motion graphic (#528, #531) it knows only that one is selected, not what it says, so one is changed or removed by selecting it, or in Properties.
+It reads the words of title cards, lower thirds and motion graphics (#528, #531); it can take away a graphic automatic production chose, and one the creator placed is changed by selecting it, or in Properties.
 A review clears a graphic only when it still shows the words a new one starts with; what a person wrote or placed is taken away only when they ask.
 Before it is made the video is kept as a named version (`before-<turn>`), and **Go back to the video before this** brings it back after any number of later changes, also after the video was closed; that too is one step, which can be undone.
 
@@ -91,6 +104,7 @@ While a stand-in voice speaks a draft that is being [watched](video-autopilot.md
 A change with words to speak says how many are spoken again, and, when the video is then outside the length it was asked to be, that length too, which is accepted with it for just those words; narration that waits for the person's decision about the length (#402) goes on waiting.
 
 The calls run on the person's Claude subscription or not at all, with at most US$1 of usage a call and 240 seconds, and US$2 and 600 seconds for the reading of the whole video a review begins with.
+In a video started since #603 that automatic production watches, the first reading of a look may take longer the more pictures it is shown, and never cost more (`lookLimits()` in `types.ts`): one every second and a half in a video of up to about a quarter of an hour, and at most 640 in a longer one.
 What a turn used is kept with the conversation and does not count against the video's own production budget.
 Measured on a five minute video, an answer took 3 to 20 seconds and about US$0.05 to US$0.09 at API prices, a whole new opening with new footage under a minute, and the preview followed two to four seconds later.
 

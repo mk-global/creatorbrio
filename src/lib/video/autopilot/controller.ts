@@ -44,9 +44,12 @@ import { readLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { hearsFilm } from "@/lib/video/library/analysers";
 import { filmSoundOf, type FilmSound } from "@/lib/video/library/film-sound";
+import type { FilmHearing } from "@/lib/video/media/film-hearing";
+import { createFilmHearing } from "@/lib/video/media/film-listener";
 import { scopeLibrary } from "@/lib/video/library/scoped";
 import type { Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
+import { libraryOf } from "./film-words-read";
 import { Ledger } from "./ledger";
 import { LENGTH_WARNING } from "./narration-length";
 import { Pass, type PassDeps } from "./pass";
@@ -130,6 +133,10 @@ export interface ControllerOptions {
   retrieve?: PassDeps["retrieve"];
   /** Watches a finished draft and improves it (#584): the assistant's review. Absent, a video is done once it is rendered. */
   watchDraft?: (productionId: string, look: DraftLook, signal: AbortSignal) => Promise<DraftReview>;
+  /** Listens to the films and reads their subtitles (#600); defaults to this computer's tools. */
+  hearing?: FilmHearing;
+  /** Says in the conversation what was measured on the finished video (#603). */
+  tellMeasured?: (productionId: string, facts: readonly string[]) => Promise<void>;
   /** Narration engines and the narration check; defaults to the installation's (#348). Tests pass stand-ins. */
   narration?: () => NonNullable<PassDeps["narration"]>;
   /**
@@ -220,14 +227,14 @@ export class AutopilotController {
 
   // Only what the controller needs, in true private fields: it never keeps the
   // store itself, so the store's history commands are not reachable through it.
-  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments" | "graphics" | "watchDraft">;
+  readonly #tuning: Pick<ControllerOptions, "debounceMs" | "maxWaitMs" | "renderIdleMs" | "pollMs" | "soundPollMs" | "checkRender" | "search" | "retrieve" | "narration" | "moments" | "graphics" | "watchDraft" | "hearing" | "tellMeasured">;
   readonly #library: (collectionId: string, startedAt?: string) => Promise<SourceLibrary | null>;
   readonly #unreachable: (mediaIds: readonly string[]) => Promise<Set<string>>;
   readonly #media: Pick<MediaRegistry, "get">;
   readonly #filmSound: (mediaId: string, signal?: AbortSignal) => Promise<FilmSound>;
 
   constructor(options: ControllerOptions) {
-    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments, graphics: options.graphics, watchDraft: options.watchDraft };
+    this.#tuning = { debounceMs: options.debounceMs, maxWaitMs: options.maxWaitMs, renderIdleMs: options.renderIdleMs, pollMs: options.pollMs, soundPollMs: options.soundPollMs, checkRender: options.checkRender, search: options.search, retrieve: options.retrieve, narration: options.narration, moments: options.moments, graphics: options.graphics, watchDraft: options.watchDraft, hearing: options.hearing ?? createFilmHearing(options.media), tellMeasured: options.tellMeasured };
     this.now = options.now ?? (() => new Date().toISOString());
     this.#library = options.library ?? ((collectionId, startedAt) => readCollectionLibrary(options.media, collectionId, startedAt));
     this.#unreachable = (mediaIds) => options.media.unreachable(mediaIds);
@@ -271,7 +278,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; watches?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; treats?: true; correctsOnly?: true; steadySound?: true } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; watches?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; treats?: true; correctsOnly?: true; steadySound?: true; craft?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -286,7 +293,7 @@ export class AutopilotController {
     if (options.choosesGraphics) run.choosesGraphics = true;
     if (options.watches) run.watches = true;
     // Kept for the run's life, like the pipeline (#471).
-    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}), ...(options.source.treats ? { treats: true } : {}), ...(options.source.correctsOnly ? { correctsOnly: true } : {}), ...(options.source.steadySound ? { steadySound: true } : {}) };
+    if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}), ...(options.source.treats ? { treats: true } : {}), ...(options.source.correctsOnly ? { correctsOnly: true } : {}), ...(options.source.steadySound ? { steadySound: true } : {}), ...(options.source.craft ? { craft: true } : {}) };
     await ledger.writeRun(run);
     log("run_started", { productionId, capUsd, narrationCapCharacters: narrationCap ?? null, pipeline: run.pipeline ?? "outline", collectionId: run.source?.collectionId ?? null, scopedMedia: run.source?.mediaIds?.length ?? null });
     this.schedule(productionId, "start", 0);
@@ -727,13 +734,15 @@ export class AutopilotController {
         const read = run.source ? await this.readLibrary(productionId, run.source.collectionId, loaded.status === "ok" ? loaded.state.history.current.createdAt : undefined) : null;
         // A run scoped to some media reads the collection narrowed to them (#498), so every stage sees only those.
         const library = read && run.source?.mediaIds ? scopeLibrary(read, run.source.collectionId, run.source.mediaIds) : read;
-        if (run.source && library && loaded.status === "ok" && (await this.footageAway(run.source, library, loaded.state.history.current))) {
+        // As this video reads it (#600): its sources are the documents its films' own subtitles made.
+        const corrected = library && (await libraryOf(run, library, ledger, productionId));
+        if (run.source && corrected && loaded.status === "ok" && (await this.footageAway(run.source, corrected, loaded.state.history.current))) {
           log("footage_away", { productionId, collectionId: run.source.collectionId });
           await ledger.updateRun((r) => (r!.state === "stopped" ? r! : { ...r!, state: "waiting", reason: FOOTAGE_AWAY, updatedAt: this.now() }));
           return;
         }
         if (run.source && library && loaded.status === "ok") {
-          const { needed, read: cited } = await this.drawnOn(run.source, library, loaded.state.history.current);
+          const { needed, read: cited } = await this.drawnOn(run.source, corrected ?? library, loaded.state.history.current);
           // Only the collection's footage is read, so other media the production uses hold nothing here.
           const inCollection = new Set(library.collection(run.source.collectionId)?.mediaIds ?? []);
           const mediaIds = [...new Set([...needed, ...cited])].filter((mediaId) => inCollection.has(mediaId));
@@ -760,11 +769,13 @@ export class AutopilotController {
             retrieve: this.#tuning.retrieve,
             narration: (this.#tuning.narration ?? defaultNarration)(),
             ...(library ? { library } : {}),
+            ...(this.#tuning.hearing ? { hearing: this.#tuning.hearing } : {}),
             ...(this.#tuning.moments ? { moments: this.#tuning.moments } : {}),
             graphics: this.#tuning.graphics ?? libraryGraphics,
             // A later pass that finishes what an edit asked for (after Resume, or once editing stopped) belongs to that edit too;
             // what the person asks for otherwise, as narration by its budget, is a step of its own.
             followsEdit: (last) => follows === "edit" || this.editWaits(productionId) || (last === "person" && (follows === "history" || (run.editOpen === true && follows !== "start" && follows !== "narration_budget"))),
+            ...(this.#tuning.tellMeasured ? { tellMeasured: (facts) => this.#tuning.tellMeasured!(productionId, facts) } : {}),
             ...(this.#tuning.watchDraft ? { watchDraft: (look, stop) => this.#tuning.watchDraft!(productionId, look, stop) } : {}),
             ...(this.#tuning.renderIdleMs ? { deferRender: trigger === "edit" || trigger === "history", superseded: () => this.editWaits(productionId) } : {}),
           },
@@ -800,10 +811,17 @@ export class AutopilotController {
   }
 }
 
+/** The libraries in use, by what they hold: the runs and reviews of one collection read the same one. */
+const inUse = new Map<string, WeakRef<SourceLibrary>>();
+
 /** The source library holding one collection as the registry has it now (#471): the collection's record and its media's analyses. A collection no longer stored reads as an empty library, which research reports in its own words. With `startedAt`, without the scene summaries written after it. */
 export async function readCollectionLibrary(media: MediaRegistry, collectionId: string, startedAt?: string): Promise<SourceLibrary> {
   const collection = await new CollectionStore(media).get(collectionId);
-  return createSourceLibrary(await readLibrarySnapshot(media, collection ? [collection] : [], startedAt));
+  const read = createSourceLibrary(await readLibrarySnapshot(media, collection ? [collection] : [], startedAt));
+  for (const [version, held] of inUse) if (!held.deref()) inUse.delete(version);
+  const same = inUse.get(read.version)?.deref();
+  if (!same) inUse.set(read.version, new WeakRef(read));
+  return same ?? read;
 }
 
 const NARRATION_CAP_RULE = `the narration cap must be a whole number of characters from 1 to ${MAX_NARRATION_CHARACTERS}`;

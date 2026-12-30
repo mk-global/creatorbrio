@@ -25,7 +25,7 @@ import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import type { Clip, Production, StillClip, VideoClip } from "@/types/production";
+import type { AudioClip, Clip, Production, StillClip, VideoClip } from "@/types/production";
 import type { Finding } from "@/lib/video/autopilot/types";
 import type { LibrarySnapshot } from "@/types/source-library";
 import type { VideoPlaybook } from "@/types/playbook";
@@ -122,13 +122,13 @@ const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instan
 const notChosen = (report: { findings: Finding[] }) => report.findings.find((f) => f.code === "footage_not_chosen");
 /** Measures the film as having a picture throughout, unless a test says otherwise (#581). */
 const clear = async () => [];
-async function pass({ moments = watchedAll, chooses = true, capUsd = 8, graphics, measureFilm = clear, from = library }: { moments?: PassDeps["moments"]; chooses?: boolean; capUsd?: number; graphics?: PassDeps["graphics"]; measureFilm?: PassDeps["measureFilm"]; from?: PassDeps["library"] } = {}) {
+async function pass({ moments = watchedAll, chooses = true, craft = false, capUsd = 8, graphics, measureFilm = clear, from = library }: { moments?: PassDeps["moments"]; chooses?: boolean; craft?: boolean; capUsd?: number; graphics?: PassDeps["graphics"]; measureFilm?: PassDeps["measureFilm"]; from?: PassDeps["library"] } = {}) {
   const l = ledger();
   let run = await l.readRun();
   if (!run) {
     run = l.newRun(capUsd, AT, 100_000);
     run.pipeline = "narrated";
-    run.source = { collectionId: COLLECTION, ...(chooses ? { choosesFootage: true as const } : {}) };
+    run.source = { collectionId: COLLECTION, ...(chooses ? { choosesFootage: true as const } : {}), ...(craft ? { craft: true as const } : {}) };
   }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
@@ -199,6 +199,35 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     expect(again.report.footage).toEqual(report.footage);
   });
 
+  it("brings each shot in on its words in a run made since #602, asks for no number of them, and leaves other runs' request as it was", async () => {
+    const input = () => readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8");
+    await answer("footage-editor", { lines: [{ line: "L1", shots: [{ ...shot(BOAT), from: null }, { ...shot(4), from: "which is to make" }], why: "Someone leaves, warned." }, ...CHOICE.lines.slice(1)] });
+    const { run } = await pass({ craft: true });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(await input()).toMatch(/L1 \[find\] narrator, \d+\.\d s:/);
+    expect(await input()).toContain("picture 1 (plays 4.0 s)");
+    const d = await doc();
+    const [, second] = d.storyboard!.scenes;
+    const text = d.script!.sections.flatMap((s) => s.lines).find((l) => l.id === second.scriptLineIds[0])!.text;
+    const take = (d.timeline.tracks.find((t) => t.id === "t-narration")!.clips as Clip[]).find((c) => c.sceneId === second.id)!;
+    const words = (await service.readTranscript(ID, (take as AudioClip).source.mediaId))!.words.filter((w) => w.kind === "word");
+    const word = words[text.split(" ").indexOf("which", 20)];
+    // The door is on screen from the very frame its words are said, or a second sooner where the boat has run out.
+    const door = (d.timeline.tracks.find((t) => t.id === "t-images")!.clips as Clip[]).filter((c) => c.sceneId === second.id).find((c) => (c.kind === "video" ? shows(c, 58) : c.kind === "still" && c.frameUs === 58 * S))!;
+    const said = Math.round((word.startUs * d.format.fps) / S);
+    expect(door.start - take.start).toBeLessThanOrEqual(said);
+    expect(door.start - take.start).toBeGreaterThanOrEqual(said - d.format.fps);
+    // Nothing is cut or paid for again.
+    const before = calls.length;
+    expect([(await pass()).report.committedChangeSets, calls.length]).toEqual([0, before]);
+
+    await ws.dispose();
+    await fresh();
+    await pass();
+    expect(await input()).toMatch(/L1 \[find, shots: \d\] narrator, \d+ s:/);
+    expect(calls.find((c) => c.role === "footage.editor")!.systemPrompt).toContain("as many shots as its");
+  });
+
   it("tells the editor how much its creator likes held still, once no frame is held by the writer (#585)", async () => {
     const read = () => readFile(path.join(ws.fakeDir, "stdin-footage-editor"), "utf8");
     await ws.dispose();
@@ -230,6 +259,23 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
     await edit([{ op: "setStoryStructure", structure: structure! }]);
     await pass();
     expect(await labels()).toEqual([]);
+  });
+
+  it("tells the film's words from the narrator's, and names the episode with its title in the brand's look, in a run made since #602", async () => {
+    await registerMedia(ws.workdir, [{ mediaId: CLIP, kind: "video", durationUs: 64 * S, originalName: "Harbour - S02E05 - Low Water.mkv" }]);
+    await pass({ craft: true });
+    const structure = (await doc()).storyboard!.structure!;
+    await edit([{ op: "setStoryStructure", structure: { ...structure, direction: { ...structure.direction!, episodes: true, dialogueCaptions: true } } }]);
+    const { run } = await pass({ craft: true });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    const graphics = (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).filter((c) => c.kind === "graphics");
+    const voices = new Map(graphics.filter((c) => c.capability.id === "captions.timed").map((c) => [c.sceneId, (c.capability.params as { voice?: string }).voice]));
+    expect([...voices.values()]).toEqual(["film", "narrator", "narrator"]);
+    const [label, ...more] = graphics.filter((c) => c.capability.id === "graphics.episode-label");
+    expect(more).toEqual([]);
+    expect(label.capability.params).toMatchObject({ text: "Season 2, Episode 5", title: "Low Water", look: { heading: "sans" } });
+    // Made once: the next pass finds everything as it would make it.
+    expect((await pass({ craft: true })).report.committedChangeSets).toBe(0);
   });
 
   /** The scenes with an episode label, and what each says. */
@@ -908,6 +954,47 @@ describe("footage chosen for what the narration means", { timeout: 120_000 }, ()
       expect((await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).filter((c) => "plannedAt" in c)).toHaveLength(1);
       expect(calls.find((c) => c.systemPrompt.includes(CHOOSING))!.input).toMatch(/P1: Ada, alone\. Ada, close, reads a letter/);
       expect(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input).toMatch(/- a picture \(Photograph\): Ada, alone\. Ada, close, reads a letter/);
+    });
+
+    it("goes with the very shot that shows them alone out of a talk of two, and gives a graphic of two events their pictures, in a run made since #602", async () => {
+      const both = [{ who: "Ada", basis: "named" as const }, { who: "Ben", basis: "named" as const }];
+      const seen = seeing(SEEN.moments.map((m) => {
+        if (m.id === "m0004") return { ...m, people: both, pictures: [{ ...m.pictures[0], use: ["reaction" as const], shows: "Close on Ada, reading a letter" }] };
+        if (m.id === "m0005") return { ...m, people: both, pictures: [{ ...m.pictures[0], shows: "Ada and Ben in a boat" }] };
+        return m.id === "m0003" ? { ...m, people: both, pictures: [{ ...m.pictures[0], shows: "Ben at the shut door" }, { ...m.pictures[0], atUs: 19 * S, shows: "Ben with the key" }] } : m;
+      }));
+      const [names, events] = ["starter-lower-third", "starter-two-events"].map((id): LibraryGraphic => {
+        const { design: own, category: kind, ...rest } = structuredClone(STARTERS.find((s) => s.id === id)!);
+        return { ...rest, category: kind as LibraryGraphic["category"], format: 1, collection: null, favourite: false, brandId: null, parentId: null, origin: "starter", revision: 1, content: { design: own, values: {}, style: {}, speed: 1 }, versions: [], createdAt: AT, updatedAt: AT };
+      });
+      const script = structuredClone(SCRIPT);
+      Object.assign(script.chapters[0].sections[1].lines[0], { text: "It is as clear as a warning gets, and still it does not do what it should, because Ada is a reader of letters and has already made up her mind to go." });
+      await answer("director", script);
+      await answer("footage-editor", { lines: [{ line: "L1", shots: [{ ...shot(BOAT), from: null }, { ...shot(LETTER), from: "Ada is a" }], why: "She has decided." }, CHOICE.lines[1], { ...CHOICE.lines[2], shots: [shot(4)] }] });
+      await pass({ ...seen, craft: true });
+      const editor = [
+        { graphic: 1, from: "L1", to: "L1", lands: "", values: { name: "Ada", role: "A reader of letters" }, why: "A newcomer has not met her." },
+        { graphic: 2, from: "L3", to: "L3", lands: "", values: { first: "P2", firstLabel: "About a door", second: "P3", secondLabel: "The conversation" }, why: "It sets the two side by side." },
+      ];
+      await answer("graphics-editor", { graphics: editor });
+      await answer("graphics-check", { checks: [1, 2].map((graphic) => ({ graphic, ok: true, problem: "" })) });
+      await ledger().updateRun((r) => ({ ...r!, choosesGraphics: true }));
+      const { run } = await pass({ ...seen, graphics: async () => [names, events] });
+      expect(run.state, run.reason ?? "").toBe("idle");
+      const told = calls.find((c) => c.systemPrompt.includes(CHOOSING))!;
+      expect(told.systemPrompt).toContain("goes shot by shot");
+      expect(told.input).toMatch(/on screen: \d+\.\d s, who is in the shot is not certain, of Ada and Ben: Ada and Ben in a boat; then \d+\.\d s, who is in the shot is not certain, of Ada and Ben: Ada and Ben in a boat; then \d+\.\d s, Ada, alone in the shot: Close on Ada, reading a letter/);
+      expect(told.input).toMatch(/P1: Ada, alone\. Close on Ada/);
+      expect(told.input).toMatch(/P2, for L1 and L2 and L3: Ben at the shut door/);
+      const d = await doc();
+      const clips = d.timeline.tracks.flatMap((t) => t.clips as Clip[]);
+      const [label, sides] = clips.filter((c) => "plannedAt" in c).sort((a, b) => a.start - b.start);
+      const letter = film(d, "scene-2").find((c) => shows(c, 34))!;
+      expect(label.start).toBe(letter.start);
+      const until = clips.filter((c) => c.sceneId === "scene-2" && ((c.kind === "still" && c.frameUs! >= 32 * S && c.frameUs! < 36 * S) || c.id === letter.id)).reduce((end, c) => Math.max(end, c.start + c.duration), 0);
+      expect(label.start + label.duration).toBeLessThanOrEqual(until);
+      expect(calls.find((c) => c.systemPrompt.includes(CHECKING))!.input).toMatch(/On screen while it is there: \d+\.\d s, Ada, alone in the shot: Close on Ada, reading a letter\n/);
+      expect((sides as Extract<Clip, { kind: "graphics" }>).capability.params).toMatchObject({ values: { first: { frameUs: 18 * S }, second: { frameUs: 19 * S } } });
     });
 
     describe("when the film under one that was passed changes (#585)", () => {

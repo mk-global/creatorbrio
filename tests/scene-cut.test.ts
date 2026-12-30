@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 // around quoted words and captions phrased as thoughts. Synthetic words and audio only.
 import { sameSubject, spansFrom, spansKept } from "@/lib/video/autopilot/earlier-work";
 import { filmGain, releaseHolds, SILENT_DB, voiceSpans } from "@/lib/video/autopilot/film-sound";
-import { withPinned, withRoom, wordsSaid } from "@/lib/video/autopilot/scene-cut";
+import { withPinned, withRoom, wordsHeard, wordsSaid } from "@/lib/video/autopilot/scene-cut";
 import { piecesUs, quietIn, takePieces, wordsInPieces } from "@/lib/video/autopilot/take-pieces";
 import { FADE } from "@/lib/video/capabilities/fade";
 import { writeWav } from "@/lib/video/narration/wav";
@@ -38,9 +38,17 @@ describe("a take played with other silences", () => {
     expect(wordsInPieces(WORDS, pieces)[3].startUs).toBe(1.4 * S);
   });
 
-  it("cuts where the next word starts when no quiet was found, and never loses a word", () => {
+  it("is played without the pause when no quiet was found between the lines, and never loses a word", () => {
+    for (const quiet of [[], [{ startUs: 0.1 * S, endUs: 0.2 * S }]]) expect(paused(1_000, quiet)).toBeNull();
+    // Timed inside its own quiet, as a word is that has begun by then: cut before it.
+    const pieces = paused(1_000, [{ startUs: 1.9 * S, endUs: 2.3 * S }])!;
+    expect(wordsInPieces(WORDS, pieces).map((w) => w.text)).toEqual(WORDS.map((w) => w.text));
+    expect(pieces[0].outUs).toBeLessThanOrEqual(2 * S);
+  });
+
+  it("is cut as it was in a video started before #600: where the next word is said to start when no quiet was found", () => {
     for (const quiet of [[], [{ startUs: 0.1 * S, endUs: 0.2 * S }], [{ startUs: 1.9 * S, endUs: 2.3 * S }]]) {
-      const pieces = paused(1_000, quiet)!;
+      const pieces = takePieces(TAKE, LINES, new Map([[0, 1_000]]), quiet, undefined, false)!;
       expect(wordsInPieces(WORDS, pieces).map((w) => w.text)).toEqual(WORDS.map((w) => w.text));
       expect(pieces[0].outUs).toBeLessThanOrEqual(2 * S);
     }
@@ -214,6 +222,24 @@ describe("film kept around quoted words", () => {
     // "If we open it" starts at 16.4 s, and a flash of its shot, from 16 s, is not shown.
     expect(room(0, 3_000).outUs).toBe(16 * S);
     expect(wordsSaid(analysis, [room(3_000, 3_000)]).map((w) => w.text).join(" ")).toBe("Open the door, Theo.");
+  });
+});
+
+describe("what is heard in a clip of film (#603)", () => {
+  const analysis = createSourceLibrary(fixtureSnapshot()).analysis(FIXTURE_MEDIA.clip)!;
+  // "Come in." is quoted; "We row at dawn." is said after the clip, and its first word is timed in the clip's last moment.
+  const said = [["Come", 1, 1.3], ["in.", 1.3, 1.6], ["We", 2.95, 2.98], ["row", 2.98, 3.2], ["at", 3.2, 3.4], ["dawn.", 3.4, 3.7]] as const;
+  const words = said.map(([text, from, to], i) => ({ id: `w${i}`, text, startUs: from * S, endUs: to * S, kind: "word" as const }));
+  const film = { ...analysis, transcript: { ...analysis.transcript, corrections: [], words, utterances: [["w0", "w1"], ["w2", "w3", "w4", "w5"]].map((wordIds) => ({ ...analysis.transcript.utterances[0], wordIds })) } };
+  const heard = (outUs: number, quotedTo = 1.6 * S) => wordsHeard(film, { inUs: 0.5 * S, outUs }, [{ inUs: S, outUs: quotedTo }]).map((w) => w.text).join(" ");
+
+  it("leaves out a word of a sentence the clip does not have", () => {
+    expect(heard(3 * S)).toBe("Come in.");
+  });
+
+  it("keeps a sentence the clip has, and every quoted word", () => {
+    expect(heard(4 * S)).toBe("Come in. We row at dawn.");
+    expect(heard(3 * S, 2.98 * S)).toBe("Come in. We");
   });
 });
 
