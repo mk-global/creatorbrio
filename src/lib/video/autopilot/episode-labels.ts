@@ -23,6 +23,9 @@ const SETTLED_SECONDS = 10;
 export interface SceneLabel {
   text: string;
   at: number;
+  /** How long it stays when it is not `LABEL_SECONDS`, and the episode's title, in a run made since #602 (`episode-runs.ts`). */
+  seconds?: number;
+  title?: string;
 }
 
 export interface Episode {
@@ -47,19 +50,25 @@ export function episodeOf(fileName: string): Episode | null {
 const plain = (series: string) => series.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** A text of at most `most` characters, cut after a whole word when it is longer. */
-function cut(text: string, most: number): string {
+export function cut(text: string, most: number): string {
   const letters = Array.from(text);
   return letters.length <= most ? text : `${letters.slice(0, most - 1).join("").replace(/\s+\S*$/, "")}…`;
+}
+
+/** What a scene shows, one piece of film or other picture after another, each with its share of the scene. */
+export function piecesOf(footage: SceneFootage | null, seconds: number): Array<{ mediaId: string | null; length: number }> {
+  if (!footage) return [];
+  if ("source" in footage) return [{ mediaId: footage.source.mediaId, length: seconds }];
+  return footage.kind === "footage"
+    ? footage.pieces.map((p) => ({ mediaId: p.mediaId, length: p.outUs - p.inUs }))
+    : footage.shots.map((s) => ({ mediaId: s.kind === "film" ? s.source.mediaId : s.kind === "hold" ? s.mediaId : null, length: s.frames }));
 }
 
 /** The videos a scene settles into, and where in it each begins: one that holds it, from where a label of it lies over nothing else, and those it stays in further on. */
 function settled(footage: SceneFootage | null, seconds: number): Array<{ mediaId: string; at: number }> {
   if (!footage) return [];
   if ("source" in footage) return [{ mediaId: footage.source.mediaId, at: 0 }];
-  const shown: Array<{ mediaId: string | null; length: number }> =
-    footage.kind === "footage"
-      ? footage.pieces.map((p) => ({ mediaId: p.mediaId, length: p.outUs - p.inUs }))
-      : footage.shots.map((s) => ({ mediaId: s.kind === "film" ? s.source.mediaId : s.kind === "hold" ? s.mediaId : null, length: s.frames }));
+  const shown = piecesOf(footage, seconds);
   const total = shown.reduce((sum, s) => sum + s.length, 0);
   const runs: Array<{ mediaId: string | null; from: number; length: number }> = [];
   let from = 0;
@@ -87,12 +96,8 @@ export interface NamedScene {
   keeps?: SceneLabel | { text: string | null; at: number; takenOff: true } | null;
 }
 
-/**
- * Says of one scene after another, in the order they play, the label it is given and where, or null: one at most. `files` are the names of the
- * films the video shows, by media id: when they are of more than one series, a label names the series too. `room` is
- * whether a scene can carry a label there; when it cannot, the next place the film settles into that episode may.
- */
-export function episodeNamer(files: ReadonlyMap<string, string>): (scene: NamedScene, room: (at: number) => boolean) => SceneLabel | null {
+/** What a label says of each film the video shows, by media id, from the names of their files; null of one that names no episode. When they are of more than one series, it names the series too. */
+export function labeller(files: ReadonlyMap<string, string>): (mediaId: string) => string | null {
   const episodes = new Map([...files].map(([mediaId, name]) => [mediaId, episodeOf(name)] as const));
   const series = new Map<string, string>();
   for (const e of episodes.values()) if (e?.series && !series.has(plain(e.series))) series.set(plain(e.series), e.series.replace(new RegExp(FORBIDDEN_TEXT, "g"), ""));
@@ -103,6 +108,16 @@ export function episodeNamer(files: ReadonlyMap<string, string>): (scene: NamedS
     if (series.size < 2) return label;
     return e.series ? `${cut(series.get(plain(e.series))!, EPISODE_LABEL_LIMIT - textLength(label) - 2)}: ${label}` : null;
   };
+  return (mediaId) => labelOf(episodes.get(mediaId));
+}
+
+/**
+ * Says of one scene after another, in the order they play, the label it is given and where, or null: one at most. `files` are the names of the
+ * films the video shows, by media id. `room` is whether a scene can carry a label there; when it cannot, the next place
+ * the film settles into that episode may.
+ */
+export function episodeNamer(files: ReadonlyMap<string, string>): (scene: NamedScene, room: (at: number) => boolean) => SceneLabel | null {
+  const labelOf = labeller(files);
   let named: string | null = null;
   let at = 0;
   let last = -Infinity;
@@ -110,7 +125,7 @@ export function episodeNamer(files: ReadonlyMap<string, string>): (scene: NamedS
     const start = at;
     at += seconds;
     const places = settled(footage, seconds).flatMap(({ mediaId, at: into }) => {
-      const text = labelOf(episodes.get(mediaId));
+      const text = labelOf(mediaId);
       return text === null ? [] : [{ text, at: into }];
     });
     if (keeps !== undefined) {

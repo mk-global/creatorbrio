@@ -72,6 +72,8 @@ An anchor that starts or ends at a breath word reads from or to the nearest read
 
 The read interface is `SourceLibrary`: pure and synchronous, over one snapshot of collections and analyses.
 `createSourceLibrary(snapshot)` in `src/lib/video/library/source-library.ts` answers it in memory, without side effects (#406).
+What is worked out of one video's transcript is kept for as long as its analysis is held, and `readCollectionLibrary()` hands every run and review of the same footage the same library, so several videos made at once hold a long series in memory once (#600).
+So nothing may change a library, or an analysis, that it was given.
 
 | Call | What it answers |
 |---|---|
@@ -189,7 +191,9 @@ FFmpeg converts the chosen stream to SubRip, bounded to 16 MiB and 50,000 cues, 
 The text is untrusted, so the reading is bounded: only the first 2,000 characters of a cue are read (a real cue is a line or two), every pattern that finds markup runs in time proportional to the text, and a transcript stops at 200,000 words.
 Cues are laid out in batches that give the server's event loop a turn between them, so a hostile file costs about a second of background work, in pieces of a fraction of a second at most, and never freezes the server.
 Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
-Image subtitles (PGS, DVB, VobSub) are not read.
+Image subtitles (PGS, DVB, VobSub) never become a transcript.
+A run made by the rules of #600 does read a film's PGS subtitles, for its own moments and its own video only ([what that changes](video-autopilot.md#how-the-cut-is-directed)): FFmpeg draws each line once and Tesseract reads it (`src/lib/video/media/film-listener.ts`).
+Tesseract is found like FFmpeg (`CREATORBRIO_TESSERACT`, else the usual places) and is optional: without it the lines' times are still used, and the words stay the transcript's.
 
 ### Scene summaries
 

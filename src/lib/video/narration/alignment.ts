@@ -93,7 +93,7 @@ const FALLBACK_MS_PER_CHAR = 65;
 /** The least time per word an unheard word is fitted into before its heard neighbours share theirs. */
 const MIN_FIT_MS = 30;
 
-const NUMBER_WORDS = new Set(
+export const NUMBER_WORDS: ReadonlySet<string> = new Set(
   (
     "zero oh nought one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen " +
     "twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion trillion point percent " +

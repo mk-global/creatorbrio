@@ -29,6 +29,7 @@ import { Issues } from "@/lib/video/production/primitives";
 import { checkClaimVerification } from "@/lib/video/production/shape-document";
 import { fit } from "./research";
 import { isSeenSource, SEEN_VERIFIER_ADDENDUM, sayersIn, type SeenMoment } from "./seen";
+import { ACCOUNT_VERIFIER_ADDENDUM, isAccount } from "./who-is-who";
 import { wholeWords } from "./source-research";
 import { CLAIM_VERDICTS, type Claim, type ClaimVerdict, type ClaimVerification } from "@/types/production";
 import type { ResearchSource } from "@/types/research";
@@ -283,7 +284,7 @@ function uniqueSpan(library: SourceLibrary, collectionId: string, quote: string)
 const seconds = ({ inUs, outUs }: Times) => `${(inUs / 1_000_000).toFixed(1)} s to ${(outUs / 1_000_000).toFixed(1)} s`;
 
 /** A note as the models read it (#537): when its moment is, then all of it. */
-const noteLines = ({ note, at }: SeenWindow): string[] => [`Its moment lasts from ${seconds(at)} of its film.`, "The note of its moment:", neutralizePageDelimiters(note)];
+const noteLines = ({ note, at }: SeenWindow): string[] => isAccount(note) ? ["Its whole entry, in an account of the whole film:", neutralizePageDelimiters(note)] : [`Its moment lasts from ${seconds(at)} of its film.`, "The note of its moment:", neutralizePageDelimiters(note)];
 
 /** The title of a window's source, where it has one to tell its film by. */
 function titleLine(window: TranscriptWindows[number]): string[] {
@@ -320,7 +321,7 @@ export function observationPassages(claim: Pick<Claim, "evidence"> | undefined, 
     `Quotes from the source (${evidence.length}), each with ${windows?.some((w) => isSeenWindow(w) || w === "missing-note") ? "what surrounds it" : "the transcript around it"}:`,
     ...evidence.flatMap((e, i) => {
       const window = windows?.[i] ?? null;
-      const status = window === "missing" ? "no longer in the collection's transcript; only the quote is shown" : window === "missing-note" ? "no longer in a note of what is seen in the collection; only the quote is shown" : window === null ? "not from a transcript; only the quote is shown" : isSeenWindow(window) ? `from a model's notes of what is seen at that moment, not from the transcript, and nobody says these words; a "Reading" in it is an interpretation, never a fact` : "in the transcript as it is now";
+      const status = window === "missing" ? "no longer in the collection's transcript; only the quote is shown" : window === "missing-note" ? "no longer in a note of what is seen in the collection; only the quote is shown" : window === null ? "not from a transcript; only the quote is shown" : isSeenWindow(window) && isAccount(window.note) ? "from a model's account of the whole film, not from the transcript, and nobody says these words" : isSeenWindow(window) ? `from a model's notes of what is seen at that moment, not from the transcript, and nobody says these words; a "Reading" in it is an interpretation, never a fact` : "in the transcript as it is now";
       return ["", `Quote ${i + 1}: ${status}`, UNTRUSTED_PAGE_OPEN, ...titleLine(window), `Cited passage: "${neutralizePageDelimiters(e.quote)}"`, ...(window === null || typeof window === "string" ? [] : isSeenWindow(window) ? noteLines(window) : transcriptLines(window)), UNTRUSTED_PAGE_CLOSE];
     }),
   ];
@@ -334,7 +335,8 @@ export function citesTranscript(passages: readonly LocatedPassage[]): boolean {
 /** The verifier's instructions for the kinds of passage it is shown: exactly the ones it always was, and those for what is seen after them (#537). */
 export function verifierPrompt(passages: readonly LocatedPassage[]): string {
   const base = citesTranscript(passages) ? TRANSCRIPT_VERIFIER_SYSTEM_PROMPT : VERIFIER_SYSTEM_PROMPT;
-  return passages.some((p) => "seen" in p) ? `${base}\n\n${SEEN_VERIFIER_ADDENDUM}` : base;
+  const notes = passages.flatMap((p) => ("seen" in p ? [p.seen.note] : []));
+  return [base, ...(notes.length > 0 ? [SEEN_VERIFIER_ADDENDUM] : []), ...(notes.some(isAccount) ? [ACCOUNT_VERIFIER_ADDENDUM] : [])].join("\n\n");
 }
 
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);

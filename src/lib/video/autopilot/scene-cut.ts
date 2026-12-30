@@ -96,9 +96,68 @@ export function wordlessAround(analysis: MediaAnalysis, within: { inUs: number; 
   return null;
 }
 
-/** What is said in stretches of a video, word by word, as a caption shows it. */
+/** A stretch of film that plays by itself, or why there is none. */
+export type FoundStretch = { source: SourceRange } | { source: null; why: string };
+
+/**
+ * The stretch of film around the picture at `atUs` in which nobody speaks
+ * (#600), as `wordlessAround` finds one, but always with that picture in it: a
+ * stretch beside it shows something nobody chose. It never begins or ends on a
+ * flash of another shot either, unless the picture is in that shot.
+ */
+export function stretchHolding(analysis: MediaAnalysis, within: { inUs: number; outUs: number }, atUs: number, lengthUs: number, leastUs: number, avoid: ReadonlyArray<{ inUs: number; outUs: number }>): FoundStretch {
+  const none = (why: string) => ({ source: null, why });
+  const said = analysis.transcript.words.filter((w) => w.kind !== "breath").map((w) => ({ from: w.startUs - CLEAR_US, to: w.endUs + CLEAR_US }));
+  const shown = avoid.map((r) => ({ from: r.inUs, to: r.outUs }));
+  const holds = (t: { from: number; to: number }) => t.from <= atUs && atUs < t.to;
+  if (atUs < within.inUs || atUs >= Math.min(within.outUs, analysis.durationUs)) return none("the picture is not in the moment");
+  if (said.some(holds)) return none("somebody speaks while the picture is shown");
+  if (shown.some(holds)) return none("the video shows the picture already");
+  const taken = [...said, ...shown];
+  const from = Math.max(within.inUs, ...taken.filter((t) => t.to <= atUs).map((t) => t.to));
+  const to = Math.min(within.outUs, analysis.durationUs, ...taken.filter((t) => t.from > atUs).map((t) => t.from));
+  const length = Math.min(lengthUs, to - from);
+  let inUs = Math.round(Math.min(Math.max(from, atUs - length / 3), to - length));
+  let outUs = Math.round(inUs + length);
+  const cuts = analysis.shots.flatMap((s) => [s.startUs, s.endUs]);
+  const first = cuts.filter((c) => c > inUs && c - inUs < FLASH_US && c <= atUs);
+  if (first.length > 0) inUs = Math.max(...first);
+  const last = cuts.filter((c) => c < outUs && outUs - c < FLASH_US && c > atUs);
+  if (last.length > 0) outUs = Math.min(...last);
+  return outUs - inUs >= leastUs ? { source: { mediaId: analysis.mediaId, inUs, outUs } } : none("too little time around the picture has nobody speaking in it");
+}
+
+/** What is said in stretches of a video, word by word, as a caption shows it: as corrected, and one word at a time where a correction put several in the place of one. */
 export function wordsSaid(analysis: MediaAnalysis, ranges: ReadonlyArray<{ inUs: number; outUs: number }>): TakeWord[] {
-  return analysis.transcript.words.filter((w) => w.kind !== "breath" && ranges.some((r) => w.startUs >= r.inUs && w.endUs <= r.outUs)).map(({ text, startUs, endUs }) => ({ text, startUs, endUs }));
+  const corrected = new Map(analysis.transcript.corrections.map((c) => [c.wordId, c.text]));
+  return analysis.transcript.words
+    .filter((w) => w.kind !== "breath" && ranges.some((r) => w.startUs >= r.inUs && w.endUs <= r.outUs))
+    .flatMap(({ id, text, startUs, endUs }): TakeWord[] => {
+      const words = (corrected.get(id) ?? text).split(" ");
+      if (words.length === 1) return [{ text: words[0], startUs, endUs }];
+      // Each for as much of the time as it has of the letters.
+      const size = words.reduce((sum, w) => sum + w.length, 0);
+      let said = 0;
+      const at = () => Math.round(startUs + ((endUs - startUs) * said) / size);
+      return words.map((w) => {
+        const from = at();
+        said += w.length;
+        return { text: w, startUs: from, endUs: at() };
+      });
+    });
+}
+
+/**
+ * What is heard in a clip of film that plays `quoted` (#603): everything said in it, except words of another sentence
+ * most of which lies outside the clip. A transcript can time such a word just inside the edge where it is never heard.
+ */
+export function wordsHeard(analysis: MediaAnalysis, clip: { inUs: number; outUs: number }, quoted: ReadonlyArray<{ inUs: number; outUs: number }>): TakeWord[] {
+  const { transcript } = analysis;
+  const within = (w: { startUs: number; endUs: number }, r: { inUs: number; outUs: number }) => w.startUs >= r.inUs && w.endUs <= r.outUs;
+  const inClip = new Set(transcript.words.filter((w) => within(w, clip)).map((w) => w.id));
+  const outside = new Set(transcript.utterances.filter((u) => 2 * u.wordIds.filter((id) => inClip.has(id)).length < u.wordIds.length).flatMap((u) => u.wordIds));
+  const words = transcript.words.filter((w) => !outside.has(w.id) || quoted.some((r) => within(w, r)));
+  return wordsSaid({ ...analysis, transcript: { ...transcript, words } }, [clip, ...quoted]);
 }
 
 /** The footage of a scene's lines: what was chosen for them, with what its plan puts there in its place. */

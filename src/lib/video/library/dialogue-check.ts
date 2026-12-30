@@ -17,7 +17,8 @@ import path from "node:path";
 
 import { wordDifference } from "@/lib/video/autopilot/narration-check";
 import { WHISPER_MODEL_ENV } from "@/lib/video/narration/whisper";
-import { soundStream } from "@/lib/video/media/facts";
+import { soundStream, type AudioFacts } from "@/lib/video/media/facts";
+import type { SourceRange } from "@/types/production";
 import type { MediaRegistry } from "@/lib/video/media/registry";
 import { fileUrl, runTool, ToolError } from "@/lib/video/media/tools";
 import type { DialogueCheck, VerifyDialogue } from "@/types/source-library";
@@ -72,6 +73,31 @@ export interface DialogueVerifierOptions {
 
 const never = new AbortController().signal;
 
+/** Cuts a clip's sound from its original as the WAV file a hearer reads. Seeking before the input is exact for sound, and reads only what the clip needs. */
+async function cutSound(file: string, audio: AudioFacts, source: SourceRange, wav: string, signal: AbortSignal): Promise<void> {
+  await runTool(
+    "ffmpeg",
+    ["-nostdin", "-v", "error", "-ss", `${source.inUs}us`, "-i", fileUrl(file), "-t", `${source.outUs - source.inUs}us`, "-map", `0:${soundStream(audio)}`, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
+    { timeoutMs: 120_000, signal }
+  );
+}
+
+/** What is said in a stretch of a film, heard on its own (#603), or null when nothing here can hear it. Heard as part of a whole mix, whisper.cpp leaves the film's own people out. */
+export async function hearClip(file: string, audio: AudioFacts, source: SourceRange, signal: AbortSignal = never, hearer: DialogueHearer = speechHearer()): Promise<string[] | null> {
+  if (source.outUs - source.inUs > MAX_DIALOGUE_US || (await hearer.unready())) return null;
+  const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-dialogue-"));
+  try {
+    const wav = path.join(dir, "clip.wav");
+    await cutSound(file, audio, source, wav, signal);
+    return await hearer.hear(wav, Math.ceil((source.outUs - source.inUs) / 1000), signal);
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return null;
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 /**
  * Why a check could not run, by the step that failed and how: a fixed sentence
  * that names the tool, never the tool's own output, which can hold paths.
@@ -120,12 +146,7 @@ export function createDialogueVerifier(options: DialogueVerifierOptions): Verify
     try {
       const wav = path.join(dir, "clip.wav");
       const lengthMs = Math.ceil((source.outUs - source.inUs) / 1000);
-      // Seeking before the input is exact for sound, and reads only what the clip needs.
-      await runTool(
-        "ffmpeg",
-        ["-nostdin", "-v", "error", "-ss", `${source.inUs}us`, "-i", fileUrl(options.registry.originalPath(record)), "-t", `${source.outUs - source.inUs}us`, "-map", `0:${soundStream(record.facts.audio)}`, "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", wav],
-        { timeoutMs: 120_000, signal }
-      );
+      await cutSound(options.registry.originalPath(record), record.facts.audio, source, wav, signal);
       step = "hear";
       return result((await hearer.hear(wav, lengthMs, signal)).join(" "));
     } catch (error) {

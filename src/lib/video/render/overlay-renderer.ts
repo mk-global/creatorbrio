@@ -15,8 +15,13 @@
  *   16 frames of a sliding lower third differed between 1 and 4 workers).
  *   With fixed chunks every frame has the same history at any worker count,
  *   and the frames are identical.
- * - The digest is SHA-256 over the captured screenshots' own PNG bytes, in
- *   frame order; the transparent frames are not part of it.
+ * - Within a chunk a frame on which nothing changed since the one before it is
+ *   that frame again and is not drawn (#603): a caption stands still for all but
+ *   a few frames of its sentence, and drawing it was most of an export's time.
+ *   The browser says so from what its animations make of the document at both
+ *   times (`OverlayBrowser.capture`), and the frames are the same bytes either way.
+ * - The digest is SHA-256 over the screenshots' own PNG bytes, in frame order,
+ *   one that stands for several frames counted for each; the transparent frames are not part of it.
  * - On an abort or any failure every browser is killed, and `close()` waits
  *   for each to exit (SIGKILL when a clean close does not finish quickly).
  */
@@ -28,12 +33,21 @@ import { toRgbaPng, transparentPng } from "./overlay-png";
 
 /** Captured frames per chunk, each drawn on a freshly loaded document. Independent of the worker count by design. */
 export const CHUNK_FRAMES = 15;
+/**
+ * The same for frames drawn smaller than they are laid out, which only a draft's are (#603). Loading the document afresh is
+ * most of the work once unmoved frames are kept, and it is what makes an export come out the same every time; nobody
+ * compares a draft with another.
+ */
+const DRAFT_CHUNK_FRAMES = 150;
+const chunkOf = (options: Pick<OverlayRendererOptions, "layout">) => (options.layout ? DRAFT_CHUNK_FRAMES : CHUNK_FRAMES);
 
 export interface OverlayRendererOptions {
   executablePath: string;
   overlay: OverlayDocument;
   fonts: readonly FontAsset[];
   canvas: { width: number; height: number };
+  /** The size the document is laid out at, when it is drawn smaller than that. */
+  layout?: { width: number; height: number };
   fps: number;
   durationFrames: number;
   /** Browsers to run; fewer are launched when there are fewer frames to capture. */
@@ -43,6 +57,12 @@ export interface OverlayRendererOptions {
   signal: AbortSignal;
   frameDeadlineMs?: number;
   loadDeadlineMs?: number;
+  /**
+   * Frames that are always drawn, with the chunk they are in, also when nothing on them changed. An export names its motion
+   * graphics here: Chromium draws a blurred or scaled layer a few levels apart depending on what it drew before, so only for
+   * the other capabilities is a frame kept the very bytes of a frame drawn (`tests/overlay-frames-kept.test.ts`).
+   */
+  drawAlways?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
 }
 
 export interface OverlayStreamResult {
@@ -91,13 +111,14 @@ export class OverlayRenderer {
       executablePath: options.executablePath,
       profileDir: options.profileDir,
       canvas: options.canvas,
+      ...(options.layout ? { layout: options.layout } : {}),
       fps: options.fps,
       frameDeadlineMs: options.frameDeadlineMs ?? DEFAULT_FRAME_DEADLINE_MS,
       loadDeadlineMs: options.loadDeadlineMs ?? DEFAULT_LOAD_DEADLINE_MS,
       served: servedFiles(options.overlay, options.fonts),
     };
     // The document is always loaded and checked in at least one browser, even with nothing to capture.
-    const count = Math.max(1, Math.min(options.workers, Math.ceil(frames.length / CHUNK_FRAMES)));
+    const count = Math.max(1, Math.min(options.workers, Math.ceil(frames.length / chunkOf(options))));
     const launches = await Promise.allSettled(Array.from({ length: count }, (_, index) => OverlayBrowser.launch(index, settings)));
     const browsers = launches.flatMap((launch) => (launch.status === "fulfilled" ? [launch.value] : []));
     const failed = launches.find((launch): launch is PromiseRejectedResult => launch.status === "rejected");
@@ -146,7 +167,8 @@ export class OverlayRenderer {
     const { width, height } = this.options.canvas;
     const total = this.frames.length;
     const workers = this.browsers.length;
-    const chunks = Math.ceil(total / CHUNK_FRAMES);
+    const size = chunkOf(this.options);
+    const chunks = Math.ceil(total / size);
     const ready = new Map<number, { raw: Buffer; png: Buffer }>();
     let written = 0;
 
@@ -154,13 +176,17 @@ export class OverlayRenderer {
       const browser = this.browsers[index];
       for (let chunk = index; chunk < chunks; chunk += workers) {
         // At most `workers + 1` chunks are drawn or waiting ahead of the writer.
-        while (chunk > Math.floor(written / CHUNK_FRAMES) + workers && this.failure === null) await this.changed();
+        while (chunk > Math.floor(written / size) + workers && this.failure === null) await this.changed();
         if (this.failure !== null) return;
         await browser.prepare();
-        for (let k = chunk * CHUNK_FRAMES; k < Math.min(total, (chunk + 1) * CHUNK_FRAMES); k++) {
+        let before: { raw: Buffer; png: Buffer } | null = null;
+        const inChunk = this.frames.slice(chunk * size, (chunk + 1) * size);
+        const drawAll = (this.options.drawAlways ?? []).some((r) => inChunk.some((f) => f >= r.startFrame && f < r.endFrame));
+        for (let k = chunk * size; k < Math.min(total, (chunk + 1) * size); k++) {
           if (this.failure !== null) return;
-          const raw = await browser.capture(this.frames[k]);
-          ready.set(k, { raw, png: toRgbaPng(raw, width, height) });
+          const raw: Buffer | null = await browser.capture(this.frames[k], before !== null && !drawAll);
+          if (raw !== null) before = { raw, png: toRgbaPng(raw, width, height) };
+          ready.set(k, before!);
           this.wake();
         }
       }

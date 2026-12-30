@@ -15,7 +15,7 @@
  */
 import { createHash } from "node:crypto";
 import type { UsageIntent } from "@/types/production";
-import { cuedText, DIALOGUE_CONTEXT_CHARS, DIALOGUE_MAX_CHARS, timingsWithoutCues, tonesOf, withoutBrackets } from "./dialogue";
+import { cuedText, DIALOGUE_CONTEXT_CHARS, DIALOGUE_MAX_CHARS, timingsWithoutCues, TONE_CUES_VERSION, tonesOf, withoutBrackets } from "./dialogue";
 import { neverConnected, readBounded } from "./http";
 import { NarrationError, type NarrationCapabilities, type NarrationEngine, type NarrationRequest, type NarrationTake, type SectionDirection, type WordTiming } from "./types";
 import { readWav } from "./wav";
@@ -225,10 +225,10 @@ export function elevenLabsDelivery(direction: SectionDirection): { speed: number
   return { speed: Math.min(ELEVENLABS_SPEED.max, Math.max(ELEVENLABS_SPEED.min, direction.rate)), stability: STABILITY[direction.energy ?? "neutral"] };
 }
 
-/** What Eleven v4 is sent of a direction (#510): the energy as `stability`, and each tone with the word it starts at. Its speed cannot be set. */
-export function dialogueDelivery(direction: SectionDirection): { stability: number; tones?: ReturnType<typeof tonesOf> } {
+/** What Eleven v4 is sent of a direction (#510): the energy as `stability`, and each tone with the word it starts at and the version of its cue's words. Its speed cannot be set. */
+export function dialogueDelivery(direction: SectionDirection): { stability: number; tones?: ReturnType<typeof tonesOf>; cues?: number } {
   const tones = tonesOf(direction);
-  return { stability: STABILITY[direction.energy ?? "neutral"], ...(tones.length > 0 ? { tones } : {}) };
+  return { stability: STABILITY[direction.energy ?? "neutral"], ...(tones.length > 0 ? { tones, cues: TONE_CUES_VERSION } : {}) };
 }
 
 /** A per-section seed, so the same text, voice and model ask for the same take. */

@@ -1,3 +1,5 @@
+import { work, type Finder } from "@/lib/video/assistant/changes";
+import { draftOf, draftOps } from "@/lib/video/assistant/draft";
 import { digest, refsOf } from "@/lib/video/assistant/digest";
 import { leftBehind } from "@/lib/video/autopilot/graphics-plan";
 import { describe, expect, it } from "vitest";
@@ -5,7 +7,7 @@ import { describe, expect, it } from "vitest";
 // The motion graphics of the plan (#531): the engine writes down what a person does to one, nobody but automatic
 // production says which there are, the scene they lie in is not measured or held by them, and one is drawn only while
 // what it was made from still says the same. Synthetic scenes at 30 frames a second, through the real engine.
-import { layoutOps, realizeOps, realizedAsDesired } from "@/lib/video/autopilot/materialize";
+import { layoutOps, realizeOps, realizedAsDesired, clipsTakenFirst } from "@/lib/video/autopilot/materialize";
 import { musicStretches } from "@/lib/video/autopilot/music";
 import { scenesMs } from "@/lib/video/autopilot/narration-length";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
@@ -127,6 +129,52 @@ describe("a document with graphics in its plan", () => {
 
   it("cannot be created by a person with them", () => {
     expect(automaticRecordIssues(DOC).map((i) => i.path)).toEqual(expect.arrayContaining(["storyboard.structure.graphics", expect.stringMatching(/^timeline\.tracks\[\d+\]\.clips\[0\]\.plannedAt$/)]));
+  });
+});
+
+describe("a graphic the assistant takes away (#603)", () => {
+  it("is out of the plan and off the timeline, whether a person asked or a look at the draft did", async () => {
+    const draft = draftOf(DOC);
+    const refs = refsOf(DOC, {});
+    const done = await work(draft, [{ do: "graphic", graphic: "G1" }], refs, new Map(), {} as Finder, { newId: () => "x", usedFilm: [], speechMs: () => 0, tones: false });
+    expect(done).toMatchObject({ problems: [], changes: [expect.stringContaining("The trail climbs")] });
+    const ops = draftOps(draft, new Set());
+    const reopened = system(DOC, [{ op: "editScene", sceneId: "scene-1", patch: { title: "Part 1" } }], "scene-1");
+    for (const after of [person(DOC, ops), system(reopened, ops, "scene-1")]) {
+      expect(entryOf(after).removed).toBe(true);
+      expect(clipOf(after)).toBeUndefined();
+      expect(entryOf(after, "graphic-2").removed).toBeUndefined();
+      expect(refsOf(after, {}).graphics).toEqual(new Map([["G1", "graphic-2"]]));
+    }
+  });
+});
+
+describe("a graphic a look at the draft takes out of a scene that lists it (#603)", () => {
+  const listed = () => {
+    const { take, clipIds } = sceneOf(DOC, "scene-1").realization!;
+    return system(DOC, [{ op: "setSceneRealization", sceneId: "scene-1", realization: { clipIds: [...clipIds, "graphic-1"], ...(take ? { take } : {}) } }], "scene-1");
+  };
+  it("is listed there no longer, and every other scene is recorded as it was", async () => {
+    const doc = listed();
+    const draft = draftOf(doc);
+    await work(draft, [{ do: "graphic", graphic: "G1" }], refsOf(doc, {}), new Map(), {} as Finder, { newId: () => "x", usedFilm: [], speechMs: () => 0, tones: false });
+    const wanted = draftOps(draft, new Set());
+    // As the assistant works it out, automatic production's own change set is refused.
+    expect(() => system(doc, wanted, "scene-1")).toThrow(/dangling|timeline does not hold/);
+    const { taken, planned } = clipsTakenFirst(doc, wanted);
+    const after = system(system(doc, taken, "scene-1"), planned, "scene-1");
+    expect(entryOf(after).removed).toBe(true);
+    expect(clipOf(after)).toBeUndefined();
+    expect(sceneOf(after, "scene-1").realization!.clipIds).toEqual(sceneOf(DOC, "scene-1").realization!.clipIds);
+    expect(sceneOf(after, "scene-2").realization).toEqual(sceneOf(doc, "scene-2").realization);
+  });
+
+  it("changes nothing where no listed clip goes, or its scene goes with it", () => {
+    const doc = listed();
+    const edits: ProductionOp[] = [{ op: "editScene", sceneId: "scene-2", patch: { title: "Then" } }];
+    expect(clipsTakenFirst(doc, edits)).toEqual({ taken: [], planned: edits });
+    const cut: ProductionOp[] = [{ op: "removeClip", clipId: "graphic-1", ripple: false }, { op: "removeScene", sceneId: "scene-1" }];
+    expect(clipsTakenFirst(doc, cut)).toEqual({ taken: [], planned: cut });
   });
 });
 
@@ -403,7 +451,7 @@ describe("whether a planned graphic is drawn", () => {
 describe("what the assistant reads of the graphics in a video (#572)", () => {
   it("is what each says and when, so one can be found by its words", () => {
     const read = digest({ doc: DOC, askedMs: DOC.brief.targetDurationMs, context: {}, refs: refsOf(DOC, {}), watched: [], turns: [], findings: [], asked: "Where is the forty percent?", footage: false, tones: false, typed: new Set(), last: null });
-    expect(read).toContain('0:02.0-0:07.0 a motion graphic: "40% / of the climb"');
-    expect(read.match(/a motion graphic: /g)).toHaveLength(2);
+    expect(read).toContain('0:02.0-0:07.0 a motion graphic G1: "40% / of the climb"');
+    expect(read.match(/a motion graphic G\d: /g)).toHaveLength(2);
   });
 });

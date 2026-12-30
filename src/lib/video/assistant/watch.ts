@@ -17,6 +17,9 @@ const ON_SHEET = 16;
 /** Large enough to read a face and a caption, four across. */
 const BOX = { w: 380, h: 380 } as const;
 
+/** How many pictures a watching of a video this long holds: how long its reading may take follows them (`lookLimits`). */
+export const picturesShown = (seconds: number): number => Math.min(PICTURES, Math.ceil(seconds / EVERY_S));
+
 const RATE = 8_000;
 const WINDOW_S = 0.5;
 /** Quieter than this nothing is heard: not even the room the film was made in. */
@@ -50,6 +53,12 @@ async function levels(file: string, seconds: number, signal: AbortSignal): Promi
     },
   });
   return out;
+}
+
+/** How loud a finished video is over time (#603), to compare its film with its narrator. */
+export async function loudnessOf(file: string, signal: AbortSignal): Promise<{ db: number[]; everyS: number }> {
+  const { durationUs } = await probeFile(file, signal);
+  return { db: await levels(file, (durationUs ?? 0) / 1e6, signal), everyS: WINDOW_S };
 }
 
 /** The stretches in which nothing at all is heard. */

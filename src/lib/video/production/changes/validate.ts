@@ -33,8 +33,8 @@ import { pattern } from "../primitives";
 import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
 import type { ChangeIssue, ChangeIssueCode, ChangeSet, OpName } from "./types";
 
-/** The most operations one change set may carry. */
-export const MAX_OPS_PER_CHANGE_SET = 500;
+/** The most operations one change set may carry: a scene that changes length moves every clip after it in the same change set, and a video of half an hour has well over a thousand. */
+export const MAX_OPS_PER_CHANGE_SET = 5_000;
 
 type Check = (issues: Issues, value: unknown, path: string) => void;
 

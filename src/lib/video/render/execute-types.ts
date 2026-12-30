@@ -56,6 +56,10 @@ export interface ExecuteOptions {
   plan: RenderPlan;
   profile: ExportProfile;
   overlay: OverlayDocument;
+  /** The size the overlay document is laid out at, when its frames are drawn smaller than that (a draft, #603); absent when it is the plan's. */
+  overlayLayout?: { width: number; height: number };
+  /** Frames of the overlay that are drawn one by one, also when nothing on them changed (`OverlayRendererOptions.drawAlways`). */
+  overlayDrawAlways?: ReadonlyArray<{ startFrame: number; endFrame: number }>;
   fonts: readonly FontAsset[];
   /** The original of every plan input, by media id. */
   media: ReadonlyMap<string, { record: MediaRecord; originalPath: string }>;
@@ -77,7 +81,7 @@ export interface LoudnessResult {
 export interface ExecuteResult {
   /** The encoded MP4 inside `workDir`. */
   videoFile: string;
-  /** Overlay frames captured by the browsers; transparent frames outside `activeRanges` are not captured. */
+  /** Overlay frames inside `activeRanges`, each drawn by a browser, or the frame before it again when nothing on it changed (#603); the others are transparent. */
   overlayFramesCaptured: number;
   /** SHA-256 over the captured overlay frames in order, for determinism checks. */
   overlayDigest: string;

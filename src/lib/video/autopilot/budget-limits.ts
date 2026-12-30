@@ -42,3 +42,4 @@ export function narrationEstimate(seconds: number): number {
 export function defaultNarrationCharacters(seconds: number): number {
   return Math.min(MAX_NARRATION_CHARACTERS, narrationEstimate(seconds) * NARRATIONS_ALLOWED);
 }
+

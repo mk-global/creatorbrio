@@ -125,6 +125,13 @@ export interface RunRecord {
      * where its creator changes it.
      */
     steadySound?: true;
+    /**
+     * Whether the video is told, cut, shown and reviewed by the rules of #600, #601, #602 and #603: cuts made in
+     * measured silence, quotations read from the film's own subtitles, few events told in depth, shots on the words they
+     * prove, one look, and a review that is given what was delivered. Set when the run starts, with every mark above, and
+     * never added later: a video started before keeps everything it was made with.
+     */
+    craft?: true;
   };
   /**
    * The length the video is made to where its treatment found the footage to bear only a clearly shorter one than the brief
@@ -140,9 +147,11 @@ export interface RunRecord {
    * own voice is bought; `done` after the last look at what that made. What
    * is still wrong then is told while the video is the one it was seen in,
    * by its SHA-256, or the next one made when that look changed it (null);
-   * so is why it was not looked at (`unwatched`).
+   * so is why it was not looked at (`unwatched`). `last` is what the last look
+   * changed and the draft it saw, until the video made of it was measured
+   * (#603): what came out worse there is taken back once.
    */
-  draft?: { looks: number; voice?: VoiceSettings | null; closed?: true; done?: true; open?: { video: string | null; told: string[]; unwatched?: string } };
+  draft?: { looks: number; voice?: VoiceSettings | null; closed?: true; done?: true; open?: { video: string | null; told: string[]; unwatched?: string }; last?: { changeSetId: string; scenes: string[]; renderId: string } };
   /**
    * The person's "Try once more" presses (#366), by scene id: each names the
    * exact request (its narrate fingerprint) of a take the narration engine

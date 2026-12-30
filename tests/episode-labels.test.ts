@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { episodeNamerByRun } from "@/lib/video/autopilot/episode-runs";
 import { episodeNamer, episodeOf, type NamedScene } from "@/lib/video/autopilot/episode-labels";
 import { roomForLabel, type SceneFootage } from "@/lib/video/autopilot/materialize";
+import { safeZoneFor } from "@/lib/video/capabilities/safe-zone";
 import { EPISODE_LABEL, EPISODE_LABEL_LIMIT } from "@/lib/video/capabilities/episode-label";
 
 // Where in a series a scene is, named on screen (#587): when the story moves to another episode, and seldom.
@@ -123,5 +125,68 @@ describe("the episode a scene is from", () => {
     const { html, css } = EPISODE_LABEL.emit({ text: "Season <1>" }, { canvas: { width: 1920, height: 1080 }, fps: 30, durationFrames: 105, prefix: "c1", startFrame: 0, safeZone: { left: 60, top: 60, right: 1860, bottom: 960 }, fontFamily: "x" } as never);
     expect(html).toContain("Season &lt;1&gt;");
     expect(css).toContain("left: 60px; top: 60px");
+  });
+});
+
+// A run made since #602: beside the graphics that are on screen, never over another episode, and with the episode's title.
+describe("the episode a stretch of film is from", () => {
+  type Room = (at: number, seconds: number) => boolean;
+  const film = (...shots: Array<[string | null, number]>) => shows(...shots.map(([id, seconds]): [string | null, number] => [id, seconds * 30]));
+  function said(files: Record<string, string>, ...scenes: Array<[SceneFootage, number, Room?, NamedScene["keeps"]?]>) {
+    const name = episodeNamerByRun(new Map(Object.entries(files)));
+    return scenes.map(([footage, seconds, room = () => true, keeps]) => name({ footage, seconds, ...(keeps === undefined ? {} : { keeps }) }, (at, length = 0) => room(at, length)));
+  }
+
+  it("is named as the film changes to it, with its title", () => {
+    expect(said(NAMES, [film(["a", 8], ["b", 12]), 20], [says("b"), 9], [film(["b", 2], ["a", 7]), 9])).toEqual([
+      { text: "Season 1, Episode 2", title: "Low Water", at: 0, seconds: 3.5 },
+      // A scene has one label, so the episode it went on to is named in the next, where the film still is in it.
+      { text: "Season 3, Episode 11", title: "The Quay", at: 0, seconds: 3.5 },
+      { text: "Season 1, Episode 2", title: "Low Water", at: 2, seconds: 3.5 },
+    ]);
+  });
+
+  it("waits for the first free moment of the same stretch, and is gone before the film leaves it", () => {
+    // A name label stands for the first four seconds.
+    const free: Room = (at) => at >= 4;
+    expect(said(NAMES, [film(["a", 7], ["b", 3]), 10, free])[0]).toMatchObject({ at: 4, seconds: 3 });
+    // Too little of the stretch is left to read it in, so it is left to where the film is in that episode next.
+    expect(said(NAMES, [film(["a", 6], ["b", 2]), 8, free], [says("a"), 9])).toEqual([null, { text: "Season 1, Episode 2", title: "Low Water", at: 0, seconds: 3.5 }]);
+  });
+
+  it("passes over a glance at another episode, and one that comes too soon after the last label", () => {
+    expect(said(NAMES, [film(["b", 3], ["a", 4], ["b", 3], [null, 2]), 12])).toEqual([null]);
+    const quick = said(NAMES, [says("a"), 4], [says("b"), 4], [says("b"), 6]);
+    expect(quick.map((l) => l && [l.text, l.at])).toEqual([["Season 1, Episode 2", 0], null, ["Season 3, Episode 11", 0]]);
+  });
+
+  it("counts what the person's scenes show as said", () => {
+    expect(said(NAMES, [says("a"), 15, undefined, { text: "Season 1, Episode 2", at: 0 }], [says("a"), 15])).toEqual([null, null]);
+    expect(said(NAMES, [says("a"), 15, undefined, { text: null, at: 0, takenOff: true }], [says("a"), 15])).toEqual([null, null]);
+  });
+
+  it("shows no title where the file's name has none, and never how the file was made", () => {
+    const title = (name: string) => said({ x: name }, [says("x"), 9])[0]!.title;
+    expect(title("Harbour S01E02.mkv")).toBeUndefined();
+    expect(title("harbour.s01e02.1080p.web-dl.x265.mkv")).toBeUndefined();
+    expect(title("Harbour.S01E02.Low.Water.1080p.BluRay.mkv")).toBe("Low Water");
+    expect(title(`Harbour - S01E02 - ${"A Long Night on the Water ".repeat(4)}.mkv`)!.length).toBeLessThanOrEqual(48);
+  });
+
+  it("is drawn in the brand's look only when it is given one", () => {
+    const frame = { canvas: { width: 1920, height: 1080 }, fps: 30, durationFrames: 105 };
+    const drawn = (params: Record<string, unknown>) => {
+      const read = EPISODE_LABEL.parse(params as never, frame);
+      return read.ok ? EPISODE_LABEL.emit(read.value, { ...frame, prefix: "c0", startFrame: 0, safeZone: safeZoneFor(frame.canvas), fontFamily: "Own", imageSrc: () => undefined }) : null;
+    };
+    const look = { ground: "#101820", text: "#f0f0f0", accent: "#ffb24b", heading: "serif", body: "sans" };
+    const plain = drawn({ text: "Season 1, Episode 2" })!;
+    expect(plain.css).toContain("rgba(12, 12, 16, 0.62)");
+    const own = drawn({ text: "Season 1, Episode 2", title: "Low Water", look })!;
+    expect(own.html.indexOf("Low Water")).toBeLessThan(own.html.indexOf("Season 1, Episode 2"));
+    for (const part of ["#ffb24b", "#101820", "Playfair"]) expect(own.css).toContain(part);
+    const read = EPISODE_LABEL.parse({ text: "x", look } as never, frame);
+    expect(read.ok && EPISODE_LABEL.fonts!(read.value)).toEqual(["serif", "sans"]);
+    for (const bad of [{ ...look, accent: "red" }, { ...look, heading: "Comic" }, { ground: "#101820" }]) expect(drawn({ text: "x", look: bad })).toBeNull();
   });
 });

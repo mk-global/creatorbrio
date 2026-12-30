@@ -12,15 +12,19 @@ import { chosenLength, type LengthChoice } from "./video-length";
 import type { PlaybookMix } from "@/types/playbook";
 
 /**
- * The model spending limit a Studio video starts with. A narrated run reserves each call's whole cap before it makes
- * it. A ten-minute video from footage, its idea tested, its story edited and its draft watched (#584, #585), spends about
- * $15 at API prices, so it needs more room than the API's default ($8). A limit, never a charge: the calls run on the
- * person's Claude subscription, and the run uses only what it needs.
+ * The least model spending limit a Studio video starts with. A narrated run reserves each call's whole cap before it
+ * makes it, so a short video needs far more room than it spends.
  */
 export const STUDIO_BUDGET_USD = 30;
+/**
+ * What a minute of a longer video needs of it. Videos from footage, with their idea tested, their story edited, their facts
+ * checked and their draft watched, spent up to about $3 a minute at API prices (#601), and a limit reached half-way leaves
+ * a video unfinished. A limit, never a charge: the calls run on the person's Claude subscription, and a run uses what it needs.
+ */
+const STUDIO_BUDGET_PER_MINUTE_USD = 3.5;
 
-/** The limit a video of this length starts with: $5 more for every five minutes beyond ten, which a longer script, its reviews and its pictures take. */
-export const studioBudgetUsd = (seconds: number | null): number => STUDIO_BUDGET_USD + 5 * Math.max(0, Math.ceil(((seconds ?? 0) - 600) / 300));
+/** The limit a video of this length starts with, in whole dollars. */
+export const studioBudgetUsd = (seconds: number | null): number => Math.min(MAX_BUDGET_USD, Math.max(STUDIO_BUDGET_USD, Math.ceil(((seconds ?? 0) / 60) * STUDIO_BUDGET_PER_MINUTE_USD)));
 
 export const PLATFORMS: ReadonlyArray<{ id: VideoFormat; label: string; detail: string }> = [
   { id: "youtube", label: "YouTube", detail: "16:9 · 1920 × 1080" },

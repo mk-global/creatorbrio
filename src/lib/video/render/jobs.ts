@@ -67,6 +67,10 @@
  *   before a schema upgrade recorded the hash of its snapshot in the older
  *   schema, so that snapshot is compared as the current schema reads it (#351).
  *
+ * - A draft (#603) is a render like any other here, marked `draft` in its
+ *   request and its record. It never answers a request for an export, and the
+ *   API does not know of it.
+ *
  * Log events (`[video render] ...`) carry ids, attempts and codes only, never
  * paths or messages.
  */
@@ -227,10 +231,11 @@ export class RenderJobs {
 
   /**
    * Snapshots an admitted production and queues its render, or returns the
-   * render already queued or running for the same revision and profile.
+   * render already queued or running for the same revision and profile. A
+   * draft (#603) only ever joins a draft, and an export an export.
    */
-  async request(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
-    const made = await this.requested(production, profileId);
+  async request(production: Production, profileId: ExportProfileId, draft = false): Promise<{ created: boolean; job: RenderJob }> {
+    const made = await this.requested(production, profileId, draft);
     if (!made.created) this.asked.add(made.job.renderId);
     return made;
   }
@@ -240,30 +245,31 @@ export class RenderJobs {
     return this.asked.has(renderId);
   }
 
-  /** The newest finished render of exactly this document, or null (#556). */
-  async finished(production: Production, profileId: ExportProfileId): Promise<RenderJob | null> {
+  /** The newest finished render of exactly this document, or null (#556); a draft only when one is asked for. */
+  async finished(production: Production, profileId: ExportProfileId, draft = false): Promise<RenderJob | null> {
     const hash = snapshotSha256(production);
-    return (await this.list(production.id)).find((j) => j.state === "succeeded" && j.profileId === profileId && j.snapshotSha256 === hash) ?? null;
+    return (await this.list(production.id)).find((j) => j.state === "succeeded" && j.profileId === profileId && (j.draft === true) === draft && j.snapshotSha256 === hash) ?? null;
   }
 
-  private requested(production: Production, profileId: ExportProfileId): Promise<{ created: boolean; job: RenderJob }> {
+  private requested(production: Production, profileId: ExportProfileId, draft: boolean): Promise<{ created: boolean; job: RenderJob }> {
     return this.requests.runExclusive(async () => {
       const hash = snapshotSha256(production);
       // A render whose cancel is still winding down will end cancelled: it is never handed to a new request.
       // While this process stops, every render is aborted but stays running on disk and is queued again on the
       // next start, so a request then still joins it rather than leaving a second render of the same document.
-      const joinable = (await this.list(production.id)).filter((j) => j.profileId === profileId && this.inProgress(j) && (this.stopped || !this.cancelPending(j.renderId)));
+      const joinable = (await this.list(production.id)).filter((j) => j.profileId === profileId && (j.draft === true) === draft && this.inProgress(j) && (this.stopped || !this.cancelPending(j.renderId)));
       const existing = joinable.find((j) => j.snapshotSha256 === hash) ?? (await this.requestedBeforeUpgrade(joinable, production, hash));
       if (existing) return { created: false, job: existing };
       const renderId = this.newRenderId();
       const at = this.iso();
-      const request: RenderRequest = { version: RENDER_REQUEST_VERSION, renderId, productionId: production.id, revision: production.revision, profileId, requestedAt: at, production };
+      const request: RenderRequest = { version: RENDER_REQUEST_VERSION, renderId, productionId: production.id, revision: production.revision, profileId, ...(draft ? { draft: true as const } : {}), requestedAt: at, production };
       const job: RenderJob = {
         version: RENDER_JOB_VERSION,
         renderId,
         productionId: production.id,
         revision: production.revision,
         profileId,
+        ...(draft ? { draft: true as const } : {}),
         snapshotSha256: hash,
         state: "queued",
         attempts: 0,
@@ -281,7 +287,7 @@ export class RenderJobs {
       } finally {
         await rm(staging, { recursive: true, force: true });
       }
-      this.log("render_requested", { productionId: production.id, renderId, revision: production.revision, profile: profileId });
+      this.log("render_requested", { productionId: production.id, renderId, revision: production.revision, profile: profileId, ...(draft ? { draft } : {}) });
       this.push(production.id, renderId);
       return { created: true, job };
     });

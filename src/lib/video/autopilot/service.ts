@@ -42,7 +42,9 @@ import type { GeneratedOrigin, ImportResult, MediaRegistry } from "@/lib/video/m
 import { mediaLabel } from "@/lib/video/studio/media-labels";
 import { AUTO_LABEL_PREFIX, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import type { LoadResult, MutationResult, ProductionStore } from "@/lib/video/production/store/store";
+import { hearClip } from "@/lib/video/library/dialogue-check";
 import { measureLevels } from "./film-levels";
+import { levelAt } from "./last-file";
 import type { Heard } from "./room-tone";
 import { measureLoudness, SHORTEST_MUSIC_US, type MusicPiece } from "./music";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
@@ -235,6 +237,18 @@ export class ProductionService {
     return measureLevels(this.#media.originalPath(record), record.facts.audio, range, signal).catch(() => null);
   }
 
+  /** How loud a short stretch of a registered sound is on the whole, in dBFS (#603), or null when it cannot be read now. */
+  async levelAt(range: SourceRange, signal?: AbortSignal): Promise<number | null> {
+    const record = await this.#media.get(range.mediaId);
+    return record?.facts.audio ? levelAt(this.#media.originalPath(record), record.facts.audio, range, signal).catch(() => null) : null;
+  }
+
+  /** The words heard in a clip of a registered film (#603), or null when nothing here can hear them. */
+  async clipWords(range: SourceRange, signal?: AbortSignal): Promise<string[] | null> {
+    const record = await this.#media.get(range.mediaId);
+    return record?.facts.audio ? hearClip(this.#media.originalPath(record), record.facts.audio, range, signal) : null;
+  }
+
   /** The upright size of a registered video's picture, which a held frame is framed in (#513); null when it has none on record. */
   async pictureSize(mediaId: string): Promise<Size | null> {
     const record = await this.#media.get(mediaId);
@@ -251,13 +265,14 @@ export class ProductionService {
     return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(this.#store.root, production) });
   }
 
-  requestRender(production: Production): Promise<{ created: boolean; job: RenderJob }> {
-    return this.#renders.request(production, profileFor(production.format).id);
+  /** `draft` asks for the small, quick one a review looks at (#603), which is never the video itself. */
+  requestRender(production: Production, draft = false): Promise<{ created: boolean; job: RenderJob }> {
+    return this.#renders.request(production, profileFor(production.format).id, draft);
   }
 
   /** The finished render of exactly this document, when there is one (#556). */
-  finishedRender(production: Production): Promise<RenderJob | null> {
-    return this.#renders.finished(production, profileFor(production.format).id);
+  finishedRender(production: Production, draft = false): Promise<RenderJob | null> {
+    return this.#renders.finished(production, profileFor(production.format).id, draft);
   }
 
   /** Whether someone else asked for this render too, as with Export (#556). */

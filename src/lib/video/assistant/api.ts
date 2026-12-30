@@ -15,14 +15,18 @@ import { authorize, run, type ApiContext } from "@/lib/video/production/api/hand
 import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { AutopilotController, readCollectionLibrary } from "../autopilot/controller";
+import { libraryOf } from "../autopilot/film-words-read";
+import { Ledger } from "../autopilot/ledger";
 import { SHORTEST_MUSIC_US } from "../autopilot/music";
 import { ProductionService } from "../autopilot/service";
 import { FilmLooks } from "../media/blank-picture";
+import { createFilmHearing } from "../media/film-listener";
 import { CollectionStore } from "../media/collections";
 import { scopeLibrary } from "../library/scoped";
+import { takeWordsOf } from "@/lib/video/narration/transcripts";
 import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
 import { filmFinder } from "./film";
-import { watchVideo } from "./watch";
+import { loudnessOf, watchVideo } from "./watch";
 import { ASSISTANT_LIMITS, REVIEW_LIMITS, type AssistantContext } from "./types";
 
 /** One per data directory, kept on `globalThis` as the run controller is, so a development reload goes on with the same one. */
@@ -37,22 +41,27 @@ export const setAssistantCaller = (caller: AssistantDeps["caller"]): void => {
 export function assistantFor(ctx: ApiContext): VideoAssistant {
   let assistant = assistants.get(ctx.dataDir);
   if (!assistant) {
+    const hearing = createFilmHearing(ctx.media);
+    const filmLibrary = async (productionId: string, collectionId: string, mediaIds: string[] | null, craft?: true) => {
+      const library = await readCollectionLibrary(ctx.media, collectionId);
+      const scoped = mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library;
+      // The words the video's run reads (#600), or what is quoted here would not be what it finds there.
+      return libraryOf({ source: { ...(craft ? { craft } : {}) } }, scoped, new Ledger(new ProductionService(ctx.store, ctx.media, ctx.renders).storeRoot, productionId, "assistant"), productionId);
+    };
     assistant = new VideoAssistant({
       store: ctx.store,
       autopilot: autopilotFor(ctx),
       follows: (state) => AutopilotController.follows(state as Parameters<typeof AutopilotController.follows>[0]),
       understood: (mediaIds) => ctx.finder.understood(mediaIds),
-      finder: ({ collectionId, mediaIds, canvas }) => {
+      finder: ({ productionId, craft, collectionId, mediaIds, canvas }) => {
         const chosen = async () => mediaIds ?? (await new CollectionStore(ctx.media).get(collectionId))?.mediaIds ?? [];
         return filmFinder({
           finder: ctx.finder,
           collectionId,
           mediaIds: chosen,
           looks: new FilmLooks((id) => new ProductionService(ctx.store, ctx.media, ctx.renders).previewFile(id), () => canvas, new AbortController().signal),
-          library: async () => {
-            const library = await readCollectionLibrary(ctx.media, collectionId);
-            return mediaIds ? scopeLibrary(library, collectionId, mediaIds) : library;
-          },
+          library: () => filmLibrary(productionId, collectionId, mediaIds, craft),
+          ...(craft ? { holding: true, hearing } : {}),
         });
       },
       music: async () =>
@@ -61,6 +70,10 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
           .sort((a, b) => b.importedAt.localeCompare(a.importedAt))
           .map((m) => ({ mediaId: m.mediaId, name: m.originalName, seconds: m.facts.durationUs! / 1e6 })),
       watch: watchVideo,
+      library: ({ productionId, collectionId, mediaIds, craft }) => filmLibrary(productionId, collectionId, mediaIds, craft),
+      hearing,
+      takes: (doc) => takeWordsOf(ctx.store.root, doc),
+      loudness: loudnessOf,
       now: ctx.now,
       newId: ctx.newId,
       ...(testCaller ? { caller: testCaller } : {}),

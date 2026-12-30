@@ -1754,6 +1754,26 @@ describe.skipIf(FFMPEG_MISSING)(`the WAV probe stand-in${FFMPEG_MISSING ? ` (ski
   });
 });
 
+it("keeps every pause of a video started before #600, also where its voice left no silence", { timeout: 60_000 }, async () => {
+  await ws.create("Explain why morning light helps you sleep");
+  await targetTheNarrationMeets();
+  // A voice that never stops between two words.
+  const spoken = engine;
+  engine = { name: spoken.name, capabilities: spoken.capabilities, preflight: () => spoken.preflight(), narrate: async (request: NarrationRequest) => {
+    const take = await spoken.narrate(request);
+    return { ...take, wav: writeWav(Int16Array.from({ length: Math.round((take.durationMs / 1000) * take.sampleRate) }, (_, i) => Math.round(Math.sin(i / 9) * 8_000)), take.sampleRate) };
+  } } as unknown as typeof engine;
+  await pass();
+  const scene = speakingScenes(await doc()).find((s) => s.scriptLineIds.length > 1)!;
+  const voices = async () => ownedClips(await doc(), scene.id).map((o) => o.clip as Clip).filter((c) => c.kind === "audio").sort((a, b) => a.start - b.start);
+  expect(await voices()).toHaveLength(1);
+  await personChange([{ op: "editScene", sceneId: scene.id, patch: { cut: { ...scene.cut, pauses: [{ lineId: scene.scriptLineIds[0], ms: 2_000 }] } } }]);
+  await pass();
+  const [first, second, ...more] = await voices();
+  expect(more).toHaveLength(0);
+  expect(second.start - first.start - first.duration).toBe(2 * (await doc()).format.fps);
+});
+
 describe("a run narrated by Eleven v4 (#510)", () => {
   const V4: BrandNarration = { ...NARRATION, model: "eleven_v4" };
   const spanMs = (d: Production, scene: Scene) => {
@@ -1812,6 +1832,24 @@ describe("a run narrated by Eleven v4 (#510)", () => {
       storyboard: { scenes: [scene("a", "l1"), scene("b", "l2"), scene("c", "l3"), scene("d", "l4"), scene("e", "l5")] },
     } as unknown as Production;
     expect(["a", "b", "c", "d", "e"].map((id) => joinTailMs(document, id))).toEqual([JOIN_TAIL_MS.dialogue, JOIN_TAIL_MS.runsOn, JOIN_TAIL_MS.runsOn, JOIN_TAIL_MS.chapter, JOIN_TAIL_MS.end]);
+  });
+
+  it("does not send a charged request again because its tone's cue has new words (#601)", { timeout: 60_000 }, async () => {
+    await ws.create("Explain why morning light helps you sleep");
+    await targetTheNarrationMeets();
+    await pass({ brand: V4 });
+    const [scene] = speakingScenes(await doc());
+    const line = lines(await doc()).find((l) => scene.scriptLineIds.includes(l.id))!;
+    await personChange([{ op: "editScriptLine", lineId: line.id, delivery: { rate: 1, tone: "dry" } }]);
+    const d = await doc();
+    const l = ledger();
+    const [made] = (await l.listSteps()).filter((r) => r.kind === "narrate" && r.unit === scene.id);
+    const earlier = fingerprint({ kind: "narrate", unit: scene.id, inputs: earlierNarrateInputs("elevenlabs", d.voice!, sectionDirection(d.voice!, d, scene, narratableClaimIds(d)), said(d, scene))! });
+    await l.writeStep({ ...made, ...earlier, status: "failed", proposal: undefined, outputs: { code: "audio_invalid", failure: "permanent", charged: "37" } });
+    const bought = engine.requests.length;
+    const { report } = await pass({ brand: V4 });
+    expect(engine.requests).toHaveLength(bought);
+    expect(report.findings).toContainEqual(expect.objectContaining({ code: "narration_take_failed", sceneId: scene.id, message: expect.stringContaining("charged 37 characters") }));
   });
 
   it("keeps every take a v4 voice was bought before, and the pauses it was laid out with, and buys nothing again", { timeout: 60_000 }, async () => {

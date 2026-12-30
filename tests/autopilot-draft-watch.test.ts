@@ -194,6 +194,20 @@ describe("a draft watched before the video is done (#584)", { timeout: 60_000 },
     expect(codes((await control.status(ID))!)).toEqual(["Still dark at 0:03."]);
   });
 
+  it("counts a look whose changes the rules refuse, tells what it found, and never watches the same draft again for it (#603)", async () => {
+    const refused = async (look: DraftLook): Promise<DraftReview> => {
+      const at = await doc();
+      const said = await look.commit({ id: `cs-look-${++n}`, baseRevision: at.revision, summary: "No such scene", scenes: [at.storyboard!.scenes[0].id], ops: [{ op: "editScene", sceneId: "scene-none", patch: { title: "Gone" } }] });
+      expect(said).toBe("refused");
+      return { ...nothing, open: ["At 0:10 the picture is empty."] };
+    };
+    const { run, report } = await video([refused, refused, refused], { engine: "local" });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    expect(looks).toHaveLength(1);
+    expect(run.draft).toMatchObject({ looks: 1, done: true });
+    expect(codes({ report })).toEqual(["At 0:10 the picture is empty."]);
+  });
+
   it("uses the video's own voice where none stands in, and then changes only what costs nothing", async () => {
     const { run } = await video([async () => nothing], { local: false });
     expect(run.state).toBe("idle");

@@ -114,6 +114,18 @@ describe("change sets and operations are strict", () => {
     }
   });
 
+  it("moves every clip of a long video in one change set, as a scene that changes length early in it does", () => {
+    const short = footageProduction();
+    const track = short.timeline.tracks.find((t) => t.kind === "video" && t.clips.length > 0)!;
+    const [first] = track.clips as VideoClip[];
+    const long = structuredClone(short);
+    const clips = Array.from({ length: 1_200 }, (_, i) => ({ ...structuredClone(first), id: `long-${i}`, start: i * first.duration }));
+    long.timeline.tracks = long.timeline.tracks.map((t) => ({ ...t, clips: t.id === track.id ? clips : [] })) as Production["timeline"]["tracks"];
+    const moved = applied(apply(long, changeSet(long, clips.map((c) => ({ op: "moveClip", clipId: c.id, start: c.start + 30 })))));
+    expect(clip(moved, "long-0").start).toBe(30);
+    expect(clip(moved, "long-1199").start).toBe(1_199 * first.duration + 30);
+  });
+
   it("limits the number of operations in one change set", () => {
     const doc = footageProduction();
     const ops = Array.from({ length: MAX_OPS_PER_CHANGE_SET + 1 }, () => ({ op: "renameProduction", name: "x" }));

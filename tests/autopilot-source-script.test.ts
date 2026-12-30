@@ -567,6 +567,33 @@ describe("a run made from a source collection", () => {
     for (const by of ["user", "system"] as const) expect(quotedSpan(again, { text: "Theo, open up!", author: { by, changeSetId: "cs-1" }, spoken: old }, () => cited)).toBeNull();
   });
 
+  it("keeps the film of a quoted line whose caption was put right, and shows the words as they are said (#603)", { timeout: 120_000 }, async () => {
+    await pass();
+    const quote = lines(await doc()).find((l) => l.text === DOOR)!;
+    const scene = (await doc()).storyboard!.scenes.find((s) => s.scriptLineIds.includes(quote.id))!;
+    const film = clipsOf(await doc(), scene.id).find((c) => c.id === `${scene.id}-dialogue`);
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    const runId = service.newRunId();
+    await service.beginRun(ID, runId, null, loaded.state.generation);
+    // A look at a draft opens the scenes it changes first.
+    const opened = await service.apply(ID, { runId, changeSetId: "cs-open", baseRevision: loaded.state.history.current.revision, summary: "Caption", ops: [{ op: "editScene", sceneId: scene.id, patch: { title: scene.title } }], scope: { sceneIds: [scene.id] } });
+    if (opened.status !== "applied") throw new Error(JSON.stringify(opened));
+    const change = await service.apply(ID, { runId, changeSetId: "cs-look", baseRevision: opened.production.revision, summary: "Caption", ops: [{ op: "editScriptLine", lineId: quote.id, text: "Open the door, Leo." }] });
+    expect(change.status, JSON.stringify(change)).toBe("applied");
+    await service.keepRun(ID, runId, false);
+    // In a run started before, other words from automatic production are another transcript's.
+    expect((await pass()).report.findings).toContainEqual(expect.objectContaining({ code: "dialogue_not_realized", sceneId: scene.id }));
+    const run = (await ledger().readRun())!;
+    await ledger().writeRun({ ...run, source: { ...run.source!, craft: true } });
+    const { report } = await pass();
+    expect(report.findings.filter((f) => f.code === "dialogue_not_realized")).toEqual([]);
+    const now = clipsOf(await doc(), scene.id);
+    expect(now.find((c) => c.id === `${scene.id}-dialogue`)).toMatchObject({ source: { mediaId: CLIP, inUs: (film as VideoClip).source.inUs } });
+    const caption = now.find((c) => c.id === `${scene.id}-cap`);
+    expect(JSON.stringify(caption?.kind === "graphics" && caption.capability.params)).toContain("Leo.");
+  });
+
   it("cuts a dialogue clip to the snapped span's whole frames, so its source never ends after the range (#489)", { timeout: 120_000 }, async () => {
     await pass();
     const d = await doc();

@@ -95,8 +95,8 @@ const clock = (us: number) => {
   return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
 };
 
-interface Indexed {
-  collection: SourceCollection;
+/** What is worked out once of one video, whatever library it is read in. */
+interface Prepared {
   analysis: MediaAnalysis;
   /** The readable words, in time order. */
   words: Readable[];
@@ -118,10 +118,25 @@ interface Indexed {
   /** Every comparable token of every readable word, with the word it came from. */
   tokens: Array<{ token: string; word: number }>;
 }
+type Indexed = Prepared & { collection: SourceCollection };
 
 const sceneAt = (analysis: MediaAnalysis, us: number): SceneSummary | null => analysis.scenes.find((s) => s.startUs <= us && us < s.endUs) ?? null;
 
+/**
+ * What was worked out of each video, for as long as its analysis is held: a
+ * library that differs in a few videos from another, as a production's own
+ * does (`withFilmWords`), shares the rest with it, or two videos made at once
+ * would hold a long series several times over.
+ */
+const prepared = new WeakMap<MediaAnalysis, Prepared>();
+
 function index(collection: SourceCollection, analysis: MediaAnalysis): Indexed {
+  let its = prepared.get(analysis);
+  if (!its) prepared.set(analysis, (its = prepare(analysis)));
+  return { ...its, collection };
+}
+
+function prepare(analysis: MediaAnalysis): Prepared {
   const all: readonly TranscriptWord[] = analysis.transcript.words;
   const corrections = new Map(analysis.transcript.corrections.map((c) => [c.wordId, c.text]));
   const words: Readable[] = [];
@@ -159,7 +174,6 @@ function index(collection: SourceCollection, analysis: MediaAnalysis): Indexed {
   const tokens: Indexed["tokens"] = [];
   words.forEach((w, i) => comparableWords(w.text).forEach((token) => tokens.push({ token, word: i })));
   return {
-    collection,
     analysis,
     words,
     transcriptIndex,
