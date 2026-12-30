@@ -29,6 +29,8 @@ export interface StoredReference {
   search: ReferenceSearch | null;
   /** What each part of the video that was already looked at holds, until all of it was: a search that stops pays for none of them twice. */
   seen?: Seen[][];
+  /** Where the part begins that a search for all graphics gave back to be looked at once more. */
+  givenBackUs?: number;
   animations: StoredAnimation[];
   createdAt: string;
   updatedAt: string;

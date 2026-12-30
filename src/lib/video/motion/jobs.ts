@@ -372,6 +372,16 @@ export class MotionJobs {
               r.seen = [...(r.seen ?? []), seen];
               if (missed) r.search!.missed = [...(r.search!.missed ?? []), missed];
             }),
+          giveBack: () =>
+            changeReference(referenceId, (r) => {
+              const { missed = [] } = r.search!;
+              const at = missed.at(-1)!.startUs;
+              // Once for each part, so that going on always gets further.
+              if (r.givenBackUs === at) return;
+              r.givenBackUs = at;
+              r.seen = r.seen!.slice(0, -1);
+              r.search!.missed = missed.slice(0, -1);
+            }),
           onPart: (done, total) => this.update(job.id, { progress: { done, total, of: "parts" } }),
         });
       } else if (file) found = await findGraphics(file, { ask: search.ask, count: search.count!, looked }, this.looking(job.id), signal, (seen) => changeReference(referenceId, (r) => void (r.seen = [...(r.seen ?? []), seen])));
@@ -385,6 +395,7 @@ export class MotionJobs {
         addAnimations(r, added);
         r.search = { ...r.search!, looked: true, found: added.map((a) => a.id) };
         delete r.seen;
+        delete r.givenBackUs;
         return structuredClone(r);
       });
       console.info("[video motion] search_found", { jobId: job.id, count: found.length });
@@ -433,12 +444,21 @@ export class MotionJobs {
   /** Whether the library already has what was read of an animation, which is then noted with it. A comparison that fails is no reason not to make it. */
   private async covered(job: StoredJob, referenceId: string, animationId: string, signal: AbortSignal): Promise<boolean> {
     await this.update(job.id, { stage: "comparing" });
-    const reference = await getReference(referenceId);
-    const { technique } = animationOf(reference, animationId);
+    const { technique } = animationOf(await getReference(referenceId), animationId);
     if (!technique) return false;
-    // What was read of the graphics made from this video says more of how they move than their own few words.
-    const read = new Map(reference.animations.flatMap((a) => (a.graphicId && a.technique ? [[a.graphicId, `${a.technique.summary} ${a.technique.look}`] as const] : [])));
-    const theirs = (await libraryGraphics()).filter((g) => g.brandId === null || g.brandId === job.brandId).map(({ id, name, description }) => ({ id, name, description: [description, read.get(id)].filter(Boolean).join(" ") }));
+    const graphics = (await libraryGraphics()).filter((g) => g.brandId === null || g.brandId === job.brandId);
+    // What was read in a video, this one or another, says more of how its graphic moves than the graphic's own few words, as long as nobody changed it.
+    const videos = new Set(graphics.flatMap((g) => (g.learnedFrom && g.revision === 1 ? [g.learnedFrom.referenceId] : [])));
+    const unchanged = new Set(graphics.filter((g) => g.revision === 1).map((g) => g.id));
+    const read = new Map<string, string>();
+    for (const video of videos) {
+      const from = await getReference(video).catch((error: unknown) => {
+        if (error instanceof ReferenceNotFound) return null;
+        throw error;
+      });
+      for (const a of from?.animations ?? []) if (a.graphicId && a.technique && unchanged.has(a.graphicId)) read.set(a.graphicId, `${a.technique.summary} ${a.technique.look}`);
+    }
+    const theirs = graphics.map(({ id, name, description }) => ({ id, name, description: [description, read.get(id)].filter(Boolean).join(" ") }));
     const there = await coveredBy(technique, theirs, this.looking(job.id), signal).catch((error: unknown) => {
       if (signal.aborted || !isOwnFailure(error)) throw error;
       console.warn("[video motion] not_compared", { jobId: job.id, code: error.code });

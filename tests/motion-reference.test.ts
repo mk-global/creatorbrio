@@ -699,13 +699,15 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     throw new MotionFailure("assistant_failed", "Claude did not finish its answer. Try again.");
   };
 
+  /** The graphics of the library a comparison is told of with what was read of them in a video. */
+  const told = (c: MotionCall) => [...c.input.matchAll(/^- (g\d+): A label that drops in\. It appears low on the left\. A label for/gm)].map((m) => m[1]);
+
   it("makes all of them however many there are, and none that the library already has", async () => {
     const kinds = Array.from({ length: 14 }, (_, i) => seen(1 + i * 2.5, 2.5 + i * 2.5, `kind ${i + 1}`, { worth: i === 13 ? 5 : 3 }));
     // Two that are there at the same time are two, and one used again is one.
     kinds.push(seen(1, 2, "a corner note"), seen(36, 36.5, "kind 1 once more", { again: [39.5] }));
     answers.find = all(kinds);
-    // The one described as already there is the first graphic this search made.
-    answers.compare = (c) => ({ same: made("compare").length === 16 ? /- (g\d+): A label that drops in\. It appears low on the left\. A label for/.exec(c.input)![1] : "" });
+    answers.compare = (c) => ({ same: made("compare").length === 16 ? told(c)[0] : "" });
     const { id } = await long(40);
     expect((await ask({ kind: "search", referenceId: id, count: "all" })).body.job).toMatchObject({ kind: "search", all: true });
     const [job] = await settled();
@@ -719,10 +721,10 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     expect(animations[0].why).toBe("It is kind 14.");
     const [covered] = animations.filter((a) => a.covered);
     expect(covered).toMatchObject({ graphicId: null, covered: { name: "A label that drops in" }, technique: { name: expect.any(String) }, alsoUs: [39_500_000] });
-    expect(animations.map((a) => a.graphicId)).toContain(covered.covered!.graphicId);
+    expect((await graphic(covered.covered!.graphicId)).name).toBe("A label that drops in");
     // Each study is told which of several it is about, and the comparison is told how the ones made here move.
     expect(made("study")[0].input).toContain("Describe the one the quick look saw, and only that.");
-    expect(made("compare").at(-1)!.input).toMatch(/A label that drops in\. It appears low on the left\. A label for/);
+    expect(told(made("compare").at(-1)!)).toHaveLength(told(made("compare")[0]).length + 15);
 
     // The person can still have their own made of it.
     expect((await ask({ kind: "create", instruction: "Mine", referenceId: id, animationId: covered.id })).status).toBe(202);
@@ -772,12 +774,78 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     await ask({ kind: "search", referenceId: id, count: "all" });
     expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "assistant_failed" } });
     expect(made("find").map(part)).toEqual([1, 2, 2, 3, 3]);
+    // It was not about either part, so both are looked at when it goes on.
+    expect((await read(id)).search).toMatchObject({ looked: false, missed: [] });
+    calls.length = 0;
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0].status).toBe("failed");
+    expect(made("find").map(part)).toEqual([2, 2, 3, 3]);
+    // Given back once: a part that fails every time does not hold up the rest.
     expect((await read(id)).search).toMatchObject({ looked: false, missed: [{ startUs: 360e6, endUs: 720e6 }] });
     calls.length = 0;
     failingParts = [];
     await ask({ kind: "search", referenceId: id, resume: true });
     expect((await settled())[0].status).toBe("done");
     expect(made("find").map(part)).toEqual([3, 4]);
+    expect(JSON.stringify(await read(id))).not.toContain("givenBackUs");
+  }, 300_000);
+
+  it("looks at every part when two in a row failed for a while only", async () => {
+    let down = true;
+    answers.find = async (c) => (down && part(c) > 1 ? failing() : { sheets: await codes(c), found: part(c) === 2 ? [seen(400, 402, "a map")] : [] });
+    const { id } = await long(1_100);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0].status).toBe("failed");
+    down = false;
+    calls.length = 0;
+    await ask({ kind: "search", referenceId: id, resume: true });
+    expect((await settled())[0].note).toBe("I found one graphic: 1 is ready.");
+    expect(made("find").map(part)).toEqual([2, 3, 4]);
+  }, 300_000);
+
+  it("studies one that is used again where it is seen best", async () => {
+    const found = [[seen(3, 3, "a flash", { worth: 2, again: [8] })], [seen(500, 503, "the same, whole", { worth: 5, same: 1 }), seen(600, 601, "the same, small", { same: 1 })]];
+    answers.find = async (c) => ({ sheets: await codes(c), found: found[part(c) - 1] });
+    const { id } = await long(700);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0].note).toBe("I found one graphic, used 4 times in all: 1 is ready.");
+    const [animation] = (await read(id)).animations;
+    expect(animation).toMatchObject({ why: "It is the same, whole.", alsoUs: [3e6, 8e6, 600e6] });
+    expect(animation.startUs).toBeGreaterThan(490e6);
+  }, 300_000);
+
+  it("says where a video ends before the length it states", async () => {
+    const whole = await makeReferenceClip(clips, "whole.mp4", { seconds: 120, at: [2], rate: 30 });
+    const bytes = await readFile(whole);
+    const short = path.join(clips, "cut short.mp4");
+    await writeFile(short, bytes.subarray(0, Math.round(bytes.length * 0.4)));
+    answers.find = all([seen(2, 4, "a label")]);
+    const { id, durationUs } = await add(short);
+    expect(durationUs).toBe(120e6);
+    await ask({ kind: "search", referenceId: id, count: "all" });
+    expect((await settled())[0].note).toMatch(/^I found one graphic: 1 is ready\. I could not look through 0:[345]\d\.\d to 2:00\.0, so graphics there may be missing\.$/);
+    expect((await read(id)).search!.missed).toHaveLength(1);
+  }, 300_000);
+
+  it("compares with how a graphic of another video was read to move, unless it was changed since", async () => {
+    answers.find = all([seen(2, 4, "a label")]);
+    const first = await long(40);
+    await ask({ kind: "search", referenceId: first.id, count: "all" });
+    await settled();
+    const second = await long(40);
+    await ask({ kind: "search", referenceId: second.id, count: "all" });
+    await settled();
+    const before = made("compare").map((c) => told(c).length);
+    expect(before[1]).toBe(before[0] + 1);
+    const { saveContent, getGraphic } = await import("@/lib/video/motion/store");
+    for (const { id } of [first, second]) {
+      const { graphicId } = (await read(id)).animations[0];
+      await saveContent(graphicId!, (await getGraphic(graphicId!)).content, { note: "Mine", by: "person" });
+    }
+    const third = await long(40);
+    await ask({ kind: "search", referenceId: third.id, count: "all" });
+    await settled();
+    expect(told(made("compare")[2])).toHaveLength(before[0]);
   }, 300_000);
 
   it.each([

@@ -330,6 +330,8 @@ export async function findGraphics(file: ReferenceFile, { count, ask, looked = [
 
 /** Sheets in one part of a look for every graphic: six minutes at a picture a second. */
 export const PART_SHEETS = 10;
+/** Seconds a video's pictures may end before its length without being cut short: sound often goes on a little longer. */
+const ENDS_EARLY = 10;
 /** Failures of one answer, which the next may not have. */
 export const isOwnFailure = (error: unknown): error is MotionFailure | WatchFailure => (error instanceof MotionFailure && (error.code === "assistant_failed" || error.code === "timed_out")) || (error instanceof WatchFailure && error.code === "watch_failed");
 
@@ -338,17 +340,21 @@ export const isOwnFailure = (error: unknown): error is MotionFailure | WatchFail
  * time, each told what was seen before it. `looked` is what an earlier search
  * that stopped saw of its first parts; `keep` is told of each part as soon as
  * it was seen, or of the stretch when it could not be: a part is tried twice,
- * and two of them in a row that fail stop the look, which can go on from there.
+ * and two of them in a row that fail stop the look: `giveBack` is told, so that
+ * the first of the two is looked at once more when it goes on. Where the video
+ * itself ends before its length, the rest is told as not looked at.
  */
 export async function findEvery(
   file: ReferenceFile,
   { ask, looked = [] }: { ask: string; looked?: readonly Seen[][] },
   caller: MotionCaller,
   signal: AbortSignal,
-  { keep, onPart }: { keep: (seen: Seen[], missed?: Stretch) => Promise<unknown>; onPart: (part: number, parts: number) => Promise<unknown> }
+  { keep, giveBack, onPart }: { keep: (seen: Seen[], missed?: Stretch) => Promise<unknown>; giveBack: () => Promise<unknown>; onPart: (part: number, parts: number) => Promise<unknown> }
 ): Promise<Found[]> {
-  const { sheets, every } = await lookSheets(file, signal, true);
-  const total = file.durationUs / 1e6;
+  const { sheets, every, until: reached } = await lookSheets(file, signal, true);
+  const whole = file.durationUs / 1e6;
+  const cut = whole - reached > ENDS_EARLY;
+  const total = cut ? reached : whole;
   const each = PART_SHEETS * LOOK.onSheet * every;
   const parts = Math.ceil(sheets.length / PART_SHEETS);
   const all = [...looked];
@@ -371,8 +377,11 @@ export async function findEvery(
         if (!sawAll(answer, these)) throw NOT_SEEN();
         seen = everyIn(answer, total, all.flat().length);
       } catch (error) {
-        if (signal.aborted || !isOwnFailure(error) || (tries === 2 && (missed || parts === 1))) throw error;
-        if (tries === 2) break;
+        if (signal.aborted || !isOwnFailure(error)) throw error;
+        if (tries === 1) continue;
+        if (missed) await giveBack();
+        if (missed || parts === 1) throw error;
+        break;
       }
     }
     missed = seen === null;
@@ -381,7 +390,9 @@ export async function findEvery(
     all.push(seen ?? []);
     await keep(seen ?? [], seen ? undefined : { startUs: Math.round(from * 1e6), endUs: Math.round(until * 1e6) });
   }
-  return everyOf(all, every, file.durationUs);
+  // Kept as one more part, so that it is told once however often the search goes on.
+  if (cut && all.length === parts) await keep([], { startUs: Math.round(reached * 1e6), endUs: file.durationUs });
+  return everyOf(all, every, Math.round(total * 1e6));
 }
 
 /** Every graphic of an answer; none is dropped for being one too many. `before` is how many were seen in earlier parts. */
@@ -403,13 +414,14 @@ export function everyOf(parts: readonly (readonly Seen[])[], every: number, dura
     const { same } = all[i];
     return same && same - 1 < i ? rootOf(same - 1) : i;
   };
-  const times = new Map<number, number[]>();
-  all.forEach((s, i) => {
-    const root = rootOf(i);
-    times.set(root, [...(times.get(root) ?? []), ...(root === i ? [] : [s.first]), ...(s.again ?? [])]);
-  });
-  return [...times]
-    .map(([i, also]) => ({ seen: all[i], also }))
+  const uses = new Map<number, Seen[]>();
+  all.forEach((s, i) => uses.set(rootOf(i), [...(uses.get(rootOf(i)) ?? []), s]));
+  return [...uses.values()]
+    .map((sightings) => {
+      // Studied where it is seen best: an opening often only flashes what comes whole later.
+      const seen = sightings.reduce((best, s) => (s.worth > best.worth || (s.worth === best.worth && s.last - s.first > best.last - best.first) ? s : best));
+      return { seen, also: sightings.flatMap((s) => [...(s === seen ? [] : [s.first]), ...(s.again ?? [])]) };
+    })
     .sort((a, b) => b.seen.worth - a.seen.worth)
     .map(({ seen, also }) => {
       const { startUs, endUs } = stretchAround(seen, every, durationUs);

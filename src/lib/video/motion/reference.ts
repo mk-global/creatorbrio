@@ -151,20 +151,24 @@ export const lookEvery = (durationUs: number): number => {
 };
 /** Seconds between two pictures when every graphic is wanted (#606): the same for any length, so a longer video takes more looks and not coarser ones. */
 export const lookEveryForAll = (durationUs: number): number => Math.min(1, lookEvery(durationUs));
-export async function lookSheets(file: ReferenceFile, signal: AbortSignal, all = false): Promise<{ sheets: Sheet[]; every: number }> {
+/** `until` is the second the pictures reach: a file that was cut short ends before the length it states, and nothing else says so. */
+export async function lookSheets(file: ReferenceFile, signal: AbortSignal, all = false): Promise<{ sheets: Sheet[]; every: number; until: number }> {
   const every = all ? lookEveryForAll(file.durationUs) : lookEvery(file.durationUs);
-  return { sheets: await videoSheets(file, { every, most: all ? Number.MAX_SAFE_INTEGER : LOOK.pictures, onSheet: LOOK.onSheet, box: { w: 316, h: 316 }, label: (s) => `${s.toFixed(1)} s` }, signal), every };
+  const sheets = await videoSheets(file, { every, most: all ? Number.MAX_SAFE_INTEGER : LOOK.pictures, onSheet: LOOK.onSheet, box: { w: 316, h: 316 }, label: (s) => `${s.toFixed(1)} s` }, signal);
+  const last = sheets.at(-1)!;
+  return { sheets, every, until: last.from + last.pictures * every };
 }
 
-/** A whole video on sheets, a picture `every` so many seconds and `most` at the most; `from` is the time of a sheet's first. */
-export async function videoSheets(file: ReferenceFile, { every, most, onSheet, box, label }: { every: number; most: number; onSheet: number; box: { w: number; h: number }; label: (seconds: number) => string }, signal: AbortSignal): Promise<Array<Sheet & { from: number }>> {
+/** A whole video on sheets, a picture `every` so many seconds and `most` at the most; `from` is the time of a sheet's first and `pictures` how many it holds. */
+export async function videoSheets(file: ReferenceFile, { every, most, onSheet, box, label }: { every: number; most: number; onSheet: number; box: { w: number; h: number }; label: (seconds: number) => string }, signal: AbortSignal): Promise<Array<Sheet & { from: number; pictures: number }>> {
   const size = fitted(file, box);
-  const sheets: Promise<Sheet & { from: number }>[] = [];
+  const sheets: Promise<Sheet & { from: number; pictures: number }>[] = [];
   let cells: SheetCell[] = [];
   let count = 0;
   const flush = () => {
-    const from = (count - cells.length) * every;
-    if (cells.length > 0) sheets.push(drawn(cells, size).then((sheet) => ({ ...sheet, from })));
+    const pictures = cells.length;
+    const from = (count - pictures) * every;
+    if (cells.length > 0) sheets.push(drawn(cells, size).then((sheet) => ({ ...sheet, from, pictures })));
     // A sheet that cannot be drawn is told below, once the reading has ended.
     sheets.at(-1)?.catch(() => undefined);
     cells = [];

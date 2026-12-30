@@ -200,6 +200,7 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
       changeReference(id, (r) => {
         r.search = { count: all ? null : (count as number), ask: instruction, brandId, looked: false };
         delete r.seen;
+        delete r.givenBackUs;
       }),
   };
 }
