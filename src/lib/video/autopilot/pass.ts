@@ -1178,7 +1178,7 @@ export class Pass {
         model ||= kept.model ?? "";
         continue;
       }
-      const bought = await this.callModel({ role: "researcher", fingerprint: calls.length > 1 ? fp.fingerprint : fingerprintOfAll, step: { kind: "research", unit: this.productionId, started }, what: "research", exhausted: RESEARCHER_EXHAUSTED, systemPrompt: craftResearcherPrompt(call, most), schema: craftResearchSchema(most), capUsd: grownCapUsd(this.deps.runtime.route("researcher"), Math.max(0, craftClaims({ claims: [] }, most).most - MAX_TREATED_CLAIMS) * 0.02), input: `${this.treatmentText(treatment)}\n\n${call.input}` });
+      const bought = await this.callModel({ role: "researcher", fingerprint: calls.length > 1 ? fp.fingerprint : fingerprintOfAll, step: { kind: "research", unit: this.productionId, started }, what: "research", exhausted: RESEARCHER_EXHAUSTED, systemPrompt: craftResearcherPrompt(call, most), schema: craftResearchSchema(most), input: `${this.treatmentText(treatment)}\n\n${call.input}` });
       costUsd += bought.costUsd;
       model = bought.model;
       const answer = craftClaims(bought.output, most);
@@ -2555,8 +2555,11 @@ export class Pass {
     // A correction by the rules of story commits the claims it asks for before its own lines: what was bought is kept from before that, and what it added is no new input of it.
     const boughtFp = craft ? fingerprint({ kind: "find-footage", unit, inputs: { part: "correction", chapter: this.chapterDigest(view), findings: material, round, anchor: history.named } }) : null;
     const had = boughtFp ? await this.deps.ledger.readStep(boughtFp.fingerprint) : null;
-    const kept = had?.status === "succeeded" && isBoughtCorrection(had.proposal) ? had.proposal : null;
-    const claims = craft?.claims.filter((c) => !kept?.added.includes(c.id)) ?? narratableClaims(this.doc);
+    const last = had?.status === "succeeded" && isBoughtCorrection(had.proposal) ? had.proposal : null;
+    // One that could not be used is not read again, and what it added is no new input either, so the attempts are still counted together.
+    const kept = had?.outputs.unusable ? null : last;
+    let added: readonly string[] = last?.added ?? [];
+    const claims = craft?.claims.filter((c) => !added.includes(c.id)) ?? narratableClaims(this.doc);
     // A source-driven repair reads every observation it may cite in the transcript around its quotes (#482), and names those windows.
     const windows = this.observationWindows(claims.map((c) => c.id));
     if (windows === "unavailable") {
@@ -2604,8 +2607,9 @@ export class Pass {
       cost = again ? null : bought.costUsd;
       model = bought.model;
       if (again) why = `round ${round}: the correction bought earlier for these findings; no new model call`;
-      const keep = async (added: string[]) => {
-        if (boughtFp) await this.deps.ledger.writeStep(this.record("find-footage", unit, boughtFp, { proposal: { fingerprint: fp.fingerprint, output: bought.output, costUsd: bought.costUsd, model: bought.model, added } satisfies BoughtCorrection }));
+      const keep = async (more: readonly string[], outputs: Record<string, string> = {}) => {
+        added = [...new Set([...added, ...more])];
+        if (boughtFp) await this.deps.ledger.writeStep(this.record("find-footage", unit, boughtFp, { outputs, proposal: { fingerprint: fp.fingerprint, output: bought.output, costUsd: bought.costUsd, model: bought.model, added: [...added] } satisfies BoughtCorrection }));
       };
       if (!again) await keep([]);
       const answer = craft ? await this.withSupport(bought.output, view, material, claims, craft.reading, keep) : { output: bought.output, claims };
@@ -2623,8 +2627,8 @@ export class Pass {
       const parsed = corrected ?? parseRepair(bought.output, view, changeable, claims, (n) => `line-r-${fp.fingerprint.slice(0, 16)}-${n + 1}`);
       const refused = parsed.ok ? tooLong(this.doc, { before, sections: parsed.sections }, (await this.voiceRate()).wpm) : parsed.message;
       if (!parsed.ok || refused !== null) {
-        // An answer that cannot be used is asked for again, never read again.
-        if (boughtFp) await this.deps.ledger.writeStep(this.record("find-footage", unit, boughtFp, { status: "failed", failure: "the correction could not be used" }));
+        // An answer that cannot be used is asked for again, never read again. It was bought all the same, and a record of what was is never replaced by a failed one, so this says what became of it.
+        await keep([], { unusable: "true" });
         this.report("repair-chapter", unit, "failed", refused!, started, cost, model);
         throw new Stop("failed", `a chapter's repair was not usable: ${refused}; Resume tries again`);
       }

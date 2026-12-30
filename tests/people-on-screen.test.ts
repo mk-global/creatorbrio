@@ -90,6 +90,9 @@ describe("a name over the film", () => {
     const { placed, left } = placeGraphics([label("Ada")], scene([{ from: 100, to: 190, who: "Rolf Berg" }]));
     expect([placed, left]).toEqual([[], [{ name: "Sweep name label", why: "nobody of that name is seen alone for long enough to read it" }]]);
     expect(placeGraphics([label("North pier")], scene([])).placed[0].start).toBe(30);
+    // One planned over a line the scene does not say is not a name nobody is seen under.
+    const beyond = label("Ada");
+    expect(placeGraphics([{ ...beyond, entry: { ...beyond.entry, toLineId: "l9" } }], scene([{ from: 40, to: 200, who: "Ada Voss" }]))).toEqual({ placed: [], left: [] });
     expect(placeGraphics([label("Ada")], scene(null)).placed[0].start).toBe(30);
   });
 });

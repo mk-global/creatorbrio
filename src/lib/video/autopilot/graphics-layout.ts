@@ -158,12 +158,19 @@ interface Wanted {
   theirs: boolean;
 }
 
+/** The first and last of a graphic's lines among those the scene says, or null when it does not say them. */
+function linesOf({ entry }: ShownGraphic, said: SceneShown["said"]): [number, number] | null {
+  const [first, last] = [entry.fromLineId, entry.toLineId].map((id) => said.findIndex((l) => l.lineId === id));
+  return first < 0 || last < first ? null : [first, last];
+}
+
 /** When a graphic is wanted, and how long, as it was chosen: how a person changed its look or words moves nothing. Null when its lines are not narrated in the scene, and for a name nobody is seen alone under for long enough soon after it is said. */
 function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas }, people }: Pick<SceneShown, "said" | "format" | "people">): Wanted | null {
   const { entry } = shown;
   const { graphic } = entry;
-  const [first, last] = [entry.fromLineId, entry.toLineId].map((id) => said.findIndex((l) => l.lineId === id));
-  if (first < 0 || last < first) return null;
+  const lines = linesOf(shown, said);
+  if (!lines) return null;
+  const [first, last] = lines;
   const { design, speed } = graphic;
   const { from } = said[first];
   const lands = landing(said.slice(first, last + 1), entry.landsOn);
@@ -258,7 +265,7 @@ export function placeGraphics(shown: readonly ShownGraphic[], scene: SceneShown)
   const theirs = wanted.filter((w) => w.theirs);
   const [amongAll, amongTheirs] = [endings(wanted, scene.frames), endings(theirs, scene.frames)];
   const placed: PlacedGraphic[] = [];
-  const left: GraphicsLayout["left"] = scene.people ? shown.filter((s) => !wanted.some((w) => w.shown === s) && scene.said.some((l) => l.lineId === s.entry.fromLineId)).map((s) => ({ name: s.graphic.from?.name ?? "without a name", why: "nobody of that name is seen alone for long enough to read it" })) : [];
+  const left: GraphicsLayout["left"] = scene.people ? shown.filter((s) => !wanted.some((w) => w.shown === s) && linesOf(s, scene.said) !== null).map((s) => ({ name: s.graphic.from?.name ?? "without a name", why: "nobody of that name is seen alone for long enough to read it" })) : [];
   for (const group of [theirs, wanted.filter((w) => !w.theirs)]) {
     for (const w of group) {
       const { entry, graphic } = w.shown;

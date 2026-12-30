@@ -355,6 +355,8 @@ describe("a run with the mark", () => {
     expect(prompts("director.treatment")).toEqual([craftIdeaPrompt(12), craftTreatmentPrompt(false)]);
     const read = await stdin("researcher");
     expect(read).toContain(ROLE);
+    // Reading more for a longer video never makes one call dearer: that is the person's to decide.
+    expect([DEFAULT_ROUTES.researcher.capUsd, DEFAULT_ROUTES.researcher.longUsd, ...calls.filter((c) => c.role === "researcher").map((c) => c.capUsd)]).toEqual([1, undefined, 1]);
     expect(prompts("researcher")[0]).toContain('Such claims go in "people"');
     const claims = (await doc()).research!.claims;
     const daughter = claims.find((c) => c.text === "Mara is the keeper's daughter.")!;
@@ -424,6 +426,31 @@ describe("a run with the mark", () => {
     expect((await pass()).run.state).toBe("idle");
     expect(repairs()).toHaveLength(1);
     expect((await lineTwo()).text).toBe(KEPT);
+  });
+
+  it("asks for a correction again when the last could not be used, and never reads that one twice", async () => {
+    await criticOnce({});
+    await correct({});
+    await writeFile(path.join(ws.fakeDir, "output-corrector.1.json"), JSON.stringify({ corrections: "none" }));
+    const { run } = await pass();
+    expect([run.state, run.reason]).toEqual(["failed", expect.stringContaining("a chapter's repair was not usable")]);
+    expect(repairs()).toHaveLength(1);
+    const again = (await pass()).run;
+    expect(again.state, again.reason ?? "").toBe("idle");
+    expect(repairs()).toHaveLength(2);
+    expect((await lineTwo()).text).toBe(KEPT);
+  });
+
+  it("counts the attempts at a correction together, though each that could not be used brought a claim of its own", async () => {
+    await criticOnce({});
+    for (const [i, what] of ["keeps", "hides", "carries", "takes"].entries()) {
+      const found = { line: "L2", text: KEPT, claims: [], support: { ...support("puts the letter in his coat"), text: `He ${what} the letter in his coat.` }, otherwise: LESS };
+      await writeFile(path.join(ws.fakeDir, `output-corrector.${i + 1}.json`), JSON.stringify({ corrections: [found, { ...found, line: "L99", support: null }] }));
+    }
+    for (let i = 0; i < 3; i++) expect((await pass()).run.reason).toContain("a chapter's repair was not usable");
+    expect((await pass()).run.reason).toContain("attempted 3 times");
+    expect(repairs()).toHaveLength(3);
+    expect((await doc()).research!.claims.filter((c) => c.text.endsWith("the letter in his coat."))).toHaveLength(3);
   });
 
   it("buys a correction once when a person edits the video while it is made", async () => {

@@ -1,12 +1,12 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 // How a film is listened to and its own subtitles are read (#600): what is worked out from what the tools print, on
 // synthetic text and sound, and, where FFmpeg is installed, one small film made here.
 import { chooseTrack, choosing, createFilmHearing, CUES_AT_ONCE, cueText, cueTimes, drawnAlone, levelsOf, onsetsIn, soundOf, withoutRumble } from "@/lib/video/media/film-listener";
-import { runTool } from "@/lib/video/media/tools";
+import { runTool, toolPath } from "@/lib/video/media/tools";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
@@ -87,6 +87,66 @@ describe("what a stretch of film sounds like (#600)", () => {
     const level = (samples: Float64Array) => levelsOf(samples, samples.length)[0];
     expect(level(withoutRumble(tone(1, 30, 0.5)))).toBeLessThan(level(tone(1, 30, 0.5)) - 12);
     expect(level(withoutRumble(tone(1, 1_000, 0.5)))).toBeGreaterThan(level(tone(1, 1_000, 0.5)) - 1);
+  });
+});
+
+/** A subtitle track kept as pictures: a white bar as wide as each line says, cleared at its end unless the next takes its place. */
+function barsAsSubtitles(bars: ReadonlyArray<{ from: number; to: number; wide: number }>): Buffer {
+  const u16 = (n: number) => [n >> 8, n & 255];
+  let shown = 0;
+  const packet = (at: number, ...segments: Array<[number, number[]]>) =>
+    Buffer.concat(segments.map(([type, data]) => {
+      const head = Buffer.alloc(13);
+      head.write("PG");
+      head.writeUInt32BE(Math.round(at * 90_000), 2);
+      head.writeUInt8(type, 10);
+      head.writeUInt16BE(data.length, 11);
+      return Buffer.concat([head, Buffer.from(data)]);
+    }));
+  const screen = (state: number, objects: number[]) => [...u16(64), ...u16(36), 0x10, ...u16(++shown), state, 0, 0, ...objects];
+  const HIGH = 8;
+  return Buffer.concat(bars.flatMap(({ from, to, wide }, i) => {
+    const rows = Array.from({ length: HIGH }, () => [0, 0x80 | wide, 1, 0, 0]).flat();
+    const place = [...u16(2), ...u16(20)];
+    const bar = packet(from,
+      [0x16, screen(0x80, [1, ...u16(0), 0, 0, ...place])],
+      [0x17, [1, 0, ...place, ...u16(wide), ...u16(HIGH)]],
+      [0x14, [0, 0, 0, 16, 128, 128, 0, 1, 235, 128, 128, 255]],
+      [0x15, [...u16(0), 0, 0xc0, 0, ...u16(rows.length + 4), ...u16(wide), ...u16(HIGH), ...rows]],
+      [0x80, []]);
+    if (bars[i + 1]?.from === to) return [bar];
+    return [bar, packet(to, [0x16, screen(0, [0])], [0x17, [1, 0, ...u16(0), ...u16(0), ...u16(8), ...u16(8)]], [0x80, []])];
+  }));
+}
+
+describe.skipIf(FFMPEG_MISSING)("subtitles kept as pictures, in a film made here", () => {
+  let dir: string;
+  beforeAll(async () => {
+    dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-pictures-"));
+    // Text recognition is not installed everywhere, so what stands in for it measures the bar in each picture it is given.
+    const reader = path.join(dir, "reader");
+    await writeFile(reader, `#!${process.execPath}
+const { readFileSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
+if (process.argv[2] === "--version") process.exit(0);
+const wide = (file) => execFileSync(${JSON.stringify(toolPath("ffmpeg"))}, ["-v", "error", "-i", file, "-f", "rawvideo", "-pix_fmt", "gray", "-"]).filter((v) => v < 128).length / 8;
+process.stdout.write(readFileSync(process.argv[2], "utf8").trim().split("\\n").map((file) => "Boat " + wide(file) + "\\n\\f").join(""));
+`);
+    await chmod(reader, 0o755);
+    vi.stubEnv("CREATORBRIO_TESSERACT", reader);
+  });
+  afterAll(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it("gives every line the text of its own picture, though two others share one", async () => {
+    const [track, file] = [path.join(dir, "s.sup"), path.join(dir, "film.mkv")];
+    await writeFile(track, barsAsSubtitles([{ from: 1, to: 2, wide: 10 }, { from: 3, to: 4, wide: 20 }, { from: 5, to: 5.03, wide: 30 }, { from: 5.03, to: 5.06, wide: 40 }, { from: 7, to: 8, wide: 50 }]));
+    await runTool("ffmpeg", ["-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=24:d=10", "-i", track, "-copyts", "-map", "0:v", "-map", "1:s", "-c:v", "mpeg4", "-c:s", "copy", "-metadata:s:s:0", "language=eng", file], { timeoutMs: 60_000 });
+    const h = createFilmHearing({ get: async () => ({ kind: "video", facts: { audio: null, video: { width: 64, height: 36 } } }) as unknown as MediaRecord, originalPath: () => file });
+    const cues = (await h.cues({ mediaId: "m", inUs: 0, outUs: 10 * S }))!;
+    expect(cues.map((c) => [Math.round(c.startUs / 10_000) / 100, c.text])).toEqual([[1, "Boat 10"], [3, "Boat 20"], [5, null], [5.03, null], [7, "Boat 50"]]);
   });
 });
 
