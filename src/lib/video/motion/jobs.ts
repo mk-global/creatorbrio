@@ -418,7 +418,8 @@ export class MotionJobs {
       let failure: unknown = null;
       const made = await this.learn(job, referenceId, animationId, signal, { compare: true, onFailed: (error) => (failure = error) });
       if (made === "unseen") await changeAnimation(referenceId, animationId, (a) => void (a.unseen = true));
-      row = isOwnFailure(failure) ? [...row, animationId] : [];
+      // A fault of ours says nothing of the graphic either, and would meet every other one.
+      row = failure !== null && (isOwnFailure(failure) || !isTold(failure)) ? [...row, animationId] : [];
       if (row.length < ROW) continue;
       // It was not about these graphics, so they are left to be made when the search goes on; once, so that it always gets further.
       await changeReference(referenceId, (r) => r.animations.filter((a) => row.includes(a.id) && !a.again).forEach((a) => Object.assign(a, { problem: null, again: true })));
@@ -663,7 +664,7 @@ async function comparing({ technique, leftOut, from }: Learning): Promise<Motion
 
 /** Notes the graphic with the animation it was learned from; a reference forgotten meanwhile is no reason to fail. */
 const made = (from: LearnedFrom, graphicId: string): Promise<unknown> =>
-  changeAnimation(from.referenceId, from.animationId, (a) => Object.assign(a, { graphicId, problem: null })).catch((error: unknown) => {
+  changeAnimation(from.referenceId, from.animationId, (a) => Object.assign(a, { graphicId, problem: null, unseen: undefined })).catch((error: unknown) => {
     if (!(error instanceof ReferenceNotFound)) throw error;
   });
 

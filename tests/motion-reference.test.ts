@@ -705,7 +705,7 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     kinds.push(seen(1, 2, "a corner note"), seen(36, 36.5, "kind 1 once more", { again: [39.5] }));
     answers.find = all(kinds);
     // The one described as already there is the first graphic this search made.
-    answers.compare = (c) => ({ same: made("compare").length === 16 ? /- (g\d+): A label that drops in/.exec(c.input)![1] : "" });
+    answers.compare = (c) => ({ same: made("compare").length === 16 ? /- (g\d+): A label that drops in\. It appears low on the left\. A label for/.exec(c.input)![1] : "" });
     const { id } = await long(40);
     expect((await ask({ kind: "search", referenceId: id, count: "all" })).body.job).toMatchObject({ kind: "search", all: true });
     const [job] = await settled();
@@ -780,13 +780,22 @@ describe.skipIf(FFMPEG_MISSING)("every graphic of a video (#606)", () => {
     expect(made("find").map(part)).toEqual([3, 4]);
   }, 300_000);
 
-  it("stops at three failures in a row, tries those once more when it goes on, and then gets past them", async () => {
+  it.each([
+    ["Claude's", "assistant_failed", failing],
+    [
+      "our own",
+      "internal_error",
+      () => {
+        throw new TypeError("a fault of ours");
+      },
+    ],
+  ])("stops at three failures in a row of %s, tries those once more when it goes on, and then gets past them", async (_whose, code, fail) => {
     answers.find = all([1, 6, 11, 16, 21].map((at) => seen(at, at + 1, `kind ${at}`)));
     let studies = 0;
-    answers.study = (c) => (++studies <= 6 ? failing() : studied(c));
+    answers.study = (c) => (++studies <= 6 ? fail() : studied(c));
     const { id } = await long(40);
     await ask({ kind: "search", referenceId: id, count: "all" });
-    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code: "assistant_failed" } });
+    expect((await settled())[0]).toMatchObject({ status: "failed", error: { code } });
     expect(studies).toBe(3);
     expect((await read(id)).animations.map((a) => a.problem)).toEqual([null, null, null, null, null]);
     await ask({ kind: "search", referenceId: id, resume: true });
