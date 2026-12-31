@@ -252,6 +252,8 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
   /** Those that went on to the next step: a failure later in the same call is not theirs. */
   const handedOn = new Set<Unit>();
   let stopped: { error: unknown } | null = null;
+  /** Why a public video is not watched any further: what was watched is still made. */
+  let unwatched: { error: unknown } | null = null;
   let row = 0;
   let wake: () => void = () => undefined;
   let changed = new Promise<void>((resolve) => (wake = resolve));
@@ -444,7 +446,10 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
         row = 0;
       } catch (error) {
         if (signal.aborted) return;
-        if (error instanceof ReferenceNotFound || learner.stops(error) || (error instanceof ReferenceFailure && error.code !== "unreadable_stretch") || ++row >= ROW) stop(error);
+        if (error instanceof WatchFailure && learner.stops(error)) {
+          unwatched ??= { error };
+          queues.study.length = 0;
+        } else if (error instanceof ReferenceNotFound || learner.stops(error) || (error instanceof ReferenceFailure && error.code !== "unreadable_stretch") || ++row >= ROW) stop(error);
         else {
           console.warn("[video motion] step_failed", { step: now.kind, techniques: now.units.length, code: (error as { code?: string }).code ?? (error as Error)?.name });
           for (const unit of now.units) if (!finished.has(unit.id) && !handedOn.has(unit) && !now.queue.includes(unit)) await again(now.queue, unit, error);
@@ -457,7 +462,8 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
   };
   await Promise.all(Array.from({ length: SIDE_BY_SIDE }, () => worker().catch(stop)));
   if (learner.signal.aborted) throw new MotionFailure("cancelled", "Stopped.");
-  if (stopped) throw (stopped as { error: unknown }).error;
+  const ended = (stopped ?? unwatched) as { error: unknown } | null;
+  if (ended) throw ended.error;
   await learner.update({ progress: { done: ids.length, total: ids.length, of: "techniques" } });
 }
 

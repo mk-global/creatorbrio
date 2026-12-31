@@ -161,6 +161,7 @@ A design is written by a lighter model (`LIGHTER_MODEL`) and looked at by the us
 A call that fails is asked again with a quarter of what was in it, so what always fails ends up alone; a technique has three tries and then says why, and holds up no other.
 Five failures in a row stop the search and mark nothing as impossible.
 A failure every further call would meet, such as a used-up plan, stops it at once.
+When only the watching of a public video stops, such as when Gemini is overloaded, what was watched before is still made.
 Everything is kept as it is done, so **Go on** repeats nothing: not a part that was looked at, a description, or a design. A template that was saved and not looked at yet is looked at then, unless the person changed it.
 
 **Measured** on real videos on 2026-12-31, on one computer and one subscription:
