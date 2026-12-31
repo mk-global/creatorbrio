@@ -2,8 +2,9 @@
  * What the Thumbnail Library keeps (#609), under `data/thumbnail-library/`,
  * written through `src/lib/data.ts`:
  *
- * - `references.json`, `patterns.json`, `sources.json`, `templates.json`;
- * - `pictures/`: the pictures a person gave. One from YouTube is never here.
+ * - `references.json`, `patterns.json`, `sources.json`, `lessons.json`, `templates.json`;
+ * - `pictures/`: the pictures a person gave. One from YouTube is never here;
+ * - `viewings/`: what was seen in each video that was looked inside (`inside/viewings.ts`).
  *
  * Views, dates and lengths that YouTube's Data API gave are dropped once they
  * are 30 days old, wherever they are read, whether or not they can be asked
@@ -14,25 +15,29 @@ import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { mutateData, readDataSafe } from "@/lib/data";
-import type { Pattern, Source, Template, ThumbnailReference } from "./types";
+import type { Meant } from "./inside/choose";
+import type { Lesson, Pattern, Source, Template, ThumbnailReference } from "./types";
 import { FACTS_DAYS } from "./youtube";
 
-const FOLDER = "thumbnail-library";
+export const FOLDER = "thumbnail-library";
 const DAY_MS = 86_400_000;
 
 /** Something still to be taken in, by a source that was stopped on the way. Never with what YouTube's Data API said, which may not be kept for long. `of`: only when one of these channels put it up, which could not be asked yet. */
-export type Candidate = { videoId: string; of?: string[] } | { path: string } | { referenceId: string };
-export type StoredSource = Source & { pid: number; /** When its study first began: patterns made before were met, not found, by it. */ began?: string; /** null before anything was looked for. */ todo: Candidate[] | null };
+export type Candidate = { videoId: string; of?: string[] } | { path: string } | { referenceId: string } | { viewing: string; n: number };
+export type StoredSource = Source & { pid: number; /** When its study first began: patterns made before were met, not found, by it. */ began?: string; /** What the wish means, once that was asked. */ meant?: Meant; /** null before anything was looked for. */ todo: Candidate[] | null; /** Lessons of kept records to be taken in once the references they are about are there. */ taught?: { viewing: string; lessons: number[] }[] };
+/** `unplaced`: it explains a technique the library did not know when it was heard, so the next new ones are held against it. */
+export type StoredLesson = Lesson & { unplaced?: string };
 
 interface Files {
   references: ThumbnailReference;
   patterns: Pattern;
   sources: StoredSource;
+  lessons: StoredLesson;
   templates: Template;
 }
 const fileOf = (kind: keyof Files): string => `${FOLDER}/${kind}.json`;
 
-export const newId = (kind: "ref" | "pat" | "src" | "tpl"): string => `${kind}-${randomUUID()}`;
+export const newId = (kind: "ref" | "pat" | "src" | "tpl" | "les"): string => `${kind}-${randomUUID()}`;
 export const daysOld = (at: string): number => (Date.now() - Date.parse(at)) / DAY_MS;
 
 /** Everything of one kind, in the order it was added. */

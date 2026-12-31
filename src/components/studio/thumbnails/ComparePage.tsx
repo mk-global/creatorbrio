@@ -1,12 +1,15 @@
 "use client";
 
 /** References side by side (#609): the same things said of each, and what they share. */
-import { nameOf, RELATION_LABELS } from "@/lib/video/studio/thumbnails";
+import { nameOf, RELATION_LABELS, SHOWN_LABELS } from "@/lib/video/studio/thumbnails";
 import { COMPOSITION_LABELS } from "@/lib/video/thumbnails/search";
 import type { ThumbnailReference } from "@/lib/video/thumbnails/types";
 import { SectionPage } from "../StudioNav";
 import { BackLink, Picture } from "./parts";
 import type { Loaded, OpenThumbnail } from "./ThumbnailLibrary";
+
+/** What the presenter of a video said of it, and as what it was shown there. */
+const saidOf = (r: ThumbnailReference): string | null => r.shown?.map((s) => [SHOWN_LABELS[s.as], s.says].filter(Boolean).join(". ")).join(" ") || null;
 
 const ROWS: [string, (r: ThumbnailReference) => string | null | undefined][] = [
   ["The idea", (r) => r.study?.idea],
@@ -73,7 +76,7 @@ export function ComparePage({ ids, loaded, onOpen }: { ids: readonly string[]; l
                     </td>
                   ))}
                 </tr>
-                {ROWS.map(([label, read]) => (
+                {(shown.some(saidOf) ? [["In the video it was shown in", saidOf] as (typeof ROWS)[number], ...ROWS] : ROWS).map(([label, read]) => (
                   <tr key={label} className="border-t border-rule">
                     <th scope="row" className="py-3.5 pr-3 align-top text-[14px] font-semibold text-ink">
                       {label}

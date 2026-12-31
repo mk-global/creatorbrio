@@ -43,7 +43,7 @@ export function ReferenceCard({ reference, note, onOpen, choosing, chosen, onCho
     <button type="button" aria-pressed={choosing ? chosen : undefined} className="group block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-4" onClick={choosing ? onChoose : onOpen}>
       <span className="relative block">
         <Picture reference={r} className={cn(chosen && "outline-3 outline-offset-2 outline-create", r.verdict === "discarded" && "opacity-50")} />
-        {r.kind !== "published" && <span className="tag tag-neutral absolute top-2 left-2">{{ picture: "Your picture", cover: "Cover", frame: "Video frame" }[r.kind]}</span>}
+        {r.kind !== "published" && <span className="tag tag-neutral absolute top-2 left-2">{{ picture: "Your picture", cover: "Cover", frame: "Video frame", shown: "From a video" }[r.kind]}</span>}
         {r.verdict === "kept" && <span className="tag tag-ok absolute top-2 right-2">Kept</span>}
       </span>
       <span className="mt-2 line-clamp-2 text-[14px] font-medium text-ink group-hover:underline">{nameOf(r)}</span>

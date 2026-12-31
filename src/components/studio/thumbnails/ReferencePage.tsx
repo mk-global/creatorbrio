@@ -11,7 +11,9 @@ import { COMPOSITION_LABELS, FIELD_LABELS } from "@/lib/video/thumbnails/search"
 import { LIMITS } from "@/lib/video/thumbnails/types";
 import { SectionPage } from "../StudioNav";
 import { Correctable } from "./Correctable";
+import { LessonsHere } from "./LessonCard";
 import { BackLink, Choice, Picture, ReferenceCard } from "./parts";
+import { ShownIn } from "./ShownIn";
 import type { Loaded, OpenThumbnail } from "./ThumbnailLibrary";
 
 const UNDERSTOOD = [
@@ -58,6 +60,7 @@ export function ReferencePage({ id, loaded, onOpen }: { id: string; loaded: Load
               </p>
               {r.kind === "frame" && <p className="mt-2">Taken from the video, because no cover is stored with it. Nobody made or published it as a thumbnail.</p>}
               {r.kind === "cover" && <p className="mt-2">Stored with the video. Whether it was ever published is not known.</p>}
+              {r.kind === "shown" && <p className="mt-2">Cut out of a video that shows it. Whether and where it was published is not known.</p>}
               {r.videoId && (
                 <p className="mt-2">
                   <a href={`https://www.youtube.com/watch?v=${r.videoId}`} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1 font-medium text-ink underline underline-offset-4">
@@ -146,6 +149,8 @@ export function ReferencePage({ id, loaded, onOpen }: { id: string; loaded: Load
           </div>
         </div>
       </div>
+      <ShownIn reference={r} loaded={loaded} onOpen={onOpen} />
+      <LessonsHere lessons={library.lessons.filter((l) => l.examples.some((e) => e.referenceId === id))} here={id} loaded={loaded} onOpen={onOpen} />
       {similar.length > 0 && (
         <section className="mt-14" aria-labelledby="similar">
           <h2 id="similar" className="type-section">

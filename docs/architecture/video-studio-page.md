@@ -61,7 +61,7 @@ The screens for making a video and the editor keep their own headers and do not 
 - **Make a video from it** opens the footage step with that collection.
 
 **Motion Graphics** (`src/components/studio/motion/`) is the library of animated graphics made by describing them (#528); `?section=motion&graphic=<id>` is one of them, and `?section=motion&learn=new` or `learn=<id>` learns from a video (#529, #530), and `research=new` or `research=<id>` researches a subject (#530) ([video-motion-graphics.md](video-motion-graphics.md)).
-**Thumbnails** (`src/components/studio/thumbnails/`) is the Thumbnail Library (#609); `?section=thumbnails&view=references`, `templates` or `collections` is one of its views, and `pattern=`, `reference=`, `template=<id>` or `compare=<id>,<id>` one thing in it ([video-thumbnail-library.md](video-thumbnail-library.md)).
+**Thumbnails** (`src/components/studio/thumbnails/`) is the Thumbnail Library (#609); `?section=thumbnails&view=references`, `lessons`, `templates` or `collections` is one of its views, and `pattern=`, `reference=`, `template=<id>` or `compare=<id>,<id>` one thing in it ([video-thumbnail-library.md](video-thumbnail-library.md)).
 
 ## Making a video
 

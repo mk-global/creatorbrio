@@ -17,6 +17,7 @@ import { SectionPage } from "../StudioNav";
 import { AskBar } from "./AskBar";
 import { ComparePage } from "./ComparePage";
 import { LearnBox } from "./LearnBox";
+import { LessonsView } from "./LessonsView";
 import { PatternPage } from "./PatternPage";
 import { PatternsView } from "./PatternsView";
 import { ReferencePage } from "./ReferencePage";
@@ -26,7 +27,7 @@ import { TemplateEditor } from "./TemplateEditor";
 import { TemplatesView } from "./TemplatesView";
 import { useThumbnails, type Thumbnails } from "./useThumbnails";
 
-export const VIEWS = ["patterns", "references", "templates", "collections"] as const;
+export const VIEWS = ["patterns", "references", "lessons", "templates", "collections"] as const;
 export type ThumbnailView = (typeof VIEWS)[number];
 /** What of the section is open: one thing, or one of its views. */
 export type ThumbnailPlace = { pattern: string } | { reference: string } | { compare: string } | { template: string } | { view: ThumbnailView };
@@ -73,24 +74,25 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
   if ("template" in place) return <TemplateEditor key={place.template} id={place.template} loaded={loaded} onOpen={onOpen} />;
 
   const { view } = place;
-  const { sources, references, patterns, templates } = loaded.library;
+  const { sources, references, patterns, lessons, templates } = loaded.library;
   const busy = sources.filter((s) => s.status !== "done");
   const live = references.filter((r) => r.verdict !== "discarded").length;
-  const empty = references.length === 0 && patterns.length === 0;
-  const tabs: Record<ThumbnailView, [string, number]> = { patterns: ["Patterns", patterns.length], references: ["References", live], templates: ["Templates", templates.length], collections: ["Collections", sources.length] };
-  const showSource = (sourceId: string) => {
+  const empty = references.length === 0 && patterns.length === 0 && lessons.length === 0;
+  const tabs: Record<ThumbnailView, [string, number]> = { patterns: ["Patterns", patterns.length], references: ["References", live], lessons: ["Lessons", lessons.length], templates: ["Templates", templates.length], collections: ["Collections", sources.length] };
+  const showSource = (sourceId: string, what: "references" | "lessons" = "references") => {
     setFilter({ ...NO_FILTER, sourceId });
     setAnswer(null);
-    onOpen({ view: "references" });
+    onOpen({ view: what });
   };
+  const showLessons = (sourceId: string) => showSource(sourceId, "lessons");
   return (
     <SectionPage>
       <h1 className="type-title">Thumbnails</h1>
-      <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">Learn what makes thumbnails worth clicking. Name a channel, a video or a wish, or give your own pictures: they are studied together, and what they do becomes patterns you can use for your own.</p>
+      <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">Learn what makes thumbnails worth clicking. Name a channel, a video or a wish, or give your own pictures, or a video that shows and explains thumbnails: they are studied together, and what they do becomes patterns you can use for your own.</p>
       <LearnBox thumbnails={thumbnails} small={!empty} />
       {busy.length > 0 && view !== "collections" && (
         <div className="mt-5">
-          <SourceList sources={busy} thumbnails={thumbnails} onShow={showSource} label="Being studied" />
+          <SourceList sources={busy} thumbnails={thumbnails} onShow={showSource} onLessons={showLessons} label="Being studied" />
         </div>
       )}
       {error && <Unread error={error} onAgain={() => void thumbnails.reload()} />}
@@ -104,14 +106,17 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
             onAnswer={(a) => {
               setAnswer(a);
               if (a) setFilter(NO_FILTER);
-              if (a && view !== "patterns" && view !== "references") onOpen({ view: "patterns" });
+              if (!a) return;
+              // Advice that was asked for may be in lessons only.
+              if (a.answer.patterns.length === 0 && a.answer.lessons.length > 0) onOpen({ view: "lessons" });
+              else if (view !== "patterns" && view !== "references" && view !== "lessons") onOpen({ view: "patterns" });
             }}
             note={answer?.answer.note || null}
           />
           <div role="tablist" aria-label="The library" className="mt-7 flex gap-5 overflow-x-auto border-b border-rule sm:gap-7">
             {VIEWS.map((v) => (
               <button key={v} type="button" role="tab" aria-selected={v === view} onClick={() => onOpen({ view: v })} className={cn("relative h-11 shrink-0 text-[15px]", v === view ? "font-semibold text-ink" : "font-medium text-graphite hover:text-ink")}>
-                {tabs[v][0]} <span className="num font-normal text-graphite">{(v === "patterns" && answer ? answer.answer.patterns.length : v === "references" && answer ? answer.answer.references.length : tabs[v][1]).toLocaleString("en-US")}</span>
+                {tabs[v][0]} <span className="num font-normal text-graphite">{(v === "patterns" && answer ? answer.answer.patterns.length : v === "references" && answer ? answer.answer.references.length : v === "lessons" && answer ? answer.answer.lessons.length : tabs[v][1]).toLocaleString("en-US")}</span>
                 {v === view && <span className="absolute inset-x-0 bottom-0 h-[3px] rounded-t-full bg-crop" aria-hidden />}
               </button>
             ))}
@@ -122,8 +127,9 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
         <div className="mt-6" role="tabpanel" aria-label={tabs[view][0]}>
           {view === "patterns" && <PatternsView loaded={loaded} query={filter.query} answer={answer?.answer ?? null} onOpen={onOpen} />}
           {view === "references" && <ReferencesView loaded={loaded} filter={filter} setFilter={setFilter} answer={answer?.answer ?? null} onOpen={onOpen} />}
+          {view === "lessons" && <LessonsView loaded={loaded} filter={filter} setFilter={setFilter} answer={answer?.answer ?? null} onOpen={onOpen} />}
           {view === "templates" && <TemplatesView loaded={loaded} onOpen={onOpen} />}
-          {view === "collections" && <SourceList sources={sources} thumbnails={thumbnails} onShow={showSource} label="Collections" />}
+          {view === "collections" && <SourceList sources={sources} thumbnails={thumbnails} onShow={showSource} onLessons={showLessons} label="Collections" />}
         </div>
       )}
       {empty && busy.length === 0 && <p className="mt-9 text-[15px] text-graphite">Nothing here yet. A channel you admire is a good beginning.</p>}

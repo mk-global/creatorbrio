@@ -11,6 +11,7 @@ import { FIELD_LABELS } from "@/lib/video/thumbnails/search";
 import type { Pattern, PatternText } from "@/lib/video/thumbnails/types";
 import { SectionPage } from "../StudioNav";
 import { Correctable } from "./Correctable";
+import { LessonsHere } from "./LessonCard";
 import { BackLink, Choice, LayoutSketch } from "./parts";
 import { PatternExamples } from "./PatternExamples";
 import type { Loaded, OpenThumbnail } from "./ThumbnailLibrary";
@@ -117,6 +118,7 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
         </div>
       </div>
       <PatternExamples id={id} loaded={loaded} onOpen={onOpen} />
+      <LessonsHere lessons={library.lessons.filter((l) => l.patterns.includes(id))} loaded={loaded} onOpen={onOpen} />
       <section className="mt-12 border-t border-rule pt-6" aria-labelledby="organise">
         <h2 id="organise" className="text-[15px] font-semibold text-ink">
           Organise
