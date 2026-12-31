@@ -180,6 +180,18 @@ describe("the film's sound under the narrator", () => {
     expect(joined.reduce((sum, s) => sum + s.frames, 0)).toBe(240);
   });
 
+  it("lets a frame go no longer than its own shot lasts in a video that is directed (#615)", () => {
+    const film = (...ends: number[]) => () => ({ durationUs: 60 * S, shots: ends.map((end, i) => ({ id: `s${i}`, startUs: (ends[i - 1] ?? 0) * S, endUs: end * S })) as never });
+    const hold = { kind: "hold" as const, frames: 180, mediaId: "m", frameUs: 10 * S };
+    const quiet = [{ from: 0, to: 2 }];
+    const go = (within: boolean, ...ends: number[]) => releaseHolds([hold], quiet, 30, film(...ends), { within }).map((s) => [s.kind, s.frames]);
+    // Four seconds of silence at the end of a video, and 1.5 s until the film cuts to somebody else.
+    expect(go(false, 11.5, 60)).toEqual([["hold", 60], ["film", 120]]);
+    expect(go(true, 11.5, 60)).toEqual([["hold", 135], ["film", 45]]);
+    expect(go(true, 20, 60)).toEqual(go(false, 20, 60));
+    expect(go(true, 10.3, 60)).toEqual([["hold", 180]]);
+  });
+
   it("never lets a held frame go into film without a picture: held longer, or for good (#581)", () => {
     const film = (...blank: Array<[number, number]>) => () => ({ durationUs: 60 * S, shots: [{ id: "s0", startUs: 0, endUs: 60 * S }] as never, blank: blank.map(([from, to]) => ({ mediaId: "m", inUs: from * S, outUs: to * S })) });
     const hold = { kind: "hold" as const, frames: 180, mediaId: "m", frameUs: 10 * S };

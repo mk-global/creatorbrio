@@ -5306,7 +5306,7 @@ export class Pass {
       const analysis = library.analysis(mediaId);
       return analysis && { durationUs: analysis.durationUs, shots: this.shotsIn(library, blank)(mediaId), blank: blank.filter((b) => b.mediaId === mediaId) };
     };
-    const released = releaseHolds(shots, voice, fps, film);
+    const released = releaseHolds(shots, voice, fps, film, { within: this.run.directs === true });
     if (this.steadySound) return released;
     let at = 0;
     return released.map((shot) => {
