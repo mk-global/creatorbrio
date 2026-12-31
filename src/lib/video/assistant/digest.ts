@@ -218,6 +218,7 @@ export function digest({ doc, askedMs, context, refs, watched, turns, findings, 
   const placed = musicByHand(doc) ? "music placed by hand on the timeline" : playing ? `${nameOf(new Map([...refs.music].map(([l, m]) => [l, m.mediaId])), playing.mediaId) ?? "a piece that is not among those below"}, ${playing.level}, under ${playing.scenes ? playing.scenes.map((id) => nameOf(refs.scenes, id)).filter(Boolean).join(", ") || "scenes that are gone" : "every narrated scene"}` : "none";
   out.push(`MUSIC: now ${placed}. The creator's own pieces that can be used: ${pieces.length > 0 ? pieces.join("; ") : "none yet"}.`);
 
+  const plain = backgroundClips(doc);
   const script: string[] = [];
   let chapter: string | null = null;
   const chapterOf = new Map((doc.script?.chapters ?? []).flatMap((c) => c.sectionIds.flatMap((id) => (doc.script?.sections.find((s) => s.id === id)?.lines ?? []).map((l) => [l.id, c.title] as const))));
@@ -262,7 +263,7 @@ export function digest({ doc, askedMs, context, refs, watched, turns, findings, 
       .filter((c): c is VideoClip | StillClip => c.sceneId === scene.id && (c.kind === "video" || (labels !== undefined && c.kind === "still" && seen.has(c.id))))
       .sort((a, b) => a.start - b.start)
       .map((c) => {
-        const what = c.kind === "video" ? seenIn(notes, c.source) : c.frameUs === undefined ? "a picture" : `held: ${seenIn(notes, { mediaId: c.mediaId, inUs: c.frameUs, outUs: c.frameUs + 1 }) || "a frame of film"}`;
+        const what = c.kind === "video" ? seenIn(notes, c.source) : c.frameUs === undefined ? (plain.has(c.id) ? "a plain background with the scene's title on it, and nothing else to look at" : "a picture") : `held: ${seenIn(notes, { mediaId: c.mediaId, inUs: c.frameUs, outUs: c.frameUs + 1 }) || "a frame of film"}`;
         const label = seen.get(c.id);
         return { at: label ? `${label} ${clock(c.start, doc)} (${secondsAt(c.duration, doc)} s)` : clock(c.start, doc), seen: what || (label ? "not described" : "") };
       })

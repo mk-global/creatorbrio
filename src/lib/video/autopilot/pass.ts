@@ -43,7 +43,7 @@ import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import { eventsOffered, picturesIn, picturesOffered, type AloneIn, type OfferedPicture } from "./graphics-pictures";
 import { aloneAmong, shotsOnScreen, shotsSeen, timesAlone } from "./people-on-screen";
 import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type PeopleSeen, type SaidLine } from "./graphics-layout";
-import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, WISHED_GRAPHICS_ADDENDUM, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_ONLY_ADDENDUM, WISHED_GRAPHICS_ADDENDUM, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
 import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withGivenBack, withTheirChanges, wishesOn, wishesRefused, wishRefusedFinding, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
 import { imagesOf } from "@/lib/video/motion/design";
@@ -4586,7 +4586,7 @@ export class Pass {
     const paid = kept?.status === "succeeded" ? { output: kept.proposal, costUsd: 0, model: kept.model ?? "" } : null;
     this.covered((paid ? 0 : this.deps.runtime.route("footage.editor").capUsd) + this.deps.runtime.route("verifier").capUsd);
     const call = { fingerprint: tries, step: { kind: "choose-graphics" as const, unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd: this.cost } };
-    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}${scenes.some((s) => s.kind === "narrator" && s.lines.some((l) => l.wish)) ? `\n\n${WISHED_GRAPHICS_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
+    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}${scenes.some((s) => s.kind === "narrator" && s.lines.some((l) => l.wish)) ? `\n\n${WISHED_GRAPHICS_ADDENDUM}` : ""}${this.graphicsOnly ? `\n\n${GRAPHICS_ONLY_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
     const answer = parseGraphicsChoice(editor.output, inReach);
     if (!answer) {
       this.report("choose-graphics", this.productionId, "skipped", "the answer was not in the requested shape", started, editor.costUsd, editor.model);
@@ -4914,6 +4914,11 @@ export class Pass {
     });
   }
 
+  /** Whether the graphics are the only pictures of this video: a cut that is directed and has no film (#615). */
+  private get graphicsOnly(): boolean {
+    return this.run.directs === true && this.run.source === undefined;
+  }
+
   /** Where a scene's motion graphics go now (#531): none in one that narrates nothing, and none that `working` still has in a scene the person keeps. */
   private sceneGraphics(scene: Scene, backgroundId: string, footage: SceneFootage | null, working: Production): GraphicsLayout {
     const kept = new Set(working.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId !== scene.id).map((c) => c.id)));
@@ -4921,7 +4926,7 @@ export class Pass {
     if (shown.length === 0) return { placed: [], left: [] };
     const { frames, lines } = this.saidLines(scene);
     const shots = this.craft && footage ? this.shotsShown(scene, footage) : null;
-    return placeGraphics(shown, { ...(shots ? this.peopleSeen(shots) : {}), format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage, [], null, this.filmStyle), backgroundId });
+    return placeGraphics(shown, { ...(shots ? this.peopleSeen(shots) : {}), ...(this.graphicsOnly ? { stay: true as const } : {}), format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage, [], null, this.filmStyle), backgroundId });
   }
 
   /**

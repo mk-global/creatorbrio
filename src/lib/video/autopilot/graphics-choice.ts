@@ -263,6 +263,12 @@ export const GRAPHICS_EDITOR_BY_SHOT_PROMPT = editorPrompt(EDITOR_BY_SHOT);
 /** Added where the creator asked for a graphic in words (#615). */
 export const WISHED_GRAPHICS_ADDENDUM = `Under some lines it says "the creator asks for a graphic here", with what they want to see. They decided that these lines get one, so put it there when a design can show it truthfully: on those lines, or a run that holds them. Whether it is needed is not yours to ask, only which design serves it best and what it may say. What they ask for is a wish and no source: every rule on what a graphic says still holds, so take the words, names and figures from the lines, the claims and the quotes alone. When no design can show it with those, leave it out.`;
 
+/** Added in a run that directs its cut and has no film (#615): there a graphic is no interruption but the picture itself. */
+export const GRAPHICS_ONLY_ADDENDUM = `In this video the graphics are the pictures. Wherever you choose none, a viewer looks at a plain background with the chapter's title for as long as that goes on, so two things said above are different here:
+- A scene may have several, one after another, also with no line between them. Go through every scene line by line and ask what a viewer could be looking at while it is said: a figure, a comparison, a place, a date, a list of what there was, the order of what happened, the one sentence the scene turns on. A short statement set large is a picture here, when it is the thought itself and not the whole line written out.
+- A graphic that fills the picture stays until the next line begins, so put it on the whole run of lines it serves, and begin the next one where the thought changes.
+Vary the designs from one to the next, and keep the plainest for what matters less. It is still better to leave a line on the plain background than to show something its sources do not say or a design that does not fit it, and a turn or a question may well stand on it alone.`;
+
 export const GRAPHICS_EDITOR_SCHEMA = {
   type: "object",
   additionalProperties: false,
