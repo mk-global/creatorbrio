@@ -48,7 +48,7 @@ export function useMotionLibrary(): MotionLibraryState {
       for (const job of read.jobs) {
         if (job.status === "running") working.current.add(job.id);
         else if (working.current.delete(job.id) && job.status === "done") {
-          if ((job.kind === "search" || job.kind === "research") && job.note) toast(job.note);
+          if ((job.kind === "search" || job.kind === "research" || job.kind === "techniques") && job.note) toast(job.note);
           const name = read.graphics.find((g) => g.id === job.resultId)?.name;
           if (name) toast(`${name} is ready.`);
         }

@@ -1,10 +1,10 @@
 "use client";
 
 /**
- * A technique the library describes and has no template of (#608): a transition
- * or an effect that changes the footage itself, or a way of editing. Its card
- * and its dialog say so plainly, and it is seen where it was read: in the
- * video, which stays where it is.
+ * A technique learned from a video that is not a graphic (#608): a transition or
+ * an effect that changes the footage itself, or a way of editing. Its card and
+ * its dialog say plainly what the editor can do with it (#615), and it is seen
+ * where it was read: in the video, which stays where it is.
  */
 import { useEffect, useState } from "react";
 import { Clapperboard, Pencil, Scissors, Sparkles, Star, Trash2, WandSparkles } from "lucide-react";
@@ -12,7 +12,7 @@ import { Clapperboard, Pencil, Scissors, Sparkles, Star, Trash2, WandSparkles } 
 import { useApp } from "@/components/app/AppContext";
 import type { LibraryTechnique } from "@/lib/video/motion/library-types";
 import type { ReferenceView } from "@/lib/video/motion/reference-types";
-import { AREA_LABELS, clock } from "@/lib/video/studio/motion-library";
+import { AREA_LABELS, clock, usableAs } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 import { Modal } from "../library/Modal";
 import { useStudioApi } from "../workspace";
@@ -20,12 +20,6 @@ import { ReferencePlayer } from "./learn/ReferencePlayer";
 import { problemOf, type OnLearn } from "./useMotion";
 
 const ICONS = { transition: WandSparkles, effect: Sparkles, editing: Scissors } as const;
-export const NOT_A_TEMPLATE: Record<LibraryTechnique["area"], string> = {
-  transition: "Described, not a template: it changes the footage itself, which the editor cannot do yet.",
-  effect: "Described, not a template: it changes the footage itself, which the editor cannot do yet.",
-  editing: "Described, not a template: it is a decision in the edit, so there is nothing to draw.",
-};
-
 export function TechniqueCard({ technique, onOpen }: { technique: LibraryTechnique; onOpen: () => void }) {
   const Icon = ICONS[technique.area];
   return (
@@ -37,7 +31,7 @@ export function TechniqueCard({ technique, onOpen }: { technique: LibraryTechniq
       </span>
       <span className="mt-2 line-clamp-3 text-[13.5px] text-graphite">{technique.summary}</span>
       <span className="mt-auto pt-3 text-[13px] text-graphite">
-        {AREA_LABELS[technique.area]} · Described{technique.seenIn.length > 1 && ` · Seen in ${technique.seenIn.length} places`}
+        {AREA_LABELS[technique.area]} · {usableAs(technique).label}{technique.seenIn.length > 1 && ` · Seen in ${technique.seenIn.length} places`}
       </span>
     </button>
   );
@@ -68,7 +62,7 @@ export function TechniqueDialog({ technique, onClose, onChanged, onLearn }: { te
   const { use } = technique;
   return (
     <Modal title={technique.name} description={technique.summary} onClose={onClose} width={860}>
-      <p className="mt-4 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">{NOT_A_TEMPLATE[technique.area]}</p>
+      <p className="mt-4 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">{usableAs(technique).said}</p>
       {reference && from && (
         <figure className="mt-5 max-w-[640px]">
           <figcaption className="mb-2 text-[13px] font-medium text-graphite">Where it was read: {from.name}</figcaption>

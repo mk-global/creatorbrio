@@ -299,19 +299,21 @@ export function showPicture(request: Request): Promise<Response> {
  * `{ kind, instruction, graphicId?, brandId? }`: asks for a new graphic, or a
  * change or a variation of one. With `referenceId`, about a reference video:
  * `referenceRequest` says what each kind then takes. Of kind `research`, about
- * a subject: `researchRequest`.
+ * a subject: `researchRequest`. Of kind `techniques`, nothing else: what the
+ * editor can do with the described techniques is found out (#615).
  */
 export function startJob(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
     const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "areas", "animationIds", "resume", "researchId"]);
     const { kind } = f;
-    if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search" && kind !== "research") throw refuse("kind must be create, change, variation, study, search or research");
-    const looks = kind === "study" || kind === "search" || kind === "research";
+    if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search" && kind !== "research" && kind !== "techniques") throw refuse("kind must be create, change, variation, study, search, research or techniques");
+    const looks = kind === "study" || kind === "search" || kind === "research" || kind === "techniques";
     if ((kind === "create" || looks) !== (f.graphicId === undefined || f.graphicId === null)) throw refuse("a change or a variation names the graphic it starts from, and a new one names none");
     if (f.graphicId !== undefined && f.graphicId !== null && typeof f.graphicId !== "string") throw refuse("graphicId must be text");
     const instruction = words(f.instruction, "the description", looks ? REFERENCE_LIMITS.ask : MAX_INSTRUCTION, { lines: true, empty: looks });
     const brand = await brandId(f.brandId);
+    if (kind === "techniques") return okResponse({ job: await motionJobs().start({ kind, instruction: "", brandId: null, graphicId: null }) }, 202);
     if (kind === "research") {
       const { request: asked, prepare } = await researchRequest(f, brand);
       return okResponse({ job: await motionJobs().start({ kind, graphicId: null, ...asked }, prepare) }, 202);

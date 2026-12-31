@@ -88,10 +88,10 @@ export interface MotionPreviewView {
 }
 
 /** `study` reads one animation in a reference video; `search` finds the best ones in a whole video and makes each (#529). */
-export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research";
+export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research" | "techniques";
 /** The kinds that make one graphic. */
-export type MakeKind = Exclude<JobKind, "study" | "search" | "research">;
-export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "comparing" | "finding" | "designing" | "checking" | "looking" | "saving";
+export type MakeKind = Exclude<JobKind, "study" | "search" | "research" | "techniques">;
+export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "comparing" | "finding" | "designing" | "checking" | "looking" | "saving" | "applying";
 export interface MotionJob {
   id: string;
   kind: JobKind;

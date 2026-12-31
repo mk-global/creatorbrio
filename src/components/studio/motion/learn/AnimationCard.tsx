@@ -16,7 +16,7 @@ import { cn } from "@/lib/utils";
 import { useStudioApi } from "../../workspace";
 import { AskBox } from "../AskBox";
 import { GraphicPlayer } from "../GraphicPlayer";
-import { NOT_A_TEMPLATE, Settings } from "../TechniqueCard";
+import { Settings } from "../TechniqueCard";
 import { problemOf, storedPreview } from "../useMotion";
 import { BrandLook } from "./BrandLook";
 import { ReferencePlayer } from "./ReferencePlayer";
@@ -133,7 +133,7 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, descri
               <p className="mt-2">One of them that is different after all can be studied by itself: go to its moment below.</p>
             </details>
           )}
-          {animation.techniqueId && !graphic && area !== "graphic" && <p className="mb-4 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">{NOT_A_TEMPLATE[area]}</p>}
+          {animation.techniqueId && !graphic && area !== "graphic" && <p className="mb-4 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">Kept in your library as a technique, where it says what the editor can do with it.</p>}
           {covered && !graphic && (
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[10px] bg-ground px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">

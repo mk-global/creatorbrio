@@ -237,9 +237,14 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
       {described.length > 0 && (
         <section aria-labelledby="described" className={found.length > 0 ? "mt-12" : "mt-7"}>
           <h3 id="described" className="text-[15px] font-semibold text-ink">
-            Described techniques
+            Techniques for your footage and your cut
           </h3>
-          <p className="mt-1 max-w-[80ch] text-[14px] text-graphite">How they work, when to use them and what can be set. They change the footage itself or the edit, so there is no template to place in a video yet.</p>
+          <p className="mt-1 max-w-[80ch] text-[14px] text-graphite">How they work, when to use them and what can be set. They treat the footage itself or are ways of cutting; each says what the editor can do with it.</p>
+          {techniques.some((t) => !t.works) && !jobs.some((j) => j.kind === "techniques" && j.status === "running") && (
+            <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => void ask({ kind: "techniques", instruction: "" })}>
+              Find out which can be used in your videos
+            </button>
+          )}
           <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {described.map((t) => (
               <li key={t.id} className="min-w-0">

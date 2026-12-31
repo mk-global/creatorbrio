@@ -39,6 +39,7 @@ const STAGES: Record<JobStage, string> = {
   checking: "Checking that it draws",
   looking: "Watching it back and putting right what is off",
   saving: "Saving",
+  applying: "Finding out what the editor can do with each technique",
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
 export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" | "resultId" | "progress">): string =>
@@ -47,8 +48,8 @@ export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" 
     : !progress || progress.done >= progress.total
       ? STAGES[stage]
       : // Several are worked on together, so what is told is how many are done.
-        progress.of === "techniques" || progress.of === "parts"
-        ? `${progress.done} of ${progress.total} ${progress.of} done. ${STAGES[stage]}`
+        stage === "applying" || progress.of === "techniques" || progress.of === "parts"
+        ? `${progress.done} of ${progress.total} ${progress.of ?? "techniques"} done. ${STAGES[stage]}`
         : `${progress.of === "videos" ? "Video" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}`;
 
 /** The request that asks for a job once more: the same, or for a search or a research the rest of it. */
@@ -80,6 +81,14 @@ export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0
   if (calls === 0 && watched === 0) return null;
   const n = (count: number, one: string) => `${count} ${one}${count === 1 ? "" : "s"}`;
   return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription${outside > 0 ? "" : ", not billed separately"}. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.${watched > 0 ? ` Gemini was asked to watch ${watched === 1 ? "once" : `${watched} times`}.` : ""}${outside > 0 ? ` ${n(outside, "call")} did not run on your plan alone and ${outside === 1 ? "was" : "were"} stopped: look at Usage in your claude.ai settings.` : ""}`;
+}
+
+/** What a described technique came to in the editor (#615), in a word for its card and a sentence for its page. */
+export function usableAs({ works }: Pick<LibraryTechnique, "works">): { label: string; said: string } {
+  if (works?.recipe) return { label: "Ready to use", said: `The editor can put this on your footage. Ask the assistant for it by name, or choose it at a shot. ${works.misses ?? ""}`.trim() };
+  if (works?.how) return { label: "Used by the assistant", said: `A way of cutting, which the assistant can use in your videos. ${works.how}` };
+  if (works?.cannot) return { label: "Described only", said: `The editor cannot make this yet. ${works.cannot}` };
+  return { label: "Not looked at yet", said: "Nobody has looked at whether the editor can make this." };
 }
 
 /** The four parts of the creative library (#608), as people read them. */
