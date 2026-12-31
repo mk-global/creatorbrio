@@ -19,7 +19,7 @@ const ID = /^reference-[0-9a-f-]{36}$/;
 export const KEPT = 40;
 
 /** `ask` is what the person asked to look at, for when it is studied again. */
-export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it before videos were understood whole (#606). */ ofAll?: true; /** Left by such a search. */ again?: true };
+export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it before videos were understood whole (#606). */ ofAll?: true; /** Left by such a search. */ again?: true; /** The person asked for it though the library has it. */ anyway?: true };
 /** What was seen in a whole video (#608), kept so that it is never looked through twice. */
 export interface StoredFilm {
   /** Null for a video on the web, which is not measured here. */
@@ -30,6 +30,8 @@ export interface StoredFilm {
   parts: { from: number; until: number; notes: Note[] | null; missed?: true }[];
   /** Its notes were sorted into techniques, which are among the animations. */
   sorted?: true;
+  /** When what is still to be made was last compared with the library, and for which brand. */
+  compared?: { at: string; brandId: string | null };
 }
 export interface StoredReference {
   format: 1;
@@ -72,8 +74,8 @@ export function referenceView({ id, file, web, search, film, animations, created
     ...(file ? { name: file.name, web: null, durationUs: file.durationUs, ...displaySize(file.video) } : { name: web!.title, web: { videoId: web!.videoId, channel: web!.channel }, durationUs: web!.durationUs, width: web!.width, height: web!.height }),
     search,
     film: film?.sorted ? { rhythm: film.rhythm } : null,
-    animations: animations.map(({ leftOut, ask, ofAll, again, ...animation }) => {
-      void [leftOut, ask, ofAll, again];
+    animations: animations.map(({ leftOut, ask, ofAll, again, anyway, ...animation }) => {
+      void [leftOut, ask, ofAll, again, anyway];
       return animation;
     }),
     createdAt, updatedAt,

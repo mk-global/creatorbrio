@@ -15,16 +15,25 @@ import { sortNotes, type Note } from "@/lib/video/motion/catalogue";
 import { ChangeFinder, chosenByMovement } from "@/lib/video/motion/film-pass";
 import { SIDE_BY_SIDE } from "@/lib/video/motion/learning";
 import type { MotionJob } from "@/lib/video/motion/library-types";
+import { ReferenceFailure, type Sheet } from "@/lib/video/motion/reference";
 import type { StoredReference } from "@/lib/video/motion/reference-store";
 import { foundReport, type Area } from "@/lib/video/motion/reference-types";
 import { STARTERS } from "@/lib/video/motion/starters";
-import { applyEdits } from "@/lib/video/motion/workshop";
+import type { Layer } from "@/lib/video/motion/types";
+import { applyEdits, correctSeveral } from "@/lib/video/motion/workshop";
 import { restartApi } from "./helpers/api-contexts";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 import { makeReferenceClip } from "./helpers/reference-clips";
 import { codeOn } from "./helpers/sheet-code.mjs";
 
 vi.setConfig({ testTimeout: 180_000 });
+
+/** Reads the close pictures of a moment; a test can make that fail, or count how many are read at once. */
+let closely: ((read: () => Promise<Sheet>, range: { startUs: number }) => Promise<Sheet>) | null = null;
+vi.mock("@/lib/video/motion/film-pass", async (original) => {
+  const real = await original<typeof import("@/lib/video/motion/film-pass")>();
+  return { ...real, closeSheet: (...args: Parameters<typeof real.closeSheet>) => (closely ? closely(() => real.closeSheet(...args), args[1]) : real.closeSheet(...args)) };
+});
 
 let workdir: string;
 let originalCwd: string;
@@ -131,6 +140,7 @@ afterAll(async () => {
 });
 beforeEach(async () => {
   calls.length = 0;
+  closely = null;
   seen = { 0: [
     { area: "graphic", first: 6, what: "Label: a red box low on the left", worth: 3, again: [30] },
     { area: "graphic", first: 18, what: "Label: the same in blue", worth: 4 },
@@ -148,7 +158,7 @@ beforeEach(async () => {
     sort: (c) => {
       const groups = new Map<string, number[]>();
       const areas = new Map<string, string>();
-      for (const [, n, area, name] of c.input.split("\n\n")[0].matchAll(/^(\d+)\. \[(\w+)[^\]]*\] ([^:\n]+)/gm)) {
+      for (const [, n, area, name] of c.input.split("\n\n")[0].matchAll(/^(\d+)\. \[(\w+)[^\]]*\] ([^:.\n]+)/gm)) {
         groups.set(name, [...(groups.get(name) ?? []), Number(n)]);
         areas.set(name, area);
       }
@@ -230,7 +240,183 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
   });
 });
 
+describe.skipIf(FFMPEG_MISSING)("what the library got since a video was looked through", () => {
+  it("is compared once more before anything is made, and a person can have their own all the same", async () => {
+    seen = { 0: [{ area: "graphic", first: 6, what: "Label: a red box" }, { area: "graphic", first: 12, what: "Map: a route draws itself" }, { area: "transition", first: 20, what: "Zoom: the shot bursts" }] };
+    const first = await video();
+    await learn(first, { count: 1 });
+    const second = await video();
+    await learn(second);
+    calls.length = 0;
+    have = (name, c) => new RegExp(`^(k\\d+) \\[\\w+\\] (?:Made )?${name}\\.`, "m").exec(c.input)?.[1] ?? "";
+    // Everything that is left came into the library with the second video.
+    expect((await learn(first)).note).toBe("3 techniques: 1 is ready to use and 2 are something you already have.");
+    expect(calls.map(kindOf)).toEqual(["sort"]);
+    // What it made itself is not put to it again.
+    const own = (await graphics()).find((g) => g.learnedFrom!.referenceId === first)!;
+    expect(own.name).toBe("Made Map");
+    expect(calls[0].input.split("THE LIBRARY HAS:")[1].match(/\] Made Map\./g)).toHaveLength(1);
+    const zoom = (await stored(first)).animations.find((a) => a.found!.name === "Zoom")!;
+    expect((await techniques()).find((t) => t.id === zoom.covered!.techniqueId)!.seenIn.map((s) => s.referenceId)).toEqual([second, first]);
+
+    // Asked again there is nothing new to compare, and nothing to make.
+    calls.length = 0;
+    await learn(first);
+    expect(calls).toHaveLength(0);
+    // Named by the person it is made, though the library has it.
+    const label = (await stored(first)).animations.find((a) => a.found!.name === "Label")!;
+    expect((await learn(first, { animationIds: [label.id] })).note).toBe("One technique: 1 is ready to use.");
+    expect(calls.map(kindOf)).toEqual(["study", "design", "correct"]);
+    expect((await stored(first)).animations.find((a) => a.id === label.id)!.covered).toBeUndefined();
+  });
+
+  it("is made rather than left out when the comparison fails", async () => {
+    seen = { 0: [{ area: "graphic", first: 6, what: "Label: a red box", worth: 5 }, { area: "graphic", first: 12, what: "Map: a route draws itself", worth: 4 }] };
+    const first = await video();
+    await learn(first, { count: 1 });
+    await learn(await video());
+    answers.sort = fails;
+    calls.length = 0;
+    expect((await learn(first)).note).toBe("2 techniques: 2 are ready to use.");
+    expect(calls.map(kindOf)).toEqual(["sort", "sort", "study", "design", "correct"]);
+  });
+});
+
 describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
+  it("studies a technique that was not found on a closer look again as the kind it is, when the person asks", async () => {
+    const study = answers.study;
+    answers.study = async (c) => ({ sheets: await sheets(c), techniques: listed(c, STUDIED).map(({ n, said }) => (said === "Zoom" ? { n, seen: false, why: "Only a cut." } : technique(n))) });
+    const id = await video();
+    expect((await learn(id)).note).toContain("1 was not there on a closer look");
+    const zoom = (await stored(id)).animations.find((a) => a.found!.name === "Zoom")!;
+    expect(zoom.problem).toEqual({ code: "no_graphic", message: "Only a cut." });
+    answers.study = study;
+    calls.length = 0;
+    expect((await learn(id, { animationIds: [zoom.id] })).note).toMatch(/^One technique: 1 is described in your library/);
+    expect(calls.map(kindOf)).toEqual(["study"]);
+    expect(calls[0].input).toContain("[transition] Zoom.");
+  });
+
+  it("reads a moment again that could not be read, says so when it never can, and reads few at once", async () => {
+    seen = { 0: Array.from({ length: 30 }, (_, i) => ({ area: "editing" as const, first: i + 1, what: `Kind ${i}: something` })) };
+    let going = 0;
+    let most = 0;
+    let slips = 2;
+    closely = async (read, { startUs }) => {
+      most = Math.max(most, ++going);
+      try {
+        // The first moment never can be read; two others only the first time.
+        if (startUs < 1.2e6 || (startUs > 20e6 && slips-- > 0)) throw new ReferenceFailure("unreadable_stretch", "These seconds of the video could not be read. Choose others.");
+        return await read();
+      } finally {
+        going--;
+      }
+    };
+    const id = await video();
+    const { note } = await learn(id);
+    const { animations } = await stored(id);
+    const failed = animations.filter((a) => a.problem);
+    expect(failed.length).toBeGreaterThan(0);
+    expect(failed.every((a) => a.startUs < 1.2e6 && a.problem!.code === "failed" && a.problem!.message.startsWith("These seconds of the video could not be read."))).toBe(true);
+    expect(animations.filter((a) => a.techniqueId)).toHaveLength(30 - failed.length);
+    expect(note).not.toContain("closer look");
+    expect(most).toBeGreaterThan(1);
+    expect(most).toBeLessThanOrEqual(8);
+  });
+
+  it("does not take a graphic for looked at that the answer says nothing of", async () => {
+    const correct = answers.correct;
+    let asked = 0;
+    // The first answer leaves the second graphic out.
+    answers.correct = async (c) => (asked++ === 0 ? { graphics: ((await correct(c)) as { graphics: unknown[] }).graphics.slice(0, 1) } : correct(c));
+    const id = await video();
+    expect((await learn(id, { count: "all", areas: ["graphic"] })).note).toBe("2 techniques: 2 are ready to use.");
+    expect(made("correct")).toHaveLength(2);
+    expect((await stored(id)).animations.some((a) => a.unseen)).toBe(false);
+
+    answers.correct = () => ({ graphics: [] });
+    const other = await video();
+    expect((await learn(other, { count: "all", areas: ["graphic"] })).note).toMatch(/^2 techniques: 2 are ready to use\. .*could not be looked at/);
+    expect((await stored(other)).animations.filter((a) => a.graphicId).map((a) => a.unseen)).toEqual([true, true]);
+  });
+
+  it("keeps a name of the video out of what a technique is for, and out of what the designer is told", async () => {
+    const sort = answers.sort;
+    answers.sort = async (c) => ({ techniques: ((await sort(c)) as { techniques: { for: string }[] }).techniques.map((t) => ({ ...t, for: "When Maya Lindqvist is introduced to the viewer." })) });
+    answers.study = async (c) => ({ sheets: await sheets(c), techniques: listed(c, STUDIED).map(({ n }) => technique(n, { mood: ["calm", "Maya Lindqvist"], settings: [{ name: "Maya Lindqvist", value: "1", range: "" }, { name: "Length", value: "0.4 s", range: "" }] })) });
+    const id = await video();
+    await learn(id);
+    const described = (await techniques()).filter((t) => t.seenIn[0].referenceId === id);
+    expect(described).toHaveLength(3);
+    expect(JSON.stringify(described.map(({ purpose, use }) => [purpose, use]))).not.toContain("Lindqvist");
+    expect(described[0].purpose).toContain("introduced to the viewer");
+    expect(made("design")[0].input).toContain("introduced to the viewer");
+    expect(made("design")[0].input).not.toContain("Lindqvist");
+  });
+
+  it("goes on for the brand a search was begun for, whoever asks", async () => {
+    const { createBrand } = await import("@/lib/brand");
+    const brand = await createBrand({ name: "Northwind", colors: { primary: "#24483e", secondary: "#7fa99b", accent: "#d98e6a", background: "#f6f1e8", surface: "#e9efe6" } } as Parameters<typeof createBrand>[0]);
+    const study = answers.study;
+    answers.study = stops;
+    const id = await video();
+    await learn(id, { count: 1, areas: ["graphic"], brandId: brand.id });
+    answers.study = study;
+    const { job } = (await send({ referenceId: id, resume: true })).body;
+    expect(job.brandId).toBe(brand.id);
+    await settled();
+    expect(made("design")[0].input).toContain("Northwind");
+    expect((await graphics()).filter((g) => g.learnedFrom!.referenceId === id).map((g) => g.brandId)).toEqual([brand.id]);
+  });
+
+  it("says when a file ends before the length it states", async () => {
+    const id = await video();
+    await (await store()).changeReference(id, (r) => void (r.file!.durationUs += 60e6));
+    expect((await learn(id)).note).toMatch(/I could not look through 0:40\.0 to 1:40\.0, so something there may be missing\.$/);
+  });
+
+  it("leaves a video as it was when there is no place for one more request", async () => {
+    const id = await video();
+    const { POST } = await import("@/app/api/video/motion/jobs/route");
+    let go = () => {};
+    const held = new Promise<void>((resolve) => (go = resolve));
+    // A new graphic is asked for one at a time, in words of its own.
+    const caller = answers.look;
+    answers.look = async () => (await held, stops());
+    const create = () => POST(new Request("http://127.0.0.1:3000/api/video/motion/jobs", { method: "POST", headers: { host: "127.0.0.1:3000", origin: "http://127.0.0.1:3000", "sec-fetch-site": "same-origin", "x-creatorbrio-request": "studio", "content-type": "application/json" }, body: JSON.stringify({ kind: "create", instruction: "Hold the line" }) }));
+    let taken = 0;
+    while ((await create()).status === 202) taken++;
+    expect(taken).toBeGreaterThan(1);
+    const before = await stored(id);
+    expect((await send({ referenceId: id, count: "all" })).status).toBe(429);
+    expect(await stored(id)).toEqual(before);
+    go();
+    await settled();
+    answers.look = caller;
+  });
+
+  it("files a transition made by itself among the transitions, and makes nothing twice that the person had made meanwhile", async () => {
+    const id = await video();
+    await learn(id, { count: "all", areas: ["transition"] });
+    const zoom = (await stored(id)).animations.find((a) => a.found!.name === "Zoom")!;
+    const { MotionJobs } = await import("@/lib/video/motion/jobs");
+    (globalThis as { __creatorbrioMotionJobs?: unknown }).__creatorbrioMotionJobs = new MotionJobs({ caller: async (c) => (JSON.stringify(c.schema).includes('"editorial"') ? designed(1, "By hand") : { ok: true }), sheet: async () => Buffer.from("png") });
+    expect((await send({ kind: "create", instruction: "For an opening", referenceId: id, animationId: zoom.id })).status).toBe(202);
+    await settled();
+    expect((await graphics()).find((g) => g.name === "By hand")).toMatchObject({ category: "transition", learnedFrom: { animationId: zoom.id } });
+
+    await fresh();
+    const design = answers.design;
+    const { changeAnimation } = await store();
+    answers.design = async (c) => {
+      const label = (await stored(id)).animations.find((a) => a.found!.name === "Label")!;
+      await changeAnimation(id, label.id, (a) => void (a.graphicId = "starter-lower-third"));
+      return design(c);
+    };
+    await learn(id, { count: "all", areas: ["graphic"] });
+    expect((await graphics()).filter((g) => g.learnedFrom!.referenceId === id).map((g) => g.name).sort()).toEqual(["By hand", "Made Map"]);
+  });
+
   it("keeps every part it looked at, and looks only at the rest when it goes on", async () => {
     seen = { 0: [{ area: "graphic", first: 100, what: "Label: one" }], 252: [{ area: "graphic", first: 300, what: "Map: two" }], 504: [] };
     const look = answers.look;
@@ -389,9 +575,13 @@ describe("sorting notes", () => {
 
   it("never loses a note: one that is forgotten, named twice or misnamed is still in exactly one technique", async () => {
     const notes = ["a", "b", "c", "d"].map((w) => note(w));
-    const sorted = await sortNotes(notes, [{ id: "g", area: "graphic", name: "G", what: "" }], async () => ({ techniques: [{ name: "One", area: "graphic", notes: [1, 2, 99], best: 2, for: "", worth: 9, have: "k7" }, { name: "Two", area: "other", notes: [2, 3], best: 2, for: "", worth: 3, have: "k1" }] }), signal);
+    const sorted = await sortNotes(notes, [{ id: "g", area: "graphic", name: "G", what: "", since: "", brandId: null }], async () => ({ techniques: [{ name: "One", area: "graphic", notes: [1, 2, 99], best: 2, for: "", worth: 9, have: "k7" }, { name: "Two", area: "other", notes: [2, 3], best: 2, for: "", worth: 3, have: "k1" }] }), signal);
     expect(sorted.map((s) => [s.name, s.notes, s.best, s.have])).toEqual([["One", [0, 1], 1, null], ["Two", [2], 2, "g"], ["d", [3], 3, null]]);
     expect(sorted[0].worth).toBe(5);
+  });
+
+  it("asks again rather than taking an answer that sorts nothing", async () => {
+    await expect(sortNotes([note("a")], [], async () => ({ techniques: [] }), signal)).rejects.toMatchObject({ code: "assistant_failed" });
   });
 
   it("sorts a very long video in groups and then together, and keeps every note", async () => {
@@ -411,6 +601,18 @@ describe("sorting notes", () => {
 });
 
 describe("edits", () => {
+  it("mean the places of the design that was looked at, also when one of them has to be left out", async () => {
+    const text = (name: string): Layer => ({ type: "text", name, box: { x: 20, y: 20, w: 40 }, text: "{{name}}", font: "body", weight: 500, size: 60, color: "$text" });
+    const design = { ...structuredClone(DESIGN), layers: [...structuredClone(DESIGN.layers), text("one"), text("two"), text("three")] };
+    const from = DESIGN.layers.length;
+    const order = { id: "a", technique: { name: "T", summary: "s", steps: ["x"] } as never, leftOut: { words: [], marks: [] }, purpose: "" };
+    const edits = [{ at: `layers/${from}`, to: "" }, { at: "duration", to: '"long"' }, { at: `layers/${from + 1}/opacity`, to: "0.4" }];
+    const made = await correctSeveral([{ id: "a", result: { ...designed(1, "A"), design, values: {} } as never, order }], async () => Buffer.from("png"), async () => ({ graphics: [{ n: 1, edits }] }), new AbortController().signal);
+    const { layers, duration } = made.get("a")!.made!.design;
+    expect(duration).toBe(DESIGN.duration);
+    expect(layers.slice(from).map((l) => [l.name, l.opacity === 0.4])).toEqual([["two", true], ["three", false]]);
+  });
+
   it("set, add and take out what they name, and nothing where there is no such place", () => {
     const whole = { design: { layers: [{ id: "a", x: 1 }, { id: "b" }, { id: "c" }] } };
     const next = applyEdits(whole, [

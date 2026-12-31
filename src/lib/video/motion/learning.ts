@@ -5,7 +5,8 @@
  * 1. `understand` looks through the video once, in all four areas, and sorts
  *    what was seen into distinct techniques. A video is never looked through
  *    again, whatever is asked of it later.
- * 2. `choose` takes from those what the person asked for.
+ * 2. `choose` takes from those what the person asked for, and `compare` leaves
+ *    out what the library has got since the video was sorted.
  * 3. `learnAll` studies, designs and checks them, several in each call and
  *    `SIDE_BY_SIDE` calls at a time, what is nearly finished first. One that
  *    can be drawn becomes a graphic; one that changes the footage itself is
@@ -29,7 +30,7 @@ import { clock, isLeft, type Area, type LearnedFrom } from "./reference-types";
 import { createGraphic, getGraphic, GraphicNotFound, libraryGraphics, polishContent } from "./store";
 import { lookThroughWeb, stretchAround, studyWebTechnique, type Watching } from "./technique";
 import { alsoSeenIn, createTechnique, listTechniques } from "./technique-store";
-import { correctSeveral, designSeveral, repairOne, studySeveral, type Designed, type Order, type StudyOf } from "./workshop";
+import { cleaned, correctSeveral, designSeveral, repairOne, studySeveral, type Designed, type Order, type StudyOf } from "./workshop";
 
 /** Sheets of moments in one part of a look: about four minutes at a picture a second. */
 export const PART_SHEETS = 7;
@@ -42,6 +43,8 @@ const LOOKS = 2;
 const ROW = 5;
 /** How many other moments of a technique its study is told of. */
 const ELSEWHERE = 6;
+/** How many moments are read from the file at once, for all the calls together: each is a decoder that holds whole pictures. */
+const READERS = 8;
 /** Seconds a video's pictures may end before its length without being cut short: sound often goes on a little longer. */
 const ENDS_EARLY = 10;
 
@@ -105,6 +108,7 @@ export async function understand(referenceId: string, brandId: string | null, le
     ...before.map((a): Note => ({ area: "graphic", first: a.startUs / 1e6 + film.every, last: Math.max(a.startUs / 1e6 + film.every, a.endUs / 1e6 - film.every), again: (a.alsoUs ?? []).map((t) => t / 1e6), what: a.why!, worth: 2 })),
   ];
   const library = await knownOf(brandId);
+  const at = upTo(library);
   const sorted = await twice(learner, () => sortNotes(notes, library, learner.caller, learner.signal));
   const durationUs = reference.file?.durationUs ?? reference.web!.durationUs!;
   const have = new Map(library.map((k) => [k.id, k]));
@@ -126,6 +130,7 @@ export async function understand(referenceId: string, brandId: string | null, le
     r.animations = r.animations.filter((a) => !gone.has(a.id));
     addAnimations(r, added);
     r.film!.sorted = true;
+    r.film!.compared = { at, brandId };
     // What an earlier search chose, it chose from less than is known now.
     if (r.search) r.search = { count: r.search.count, ask: r.search.ask, ...(r.search.areas ? { areas: r.search.areas } : {}), brandId: r.search.brandId, looked: false };
     delete r.seen;
@@ -153,7 +158,7 @@ async function lookAtFile({ id, file, film }: StoredReference, learner: Learner)
   await said();
   await sideBySide(left, learner.signal, async (i, signal) => {
     const notes = await twice(learner, () => lookAtPart(pass.parts[i], { every: pass.every, parts: pass.parts.length }, learner.caller, signal)).catch((error: unknown) => {
-      if (signal.aborted || !own(error)) throw error;
+      if (signal.aborted || !isOwn(error)) throw error;
       failure = error;
       missed++;
       return null;
@@ -168,15 +173,36 @@ async function lookAtFile({ id, file, film }: StoredReference, learner: Learner)
 }
 
 /** Failures of one answer, which the next may not have. */
-const own = (error: unknown): boolean => (error instanceof MotionFailure && (error.code === "assistant_failed" || error.code === "timed_out")) || (error instanceof WatchFailure && error.code === "watch_failed");
+const isOwn = (error: unknown): boolean => (error instanceof MotionFailure && (error.code === "assistant_failed" || error.code === "timed_out")) || (error instanceof WatchFailure && error.code === "watch_failed");
 async function twice<T>({ signal }: Learner, work: () => Promise<T>): Promise<T> {
   try {
     return await work();
   } catch (error) {
-    if (signal.aborted || !own(error)) throw error;
+    if (signal.aborted || !isOwn(error)) throw error;
     return work();
   }
 }
+
+/** Lets at most `most` pieces of work go on at once, the others in the order they came. */
+function atMost(most: number): <T>(work: () => Promise<T>) => Promise<T> {
+  let going = 0;
+  const waiting: (() => void)[] = [];
+  return async (work) => {
+    if (going >= most) await new Promise<void>((resolve) => waiting.push(resolve));
+    else going++;
+    try {
+      return await work();
+    } finally {
+      // Its place goes to the next one, or is free again.
+      const next = waiting.shift();
+      if (next) next();
+      else going--;
+    }
+  };
+}
+
+/** The newest thing in the library as it was read: what comes after it was not compared. */
+const upTo = (library: readonly Known[]): string => library.reduce((newest, { since }) => (since > newest ? since : newest), "");
 
 /** What the library has, as whoever sorts is told of it. What was read in a video says more of a graphic than its own few words, as long as nobody changed it. */
 async function knownOf(brandId: string | null): Promise<Known[]> {
@@ -192,8 +218,8 @@ async function knownOf(brandId: string | null): Promise<Known[]> {
   }
   const areaOf = (g: LibraryGraphic): Area => (g.category === "transition" || g.category === "effect" ? g.category : "graphic");
   return [
-    ...graphics.map((g): Known => ({ id: g.id, area: areaOf(g), name: g.name, what: [g.description, read.get(g.id)].filter(Boolean).join(" ").slice(0, 500) })),
-    ...(await listTechniques()).map((t): Known => ({ id: t.id, area: t.area, name: t.name, what: t.summary.slice(0, 500) })),
+    ...graphics.map((g): Known => ({ id: g.id, since: g.createdAt, brandId: g.brandId, area: areaOf(g), name: g.name, what: [g.description, read.get(g.id)].filter(Boolean).join(" ").slice(0, 500) })),
+    ...(await listTechniques()).map((t): Known => ({ id: t.id, since: t.createdAt, brandId: null, area: t.area, name: t.name, what: t.summary.slice(0, 500) })),
   ];
 }
 
@@ -220,6 +246,46 @@ export async function choose(referenceId: string, learner: Learner): Promise<str
     r.search = { ...r.search!, looked: true, found: chosen, missed: r.film!.parts.filter((p) => p.missed).map((p) => ({ startUs: Math.round(p.from * 1e6), endUs: Math.round(p.until * 1e6) })) };
   });
   return chosen;
+}
+
+/**
+ * Leaves out what the library has got since this video was last compared with
+ * it, from another video or by hand: one call, and none when nothing came. What
+ * was learned from this video itself was told apart when it was sorted.
+ */
+export async function compare(referenceId: string, chosen: readonly string[], brandId: string | null, learner: Learner): Promise<void> {
+  const reference = await getReference(referenceId);
+  const { film } = reference;
+  const left = reference.animations.filter((a) => a.found && isLeft(a) && !a.anyway);
+  // All that is left is compared, but only when some of it is about to be made.
+  if (!film?.sorted || !left.some((a) => chosen.includes(a.id))) return;
+  const { compared } = film;
+  const own = new Set(reference.animations.flatMap((a) => [a.graphicId, a.techniqueId]));
+  const library = await knownOf(brandId);
+  const at = upTo(library);
+  const came = library.filter((k) => !own.has(k.id) && (!compared || k.since > compared.at || (k.brandId !== null && k.brandId !== compared.brandId)));
+  if (came.length > 0) {
+    await learner.update({ stage: "comparing", progress: undefined });
+    const notes = left.map((a): Note => ({ area: a.found!.area, first: a.startUs / 1e6, last: a.endUs / 1e6, again: [], what: `${a.found!.name}. ${a.why ?? ""}`, worth: a.found!.worth }));
+    const sorted = await twice(learner, () => sortNotes(notes, came, learner.caller, learner.signal)).catch((error: unknown) => {
+      if (learner.signal.aborted || !isOwn(error)) throw error;
+      // No reason not to make them: it is compared the next time.
+      console.warn("[video motion] not_compared", { referenceId, code: (error as MotionFailure).code });
+      return null;
+    });
+    if (!sorted) return;
+    const have = new Map(came.map((k) => [k.id, k]));
+    for (const { notes: those, have: id } of sorted) {
+      const known = id ? have.get(id) : undefined;
+      if (!known) continue;
+      const described = known.id.startsWith("technique-");
+      for (const n of those) {
+        const a = await changeAnimation(referenceId, left[n].id, (x) => void (x.covered = { ...(described ? { techniqueId: known.id } : { graphicId: known.id }), name: known.name }));
+        if (described) await alsoSeenIn(known.id, placeOf(reference, a));
+      }
+    }
+  }
+  await changeReference(referenceId, (r) => void (r.film!.compared = { at, brandId }));
 }
 
 // -- 3. making -------------------------------------------------------------------------
@@ -251,6 +317,7 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
   const finished = new Set<string>();
   /** Those that went on to the next step: a failure later in the same call is not theirs. */
   const handedOn = new Set<Unit>();
+  const reading = atMost(READERS);
   let stopped: { error: unknown } | null = null;
   /** Why a public video is not watched any further: what was watched is still made. */
   let unwatched: { error: unknown } | null = null;
@@ -270,13 +337,15 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
   const route = async (animation: StoredAnimation): Promise<void> => {
     const { id, technique, leftOut, found, use } = animation;
     const area = found?.area ?? "graphic";
+    // Written before anybody read closely what is the video's own in it.
+    const purpose = cleaned(found?.purpose, leftOut, 240);
     if (area === "graphic" || (area !== "editing" && use?.drawn)) {
-      queues.design.push({ id, tries: 0, order: { id, technique: technique!, leftOut, purpose: found?.purpose ?? "" } });
+      queues.design.push({ id, tries: 0, order: { id, technique: technique!, leftOut, purpose } });
       return;
     }
     const { name, summary, steps, look, notes, fromUs, toUs } = technique!;
     const { settings = [], useWhen = "", avoidWhen = "", mood = [], energy = "medium" as const } = use ?? {};
-    const kept = await createTechnique({ area, name, summary, purpose: found?.purpose ?? "", steps, look, notes, seconds: Math.round((toUs - fromUs) / 1e5) / 10, use: { settings, useWhen, avoidWhen, mood, energy }, seenIn: [placeOf(reference, animation)] });
+    const kept = await createTechnique({ area, name, summary, purpose, steps, look, notes, seconds: Math.round((toUs - fromUs) / 1e5) / 10, use: { settings, useWhen, avoidWhen, mood, energy }, seenIn: [placeOf(reference, animation)] });
     await changeAnimation(referenceId, id, (a) => void (a.techniqueId = kept.id));
     finished.add(id);
   };
@@ -309,15 +378,16 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
   const study = async (units: Unit[]) => {
     const animations = units.map((u) => animationOf(reference, u.id));
     const read = new Map<string, StudyOf>();
+    const unreadable = new Map<string, ReferenceFailure>();
     if (reference.file) {
       const moments = await Promise.all(
         animations.map(async (a) => {
           try {
-            return [{ id: a.id, area: a.found?.area ?? ("graphic" as const), name: a.found?.name ?? "The main graphic", seen: a.why ?? "", elsewhere: (a.found?.same ?? []).slice(0, ELSEWHERE).map((s) => `at ${clock(s.atUs)}, ${s.what}`), seconds: (a.endUs - a.startUs) / 1e6, sheet: await closeSheet(reference.file!, a, signal) }];
+            return [{ id: a.id, area: a.found?.area ?? ("graphic" as const), name: a.found?.name ?? "The main graphic", seen: a.why ?? "", elsewhere: (a.found?.same ?? []).slice(0, ELSEWHERE).map((s) => `at ${clock(s.atUs)}, ${s.what}`), seconds: (a.endUs - a.startUs) / 1e6, sheet: await reading(() => closeSheet(reference.file!, a, signal)) }];
           } catch (error) {
-            // One stretch that cannot be read says nothing of the others.
+            // One stretch that cannot be read says nothing of the others, nor of what is there: a busy computer can be the reason.
             if (!(error instanceof ReferenceFailure && error.code === "unreadable_stretch")) throw error;
-            read.set(a.id, { ok: false, message: error.message });
+            unreadable.set(a.id, error);
             return [];
           }
         })
@@ -331,7 +401,7 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
     for (const unit of units) {
       const s = read.get(unit.id);
       if (!s) {
-        await again(queues.study, unit, new MotionFailure("assistant_failed", "Claude did not describe this one. Try again."));
+        await again(queues.study, unit, unreadable.get(unit.id) ?? new MotionFailure("assistant_failed", "Claude did not describe this one. Try again."));
         continue;
       }
       const kept = await changeAnimation(referenceId, unit.id, (a) => {
@@ -359,6 +429,11 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
         continue;
       }
       const animation = animationOf(await getReference(referenceId), unit.id);
+      if (animation.graphicId) {
+        // The person had it made by itself meanwhile.
+        finished.add(unit.id);
+        continue;
+      }
       const area = animation.found?.area;
       const result: MotionResult = area === "transition" || area === "effect" ? { ...d.result, category: area } : d.result;
       const { name, description, category, tags, editorial } = result;
@@ -384,7 +459,12 @@ export async function learnAll(referenceId: string, ids: readonly string[], bran
     );
     const seen = await correctSeveral(drawn, learner.sheet, learner.caller, signal);
     for (const unit of units) {
-      const { made, warned } = seen.get(unit.id)!;
+      const looked = seen.get(unit.id);
+      if (!looked) {
+        await again(queues.look, unit, null);
+        continue;
+      }
+      const { made, warned } = looked;
       if (made) {
         unit.result = { ...unit.result, ...made };
         await polishContent(unit.graphicId, 1, { design: made.design, values: made.values, style: {}, speed: 1 });

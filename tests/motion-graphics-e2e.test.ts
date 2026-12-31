@@ -229,7 +229,8 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     const lose = (r: HTTPRequest) => void (r.method() === "POST" && new URL(r.url()).pathname.startsWith("/api/video/motion/jobs/") ? r.abort() : r.continue());
     page.on("request", lose);
     await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('ul[aria-label="Being made"] li')].find((li) => li.innerText.includes("This one cannot be made"))!.querySelectorAll("button").forEach((b) => b.innerText === "Dismiss" && b.click()));
-    await page.waitForFunction(() => document.querySelector<HTMLElement>('[role="status"]')?.innerText.includes("The app did not answer."), { timeout: 30_000 });
+    // Any of them: a request still shown as being made is a status too, and stands before the messages.
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some((s) => s.innerText.includes("The app did not answer.")), { timeout: 30_000 });
     page.off("request", lose);
     await page.setRequestInterception(false);
     await shows("This one cannot be made");

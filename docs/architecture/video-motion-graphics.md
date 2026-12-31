@@ -144,22 +144,26 @@ What cost the time was not finding them, which took four minutes, but that nothi
 
 1. **Reading** (`film-pass.ts`, no AI): the video is decoded once. Its cuts, and changes that take several pictures, are found from small grey pictures, and sheets are made with one picture for every second and more around what happens fast. The sheets are in memory while they are looked at and never written under `data/`.
 2. **Looking** (`lookAtPart` in `catalogue.ts`, one call for about four minutes of the video, side by side): notes of everything somebody made, in all four areas, however plain. Each part is kept as it comes. One that fails is asked once more and then told as a stretch that could not be looked through; when half of them fail, the search stops instead and looks at them when it goes on, because it is not about the parts.
-3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself.
+3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself. An answer that sorts nothing is asked for again.
 4. **Choosing** (`choose` in `learning.ts`): a kind of technique, or a number of them, is chosen by the server from what is known, by how much a technique is worth and how often it is used. Only words of the person need a call, one, that reads the list and not the video.
 5. **Making** (`learnAll`): what was chosen is studied up to eight in one call, designed up to three in one, and looked at up to five in one, six calls side by side at most, and what is furthest along goes first, so finished templates appear from the beginning.
 
 The understanding is kept with the video (`film` in the stored reference): the notes of every part, and the techniques with their purpose, their worth and every moment they are used.
 A later question starts at step 4, and one about techniques that were made already ends there.
+What the library got since the video was last compared with it, from another video or by hand, is compared before more is made (`compare` in `learning.ts`): one call, and none when nothing came.
+A technique the library has can be made all the same with **Make it anyway**, and one that was not found on a closer look or could not be made is tried again as the kind of technique it is.
 
 **Fewer calls, not only calls at the same time.**
 Side by side is what a service allows; the calls themselves are fewer because one call holds several techniques, and shorter because a correction is a list of **edits**, each a place in the design and its new value (`applyEdits` in `workshop.ts`), instead of the whole design again.
 A design that cannot be drawn is repaired in the same way.
-Edits are read like any design: together when they can be drawn together, else each by itself, so one bad value loses only itself.
+Edits are read like any design: together when they can be drawn together, else each by itself, so one bad value loses only itself; their places are always those of the design that was looked at.
 A design is written by a lighter model (`LIGHTER_MODEL`) and looked at by the usual one; in the drawings compared it was as good, in half the time.
 
 **When something fails.**
 A call that fails is asked again with a quarter of what was in it, so what always fails ends up alone; a technique has three tries and then says why, and holds up no other.
 Five failures in a row stop the search and mark nothing as impossible.
+Moments that cannot be read from the file, which a busy computer can cause, are read again in the same way and never told as not there; at most eight are read at once, for all the calls together.
+A template the answer of a look says nothing of was not looked at: it is looked at again, and told when it never was.
 A failure every further call would meet, such as a used-up plan, stops it at once.
 When only the watching of a public video stops, such as when Gemini is overloaded, what was watched before is still made.
 Everything is kept as it is done, so **Go on** repeats nothing: not a part that was looked at, a description, or a design. A template that was saved and not looked at yet is looked at then, unless the person changed it.

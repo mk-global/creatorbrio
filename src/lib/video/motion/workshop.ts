@@ -135,15 +135,17 @@ export async function studySeveral(moments: readonly Moment[], ask: string, call
   );
 }
 
+/** Some text about a technique read as its description is, so that none of the video's own words and names stay in it. */
+export const cleaned = (value: unknown, leftOut: LeftOut, max: number): string => readTechnique({ name: "x", summary: value, steps: [{ at: 0, what: "x" }], leftOut }, 1)?.technique.summary.slice(0, max) ?? "";
+
 function useIn(t: Record<string, unknown>, leftOut: LeftOut): TechniqueUse {
-  // Read as a description is, so nothing of the video's own words stays in it.
-  const clean = (value: unknown, max: number) => readTechnique({ name: "x", summary: value, steps: [{ at: 0, what: "x" }], leftOut }, 1)?.technique.summary.slice(0, max) ?? "";
+  const clean = (value: unknown, max: number) => cleaned(value, leftOut, max);
   return {
     drawn: t.drawn !== false,
-    settings: asList(t.settings).map(asObject).slice(0, 5).flatMap((s) => (plainWords(s.name, 40) ? [{ name: plainWords(s.name, 40), value: clean(s.value, 80), range: clean(s.range, 120) }] : [])),
+    settings: asList(t.settings).map(asObject).slice(0, 5).map((s) => ({ name: clean(s.name, 40), value: clean(s.value, 80), range: clean(s.range, 120) })).filter((s) => s.name),
     useWhen: clean(t.useWhen, 240),
     avoidWhen: clean(t.avoidWhen, 240),
-    mood: asList(t.mood).map((m) => plainWords(m, 24)).filter(Boolean).slice(0, 3),
+    mood: asList(t.mood).map((m) => clean(m, 24)).filter(Boolean).slice(0, 3),
     energy: t.energy === "calm" || t.energy === "high" ? t.energy : "medium",
   };
 }
@@ -219,7 +221,7 @@ export interface Corrected {
   warned: boolean;
 }
 
-/** Looks at some graphics as they are drawn, in one call, and puts right what a careful designer would not let through. */
+/** Looks at some graphics as they are drawn, in one call, and puts right what a careful designer would not let through. One the answer says nothing of was not looked at, and is not in what comes back. */
 export async function correctSeveral(drawn: readonly Drawn[], sheet: typeof contactSheet, caller: MotionCaller, signal: AbortSignal): Promise<Map<string, Corrected>> {
   const files = new Map<string, Buffer>();
   const parts: string[] = [];
@@ -236,11 +238,13 @@ export async function correctSeveral(drawn: readonly Drawn[], sheet: typeof cont
   const answer = asObject(await caller({ system: CORRECT_PROMPT, schema: CORRECT_SCHEMA, input: parts.join("\n\n"), files, effort: "low", signal }));
   const found = byNumber(answer.graphics, drawn.length);
   return new Map(
-    drawn.map(({ id, result, order }, i): [string, Corrected] => {
-      const edits = asList(found.get(i)?.edits).map(asObject);
+    drawn.flatMap(({ id, result, order }, i): [string, Corrected][] => {
+      const said = found.get(i);
+      if (!said) return [];
+      const edits = asList(said.edits).map(asObject);
       const made = edits.length === 0 ? null : put(result, edits, order);
       const now = made ?? result;
-      return [id, { made, warned: warningsOf({ ...graphicOf(now.design), values: now.values }, false).length > 0 }];
+      return [[id, { made, warned: warningsOf({ ...graphicOf(now.design), values: now.values }, false).length > 0 }]];
     })
   );
 }
@@ -254,11 +258,14 @@ function put(result: MotionResult, edits: Record<string, unknown>[], order: Orde
   const change = (design: MotionDesign, some: Record<string, unknown>[]) => applyEdits({ design }, some.map((e) => ({ ...e, at: `design/${String(e.at ?? "").replace(/^\/?(design\/)?/, "")}` }))).design;
   const all = good(change(result.design, edits));
   if (all) return all;
-  let design = result.design;
+  // Places are those of the design as it was looked at, so the ones that are kept are always made in that one, together.
+  const kept: Record<string, unknown>[] = [];
   let made: Made | null = null;
   for (const edit of edits) {
-    const next = good(change(design, [edit]));
-    if (next) [design, made] = [next.design, next];
+    const next = good(change(result.design, [...kept, edit]));
+    if (!next) continue;
+    kept.push(edit);
+    made = next;
   }
   return made;
 }

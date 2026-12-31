@@ -135,6 +135,9 @@ const SORT_SCHEMA = {
 /** Something the library has, as whoever compares is told of it. */
 export interface Known {
   id: string;
+  /** When it came there, and for which brand it is; null for every one. */
+  since: string;
+  brandId: string | null;
   area: Area;
   name: string;
   /** What it is and how it moves. */
@@ -175,7 +178,10 @@ async function sortOnce(notes: readonly Note[], library: readonly Known[], calle
     `NOTES ON THE VIDEO:\n${notes.map((n, i) => `${i + 1}. [${n.area}, ${n.first.toFixed(0)} s${n.again.length > 0 ? `, ${n.again.length + 1} times` : ""}] ${n.what}`).join("\n")}`,
     library.length === 0 ? "THE LIBRARY IS EMPTY." : `THE LIBRARY HAS:\n${library.map((k, i) => `k${i + 1} [${k.area}] ${k.name}. ${k.what}`).join("\n")}`,
   ].join("\n\n");
-  return sortedIn(asObject(await caller({ system: SORT_PROMPT, schema: SORT_SCHEMA, input, files: new Map(), effort: "low", signal })), notes, library);
+  const answer = asObject(await caller({ system: SORT_PROMPT, schema: SORT_SCHEMA, input, files: new Map(), effort: "low", signal }));
+  // Kept, this would make every note a technique of its own for good.
+  if (asList(answer.techniques).length === 0) throw new MotionFailure("assistant_failed", "Claude did not sort what it saw. Try again.");
+  return sortedIn(answer, notes, library);
 }
 
 /** The answer read field by field: every note in exactly one technique, also the ones it forgot. */

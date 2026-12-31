@@ -21,7 +21,7 @@ import { problemOf, storedPreview } from "../useMotion";
 import { BrandLook } from "./BrandLook";
 import { ReferencePlayer } from "./ReferencePlayer";
 import { TechniqueForm, type TechniqueWords } from "./TechniqueForm";
-import { COMPARED, STUDIED, WATCHED } from "./sent";
+import { COMPARED, learnSends, STUDIED, WATCHED } from "./sent";
 
 interface Props {
   reference: ReferenceView;
@@ -137,7 +137,7 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, descri
           {covered && !graphic && (
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[10px] bg-ground px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">
-                {coveredBy ? `\u201c${coveredBy.name}\u201d in your library already works this way, so no second one was made.` : `\u201c${covered.name}\u201d worked this way when this was looked at. It is not in your library any more.`} To have one of its own, study it.
+                {coveredBy ? `\u201c${coveredBy.name}\u201d in your library already works this way, so no second one was made.` : `\u201c${covered.name}\u201d worked this way when this was looked at. It is not in your library any more.`} To have one of its own, {found ? "make it anyway" : "study it"}.
               </span>
               {coveredBy && covered.graphicId && (
                 <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenGraphic(coveredBy.id)}>
@@ -158,14 +158,14 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, descri
             <div role={problem ? "alert" : undefined} className="mt-5 flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">
                 {problem?.message ?? (found ? "This was found and not made." : "This was not studied to the end.")}
-                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{reference.web ? WATCHED : STUDIED}</span>}
+                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{found ? learnSends(reference.web !== null, null, 1) : reference.web ? WATCHED : STUDIED}</span>}
               </span>
-              {!technique && found && !problem && !covered && (
+              {!technique && found && (
                 <button type="button" className="btn btn-primary btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "search", instruction: "", referenceId: reference.id, animationIds: [animation.id] }))}>
-                  Make it
+                  {problem ? "Try again" : covered ? "Make it anyway" : "Make it"}
                 </button>
               )}
-              {!technique && (!found || problem || covered) && (
+              {!technique && !found && (
                 <button type="button" className="btn btn-quiet btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "study", instruction: "", referenceId: reference.id, animationId: animation.id }))}>
                   {problem ? "Study it again" : "Study it"}
                 </button>

@@ -201,7 +201,17 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
     if (!Array.isArray(ids) || ids.length === 0 || new Set(ids).size !== ids.length || !ids.every((a) => reference.animations.some((x) => x.id === a && x.found))) throw refuse("animationIds are those of techniques found in this video");
     return {
       request: { reference: { id, animationId: null }, instruction, brandId, all: true },
-      prepare: () => changeReference(id, (r) => void (r.search = { count: null, ask: "", brandId, looked: true, found: ids as string[] })),
+      prepare: () =>
+        changeReference(id, (r) => {
+          r.search = { count: null, ask: "", brandId, looked: true, found: ids as string[] };
+          // Named by the person: what stood in its way before does not any more.
+          for (const a of r.animations) {
+            if (!ids.includes(a.id) || a.graphicId || a.techniqueId) continue;
+            a.problem = null;
+            if (a.covered) a.anyway = true;
+            delete a.covered;
+          }
+        }),
     };
   }
   const count = f.count ?? DEFAULT_FINDS;

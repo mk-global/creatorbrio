@@ -34,7 +34,7 @@ import { carryContent } from "./design";
 import { contactSheet } from "./document";
 import { geminiWatcher, WATCH_STOPS, WatchFailure, type WatchCode, type Watcher } from "./gemini";
 import type { JobKind, JobStage, LibraryGraphic, MakeKind, MonthUsage, MotionContent, MotionJob, MotionUsage } from "./library-types";
-import { choose, learnAll, understand, type Learner } from "./learning";
+import { choose, compare, learnAll, understand, type Learner } from "./learning";
 import { comparisonSheet, ReferenceFailure } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, getReference, newAnimation, ReferenceNotFound, webReference, type StoredReference } from "./reference-store";
 import { foundReport, REFERENCE_LIMITS } from "./reference-types";
@@ -60,6 +60,8 @@ interface Learning {
   from: LearnedFrom;
   /** The collection its graphic is filed in. */
   collection?: string;
+  /** For a transition or an effect, which are parts of the library of their own. */
+  category?: "transition" | "effect";
 }
 type StoredJob = MotionJob & { pid: number; learning?: Learning };
 interface Stored {
@@ -371,6 +373,7 @@ export class MotionJobs {
     await understand(referenceId, job.brandId, learner);
     const chosen = await choose(referenceId, learner);
     console.info("[video motion] search_found", { jobId: job.id, count: chosen.length });
+    await compare(referenceId, chosen, job.brandId, learner);
     await learnAll(referenceId, chosen, job.brandId, learner);
     const { search, animations } = await getReference(referenceId);
     return foundReport(search!, animations);
@@ -507,7 +510,8 @@ export class MotionJobs {
 
   /** The first draft makes the graphic, or its new version; a later one takes the draft's place. */
   private async save(job: StoredJob, draft: MotionResult, saved: Saved): Promise<void> {
-    const { name, description, category, tags, editorial } = draft;
+    const { name, description, tags, editorial } = draft;
+    const category = (job.kind === "create" && job.learning?.category) || draft.category;
     const from = saved.from?.content;
     const over = (now: MotionContent): MotionContent => {
       saved.now = now;
@@ -572,9 +576,9 @@ const viewOf = (job: StoredJob): MotionJob => {
 /** The technique of an animation as it stands now, for one graphic. */
 async function learningOf(referenceId: string, animationId: string): Promise<Learning> {
   const reference = await getReference(referenceId);
-  const { technique, leftOut, startUs, endUs } = animationOf(reference, animationId);
+  const { technique, leftOut, found, startUs, endUs } = animationOf(reference, animationId);
   if (!technique) throw new NotStudied();
-  return { technique, leftOut, from: { referenceId, animationId, ...(reference.file ? { name: reference.file.name } : { name: reference.web!.title, web: { videoId: reference.web!.videoId, channel: reference.web!.channel } }), startUs, endUs, technique: technique.name } };
+  return { technique, leftOut, ...(found?.area === "transition" || found?.area === "effect" ? { category: found.area } : {}), from: { referenceId, animationId, ...(reference.file ? { name: reference.file.name } : { name: reference.web!.title, web: { videoId: reference.web!.videoId, channel: reference.web!.channel } }), startUs, endUs, technique: technique.name } };
 }
 export class NotStudied extends Error {
   constructor() {

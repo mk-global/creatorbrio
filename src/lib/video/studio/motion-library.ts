@@ -34,7 +34,7 @@ const STAGES: Record<JobStage, string> = {
   choosing: "Choosing the techniques worth having",
   finding: "Looking through the whole video",
   studying: "Looking closely at how it moves",
-  comparing: "Comparing it with the graphics you have",
+  comparing: "Comparing them with what your library has",
   designing: "Designing the animation",
   checking: "Checking that it draws",
   looking: "Watching it back and putting right what is off",
