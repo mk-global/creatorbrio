@@ -57,6 +57,8 @@ For a starter that already tells stories, choose **Fill the gaps with the commen
 | `playbook.music` | `mediaId`, `name` and `level` (`quiet` or `present`) of a file in the media library, found again by its content. On a computer without that file, new videos have no music until it is imported there. Leave `mediaId` empty for none. |
 | `playbook.graphics` | How the motion graphics chosen for its videos are: `energy` `calm`, `medium`, `high` or `any`; `pace` `slower`, `as-designed` or `faster`; `size` `smaller`, `as-designed` or `larger`, for those that leave the film in view; and in `kinds`, for each of `character`, `title`, `lower-third`, `timeline`, `comparison`, `statistic`, `quote`, `list`, `explainer`, `wellness`, `other`, `never` or `allowed`. Empty is no preference, so what the brand's videos [taught](video-playbook.md#what-two-videos-teach) applies; that is in a file only once it was kept. |
 | `playbook.lessons` | At most 30 of `{ "text", "example" }`, at most 400 and 600 characters. |
+| `thumbnails.direction` | What makes a thumbnail recognisably this brand's, at most 1,000 characters. |
+| `thumbnails.prefer`, `thumbnails.avoid` | At most 60 each of `{ "id", "name" }`: patterns of the [Thumbnail Library](video-thumbnail-library.md). An id belongs to one CreatorBrio; on another the name still says what was meant. |
 
 What each part of the playbook is for is in [video-playbook.md](video-playbook.md).
 
@@ -164,6 +166,16 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
         "example": "This is Mara, and she already knows."
       }
     ]
+  },
+  "thumbnails": {
+    "direction": "One face, close and serious. At most three words.",
+    "prefer": [
+      {
+        "id": "pat-00000000-0000-4000-8000-000000000001",
+        "name": "Two rival verdicts, pick one"
+      }
+    ],
+    "avoid": []
   }
 }
 ```

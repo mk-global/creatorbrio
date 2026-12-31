@@ -260,7 +260,7 @@ describe("planning a Reel cover", () => {
 describe("the app status", () => {
   it("reports Claude Code, image generation and the Design Agent profile without paths, URLs or secrets", async () => {
     const body = await (await statusRoute()).json();
-    expect(Object.keys(body).sort()).toEqual(["claude", "designAgent", "imageGeneration", "narration", "research", "server", "webVideos"]);
+    expect(Object.keys(body).sort()).toEqual(["channelLists", "claude", "designAgent", "imageGeneration", "narration", "research", "server", "webVideos"]);
     // Which narration engines are set up (#347): booleans, and what the local engine is missing (#349), never a key, an address or anything derived from them.
     expect(Object.keys(body.narration)).toEqual(["engines"]);
     expect(Object.keys(body.narration.engines).sort()).toEqual(["elevenlabs", "local"]);
@@ -272,6 +272,8 @@ describe("the app status", () => {
     // Topic research reports whether a Brave key is set (#252) and which web search it tries first (#256):
     // Claude's own whenever Claude Code is found, so a missing Brave key is not missing setup.
     expect(body.research).toEqual({ search: { configured: false, provider: body.claude.available ? "claude" : null } });
+    // Whether a channel's own list can be read (#609): one boolean, and no YouTube key is set here.
+    expect(body.channelLists).toEqual({ configured: false });
     // Whether public videos can be studied (#530): one boolean, and no Gemini key is set here.
     expect(body.webVideos).toEqual({ configured: false });
     expect(typeof body.claude.available).toBe("boolean");

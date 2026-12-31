@@ -9,9 +9,10 @@
  * The format is documented in docs/architecture/brand-file.md.
  */
 import { readBrandNarration } from "@/lib/brand-narration";
+import { pickBrandThumbnails, THUMBNAIL_LIMITS } from "@/lib/brand-thumbnails";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { maxOf, MIX_SECONDS, pickBrandLessons, pickBrandPlaybook, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
-import { DEFAULT_BRAND, type BrandColors, type BrandConfig, type BrandFonts, type BrandNarration, type BrandNarrationDirection, type CustomFont } from "@/types/brand";
+import { DEFAULT_BRAND, type BrandColors, type BrandConfig, type BrandFonts, type BrandNarration, type BrandNarrationDirection, type BrandPattern, type BrandThumbnails, type CustomFont } from "@/types/brand";
 import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type GraphicKind, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
 import { NARRATION_ENGINES, NARRATION_TONES } from "@/types/production";
 
@@ -40,10 +41,11 @@ const HELP = [
   `narration: engine is ${NARRATION_ENGINES.join(" or ")}; voiceId is the engine's own id for the voice; pronunciations maps one word to how it is said, like "Nguyen": "win".`,
   `narration.direction: rate 0.8 to 1.25; energy calm, neutral or energetic; tone ${NARRATION_TONES.join(", ")}; pitchShift -12 to 12 semitones.`,
   `playbook: each text at most ${PLAYBOOK_LIMITS.text} characters, examples ${PLAYBOOK_LIMITS.examples}. mix: whole seconds of a ${MIX_SECONDS}-second video, the rest is narration. mix.pictures: whole percents that add up to 100, all five or none; dialogue is the film with its own words, moving the film with the sound off, stills held frames of it, graphics original cards and drawings, other any other original or licensed pictures. graphics, for the motion graphics chosen for a video: energy ${GRAPHIC_ENERGIES.join(", ")}; pace ${GRAPHIC_PACES.join(", ")}; size ${GRAPHIC_SIZES.join(", ")}; each of kinds never or allowed. lessons: at most ${PLAYBOOK_LIMITS.lessons} of { "text": at most ${PLAYBOOK_LIMITS.lesson} characters, "example": at most ${PLAYBOOK_LIMITS.example} }.`,
+  `thumbnails: direction, at most ${THUMBNAIL_LIMITS.direction} characters, says what makes a thumbnail recognisably this channel's. prefer and avoid: patterns of the Thumbnail Library as { "id", "name" }; an id belongs to one CreatorBrio.`,
 ];
 
 /** The file of a brand, as the object it holds. */
-export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKeywords, narration, playbook }: BrandSettings) {
+export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKeywords, narration, playbook, thumbnails }: BrandSettings) {
   const { rate = null, energy = "", tone = "", pitchShift = null } = narration?.direction ?? {};
   const { dialogueSeconds = null, breathingSeconds = null } = playbook?.mix ?? {};
   const pictures = Object.fromEntries(PICTURE_KEYS.map((key) => [key, playbook?.mix?.pictures?.[key] ?? null])) as Record<PictureKey, number | null>;
@@ -76,6 +78,11 @@ export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKey
         graphics: { energy: graphicEnergy, pace, size, kinds: Object.fromEntries(GRAPHIC_KINDS.map((kind) => [kind, kinds?.[kind] ?? ""])) as Record<GraphicKind, string> } satisfies Every<PlaybookGraphics>,
         lessons: (playbook?.lessons ?? []).map((l) => ({ text: l.text, example: l.example ?? "" }) satisfies Every<LessonNote>),
       } satisfies Every<BrandPlaybook>,
+      thumbnails: {
+        direction: thumbnails?.direction ?? "",
+        prefer: (thumbnails?.prefer ?? []).map((p) => ({ id: p.id, name: p.name }) satisfies Every<BrandPattern>),
+        avoid: (thumbnails?.avoid ?? []).map((p) => ({ id: p.id, name: p.name }) satisfies Every<BrandPattern>),
+      } satisfies Every<BrandThumbnails>,
     } satisfies Every<BrandSettings>),
   };
 }
@@ -166,6 +173,8 @@ export function readBrandFile(text: string, before: BrandSettings = DEFAULT_BRAN
   const narration = readNarration(file.narration as Json | undefined);
   if (typeof narration === "string") refuse(`${narration}.`);
   const playbook = readPlaybook((file.playbook ?? {}) as Json, refuse);
+  const thumbnails = pickBrandThumbnails({ thumbnails: file.thumbnails ?? null });
+  if (!thumbnails.ok) refuse(`${thumbnails.error}.`);
   if (problems.length > 0) return { ok: false, problems };
 
   const brand: BrandSettings = {
@@ -177,6 +186,7 @@ export function readBrandFile(text: string, before: BrandSettings = DEFAULT_BRAN
     styleKeywords: [...new Set(words.map((w) => w.trim()))],
     ...(narration ? { narration: narration as BrandNarration } : {}),
     ...(Object.keys(playbook).length > 0 ? { playbook } : {}),
+    ...(thumbnails.ok && thumbnails.thumbnails ? { thumbnails: thumbnails.thumbnails } : {}),
   };
   return { ok: true, brand, leftOut: missing(settingsIn(before), file, settingsIn(brand)) };
 }

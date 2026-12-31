@@ -381,15 +381,20 @@ export class StudioApi {
   }
 
   /** Adds a photograph from this computer to the media registry. */
-  async addPicture(file: File): Promise<{ mediaId: string; name: string }> {
+  addPicture(file: File): Promise<{ mediaId: string; name: string }> {
+    return this.upload(`/api/video/motion/pictures?name=${enc(file.name)}`, file);
+  }
+
+  /** Sends one file as it is. */
+  async upload<T>(path: string, file: File): Promise<T> {
     let res: Response;
     try {
-      res = await this.fetchImpl(`/api/video/motion/pictures?name=${enc(file.name)}`, { method: "POST", headers: { [STUDIO_HEADER.name]: STUDIO_HEADER.value, "content-type": file.type || "application/octet-stream" }, credentials: "same-origin", cache: "no-store", body: file });
+      res = await this.fetchImpl(path, { method: "POST", headers: { [STUDIO_HEADER.name]: STUDIO_HEADER.value, "content-type": file.type || "application/octet-stream" }, credentials: "same-origin", cache: "no-store", body: file });
     } catch {
       throw new StudioApiError(0, "network_error", "The app did not answer. Check that CreatorBrio is still running.");
     }
     if (!res.ok) throw await refusalOf(res);
-    return parseJson(await res.text()) as { mediaId: string; name: string };
+    return parseJson(await res.text()) as T;
   }
 
   // -- automatic production (#284) -----------------------------------------------

@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { getBrandById, updateBrandById } from "@/lib/brand";
 import { dataErrorResponse } from "@/lib/api-errors";
 import { pickBrandNarration, pickBrandUpdate } from "@/lib/api-input";
+import { pickBrandThumbnails } from "@/lib/brand-thumbnails";
 import { pickBrandLessons, pickBrandPlaybook } from "@/lib/video-playbook";
 
 export async function GET(
@@ -38,6 +39,9 @@ export async function PUT(
     const playbook = pickBrandPlaybook(body);
     if (!playbook.ok) return NextResponse.json({ error: playbook.error }, { status: 400 });
     if (playbook.playbook !== undefined) fields.playbook = playbook.playbook;
+    const thumbnails = pickBrandThumbnails(body);
+    if (!thumbnails.ok) return NextResponse.json({ error: thumbnails.error }, { status: 400 });
+    if (thumbnails.thumbnails !== undefined) fields.thumbnails = thumbnails.thumbnails;
     const lessons = pickBrandLessons(body);
     if (!lessons.ok) return NextResponse.json({ error: lessons.error }, { status: 400 });
     if (lessons.lessons !== undefined) fields.lessons = lessons.lessons;

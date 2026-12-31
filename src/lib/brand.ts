@@ -1,7 +1,7 @@
 import { readDataSafe, mutateData } from "./data";
 import { generateId, now } from "./utils";
 import { brandIdOf } from "./brand-ownership";
-import type { Brand, BrandConfig, BrandNarration, BrandsData } from "@/types/brand";
+import type { Brand, BrandConfig, BrandNarration, BrandsData, BrandThumbnails } from "@/types/brand";
 import type { BrandPlaybook, LessonNote, PlaybookLesson } from "@/types/playbook";
 import { PLAYBOOK_LIMITS } from "./video-playbook";
 import { DEFAULT_BRAND } from "@/types/brand";
@@ -24,9 +24,11 @@ const LEGACY_FILE = "brand.json";
 export const DEFAULT_BRAND_ID = "default";
 
 /** Fields a caller may set on a brand. `id` and the timestamps are server-owned. */
-export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook">> & {
+export type BrandUpdate = Partial<Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook" | "thumbnails">> & {
   /** A new narration default, or null to remove it. */
   narration?: BrandNarration | null;
+  /** What it wants of its thumbnails (#609), or null to remove it. */
+  thumbnails?: BrandThumbnails | null;
   /** A new playbook, or null to remove it. Its lessons are the stored ones either way (`addBrandLesson`), unless `lessons` says otherwise. */
   playbook?: BrandPlaybook | null;
   /** Every lesson the brand keeps from now on, in place of the stored ones (#522). */
@@ -90,9 +92,11 @@ async function mutate<R>(fn: (data: BrandsData) => R): Promise<R> {
 }
 
 function applyUpdate(brand: Brand, updates: BrandUpdate): void {
-  const { narration, playbook, lessons, ...rest } = updates;
+  const { narration, playbook, lessons, thumbnails, ...rest } = updates;
   if (narration === null) delete brand.narration;
   else if (narration) brand.narration = narration;
+  if (thumbnails === null) delete brand.thumbnails;
+  else if (thumbnails) brand.thumbnails = thumbnails;
   if (playbook !== undefined || lessons !== undefined) {
     const stored = brand.playbook?.lessons;
     // A lesson the brand has already is the same lesson, with its id and its date.

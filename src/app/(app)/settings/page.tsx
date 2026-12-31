@@ -38,7 +38,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
     return (
       <>
         <p>
-          A provider key, such as your ElevenLabs, Brave Search or Gemini key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
+          A provider key, such as your ElevenLabs, Brave Search, Gemini or YouTube key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
           one of these. You can still open, arrange and export existing work.
         </p>
         <div>
@@ -206,6 +206,24 @@ export default function SettingsPage() {
           )}
         </Row>
         <Row
+          id="youtube"
+          title="YouTube channels"
+          status={!status ? checking : status.channelLists?.configured ? <span className="tag tag-ok">Set up</span> : <span className="tag tag-neutral">Not set up</span>}
+        >
+          <p>
+            Optional. The Thumbnail Library studies videos and channels without it, but for a channel it then finds only what a web search finds. With a YouTube Data
+            API key of your own it reads the channel&apos;s whole list, and shows public views and dates.
+          </p>
+          <p>A key from the Google Cloud console is free and needs no billing. YouTube allows 10,000 units a day; a channel of 500 videos takes about 20.</p>
+          {status && !status.channelLists?.configured && (
+            <div>
+              <p>To add it, put this line in .env.local in the CreatorBrio folder with your key, then restart CreatorBrio:</p>
+              <Command>YOUTUBE_API_KEY=your-key</Command>
+              <PausesDesigning status={status.designAgent} />
+            </div>
+          )}
+        </Row>
+        <Row
           title="Video Studio"
           status={
             studio.state === "checking" ? (
@@ -265,6 +283,11 @@ export default function SettingsPage() {
             seconds to watch, what you asked for and what it saw there before. When you research a subject, the subject goes to Claude, whose web search looks for channels and videos, and Gemini
             is sent only the addresses of the videos found, the seconds to look at and what it saw there before; YouTube is asked for their titles and channels. What Gemini saw, and the names and descriptions of the graphics you have, go to Claude to choose and make new
             ones. Your own videos, brands and scripts are never sent to Gemini. The original plays from YouTube only when you press play.
+          </p>
+          <p>
+            When you name channels, videos or a subject in Thumbnails, YouTube is asked for the titles, channels and thumbnails of the videos, what to search for goes to Claude, whose web search looks for them, and small copies of the thumbnails
+            with their titles and channels go to Claude to be studied. Of pictures, folders and videos on this computer, small copies of the pictures are sent, never their names or places. When you ask the library something, your
+            question, what it knows in words, and the name, audience, style words and thumbnail preferences of the brand you chose go to Claude. YouTube&apos;s thumbnails are shown from YouTube and never kept.
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about
