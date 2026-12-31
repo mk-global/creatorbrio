@@ -246,6 +246,7 @@ export const developPattern = (request: Request, id: string): Promise<Response> 
     const patterns = await all("patterns");
     const other = patterns.find((p) => p.id === into);
     if (!other || !patterns.some((p) => p.id === id)) throw new NotInLibrary();
+    await learner().removePattern(id, into);
     for (const brand of (await listBrands()).brands) {
       const as = brand.thumbnails?.prefer?.some((p) => p.id === id) ? "prefer" : brand.thumbnails?.avoid?.some((p) => p.id === id) ? "avoid" : null;
       if (!as) continue;
@@ -253,7 +254,6 @@ export const developPattern = (request: Request, id: string): Promise<Response> 
       const without = withPattern(brand.thumbnails, { id, name: "" }, null);
       await updateBrandById(brand.id, { thumbnails: tidy(said ? without : withPattern(without, other, as)) });
     }
-    await learner().removePattern(id, into);
     return okResponse({ pattern: other });
   });
 

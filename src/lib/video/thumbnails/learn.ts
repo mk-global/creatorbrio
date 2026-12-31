@@ -162,18 +162,14 @@ export class Learner {
 
   /** Takes a pattern away; its references go to `into`, or are left without it. */
   async removePattern(id: string, into: string | null): Promise<void> {
-    // Said first: whatever a study writes from here on follows it, and what it wrote before is put right below.
-    this.gone.set(id, into);
-    try {
-      await change("patterns", (items) => {
-        const at = items.findIndex((p) => p.id === id);
-        if (at === -1) throw new NotInLibrary();
-        items.splice(at, 1);
-      });
-    } catch (error) {
-      if (!(error instanceof NotInLibrary)) this.gone.delete(id);
-      throw error;
-    }
+    await change("patterns", (items) => {
+      const at = items.findIndex((p) => p.id === id);
+      // Of two joined into each other at once, the second finds the first gone; so `gone` never leads in a circle.
+      if (at === -1 || id === into || (into !== null && !items.some((p) => p.id === into))) throw new NotInLibrary();
+      items.splice(at, 1);
+      // Whatever a study writes from here on follows it, and what it wrote before is put right below.
+      this.gone.set(id, into);
+    });
     await change("references", (items) => items.forEach((r) => r.patterns.includes(id) && (r.patterns = there(r.patterns, this.gone))));
   }
 
@@ -255,6 +251,14 @@ function saidOf(error: unknown): { code: string; message: string } {
   return { code: "internal_error", message: "Something went wrong while this was being studied. What was done is kept." };
 }
 
+/** Whether one of these names, as `bare` gives them, is the channel's. */
+const isOf = (channel: string | null, names: readonly string[]): boolean => {
+  const its = bare(channel ?? "");
+  return its !== "" && names.some((n) => n.includes(its) || its.includes(n));
+};
+/** YouTube gave no answer, which says nothing of the video. */
+const unanswered = (error: unknown): boolean => (error instanceof WebVideoFailure && error.code === "youtube_unreachable") || (error instanceof YouTubeFailure && error.code === "unreachable");
+
 type Fresh = { reference: ThumbnailReference } | { leftOut: LeftOutItem } | { sharedWith: string } | { later: Candidate };
 /** One reference to be studied anew, and how its collection stood. */
 type Only = { reference: string } & Pick<Source, "status" | "error">;
@@ -274,7 +278,7 @@ class Work {
   /** Pictures of this source at the size they are studied, so none is fetched twice while it is worked on. */
   private readonly pictures = new Map<string, Buffer>();
   /** What YouTube's Data API said of videos still to be taken in. Never written before they are references, which forget it in time. */
-  private facts = new Map<string, YouTubeFacts>();
+  private readonly facts = new Map<string, YouTubeFacts>();
   /** Videos YouTube could not be asked about, which are still to be taken in. */
   private unreached = 0;
   private failures = 0;
@@ -366,8 +370,7 @@ class Work {
         s.name = name || s.name;
         s.note = `${videos.length} of its newest videos, from YouTube's own list${more ? "; it has older ones" : ", which is all of them"}${short > 0 ? `. ${short} of ${SHORT_SECONDS / 60} minutes or less were passed over, because Shorts are shown without a thumbnail` : ""}.`;
       });
-      this.facts = new Map(videos.map((v) => [v.videoId, v.facts]));
-      return videos.map(({ videoId }) => ({ videoId }));
+      return this.withoutFacts(videos);
     }
     const found = await findOfChannel(`${channelSaid(channel)} (${channelAddress(channel)})`, this.call, this.signal, this.spent);
     if (!found.searched) throw new ThumbnailFailure("no_web_search", "Claude could not search the web just now. Try again later.");
@@ -381,14 +384,18 @@ class Work {
     return kept;
   }
 
-  /** Of these videos, those one of the names put up, as YouTube says. */
+  /** Of these videos, those one of the names put up, as YouTube says; one it does not answer about is asked again when it is taken in. */
   private async putUpBy(videoIds: readonly string[], names: readonly string[], limit: number): Promise<Candidate[]> {
-    const wanted = names.map(bare).filter(Boolean);
-    const checked = await inTurns(videoIds.slice(0, limit * 2), FETCHED_AT_ONCE, async (videoId) => {
-      const channel = bare((await publicVideo(videoId, this.signal).catch((e: unknown) => (this.signal.aborted ? Promise.reject(e) : null)))?.channel ?? "");
-      return channel !== "" && wanted.some((w) => w.includes(channel) || channel.includes(w)) ? videoId : null;
+    const of = names.map(bare).filter(Boolean);
+    const checked = await inTurns(videoIds.slice(0, limit * 2), FETCHED_AT_ONCE, async (videoId): Promise<Candidate | null> => {
+      try {
+        return isOf((await publicVideo(videoId, this.signal)).channel, of) ? { videoId } : null;
+      } catch (error) {
+        if (this.signal.aborted) throw error;
+        return unanswered(error) ? { videoId, of } : null;
+      }
     });
-    return checked.flatMap((videoId) => (videoId ? [{ videoId }] : [])).slice(0, limit);
+    return checked.filter((c) => c !== null).slice(0, limit);
   }
 
   private async researched(request: string, limit: number): Promise<Candidate[]> {
@@ -407,10 +414,16 @@ class Work {
     return todo;
   }
 
+  /** Videos as they may be written down; what the Data API said of them is held until they are references. */
+  private withoutFacts(videos: readonly { videoId: string; facts: YouTubeFacts }[]): Candidate[] {
+    for (const { videoId, facts } of videos) this.facts.set(videoId, facts);
+    return videos.map(({ videoId }) => ({ videoId }));
+  }
+
   /** More videos of a channel a search named. One that cannot be followed costs its videos, never the rest. */
   private async follow({ channel, name }: Finding["channels"][number], share: number): Promise<Candidate[]> {
     try {
-      if (youtubeKey() && channel) return (await channelVideos(channel, share, this.signal)).videos;
+      if (youtubeKey() && channel) return this.withoutFacts((await channelVideos(channel, share, this.signal)).videos);
       const { videoIds } = await findOfChannel(channel ? `${name} (${channelAddress(channel)})` : name, this.call, this.signal, this.spent);
       return await this.putUpBy(videoIds, [name, ...(channel ? [channelSaid(channel)] : [])], share);
     } catch (error) {
@@ -429,7 +442,7 @@ class Work {
       this.signal.throwIfAborted();
       const now = left.splice(0, 24);
       const known = await all("references");
-      const byVideo = new Map(known.flatMap((r) => (r.videoId ? [[r.videoId, r.id] as const] : [])));
+      const byVideo = new Map(known.flatMap((r) => (r.videoId ? [[r.videoId, r] as const] : [])));
       const fresh = (await inTurns(now, FETCHED_AT_ONCE, (c) => this.taken(c, kind, byVideo))).flat();
       const notNeeded = await change("references", (items) => {
         const has = new Map(items.map((r) => [r.id, r]));
@@ -451,11 +464,13 @@ class Work {
     this.unreached = later.length;
   }
 
-  private async taken(candidate: Candidate, kind: SourceKind, byVideo: ReadonlyMap<string, string>): Promise<Fresh[]> {
+  private async taken(candidate: Candidate, kind: SourceKind, byVideo: ReadonlyMap<string, ThumbnailReference>): Promise<Fresh[]> {
     if ("referenceId" in candidate) return [{ sharedWith: candidate.referenceId }];
     if ("videoId" in candidate) {
       const there = byVideo.get(candidate.videoId);
-      return [there ? { sharedWith: there } : await this.ofVideo(candidate.videoId)];
+      if (there) return !candidate.of || isOf(there.channel, candidate.of) ? [{ sharedWith: there.id }] : [];
+      const fresh = await this.ofVideo(candidate);
+      return fresh ? [fresh] : [];
     }
     try {
       if (kind !== "video_file") return [await this.local(await readPicture(candidate.path), "picture", path.basename(candidate.path))];
@@ -470,10 +485,13 @@ class Work {
     }
   }
 
-  private async ofVideo(videoId: string): Promise<Fresh> {
+  /** null for a video that turns out to be another channel's. */
+  private async ofVideo(candidate: { videoId: string; of?: string[] }): Promise<Fresh | null> {
+    const { videoId, of } = candidate;
     try {
       const facts = this.facts.get(videoId);
       const { title, channel } = await publicVideo(videoId, this.signal);
+      if (of && !isOf(channel, of)) return null;
       const picture = await videoPicture(videoId, this.signal);
       if (!picture) return { leftOut: { what: title, why: "YouTube has no thumbnail for it." } };
       const reference = { ...blank("published"), videoId, title, channel, look: await lookOf(picture), ...(facts ? { facts } : {}) };
@@ -481,7 +499,7 @@ class Work {
       return { reference };
     } catch (error) {
       if (this.signal.aborted) throw error;
-      if ((error instanceof WebVideoFailure && error.code === "youtube_unreachable") || (error instanceof YouTubeFailure && error.code === "unreachable")) return { later: { videoId } };
+      if (unanswered(error)) return { later: candidate };
       return { leftOut: { what: `youtube.com/watch?v=${videoId}`, why: error instanceof WebVideoFailure || error instanceof YouTubeFailure ? error.message : "Its picture could not be read." } };
     }
   }

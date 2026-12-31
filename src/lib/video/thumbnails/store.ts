@@ -20,8 +20,8 @@ import { FACTS_DAYS } from "./youtube";
 const FOLDER = "thumbnail-library";
 const DAY_MS = 86_400_000;
 
-/** Something still to be taken in, by a source that was stopped on the way. Never with what YouTube's Data API said, which may not be kept for long. */
-export type Candidate = { videoId: string } | { path: string } | { referenceId: string };
+/** Something still to be taken in, by a source that was stopped on the way. Never with what YouTube's Data API said, which may not be kept for long. `of`: only when one of these channels put it up, which could not be asked yet. */
+export type Candidate = { videoId: string; of?: string[] } | { path: string } | { referenceId: string };
 export type StoredSource = Source & { pid: number; /** When its study first began: patterns made before were met, not found, by it. */ began?: string; /** null before anything was looked for. */ todo: Candidate[] | null };
 
 interface Files {

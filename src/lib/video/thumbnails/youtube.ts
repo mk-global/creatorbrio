@@ -46,11 +46,20 @@ export async function videoPicture(videoId: string, signal: AbortSignal, fetchIm
     if (signal.aborted) throw error;
     throw new YouTubeFailure("unreachable", "YouTube could not be reached.");
   }
+  if (answer.status === 429 || answer.status >= 500) {
+    await answer.body?.cancel().catch(() => undefined);
+    throw new YouTubeFailure("unreachable", "YouTube did not send the picture. Try again later.");
+  }
   if (!answer.ok || !/^image\//.test(answer.headers.get("content-type") ?? "") || Number(answer.headers.get("content-length") ?? 0) > MAX_PICTURE) {
     await answer.body?.cancel().catch(() => undefined);
     return null;
   }
-  const picture = Buffer.from(await answer.arrayBuffer());
+  const picture = Buffer.from(
+    await answer.arrayBuffer().catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      throw new YouTubeFailure("unreachable", "YouTube could not be reached.");
+    })
+  );
   return picture.length > MAX_PICTURE ? null : withoutBars(picture);
 }
 

@@ -111,10 +111,12 @@ describe("learning from videos", () => {
   });
 
   it("keeps the ones YouTube did not answer about, says so, and takes them in when it goes on", async () => {
-    youtube.away = new Set([2, 3]);
+    youtube.away.add(2);
+    youtube.pictureless.add(3);
     const source = await done(videos(1, 4));
     expect(source).toMatchObject({ status: "failed", error: { code: "unreachable", message: expect.stringContaining("2 videos") }, found: 2, studied: 2, leftOut: [] });
     youtube.away.clear();
+    youtube.pictureless.clear();
     expect(await done(learner.resume(source.id))).toMatchObject({ status: "done", error: null, found: 4, studied: 4, leftOut: [] });
     // Nobody waits for each of many when none can be reached.
     youtube.away = new Set(Array.from({ length: 100 }, (_, i) => 100 + i));
@@ -283,6 +285,15 @@ describe("learning from videos", () => {
     }
   });
 
+  it("joins two patterns into each other only once", async () => {
+    await done(videos(1, 4));
+    const [a, b] = await patterns();
+    const joined = await Promise.allSettled([learner.removePattern(a.id, b.id), learner.removePattern(b.id, a.id)]);
+    expect(joined.map((j) => j.status)).toEqual(["fulfilled", "rejected"]);
+    expect((await patterns()).map((p) => p.id)).toEqual([b.id]);
+    expect((await references()).every((r) => r.patterns.join() === b.id)).toBe(true);
+  });
+
   it("adds nothing to the patterns a person chose, also when placing them had failed before", async () => {
     claude.instead = (kind) => (kind === "group" ? new ThumbnailFailure("plan", "No.") : undefined);
     const { id } = await done(videos(1, 2));
@@ -320,15 +331,19 @@ describe("what YouTube says", () => {
     expect(studied(claude.calls[calls].call)).toBe(1);
   });
 
-  it("is never written down with what is still to be taken in, and the key is in no address", async () => {
+  it.each([
+    ["a channel", { kind: "channel", name: "@even", request: "https://www.youtube.com/@even", limit: 50 }],
+    ["a request in words that leads to a channel", { kind: "research", name: "even", request: "even ones", limit: 50 }],
+  ] as [string, LearnRequest][])("is never written down with what is still to be taken in, and the key is in no address: %s", async (_what, request) => {
     vi.stubEnv("YOUTUBE_API_KEY", "stand-in-key");
     youtube.uploads = [2, 4].map((n) => ({ n, seconds: 700 }));
     claude.instead = async (kind, _call, signal) => {
+      if (kind === "find") return { searched: true, channels: [{ url: "https://www.youtube.com/@even", name: "Even Channel", why: "" }], videos: [] };
       if (kind === "study") await new Promise((resolve) => signal.addEventListener("abort", resolve));
     };
     const first = await learner.start(videos(1, 1));
     await vi.waitFor(() => expect(claude.made("study")).toBe(1));
-    const { id } = await learner.start({ kind: "channel", name: "@even", request: "https://www.youtube.com/@even", limit: 50 });
+    const { id } = await learner.start(request);
     await vi.waitFor(async () => expect((await all("sources")).find((s) => s.id === id)!.todo).toHaveLength(2), 10_000);
     await learner.stop(id);
     expect(await readFile(path.join(workdir, "data/thumbnail-library/sources.json"), "utf8")).not.toMatch(/"views"|"publishedAt"|"seconds"/);
@@ -355,6 +370,17 @@ describe("what YouTube says", () => {
     const source = await done({ kind: "channel", name: "@even", request: "https://www.youtube.com/@even", limit: 50 });
     expect(source).toMatchObject({ status: "done", found: 2, note: expect.stringContaining("not all of the channel") });
     expect((await references()).map((r) => r.channel)).toEqual(["Even Channel", "Even Channel"]);
+  });
+
+  it("does not search the web again when YouTube did not answer whose the found videos are", async () => {
+    claude.instead = (kind) => (kind === "find" ? { searched: true, channels: [{ url: "https://www.youtube.com/@even", name: "Even Channel", why: "" }], videos: [1, 2, 3, 4].map((n) => ({ url: `https://youtu.be/${videoId(n)}`, channel: "Even Channel" })) } : undefined);
+    youtube.away = new Set([1, 2, 3, 4]);
+    const source = await done({ kind: "channel", name: "@even", request: "https://www.youtube.com/@even", limit: 50 });
+    expect(source).toMatchObject({ status: "failed", error: { code: "unreachable" }, found: 0 });
+    youtube.away.clear();
+    expect(await done(learner.resume(source.id))).toMatchObject({ status: "done", found: 2, leftOut: [] });
+    expect((await references()).map((r) => r.channel)).toEqual(["Even Channel", "Even Channel"]);
+    expect(claude.made("find")).toBe(1);
   });
 
   it("a search that could not be made is told, and is no empty result", async () => {

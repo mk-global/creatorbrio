@@ -21,6 +21,8 @@ export interface YouTubeStandIn {
   asked: string[];
   /** Videos YouTube does not answer about just now. */
   away: Set<number>;
+  /** Videos whose picture it does not send just now. */
+  pictureless: Set<number>;
   /** Videos that are private. */
   hidden: Set<number>;
   /** Videos with the picture of another. */
@@ -32,7 +34,7 @@ export interface YouTubeStandIn {
 
 /** YouTube's public description, pictures and Data API, on this computer. */
 export async function youtubeStandIn(setEnv: (name: string, value: string) => void): Promise<YouTubeStandIn> {
-  const state: Omit<YouTubeStandIn, "close"> = { asked: [], away: new Set(), hidden: new Set(), looksLike: new Map(), uploads: [] };
+  const state: Omit<YouTubeStandIn, "close"> = { asked: [], away: new Set(), pictureless: new Set(), hidden: new Set(), looksLike: new Map(), uploads: [] };
   const numberOf = (id: string) => Number(id.replace("video", ""));
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
@@ -45,6 +47,7 @@ export async function youtubeStandIn(setEnv: (name: string, value: string) => vo
     }
     if (url.pathname.startsWith("/vi/")) {
       const n = numberOf(url.pathname.split("/")[2]);
+      if (state.pictureless.has(n)) return json({}, 503);
       return response.writeHead(200, { "content-type": "image/jpeg" }).end(await drawn(state.looksLike.get(n) ?? n));
     }
     if (url.pathname === "/channels") return json({ items: [{ snippet: { title: "Even Channel" }, contentDetails: { relatedPlaylists: { uploads: "UU1" } } }] });
@@ -109,6 +112,8 @@ export function claudeStandIn(): ClaudeStandIn {
     made: (kind) => stand.calls.filter((c) => c.kind === kind).length,
     instead: () => undefined,
     call: async (call, signal, spent) => {
+      // As the real one: nothing is started once it was stopped.
+      if (signal.aborted) throw new ThumbnailFailure("stopped", "It was stopped.");
       const kind = kindOf(call);
       stand.calls.push({ kind, call });
       const answer = (await stand.instead(kind, call, signal)) ?? usual(kind, call);
