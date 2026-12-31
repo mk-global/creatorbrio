@@ -98,7 +98,7 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     await writeFile(at("references"), JSON.stringify({ items: references }));
     await writeFile(at("patterns"), JSON.stringify({ items: [pattern("pat-1", "One lone object"), pattern("pat-2", "Two rivals", { why: "", make: "", avoid: "", title: "", layout: [] }), pattern("pat-3", "Two opponents")] }));
 
-    await open();
+    await open("&view=patterns");
     await shows("Single ideas");
     await shows("Contrast · 2 references");
     await shot("thumbnails-patterns");
@@ -199,7 +199,7 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
   });
 
   it("says what can be done with a video from elsewhere, and takes the wish along", { timeout: 120_000 }, async () => {
-    await open();
+    await open("&view=patterns");
     await page.type("#learn-from", "Find every thumbnail in https://www.instagram.com/reel/abc/");
     await shows("Nothing is taken from Instagram.");
     await press("Choose the file");
