@@ -20,7 +20,7 @@ import { changedScenes, flat, linesOf, type Draft } from "./draft";
 import { heldBy } from "@/lib/video/production/changes";
 import { needsPlace, type Looks } from "@/lib/video/picture/catalogue";
 import { findEdits, type FoundEdits } from "@/lib/video/picture/resolve";
-import { placeTransition } from "@/lib/video/picture/place";
+import { layEdit } from "@/lib/video/picture/lay";
 import type { ClipAnchor, EffectEdit, EffectOver, PictureEdit, TransitionEdit } from "@/types/picture";
 
 /** Lengths a change may ask for, in seconds. */
@@ -437,21 +437,11 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
 
   /** The timeline as it is, with some treatments on it. */
   const found = (edits: readonly PictureEdit[]): FoundEdits => findEdits(draft.doc, edits);
-  /** Puts a transition or an effect in the video in place of the one of its kind on the same cut or the same film; why it cannot lie there, or null. */
+  /** Puts a transition or an effect in the video; why it cannot lie there, or null. */
   const lays = (edit: PictureEdit): string | null => {
-    const [alone] = [found([edit])];
-    const [idle] = alone.idle;
-    if (idle) return idle.why;
-    const [t] = alone.transitions;
-    if (t && edit.kind === "transition") {
-      const { fps } = draft.doc.format;
-      if (!placeTransition(edit.recipe, Math.max(1, Math.round((edit.seconds ?? edit.recipe.seconds) * fps)), { out: t.after ? t.after.clip.duration : null, in: t.into.clip.duration }, { out: Infinity, in: Infinity })) return "the shots on either side are too short";
-      const cut = t.into.clip.id;
-      draft.picture = [...draft.picture.filter((e) => e.kind !== "transition" || found([e]).transitions[0]?.into.clip.id !== cut), edit];
-      return null;
-    }
-    const over = JSON.stringify((edit as EffectEdit).over);
-    draft.picture = [...draft.picture.filter((e) => e.kind !== "effect" || JSON.stringify(e.over) !== over || e.from?.id !== edit.from?.id), edit];
+    const laid = layEdit(draft.doc, draft.picture, edit);
+    if (!laid.ok) return laid.why;
+    draft.picture = laid.edits;
     return null;
   };
   /** The words said where a treatment lies, to tell a person which one is meant. */

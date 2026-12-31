@@ -1,0 +1,254 @@
+/**
+ * Transitions and effects are the same in the preview and the export (#615),
+ * from real files: the film beyond a cut is measured, the export is decoded
+ * from the finished MP4, and the preview's canvas is drawn by the page's own
+ * engine from the proxy. The source is one file with two scenes: in the first a
+ * red marker moves 20 px a frame, in the second a blue one, so where a marker is says
+ * which frame of which scene is on screen.
+ */
+import { execFile } from "node:child_process";
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
+import puppeteer from "puppeteer";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { MediaJobs } from "@/lib/video/media/jobs";
+import { MediaRegistry, type MediaRecord } from "@/lib/video/media/registry";
+import { toolPath } from "@/lib/video/media/tools";
+import { drawingAt, treatedRanges } from "@/lib/video/picture/drawing";
+import { pictureEngine } from "@/lib/video/picture/engine";
+import { filmHandles } from "@/lib/video/picture/handles";
+import { LAYER, MIX, VERTEX } from "@/lib/video/picture/shader";
+import { starterOf } from "@/lib/video/picture/starters";
+import { admitProduction } from "@/lib/video/production";
+import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome";
+import { compile } from "@/lib/video/render/compile";
+import { executeRender } from "@/lib/video/render/execute";
+import { bundledFonts } from "@/lib/video/render/fonts";
+import { buildOverlay } from "@/lib/video/render/overlay";
+import type { RenderPlan } from "@/lib/video/render/plan";
+import { profileFor } from "@/lib/video/render/profile";
+import { sourceWindow } from "@/lib/video/studio/preview-layout";
+import { previewElements, elementTarget } from "@/lib/video/studio/preview-plan";
+import type { EffectRecipe, PictureEdit, TransitionRecipe } from "@/types/picture";
+import type { Production, VideoClip } from "@/types/production";
+import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { footageProduction } from "./helpers/production-fixtures";
+
+const run = promisify(execFile);
+const MISSING = FFMPEG_MISSING ?? (chromeExecutable() ? null : "no Chromium is installed for Puppeteer");
+const FPS = 30;
+const PICTURE = { width: 1920, height: 1080 };
+const STEP = 20;
+const SIZE = 60;
+/** The scene changes at this frame of the source. */
+const CHANGE = 60;
+const RED = { x: 400, y: 300 };
+const BLUE = { x: -400, y: 700 };
+/** Two resamplers and chroma subsampling; the next frame is 20 px away. */
+const BOUND_PX = 3;
+const PROVENANCE = { by: "user" as const, changeSetId: "cs-parity" };
+type Spots = Partial<Record<"red" | "blue", { x: number; y: number }>>;
+
+/** A hard wipe to the right, so both pictures keep their own colours. */
+const WIPE: TransitionRecipe = { v: 1, kind: "transition", name: "Wipe", seconds: 20 / FPS, out: { channels: {} }, in: { channels: {} }, mix: { shape: "linear", angle: 0, feather: 0, channels: { mix: [{ t: 0, v: 0 }, { t: 1, v: 1 }] } } };
+
+let root: string;
+let registry: MediaRegistry;
+let jobs: MediaJobs;
+let record: MediaRecord;
+
+const ffmpeg = (args: string[]) => run(toolPath("ffmpeg")!, ["-nostdin", "-hide_banner", "-v", "error", "-y", ...args], { maxBuffer: 1 << 26, timeout: 120_000 });
+const RGB = "scale=in_color_matrix=bt709:in_range=tv:out_range=pc:flags=accurate_rnd+full_chroma_int,format=rgb24";
+
+async function pixels(input: string, select = ""): Promise<Buffer> {
+  return (await run(toolPath("ffmpeg")!, ["-nostdin", "-hide_banner", "-v", "error", "-i", input, "-frames:v", "1", "-vf", `${select}${RGB}`, "-f", "rawvideo", "pipe:1"], { encoding: "buffer", maxBuffer: 1 << 26, timeout: 60_000 })).stdout;
+}
+function spotsOf(rgb: Buffer): Spots {
+  const sums = { red: [0, 0, 0], blue: [0, 0, 0] };
+  for (let i = 0, p = 0; p < PICTURE.width * PICTURE.height; p++, i += 3) {
+    const s = rgb[i] > 170 && rgb[i + 2] < 90 && rgb[i + 1] < 90 ? sums.red : rgb[i + 2] > 170 && rgb[i] < 90 && rgb[i + 1] < 90 ? sums.blue : null;
+    if (!s) continue;
+    s[0] += (p % PICTURE.width) + 0.5;
+    s[1] += Math.floor(p / PICTURE.width) + 0.5;
+    s[2]++;
+  }
+  // A marker the wipe cuts through measures nothing.
+  return Object.fromEntries(Object.entries(sums).filter(([, s]) => s[2] > SIZE * SIZE * 0.95).map(([c, s]) => [c, { x: s[0] / s[2], y: s[1] / s[2] }]));
+}
+const redAt = (source: number) => ({ x: RED.x + STEP * source + SIZE / 2, y: RED.y + SIZE / 2 });
+const blueAt = (source: number) => ({ x: BLUE.x + STEP * (source - CHANGE) + SIZE / 2, y: BLUE.y + SIZE / 2 });
+const far = (a: { x: number; y: number } | undefined, b: { x: number; y: number }) => (a ? Math.hypot(a.x - b.x, a.y - b.y) : Infinity);
+const at = (frame: number) => `trim=start_frame=${frame},`;
+
+/** Two shots with a cut at frame 40: source frames 20 to 59, up to the change of scene, and 40 from `second`. */
+function production(second: number, picture: PictureEdit[]): Production {
+  const base = footageProduction();
+  const format = { ...PICTURE, fps: FPS as 30, maxDurationMs: 600_000, platform: "youtube" as const };
+  const us = (frames: number) => Math.round((frames * 1e6) / FPS);
+  const film = (id: string, start: number, from: number): VideoClip => ({ kind: "video", id, start, duration: 40, source: { mediaId: record.mediaId, inUs: us(from), outUs: us(from + 40) }, provenance: PROVENANCE });
+  return {
+    ...base,
+    script: null,
+    storyboard: null,
+    review: { comments: [] },
+    format,
+    deliverables: [{ id: "deliv-parity", label: "YouTube", format }],
+    media: [{ mediaId: record.mediaId, role: "b-roll", label: "Source" }],
+    timeline: { tracks: [{ id: "track-picture", kind: "video", role: "b-roll", hidden: false, clips: [film("first", 0, 20), film("second", 40, second)] }], captions: { presetId: null, hidden: false }, audio: base.timeline.audio, markers: [], ...(picture.length > 0 ? { picture } : {}) },
+  };
+}
+const wipe = (): PictureEdit => ({ id: "look-wipe", kind: "transition", into: { clip: { clipId: "second" } }, recipe: WIPE, by: "user" });
+
+async function planOf(doc: Production): Promise<RenderPlan> {
+  const admitted = admitProduction(doc, { ledger: await registry.ledger() });
+  if (!admitted.ok) throw new Error(JSON.stringify(admitted.issues));
+  const records = new Map((await registry.list()).map((r) => [r.mediaId, r]));
+  const compiled = compile(admitted.production, records, { profile: profileFor(doc.format), catalog: DEFAULT_CATALOG, handles: await filmHandles(admitted.production, records, registry) });
+  if (!compiled.ok) throw new Error(JSON.stringify(compiled.issues));
+  return compiled.plan;
+}
+async function exported(plan: RenderPlan, name: string): Promise<string> {
+  const fonts = await bundledFonts();
+  const workDir = path.join(root, `export-${name}`);
+  await mkdir(workDir);
+  const media = new Map([[record.mediaId, { record, originalPath: registry.originalPath(record) }]]);
+  return (await executeRender({ plan, profile: profileFor({ ...PICTURE, fps: FPS } as never), overlay: buildOverlay(plan, { catalog: DEFAULT_CATALOG, fonts, target: "export" }), fonts, media, workDir, workers: 1, signal: new AbortController().signal })).videoFile;
+}
+
+/** What the page's canvas shows at a frame, paused there: each element at its own time in the proxy, drawn by the page's engine. */
+async function previewed(plan: RenderPlan, frame: number): Promise<Buffer> {
+  const drawing = drawingAt(plan, 0, frame)!;
+  const elements = previewElements(plan);
+  const sources = await Promise.all(
+    drawing.layers.map(async (l, i) => {
+      if (!l) return null;
+      const time = elementTarget(elements.find((e) => e.clipId === l.clipId)!, frame, frame / FPS, FPS);
+      const file = path.join(root, `proxy-${frame}-${i}.png`);
+      await ffmpeg(["-i", registry.derivedPath(record, "proxy.mp4"), "-vf", `select='lte(t,${(time + 0.0005).toFixed(6)})',scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24`, "-fps_mode", "passthrough", "-update", "1", file]);
+      return { url: `data:image/png;base64,${(await readFile(file)).toString("base64")}`, window: sourceWindow(plan.video.find((v) => v.clipId === l.clipId)!, plan.canvas, l.frame) };
+    })
+  );
+  const browser = await puppeteer.launch({ executablePath: chromeExecutable()!, headless: true, pipe: true, args: [...OVERLAY_CHROME_ARGS.filter((a) => !/gpu|webgl/i.test(a)), "--enable-unsafe-swiftshader"], userDataDir: await mkdtemp(path.join(root, "browser-")) });
+  try {
+    const page = await browser.newPage();
+    const url = await page.evaluate(
+      async ({ engine, shaders, width, height, drawing, sources }) => {
+        const canvas = document.createElement("canvas");
+        const made = new Function(`return ${engine}`)()(canvas, shaders, width, height);
+        if (!made) return null;
+        const pictures = await Promise.all(sources.map(async (s) => {
+          if (!s) return null;
+          const img = new Image();
+          img.src = s.url;
+          await img.decode();
+          return { pixels: img, width: img.naturalWidth, height: img.naturalHeight, window: s.window };
+        }));
+        made.draw(drawing, [pictures[0], pictures[1] ?? null], true);
+        return canvas.toDataURL("image/png");
+      },
+      { engine: pictureEngine.toString(), shaders: { vertex: VERTEX, layer: LAYER, mix: MIX }, ...PICTURE, drawing, sources }
+    );
+    if (!url) throw new Error("no WebGL 2 for the preview");
+    const shot = path.join(root, `preview-${frame}-${Math.random().toString(36).slice(2)}.png`);
+    await writeFile(shot, Buffer.from(url.split(",")[1], "base64"));
+    return await pixels(shot);
+  } finally {
+    await browser.close();
+  }
+}
+/** The mean difference of two pictures, in levels of 255. */
+function apart(a: Buffer, b: Buffer): number {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += Math.abs(a[i] - b[i]);
+  return sum / a.length;
+}
+
+describe.skipIf(MISSING)(`a treated picture is the same in the preview and the export${MISSING ? ` (skipped: ${MISSING})` : ""}`, () => {
+  beforeAll(async () => {
+    root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-picture-export-")));
+    registry = new MediaRegistry({ dataDir: path.join(root, "data") });
+    jobs = new MediaJobs(registry, { log: () => undefined });
+    const source = path.join(root, "two-scenes.mp4");
+    const box = (colour: string) => ["-f", "lavfi", "-i", `color=c=${colour}:s=${SIZE}x${SIZE}:r=${FPS}`];
+    const seconds = CHANGE / FPS;
+    await ffmpeg([
+      "-f", "lavfi", "-i", `color=c=0x707070:s=1920x1080:r=${FPS}:d=${seconds}`, "-f", "lavfi", "-i", `color=c=0xb0b0b0:s=1920x1080:r=${FPS}:d=4`, ...box("0xff0000"), ...box("0x0000ff"),
+      "-filter_complex",
+      `[0]format=yuv444p,drawgrid=w=240:h=180:t=40:c=0x404040[a];[a][2]overlay=x='${RED.x}+${STEP * FPS}*t':y=${RED.y}:format=yuv444:shortest=1[a1];[1]format=yuv444p,drawgrid=w=320:h=270:t=70:c=0x606060[b];[b][3]overlay=x='${BLUE.x}+${STEP * FPS}*t':y=${BLUE.y}:format=yuv444:shortest=1[b1];[a1][b1]concat=n=2:v=1,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]`,
+      "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", source,
+    ]);
+    record = (await registry.importPath(source)).record;
+    await jobs.enqueue(record.mediaId);
+    await jobs.idle();
+    expect(await jobs.read(record.mediaId)).toMatchObject({ state: "succeeded" });
+  }, 120_000);
+
+  afterAll(async () => {
+    jobs?.stop();
+    await jobs?.idle();
+    if (root) await rm(root, { recursive: true, force: true });
+  });
+
+  it("shows each film's own frames over the cut, never the scene beyond it, and leaves every other frame and the length alone", { timeout: 240_000 }, async () => {
+    // The first shot ends where its scene does; the second has 30 frames of its scene before it.
+    const [plan, plain] = [await planOf(production(90, [wipe()])), await planOf(production(90, []))];
+    const [t] = plan.picture!.transitions;
+    // The film's change of scene was found, so the transition leans to the side that has more film.
+    expect([t.startFrame, t.durationFrames]).toEqual([21, 20]);
+    expect(plan.durationFrames).toBe(plain.durationFrames);
+    const [video, before] = [await exported(plan, "wipe"), await exported(plain, "plain")];
+    const seen = new Set<string>();
+    for (const frame of [24, 31, 35, 38]) {
+      // The first shot has no film for the one frame after the cut, so it runs a frame slower by its end.
+      const [first] = drawingAt(plan, 0, frame)!.layers;
+      expect(frame - first!.frame, `frame ${frame}`).toBeLessThanOrEqual(1);
+      const [out, shown] = [spotsOf(await pixels(video, at(frame))), spotsOf(await previewed(plan, frame))];
+      for (const [name, spots] of [["export", out], ["preview", shown]] as const) {
+        for (const [colour, where] of [["red", redAt(20 + first!.frame)], ["blue", blueAt(90 + frame - 40)]] as const) {
+          if (!spots[colour]) continue;
+          expect(far(spots[colour], where), `${name} ${frame} ${colour}`).toBeLessThanOrEqual(BOUND_PX);
+          seen.add(`${name} ${colour}`);
+        }
+      }
+      expect(Object.keys(out).sort(), `frame ${frame}`).toEqual(Object.keys(shown).sort());
+    }
+    expect([...seen].sort()).toEqual(["export blue", "export red", "preview blue", "preview red"]);
+    for (const frame of [0, 20, 41, 79]) expect(apart(await pixels(video, at(frame)), await pixels(before, at(frame))), `frame ${frame}`).toBeLessThan(1);
+  });
+
+  it("lets the film run slower where neither shot has more of it, in both the same", { timeout: 240_000 }, async () => {
+    const plan = await planOf(production(CHANGE, [wipe()]));
+    const video = await exported(plan, "slow");
+    const [t] = plan.picture!.transitions;
+    expect([t.startFrame, t.durationFrames]).toEqual([30, 20]);
+    let last = 0;
+    for (const frame of [32, 36, 40, 44]) {
+      const [out, shown] = [spotsOf(await pixels(video, at(frame))), spotsOf(await previewed(plan, frame))];
+      if (out.red && shown.red) expect(far(out.red, shown.red), `frame ${frame}`).toBeLessThanOrEqual(BOUND_PX + STEP / 2);
+      if (!out.red) continue;
+      // It goes on moving, and never past the end of its scene.
+      expect(out.red.x).toBeGreaterThan(last);
+      expect(out.red.x).toBeLessThanOrEqual(redAt(CHANGE - 1).x + BOUND_PX);
+      last = out.red.x;
+    }
+    expect(last).toBeGreaterThan(0);
+  });
+
+  it("lays an effect on its shot alone, with the same look in both", { timeout: 240_000 }, async () => {
+    const recipe = starterOf("starter-warm-memory")!.recipe as EffectRecipe;
+    const effect: PictureEdit = { id: "look-warm", kind: "effect", over: { clip: { clipId: "second" } }, recipe, by: "user" };
+    const plan = await planOf(production(90, [effect]));
+    expect(treatedRanges(plan)).toEqual([{ trackIndex: 0, startFrame: 40, durationFrames: 40 }]);
+    const [video, before] = [await exported(plan, "effect"), await exported(await planOf(production(90, [])), "as filmed")];
+    expect(apart(await pixels(video, at(39)), await pixels(before, at(39)))).toBeLessThan(1);
+    const [treated, filmed] = [await pixels(video, at(60)), await pixels(before, at(60))];
+    const asShown = apart(treated, await previewed(plan, 60));
+    console.info("[picture export] effect: levels from the preview", asShown, "from the film", apart(treated, filmed));
+    expect(asShown).toBeLessThan(6);
+    expect(apart(treated, filmed)).toBeGreaterThan(asShown * 2);
+  });
+});

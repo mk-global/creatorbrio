@@ -22,6 +22,7 @@ import { HoldControls } from "./HoldControls";
 import { Fact } from "./InspectorFields";
 import { InspectorGraphic, type DraftEntry } from "./InspectorGraphic";
 import { InspectorMotion, type MotionDraft } from "./InspectorMotion";
+import { PictureTreatments } from "./PictureTreatments";
 import { useWorkspace } from "./workspace";
 
 interface Props {
@@ -82,6 +83,7 @@ export function InspectorClip({ facts, draft, updateDraft, motionDraft, setMotio
       {isFade && <p className="px-4 py-3 text-xs text-muted-foreground">The picture fades to black over this clip. Trim it on the timeline to make the fade longer or shorter.</p>}
       {isLabel && <p className="px-4 py-3 text-xs text-muted-foreground">Names the season and episode when the story moves to another one. To leave these labels out of the whole video, ask the assistant.</p>}
       {clip.kind === "graphics" && !kind && !isFade && !isLabel && !isMotionClip(clip) && <ReadOnlyParams params={clip.capability.params} note="The Studio has no form for this capability, so its parameters are shown as stored." />}
+      {(clip.kind === "video" || clip.kind === "still") && <PictureTreatments key={clip.id} clip={clip} />}
       {clip.kind === "video" && <FreezeFrame clipId={clip.id} />}
       {clip.kind === "still" && <HoldControls clip={clip} />}
       {(clip.kind === "video" || clip.kind === "audio") && (
