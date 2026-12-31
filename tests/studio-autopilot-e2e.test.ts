@@ -85,6 +85,11 @@ process.stdin.on("end", () => {
     process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.3, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
+  // The finished cut is read whole before it is rendered (#615), and stands as it is.
+  if (argv.includes("You are the director of a video whose script")) {
+    process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.1, result: JSON.stringify({ works: "It says one thing and says it plainly.", ideas: [] }) }) + "\\n");
+    return;
+  }
   if (argv.includes("You are the editor sitting beside a video creator")) {
     const calm = !input.includes("Add some music");
     const answer = calm
