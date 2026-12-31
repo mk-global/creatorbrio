@@ -22,6 +22,10 @@ import { PatternsView } from "./PatternsView";
 import { ReferencePage } from "./ReferencePage";
 import { ReferencesView } from "./ReferencesView";
 import { SourceList } from "./SourceList";
+import { ModeTabs } from "./make/ModeTabs";
+import { MakePage } from "./make/MakePage";
+import { ProjectPage } from "./make/ProjectPage";
+import { useMaking } from "./make/useMaking";
 import { TemplateEditor } from "./TemplateEditor";
 import { TemplatesView } from "./TemplatesView";
 import { useThumbnails, type Thumbnails } from "./useThumbnails";
@@ -29,7 +33,7 @@ import { useThumbnails, type Thumbnails } from "./useThumbnails";
 export const VIEWS = ["patterns", "references", "templates", "collections"] as const;
 export type ThumbnailView = (typeof VIEWS)[number];
 /** What of the section is open: one thing, or one of its views. */
-export type ThumbnailPlace = { pattern: string } | { reference: string } | { compare: string } | { template: string } | { view: ThumbnailView };
+export type ThumbnailPlace = { view: "make"; with?: string } | { project: string } | { pattern: string } | { reference: string } | { compare: string } | { template: string } | { view: ThumbnailView };
 export type OpenThumbnail = (place: ThumbnailPlace) => void;
 
 /** A library with what the page looks up in it again and again. */
@@ -47,10 +51,34 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
   const [filter, setFilter] = useState(NO_FILTER);
   const [answer, setAnswer] = useState<{ request: string; answer: Answer } | null>(null);
   const { library, error } = thumbnails;
+  const making = useMaking();
   const loaded = useMemo((): Loaded | null => {
     if (!library) return null;
     return { thumbnails, library, patterns: new Map(library.patterns.map((p) => [p.id, p])), references: new Map(library.references.map((r) => [r.id, r])), members: membersOf(library.references) };
   }, [library, thumbnails]);
+
+  // Making needs nothing of the library, so it does not wait for it.
+  if ("project" in place)
+    return (
+      <ProjectPage
+        key={place.project}
+        id={place.project}
+        cuts={making.list?.cuts ?? false}
+        makes={making.list?.makes ?? false}
+        references={library?.references ?? []}
+        onBack={() => {
+          void making.reload();
+          onOpen({ view: "make" });
+        }}
+      />
+    );
+  if ("view" in place && place.view === "make" && !(place.with && !library && !error))
+    return (
+      <SectionPage>
+        <ModeTabs mode="make" onOpen={onOpen} />
+        <MakePage calls={making.calls} list={making.list} reload={making.reload} pattern={loaded?.patterns.get(place.with ?? "") ?? null} onOpen={(project) => onOpen({ project })} />
+      </SectionPage>
+    );
 
   if (!loaded)
     return (
@@ -72,7 +100,7 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
   if ("compare" in place) return <ComparePage ids={place.compare.split(",")} loaded={loaded} onOpen={onOpen} />;
   if ("template" in place) return <TemplateEditor key={place.template} id={place.template} loaded={loaded} onOpen={onOpen} />;
 
-  const { view } = place;
+  const view = place.view === "make" ? "patterns" : place.view;
   const { sources, references, patterns, templates } = loaded.library;
   const busy = sources.filter((s) => s.status !== "done");
   const live = references.filter((r) => r.verdict !== "discarded").length;
@@ -85,8 +113,8 @@ export function ThumbnailLibrary({ place, onOpen }: { place: ThumbnailPlace; onO
   };
   return (
     <SectionPage>
-      <h1 className="type-title">Thumbnails</h1>
-      <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">Learn what makes thumbnails worth clicking. Name a channel, a video or a wish, or give your own pictures: they are studied together, and what they do becomes patterns you can use for your own.</p>
+      <ModeTabs mode="library" onOpen={onOpen} />
+      <p className="mt-5 max-w-[70ch] text-[15px] text-graphite">Learn what makes thumbnails worth clicking. Name a channel, a video or a wish, or give your own pictures: they are studied together, and what they do becomes patterns you can use for your own.</p>
       <LearnBox thumbnails={thumbnails} small={!empty} />
       {busy.length > 0 && view !== "collections" && (
         <div className="mt-5">

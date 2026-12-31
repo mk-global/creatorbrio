@@ -18,6 +18,7 @@ import { getInlinedFontCSS } from "@/lib/fonts";
 import { chromeExecutable, OVERLAY_CHROME_ARGS, sandboxDisablingFlags } from "@/lib/video/render/chrome";
 import { CANVAS, facesIn, hasItalic, picturesIn, type Design } from "./design";
 import { drawDesign } from "./draw";
+import { sizeWords } from "./measure";
 
 export interface Stored {
   bytes: Buffer;
@@ -163,43 +164,10 @@ export async function fitWords(design: Design, how: "fill" | "shrink", { read, o
   const texts = design.layers.flatMap((l) => (l.kind === "text" && !l.hidden ? [{ id: l.id, name: l.name, size: l.size, broken: l.text.includes("\n"), may: !l.held && (!only || only.has(l.id)) }] : []));
   if (texts.length === 0) return { design, measured: [] };
   const plain = { ...design, layers: design.layers.filter((l) => l.kind === "text") };
-  const found = await onPage({ design: plain, read, scale: 1, signal }, (page) =>
-    page.evaluate(
-      (items, fill, canvas) =>
-        items.map(({ id, size, broken, may }) => {
-          const layer = document.querySelector<HTMLElement>(`[data-layer="${id}"]`)!;
-          const said = layer.querySelector<HTMLElement>("[data-words]")!;
-          const line = said.parentElement!;
-          const [w, h] = [layer.offsetWidth, layer.offsetHeight];
-          const fits = (s: number) => {
-            line.style.fontSize = `${s}px`;
-            // Where the text says how its lines break, nothing else breaks them.
-            line.style.whiteSpace = broken ? "pre" : "pre-wrap";
-            return said.offsetWidth <= w + 1 && line.offsetHeight <= h + 1;
-          };
-          let best = size;
-          if (may && (fill || !fits(size))) {
-            let [low, high] = [10, fill ? 600 : size];
-            while (high - low > 0.5) {
-              const middle = (low + high) / 2;
-              if (fits(middle)) low = middle;
-              else high = middle;
-            }
-            best = Math.floor(low);
-          }
-          const over = !fits(best);
-          line.style.whiteSpace = "pre-wrap";
-          const box = said.getBoundingClientRect();
-          return { id, size: best, over, x: (box.x / canvas.width) * 100, y: (box.y / canvas.height) * 100, w: (box.width / canvas.width) * 100, h: (box.height / canvas.height) * 100 };
-        }),
-      texts,
-      how === "fill",
-      CANVAS
-    )
-  );
+  const found = await onPage({ design: plain, read, scale: 1, signal }, (page) => page.evaluate(sizeWords, null, texts, how === "fill"));
   const sizes = new Map(found.map((f) => [f.id, f.size]));
   return {
     design: { ...design, layers: design.layers.map((l) => (l.kind === "text" && sizes.has(l.id) ? { ...l, size: sizes.get(l.id)! } : l)) },
-    measured: found.map((f, i) => ({ id: f.id, name: texts[i].name, over: f.over, x: f.x, y: f.y, w: f.w, h: f.h })),
+    measured: found.map((f, i) => ({ id: f.id, name: texts[i].name, over: f.over, x: (f.box.x / CANVAS.width) * 100, y: (f.box.y / CANVAS.height) * 100, w: (f.box.width / CANVAS.width) * 100, h: (f.box.height / CANVAS.height) * 100 })),
   };
 }

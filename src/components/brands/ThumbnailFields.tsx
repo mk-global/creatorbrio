@@ -44,9 +44,31 @@ export function ThumbnailFields({ value, onChange }: { value: BrandThumbnails | 
           </ul>
         </div>
       ))}
+      {Boolean(value?.kept?.length) && (
+        <div>
+          <p className="text-[14px] font-semibold">Decided while making them</p>
+          <ul className="mt-1.5 max-w-[560px] space-y-1">
+            {value?.kept?.map((k) => (
+              <li key={k} className="flex items-start gap-2 text-[14px] text-ink">
+                <span className="min-w-0 flex-1">{k}</span>
+                <button type="button" className="grid size-6 shrink-0 place-items-center rounded-full hover:bg-hover" aria-label={`Forget: ${k}`} onClick={() => onChange({ ...value, kept: value.kept?.filter((o) => o !== k) })}>
+                  <X className="size-3.5" aria-hidden />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <label className="flex max-w-[560px] cursor-pointer items-start gap-2.5 text-[14px]">
+        <input type="checkbox" checked={value?.automatic ?? false} onChange={(e) => onChange({ ...value, automatic: e.target.checked || undefined })} className="mt-0.5 size-4 accent-[var(--color-ink)]" />
+        <span>
+          Prepare thumbnails and titles when a video is finished
+          <span className="block text-[13px] text-graphite">Three concepts, once for each video, on your Claude subscription. Nothing is published.</span>
+        </span>
+      </label>
       <p className="text-[13px] text-graphite">
         Choose patterns for a brand on their pages in the{" "}
-        <Link href="/studio?section=thumbnails" className="font-medium text-ink underline underline-offset-4">
+        <Link href="/studio?section=thumbnails&view=patterns" className="font-medium text-ink underline underline-offset-4">
           Thumbnail Library
         </Link>
         .

@@ -97,7 +97,7 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.
     const storeRoot = path.join(/*turbopackIgnore: true*/ dataDir, "video");
     const pipeline: RenderPipeline = { run: async (input) => (await import("../../render/pipeline")).createRenderPipeline({ media, storeRoot }).run(input) };
-    const renders = new RenderJobs({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video-renders"), pipeline });
+    const renders = new RenderJobs({ root: path.join(/*turbopackIgnore: true*/ dataDir, "video-renders"), pipeline, onExported: (id) => void import("../../thumbnails/make/begin").then((m) => m.prepareFor(id)).catch(() => undefined) });
     void renders.start().catch((error) => console.error("[video render] render recovery failed", { name: (error as Error)?.name, code: (error as NodeJS.ErrnoException)?.code }));
     context = {
       store: new ProductionStore({ root: storeRoot, ledger: () => media.ledger(), capabilities: DEFAULT_CATALOG }),

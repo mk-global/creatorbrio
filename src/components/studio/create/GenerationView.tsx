@@ -16,6 +16,7 @@ import { draftRendered, generationStages, type GenerationStage } from "@/lib/vid
 import { cardStatus } from "@/lib/video/studio/production-cards";
 import { editRefusalMessage } from "@/lib/video/studio/studio-messages";
 import { cn } from "@/lib/utils";
+import { ThumbnailButton } from "../thumbnails/make/ThumbnailButton";
 import { useAutopilotRun } from "../useAutopilotRun";
 import { useProductionSession, useStudioApi } from "../workspace";
 import { DraftPreview } from "./DraftPreview";
@@ -108,6 +109,7 @@ export function GenerationView({ productionId, onHome, onOpenEditor, onNoRun }: 
               {control === "continue" ? "Continue" : "Resume"}
             </button>
           ) : null}
+          {rendered && <ThumbnailButton productionId={productionId} />}
           <button type="button" className="btn btn-primary btn-sm" onClick={onOpenEditor}>
             <PenLine className="size-4" aria-hidden />
             Open editor

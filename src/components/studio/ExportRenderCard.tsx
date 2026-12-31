@@ -14,6 +14,7 @@ import { renderStatus, type RenderTone } from "@/lib/video/studio/render-status"
 import type { RenderView } from "@/lib/video/studio/types";
 import { cn } from "@/lib/utils";
 import { ExportDownloads } from "./ExportDownloads";
+import { ThumbnailButton } from "./thumbnails/make/ThumbnailButton";
 
 const TONES: Record<RenderTone, string> = {
   neutral: "bg-muted text-muted-foreground",
@@ -94,9 +95,12 @@ export function ExportRenderCard({ render, currentRevision, showVideo, act }: Pr
           {videoOpen ? (
             <video controls preload="metadata" src={renderFileUrl(render.productionId, render.renderId, "video.mp4")} className={cn("mx-auto block rounded-lg bg-black", render.profile === "youtube" ? "aspect-video w-full" : "aspect-[9/16] h-80")} aria-label={`Exported video, revision ${render.revision}`} />
           ) : (
-            <Button type="button" variant="outline" size="sm" onClick={() => setVideoOpen(true)}>
-              Play here
-            </Button>
+            <span className="flex flex-wrap items-center gap-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setVideoOpen(true)}>
+                Play here
+              </Button>
+              <ThumbnailButton productionId={render.productionId} />
+            </span>
           )}
         </div>
       )}

@@ -9,7 +9,8 @@
  *   video and the recent productions; `videos`, every production; `library`,
  *   the Media Library, on one collection with `&collection=<id>`; `motion`,
  *   Motion Graphics (#528), on one graphic with `&graphic=<id>`; `thumbnails`,
- *   the Thumbnail Library (#609), on one of its views with `&view=` or on one
+ *   making thumbnails (#614), on one with `&project=` or beginning with a
+ *   pattern with `&with=`, and the Thumbnail Library (#609), on one of its views with `&view=` or on one
  *   thing with `&pattern=`, `&reference=`, `&compare=` or `&template=`;
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
@@ -137,18 +138,19 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
           onOpenVideo={(id, on) => go({ production: id, view: "edit", ...on })}
         />
       )}
-      {section === "thumbnails" && <ThumbnailLibrary place={thumbnailPlace(params)} onOpen={(place) => go({ section: "thumbnails", ...("view" in place && place.view === "patterns" ? {} : place) })} />}
+      {section === "thumbnails" && <ThumbnailLibrary place={thumbnailPlace(params)} onOpen={(place) => go({ section: "thumbnails", ...("view" in place && place.view === "make" && !place.with ? {} : place) })} />}
     </>
   );
 }
 
-/** What of the Thumbnails section an address opens; its patterns unless it names something. */
+/** What of the Thumbnails section an address opens; making one unless it names something. */
 function thumbnailPlace(params: { get(name: string): string | null }): ThumbnailPlace {
-  for (const kind of ["pattern", "reference", "compare", "template"] as const) {
+  for (const kind of ["project", "pattern", "reference", "compare", "template"] as const) {
     const id = params.get(kind);
     if (id) return { [kind]: id } as ThumbnailPlace;
   }
-  return { view: VIEWS.find((v) => v === params.get("view")) ?? "patterns" };
+  const view = VIEWS.find((v) => v === params.get("view"));
+  return view ? { view } : { view: "make", with: params.get("with") ?? undefined };
 }
 
 /** Making a video from footage or a topic: the draft kept for the tab, and its screens in order. */

@@ -28,8 +28,14 @@ const faint = (c: Colour, strength: number): string => {
 const cssPaint = (p: Paint): string => (typeof p === "string" ? p : "from" in p ? `linear-gradient(${n(p.angle)}deg,${p.from},${p.to})` : `radial-gradient(circle at ${n(p.at[0])}% ${n(p.at[1])}%,${p.centre},${p.edge} ${n(p.reach)}%)`);
 
 export function drawDesign(design: Design, options: DrawOptions): string {
-  return `<div style="all:initial;display:block;position:relative;width:${CANVAS.width}px;height:${CANVAS.height}px;overflow:hidden;isolation:isolate;background:${cssPaint(design.ground)};font-synthesis:none;-webkit-font-smoothing:antialiased">${design.layers.map((l) => drawLayer(l, options)).join("")}</div>`;
+  return `<div style="all:initial;display:block;position:relative;width:${CANVAS.width}px;height:${CANVAS.height}px;overflow:hidden;isolation:isolate;background:${cssPaint(design.ground)};font-synthesis:none;-webkit-font-smoothing:antialiased">${drawParts(design, options)
+    .map(({ id, html }) => `<div data-part="${id}" style="display:contents">${html}</div>`)
+    .join("")}</div>`;
 }
+
+/** Each layer's own markup, so that a page can renew only what was changed. */
+export const drawParts = (design: Design, options: DrawOptions): { id: string; html: string }[] => design.layers.map((l) => ({ id: l.id, html: drawLayer(l, options) }));
+export const drawGround = (design: Design): string => cssPaint(design.ground);
 
 function drawLayer(layer: Layer, options: DrawOptions): string {
   if (layer.hidden) return "";
@@ -141,7 +147,7 @@ function picture(layer: PictureLayer, options: DrawOptions): string {
   // A blurred picture is laid out a little larger, so its edges do not fade where the layer ends.
   const over = blur && layer.fit === "cover" ? blur * 2 : 0;
   const at = `${n(layer.flip ? 100 - layer.at[0] : layer.at[0])}% ${n(layer.at[1])}%`;
-  const image = `<img alt="" draggable="false" src="${esc(options.address(layer.picture))}" style="display:block;position:absolute;left:${px(-over)};top:${px(-over)};width:calc(100% + ${px(over * 2)});height:calc(100% + ${px(over * 2)});max-width:none;border:0;object-fit:${layer.fit};object-position:${n(layer.at[0])}% ${n(layer.at[1])}%;${moves.length > 0 ? `transform:${moves.join(" ")};transform-origin:${layer.zoom > 1 ? at : "50% 50%"};` : ""}${looks.length > 0 ? `filter:${looks.join(" ")};` : ""}">`;
+  const image = `<img alt="" draggable="false" decoding="sync" src="${esc(options.address(layer.picture))}" style="display:block;position:absolute;left:${px(-over)};top:${px(-over)};width:calc(100% + ${px(over * 2)});height:calc(100% + ${px(over * 2)});max-width:none;border:0;object-fit:${layer.fit};object-position:${n(layer.at[0])}% ${n(layer.at[1])}%;${moves.length > 0 ? `transform:${moves.join(" ")};transform-origin:${layer.zoom > 1 ? at : "50% 50%"};` : ""}${looks.length > 0 ? `filter:${looks.join(" ")};` : ""}">`;
   return `${look}<div style="position:absolute;inset:0;${layer.fit === "cover" || layer.zoom > 1 ? "overflow:hidden;" : ""}${corners}${mask}">${image}</div>`;
 }
 
