@@ -135,7 +135,7 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
         <Clapperboard className="size-5 shrink-0 text-create" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold text-ink">Learn from a video</span>
-          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video, here or on YouTube, whose craft you like. CreatorBrio learns everything useful in it, or just what you ask for, and turns it into original templates and techniques.</span>
+          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video, here or on YouTube, whose craft you like. CreatorBrio learns the most useful techniques in it, or what you ask for, and turns them into original templates and techniques.</span>
         </span>
         <ChevronRight className="size-5 shrink-0 text-graphite" aria-hidden />
       </button>

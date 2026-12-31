@@ -548,10 +548,14 @@ it.skipIf(FFMPEG_MISSING)("takes over a search from before: what it made stays, 
   expect(animations.find((a) => a.found?.name === "Clock")).toMatchObject({ graphicId: expect.stringMatching(/^graphic-/), alsoUs: [2e6] });
 });
 
-it("refuses what it cannot mean before anything is asked", async () => {
+it("refuses what it cannot mean, and more than eight by number or by name, before anything is asked", async () => {
   if (FFMPEG_MISSING) return;
   const id = await video();
-  for (const body of [{ count: 0 }, { count: 101 }, { count: "every" }, { areas: [] }, { areas: ["music"] }, { areas: "graphic" }, { animationIds: [] }]) expect((await send({ referenceId: id, ...body })).status, JSON.stringify(body)).toBe(400);
+  const { changeReference, newAnimation } = await store();
+  const nine = Array.from({ length: 9 }, () => ({ ...newAnimation({ startUs: 1e6, endUs: 3e6 }, "x"), found: { area: "graphic" as const, name: "x", purpose: "", worth: 1, same: [] } }));
+  await changeReference(id, (r) => void r.animations.push(...nine));
+  expect((await send({ referenceId: id, animationIds: nine.map((a) => a.id) })).status).toBe(400);
+  for (const body of [{ count: 0 }, { count: 9 }, { count: 100 }, { count: "every" }, { areas: [] }, { areas: ["music"] }, { areas: "graphic" }, { animationIds: [] }]) expect((await send({ referenceId: id, ...body })).status, JSON.stringify(body)).toBe(400);
   expect(calls).toHaveLength(0);
 });
 

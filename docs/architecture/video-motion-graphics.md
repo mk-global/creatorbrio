@@ -129,7 +129,9 @@ A call that a restart of the server cut off is not counted.
 
 ## Learning from a video
 
-A person chooses a video on this computer and says what they want from it: everything useful, all motion graphics, all transitions, all visual effects, its editing techniques, or anything in their own words, all that fit or only the best few.
+A person chooses a video on this computer and says what they want from it: its most useful techniques, every one of them, all of one kind, or anything in their own words.
+A search makes five unless they choose another number, eight at most.
+Only when they choose **all** does it make every one, without a total (#606): nothing is asked for in that way by itself.
 Or they go to a moment and have **that one studied**.
 What comes of it is kept in the Creative Library, beside the original on the page, to be compared, corrected and changed in words.
 
@@ -142,7 +144,7 @@ Until #608 every graphic of a video was found, studied, compared, designed and l
 A film of twenty minutes gave 177 graphics to make at about seven minutes each.
 What cost the time was not finding them, which took four minutes, but that nothing was sorted before it was made, that nothing was done together, and that a design was written anew whenever something in it was put right.
 
-1. **Reading** (`film-pass.ts`, no AI): the video is decoded once. Its cuts, and changes that take several pictures, are found from small grey pictures, and sheets are made with one picture for every second and more around what happens fast. The sheets are in memory while they are looked at and never written under `data/`.
+1. **Reading** (`film-pass.ts`, no AI): the video is decoded once. Its cuts, and changes that take several pictures, are found from small grey pictures, and sheets are made with one picture for every second and more around what happens fast. A sheet is drawn as soon as it is full, so the pictures of a long video are never held together; the sheets are in memory while they are looked at and never written under `data/`.
 2. **Looking** (`lookAtPart` in `catalogue.ts`, one call for about four minutes of the video, side by side): notes of everything somebody made, in all four areas, however plain. Each part is kept as it comes. One that fails is asked once more and then told as a stretch that could not be looked through; when half of them fail, the search stops instead and looks at them when it goes on, because it is not about the parts.
 3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself. An answer that sorts nothing is asked for again.
 4. **Choosing** (`choose` in `learning.ts`): a kind of technique, or a number of them, is chosen by the server from what is known, by how much a technique is worth and how often it is used. Only words of the person need a call, one, that reads the list and not the video.
@@ -179,7 +181,31 @@ Everything is kept as it is done, so **Go on** repeats nothing: not a part that 
 
 The time for a video follows how many different techniques are in it more than how long it is.
 
-There is no total on what a search makes; the page says about how many calls it takes, and that there is no total when all that fit are asked for.
+**What the library saves.** Looking through a video and comparing it cost the same whatever is in it; everything after that is spent only on what the library does not have.
+Measured on 2026-12-31 with a practice video of 69 seconds: twelve techniques of the library drawn again with other words, figures, colours, typefaces and pace, over other backgrounds, and learned twice, asking for all.
+
+| | Library with 149 entries | Only the 12 that come with the app |
+|---|---|---|
+| Distinct techniques sorted out | 17: 11 recognised, 6 new | 26, all new |
+| Calls to Claude | 6 | 20 |
+| Usage, at API prices | US$1.49 | US$5.69 |
+| Of it, for looking and comparing | US$0.47 | US$0.34 |
+| Time | 7.3 minutes | 9.8 minutes |
+
+Time falls less than usage, because what is new is made side by side and one round of making takes minutes however little is in it.
+Eleven of the twelve were recognised; the twelfth, a burning title, no longer looked like fire in other colours and was made again.
+A practice video drawn from the library's own templates is easier to recognise than somebody else's version of a technique: in the real commentary of 2:16 above, mostly unfamiliar, 2 of 14 were known.
+In a first run eighteen were taken for new ones, many of them only parts of known techniques, such as a glow, a label or a backdrop; the rule in `SORT_PROMPT` that a part is no second technique came of that.
+With it the film of twenty minutes sorts into 123 techniques instead of 130, with every note still in one of them.
+
+**When the library grows.** The library goes into the one sorting call as a line for each entry, about 90 tokens: some 14,000 now and, estimated from the length of the text, 92,000 at a thousand entries.
+Up to there it is a small part of what a video costs.
+Somewhere below two thousand it may no longer fit in one call beside the notes, and recognising may get worse before that.
+The first step then is to give each group of notes only the entries that could match it, chosen on this computer by area and words, and next by embeddings if words are not enough; nothing else in the pipeline would change.
+It is not built, because no library is near that size.
+
+A number asked for is never more than eight.
+Asking for all has no total, by the owner's decision for #606; the page says so before it starts, and about how many calls what is known to be left takes.
 
 ### Four areas, and what a described technique is
 
@@ -309,7 +335,7 @@ Under `/api/video/motion`, documented in `api.ts`: `graphics` (list, copy), `gra
 `techniques/[id]` renames, stars or deletes a described technique; the list of `graphics` carries them all.
 Videos to learn from (`references-api.ts`): `references` (list, choose by path or by public address), `references/[id]` (read, correct a description, forget), its `video` (play it, in parts) and `pictures` (a stretch as one picture).
 Studying (`study`), looking through (`search`) and making from a description (`create` with `referenceId` and `animationId`) are requests like any other, sent to `jobs`.
-A `search` takes `areas`, a `count` from 1 to 100 or `"all"`, words in `instruction`, or `animationIds` to make techniques that were found and not made.
+A `search` takes `areas`, a `count` from 1 to 8 or `"all"`, words in `instruction`, or up to eight `animationIds` to make techniques that were found and not made.
 Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, keep or discard a graphic, forget); beginning one and going on with it are requests of the kind `research`, sent to `jobs`.
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.

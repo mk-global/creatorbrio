@@ -161,7 +161,7 @@ async function notUnderWay(animationId: string): Promise<void> {
 /**
  * What a request about a reference asks (`POST jobs`):
  * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
- * - `search`: `{ referenceId, count?, areas? }` (#608), a number or `"all"`, of some kinds of technique or of every kind, its `instruction` being what to look for; `{ referenceId, animationIds }` makes those that were found in it, and `{ referenceId, resume: true }` goes on with one that stopped;
+ * - `search`: `{ referenceId, count?, areas? }` (#608), a number or `"all"`, of some kinds of technique or of every kind, its `instruction` being what to look for; `{ referenceId, animationIds }` makes up to eight that were found in it, and `{ referenceId, resume: true }` goes on with one that stopped;
  * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
  *
  * Nothing is written here: `prepare` does that once the request has its place.
@@ -198,7 +198,7 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
   }
   if (f.animationIds !== undefined) {
     const ids = f.animationIds;
-    if (!Array.isArray(ids) || ids.length === 0 || new Set(ids).size !== ids.length || !ids.every((a) => reference.animations.some((x) => x.id === a && x.found))) throw refuse("animationIds are those of techniques found in this video");
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > REFERENCE_LIMITS.finds || new Set(ids).size !== ids.length || !ids.every((a) => reference.animations.some((x) => x.id === a && x.found))) throw refuse("animationIds are those of techniques found in this video");
     return {
       request: { reference: { id, animationId: null }, instruction, brandId, all: true },
       prepare: () =>
@@ -216,7 +216,7 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
   }
   const count = f.count ?? DEFAULT_FINDS;
   const all = count === "all";
-  if (!all && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.asked)) throw refuse(`count is 1 to ${REFERENCE_LIMITS.asked}, or "all"`);
+  if (!all && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds)) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}, or "all"`);
   if (f.areas !== undefined && !(Array.isArray(f.areas) && f.areas.length > 0 && f.areas.every((a) => AREAS.includes(a as Area)))) throw refuse(`areas is a list of ${AREAS.join(", ")}`);
   const areas = f.areas === undefined ? null : AREAS.filter((a) => (f.areas as unknown[]).includes(a));
   return {

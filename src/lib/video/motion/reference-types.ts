@@ -8,10 +8,8 @@ export const REFERENCE_LIMITS = {
   /** The longest stretch one examination looks at. It limits an examination, never the video. */
   stretchUs: 8_000_000,
   shortestUs: 300_000,
-  /** The most graphics looked for in one video of a research. */
+  /** The highest number of techniques a person can ask for in one search, or name in it, and the most looked for in one video of a research. Only asking for all of them, which nothing does by itself, has no total (#606). */
   finds: 8,
-  /** The highest number of techniques a person can ask for; asking for all of them has no total (#606). */
-  asked: 100,
   steps: 16,
   step: 300,
   summary: 700,

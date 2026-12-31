@@ -327,7 +327,7 @@ describe.skipIf(FFMPEG_MISSING)("studying one animation", () => {
     for (const body of [
       { ...about, startUs: 0, endUs: 200_000 }, { ...about, startUs: 2_000_000, endUs: 1_000_000 }, { ...about, startUs: 0.5, endUs: 2_000_000 }, about,
       { ...about, startUs: 0, endUs: 2_000_000, graphicId: "starter-quote" }, { ...about, startUs: 0, endUs: 2_000_000, instruction: "x".repeat(501) },
-      { kind: "study", startUs: 0, endUs: 2_000_000 }, { kind: "search" }, { kind: "search", referenceId: id, count: 101 }, { kind: "search", referenceId: id, count: 0 }, { kind: "search", referenceId: id, resume: true },
+      { kind: "study", startUs: 0, endUs: 2_000_000 }, { kind: "search" }, { kind: "search", referenceId: id, count: 9 }, { kind: "search", referenceId: id, count: 0 }, { kind: "search", referenceId: id, resume: true },
       { kind: "create", instruction: "x", referenceId: id },
     ])
       expect([body, (await ask(body)).status]).toEqual([body, 400]);

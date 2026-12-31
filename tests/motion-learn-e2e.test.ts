@@ -299,6 +299,11 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     for (const name of ["Home folder", "Films", "Many.mp4"]) await press(name);
     await press("Use this video");
     await shows("What do you want to learn from it?");
+    // With no choice made it is a small number, never everything.
+    expect(await page.$eval("form select", (s) => (s as HTMLSelectElement).value)).toBe("5");
+    expect(await page.$eval("form select", (s) => [...(s as HTMLSelectElement).options].map((o) => o.value))).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "all"]);
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("There is no total");
+    await press("Every useful technique");
     await shows("There is no total");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-choose.png`, fullPage: true });
     await press("All motion graphics");
@@ -318,8 +323,8 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
     // What else it holds is there to be made, and the video is not looked through again.
     await shows("The video is not looked through again.");
-    await press("Make the 2 that are left");
-    await shows("2 techniques: 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).", 120_000);
+    await press("Make all 2 that are left");
+    await shows("5 techniques: 3 are ready to use and 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).", 120_000);
     expect(await looks()).toBe(before);
     expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(2);
 

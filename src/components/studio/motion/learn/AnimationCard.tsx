@@ -161,7 +161,7 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, descri
                 {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{found ? learnSends(reference.web !== null, null, 1) : reference.web ? WATCHED : STUDIED}</span>}
               </span>
               {!technique && found && (
-                <button type="button" className="btn btn-primary btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "search", instruction: "", referenceId: reference.id, animationIds: [animation.id] }))}>
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "search", instruction: "", referenceId: reference.id, animationIds: [animation.id], brandId: reference.search?.brandId ?? null }))}>
                   {problem ? "Try again" : covered ? "Make it anyway" : "Make it"}
                 </button>
               )}

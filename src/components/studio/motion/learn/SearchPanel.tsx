@@ -5,7 +5,7 @@ import { useId, useState } from "react";
 import { Loader2, Sparkles } from "lucide-react";
 
 import { cn } from "@/lib/utils";
-import { REFERENCE_LIMITS, type Area } from "@/lib/video/motion/reference-types";
+import { DEFAULT_FINDS, REFERENCE_LIMITS, type Area } from "@/lib/video/motion/reference-types";
 import { BrandLook } from "./BrandLook";
 import { learnSends } from "./sent";
 
@@ -19,19 +19,20 @@ interface Idea {
   label: string;
   areas?: Area[];
   ask?: string;
-  count?: number;
+  /** `DEFAULT_FINDS` when it says nothing. */
+  count?: number | "all";
 }
-/** The first is what most people want; those with `areas` are exact and need nobody to interpret them. */
+/** The first is there until something else is chosen, and is a small number: only what says "all" or "every" has no total. Those with `areas` are exact and need nobody to interpret them. */
 const IDEAS: readonly Idea[] = [
-  { label: "Everything useful" },
-  { label: "All motion graphics", areas: ["graphic"] },
-  { label: "All transitions", areas: ["transition"] },
-  { label: "All visual effects", areas: ["effect"] },
-  { label: "Editing techniques", areas: ["editing"] },
-  { label: "Financial animations", ask: "All animations about money, figures and charts" },
-  { label: "Five best for documentaries", ask: "The best techniques for a documentary", count: 5 },
+  { label: "The most useful" },
+  { label: "Every useful technique", count: "all" },
+  { label: "All motion graphics", areas: ["graphic"], count: "all" },
+  { label: "All transitions", areas: ["transition"], count: "all" },
+  { label: "All visual effects", areas: ["effect"], count: "all" },
+  { label: "All editing techniques", areas: ["editing"], count: "all" },
+  { label: "Financial animations", ask: "Animations about money, figures and charts" },
+  { label: "Best for documentaries", ask: "The best techniques for a documentary" },
 ];
-const COUNTS = [1, 3, 5, 8, 10, 15, 20, 30] as const;
 
 interface Props {
   web: boolean;
@@ -47,15 +48,15 @@ export function SearchPanel({ web, seconds, busy, sending, error, onLearn }: Pro
   const id = useId();
   const [idea, setIdea] = useState<Idea | null>(IDEAS[0]);
   const [ask, setAsk] = useState("");
-  const [count, setCount] = useState<number | "all">("all");
+  const [count, setCount] = useState<number | "all">(DEFAULT_FINDS);
   const [brandId, setBrandId] = useState("");
   // Gemini looks for motion graphics only, so of a video on the web nothing else is offered.
-  const ideas = web ? [{ label: "Every motion graphic" }, ...IDEAS.filter((i) => i.ask)] : IDEAS;
+  const ideas = web ? [IDEAS[0], { label: "Every motion graphic", count: "all" as const }, ...IDEAS.filter((i) => i.ask)] : IDEAS;
   const chosen = idea && ideas.find((i) => i.label === idea.label) ? idea : ask ? null : ideas[0];
   const take = (next: Idea) => {
     setIdea(next);
     setAsk(next.ask ?? "");
-    setCount(next.count ?? "all");
+    setCount(next.count ?? DEFAULT_FINDS);
   };
   return (
     <form
@@ -93,12 +94,12 @@ export function SearchPanel({ web, seconds, busy, sending, error, onLearn }: Pro
         <label className="flex items-center gap-2 text-[14px] text-graphite">
           Make
           <select value={count} onChange={(e) => setCount(e.target.value === "all" ? "all" : Number(e.target.value))} className="h-9 rounded-[8px] bg-sheet px-2.5 text-[14px] text-ink shadow-[inset_0_0_0_1px_var(--color-field)]">
-            <option value="all">all that fit</option>
-            {COUNTS.map((n) => (
+            {Array.from({ length: REFERENCE_LIMITS.finds }, (_, i) => i + 1).map((n) => (
               <option key={n} value={n}>
                 {n === 1 ? "only the best one" : `the best ${n}`}
               </option>
             ))}
+            <option value="all">all that fit</option>
           </select>
         </label>
         <BrandLook value={brandId} onChange={setBrandId} />

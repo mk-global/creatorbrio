@@ -3,7 +3,7 @@
  * anybody is asked about it: a picture for every second, every change of
  * picture that is more than a bare cut as a strip of close pictures, and the
  * rhythm of its cuts. The file is decoded once, nothing is written, and only
- * the pictures that go on a sheet are held.
+ * the pictures of the sheets being filled are held, however long the video is.
  */
 import { drawnSheet, eachPicture, fittedSize, lookEveryForAll, LOOK, type ReferenceFile, type Sheet } from "./reference";
 import type { SheetCell } from "./document";
@@ -137,14 +137,23 @@ export async function readThrough(file: ReferenceFile, partSheets: number, signa
   const each = partSheets * LOOK.onSheet * every;
   const finder = new ChangeFinder();
   const recent: Frame[] = [];
-  const parts: { cells: SheetCell[]; rows: SheetCell[][] }[] = [];
-  const partAt = (at: number) => (parts[Math.floor(at / each + 1e-6)] ??= { cells: [], rows: [] });
+  const parts: { cells: Drawing; rows: Drawing; changes: number }[] = [];
+  const partAt = (at: number) => {
+    const i = Math.floor(at / each + 1e-6);
+    if (!parts[i]) {
+      parts[i] = { cells: drawing(LOOK.onSheet, size), rows: drawing(STRIP.onSheet * STRIP.pictures, size, small), changes: 0 };
+      // Nothing more is coming for the parts before it; a change that began just before this one still is.
+      parts[i - 1]?.cells.draw();
+      parts[i - 2]?.rows.draw();
+    }
+    return parts[i];
+  };
   let count = 0;
   let taken = 0;
   await eachPicture(file, { fromUs: 0, rate, count: Math.max(1, Math.ceil((file.durationUs / 1e6) * rate)), ...size, timeoutMs: 60 * 60_000, signal, whole: true }, (picture) => {
     const at = count++ / rate;
     if (at + 1e-6 >= taken * every) {
-      partAt(at).cells.push({ label: stamp(taken * every, 1), picture, raw: true });
+      partAt(at).cells.add([{ label: stamp(taken * every, 1), picture, raw: true }]);
       taken++;
     }
     const grid = gridOf(picture, size);
@@ -158,7 +167,9 @@ export async function readThrough(file: ReferenceFile, partSheets: number, signa
       const t = from + ((to - from) * i) / (STRIP.pictures - 1);
       return recent.reduce((best, f) => (Math.abs(f.at - t) < Math.abs(best.at - t) ? f : best));
     });
-    partAt(change.from).rows.push(row.map((f) => ({ label: stamp(f.at, 2), picture: f.picture, raw: true })));
+    const part = partAt(change.from);
+    part.changes++;
+    part.rows.add(row.map((f) => ({ label: stamp(f.at, 2), picture: f.picture, raw: true })));
   });
   const until = Math.min(file.durationUs / 1e6, taken * every);
   return {
@@ -169,18 +180,40 @@ export async function readThrough(file: ReferenceFile, partSheets: number, signa
       Array.from(parts, async (part, i) => ({
         from: i * each,
         until: Math.min(until, (i + 1) * each),
-        sheets: await inSheets(part?.cells ?? [], LOOK.onSheet, size),
-        strips: await inSheets((part?.rows ?? []).flat(), STRIP.onSheet * STRIP.pictures, size, small),
-        changes: part?.rows.length ?? 0,
+        sheets: (await part?.cells.all()) ?? [],
+        strips: (await part?.rows.all()) ?? [],
+        changes: part?.changes ?? 0,
       }))
     ),
   };
 }
 
-async function inSheets(cells: SheetCell[], each: number, size: { width: number; height: number }, small?: { width: number; height: number }): Promise<Sheet[]> {
+interface Drawing {
+  add(cells: SheetCell[]): void;
+  /** Draws what is held, though its sheet is not full. */
+  draw(): void;
+  all(): Promise<Sheet[]>;
+}
+/** Sheets drawn as soon as each is full, so that the pictures of a long video are never held together. */
+function drawing(each: number, size: { width: number; height: number }, small?: { width: number; height: number }): Drawing {
   const sheets: Promise<Sheet>[] = [];
-  for (let at = 0; at < cells.length; at += each) sheets.push(drawnSheet(cells.slice(at, at + each), size, small && { ...small, columns: STRIP.pictures }));
-  return Promise.all(sheets);
+  let held: SheetCell[] = [];
+  const draw = () => {
+    if (held.length === 0) return;
+    const sheet = drawnSheet(held, size, small && { ...small, columns: STRIP.pictures });
+    // Told by `all`; when the reading fails first, nobody asks for it.
+    sheet.catch(() => undefined);
+    sheets.push(sheet);
+    held = [];
+  };
+  return {
+    add: (cells) => {
+      held.push(...cells);
+      if (held.length >= each) draw();
+    },
+    draw,
+    all: () => (draw(), Promise.all(sheets)),
+  };
 }
 
 /** How the video is cut, as far as pictures tell. */

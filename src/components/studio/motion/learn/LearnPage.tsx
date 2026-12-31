@@ -200,11 +200,12 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 </button>
               ))}
             {rest.length > 0 && !searching && !stopped && (
-              <button type="button" className="btn btn-quiet btn-sm ml-auto" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", animationIds: rest.map((a) => a.id) })}>
-                {rest.length === 1 ? "Make the one that is left" : `Make the ${rest.length} that are left`}
+              <button type="button" className="btn btn-quiet btn-sm ml-auto" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", count: "all", brandId: search?.brandId ?? null })}>
+                {rest.length === 1 ? "Make the one that is left" : `Make all ${rest.length} that are left`}
               </button>
             )}
           </div>
+          {rest.length > 0 && !searching && !stopped && <p className="mt-2 text-right text-[13px] text-graphite">{learnSends(reference.web !== null, null, rest.length)}</p>}
           <ul className="mt-4 space-y-3">
             {animations.map((a) => (
               <AnimationCard
