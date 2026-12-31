@@ -77,6 +77,14 @@ One that cannot be read as it was designed, because its words have nothing under
 What it says is not touched, and every rule about its sources holds.
 On 2027-01-01, of 116 graphics in a library 100 were neither transitions nor effects: 37 of them could be chosen as designed, and 63 so.
 
+**In a video without film the graphics are the pictures.**
+Wherever none is chosen the viewer sees a plain background with the chapter's title, and the chooser and the director are told so.
+A scene may then have several graphics, one after another, and one that fills the picture stays until the next line begins (`stay` in `graphics-layout.ts`).
+The app finds no photographs for such a video; a creator can add their own.
+
+**A request that finds nothing takes nothing away.**
+A graphic asked for in the place of another remembers which (`GraphicWish.instead`), and the earlier one comes back, once, when no design can show what was asked with only what the sources say.
+
 ## In the conversation
 
 `transition`, `effect`, `adjust`, `remove_treatment` and a wish for a motion graphic are changes of the assistant like any other ([video-assistant.md](video-assistant.md)).
