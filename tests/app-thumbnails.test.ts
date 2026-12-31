@@ -92,7 +92,7 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     const references = await read<ThumbnailReference>("references");
     references.forEach((r, i) => Object.assign(r, { problem: null, patterns: i < 2 ? ["pat-1"] : ["pat-2"], study: { idea: `Idea ${i + 1}`, promise: "An answer", draws: "It is odd", title: { relation: "completes", how: "Each says half" }, text: { words: i, role: i ? "label" : "none" }, people: i, feeling: "curious", composition: "object_alone", field: "explainer", small: "clear" } }));
     await writeFile(at("references"), JSON.stringify({ items: references }));
-    await writeFile(at("patterns"), JSON.stringify({ items: [pattern("pat-1", "One lone object"), pattern("pat-2", "Two rivals", { why: "", make: "", avoid: "", title: "", layout: [] })] }));
+    await writeFile(at("patterns"), JSON.stringify({ items: [pattern("pat-1", "One lone object"), pattern("pat-2", "Two rivals", { why: "", make: "", avoid: "", title: "", layout: [] }), pattern("pat-3", "Two opponents")] }));
 
     await open();
     await shows("Single ideas");
@@ -123,6 +123,17 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     await open("&pattern=pat-1");
     await press("Prefer it");
     await eventually(async () => expect((await read<Pattern>("patterns"))[0].preference).toBe("preferred"));
+
+    // Joined, what a brand thinks of it goes along, and the app knows it at once: an older copy, saved, would undo it.
+    await open("&pattern=pat-3");
+    const brand = 'section[aria-labelledby="brands-think"] select';
+    await page.waitForSelector(brand);
+    await page.select(brand, "prefer");
+    await eventually(async () => expect(await page.$eval(brand, (s) => (s as HTMLSelectElement).value)).toBe("prefer"));
+    await page.select('select[aria-label="It is the same as"]', "pat-2");
+    await press("Join them");
+    await page.waitForFunction(() => document.querySelector("h1")?.textContent === "Two rivals", { timeout: 20_000 });
+    expect(await page.$eval(brand, (s) => (s as HTMLSelectElement).value)).toBe("prefer");
   });
 
   it("opens a layout as a template that is changed by hand and by keyboard, and stays changed", { timeout: 120_000 }, async () => {

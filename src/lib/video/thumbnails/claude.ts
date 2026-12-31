@@ -37,8 +37,10 @@ export interface ThumbnailAnswer {
   text: string;
   costUsd: number;
 }
-/** One call; a stand-in in tests. `spent` is told of every call that was made, whatever came of it. */
-export type ThumbnailCaller = (call: ThumbnailCall, signal: AbortSignal, spent: (usd: number) => void) => Promise<ThumbnailAnswer>;
+/** Told of every call that was made, whatever came of it; `outside` when it was stopped because it had begun to run on something other than the plan. */
+export type Spent = (usd: number, outside?: boolean) => void;
+/** One call; a stand-in in tests. */
+export type ThumbnailCaller = (call: ThumbnailCall, signal: AbortSignal, spent: Spent) => Promise<ThumbnailAnswer>;
 
 const STOPPED = () => new ThumbnailFailure("stopped", "It was stopped.");
 
@@ -49,7 +51,8 @@ export function claudeThumbnailCaller(): ThumbnailCaller {
     if (call.web) return searching(call, call.web.schema, signal, spent);
     const { system, content, model, effort, capUsd, timeoutMs } = call;
     const outcome = await look({ system, content, model, effort, capUsd, timeoutMs }, signal);
-    if (!outcome.notStarted) spent(outcome.costUsd ?? 0);
+    // An uncertain one with something to say of the account was stopped on its way (`caller.ts`).
+    if (!outcome.notStarted) spent(outcome.costUsd ?? 0, outcome.status === "uncertain" && outcome.account !== undefined);
     if (outcome.status === "succeeded") return { text: String(outcome.output), costUsd: outcome.costUsd };
     if (outcome.status === "cancelled" || signal.aborted) throw STOPPED();
     if (outcome.account) throw new ThumbnailFailure("plan", `It stopped because ${outcome.account}. What was done is kept.`);
@@ -60,7 +63,7 @@ export function claudeThumbnailCaller(): ThumbnailCaller {
   };
 }
 
-async function searching({ system, content, model, effort, capUsd, timeoutMs }: ThumbnailCall, schema: unknown, signal: AbortSignal, spent: (usd: number) => void): Promise<ThumbnailAnswer> {
+async function searching({ system, content, model, effort, capUsd, timeoutMs }: ThumbnailCall, schema: unknown, signal: AbortSignal, spent: Spent): Promise<ThumbnailAnswer> {
   const dir = await mkdtemp(path.join(tmpdir(), "creatorbrio-thumbnails-"));
   try {
     const env: NodeJS.ProcessEnv = { ...process.env };
@@ -69,7 +72,11 @@ async function searching({ system, content, model, effort, capUsd, timeoutMs }: 
     const input = content.map((c) => (c.type === "text" ? c.text : "")).join("\n\n");
     const made = await runOnSubscription(args, dir, input, timeoutMs, signal, env);
     if (made.refused === "cancelled") throw STOPPED();
-    if (made.refused) throw new ThumbnailFailure(made.refused === "paid_usage" ? "plan" : "no_claude", made.refused === "paid_usage" ? "It stopped because your Claude plan is at or near its limit. What was done is kept." : "Claude Code is not signed in with a Claude subscription. See Settings.");
+    if (made.refused) {
+      if (made.started) spent(0, true);
+      if (made.refused !== "paid_usage") throw new ThumbnailFailure("no_claude", "Claude Code is not signed in with a Claude subscription. See Settings.");
+      throw new ThumbnailFailure("plan", made.started ? "It stopped because the search began to use paid extra usage, which may have cost a little; turn that off in your claude.ai settings to keep it at nothing. What was done is kept." : "It stopped because your Claude plan is at or near its limit. What was done is kept.");
+    }
     const { outcome } = made;
     if (outcome.startError) throw new ThumbnailFailure("no_claude", "Claude Code could not be started. See Settings.");
     const result = parseStructuredResult(outcome.stdout);

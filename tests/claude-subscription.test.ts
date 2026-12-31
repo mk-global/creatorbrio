@@ -9,6 +9,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { forgetPlan, subscriptionEnv } from "@/lib/claude-subscription";
 import { claudeMotionCaller, type CallUsage } from "@/lib/video/motion/assistant";
+import { claudeThumbnailCaller } from "@/lib/video/thumbnails/claude";
 import { usageSaid } from "@/lib/video/studio/motion-library";
 
 const PLAN = { loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max", apiKeySource: null };
@@ -66,6 +67,20 @@ afterAll(async () => {
 beforeEach(() => {
   forgetPlan();
   used.length = 0;
+});
+
+describe("a thumbnail call that begins to use paid extra usage", () => {
+  it.each([["a study", undefined], ["a search of the web", { schema: { type: "object" } }]])("is stopped, counted and told as one that may have cost a little: %s", async (_name, web) => {
+    await play(PLAN, [INIT, limit({ status: "rejected", overageStatus: "allowed", isUsingOverage: true })], true);
+    const spent: [number, boolean | undefined][] = [];
+    const call = () => claudeThumbnailCaller()({ system: "s", content: [{ type: "text", text: "x" }], model: "m", effort: "low", capUsd: 1, timeoutMs: 30_000, web }, new AbortController().signal, (usd, outside) => void spent.push([usd, outside]));
+    await expect(call()).rejects.toMatchObject({ code: "plan", message: expect.stringContaining("may have cost a little") });
+    expect(spent).toEqual([[0, true]]);
+    // The next one is not even started, so it is neither counted nor said to have cost anything.
+    await expect(call()).rejects.toMatchObject({ code: "plan", message: expect.not.stringContaining("may have cost") });
+    expect(spent).toHaveLength(1);
+    expect(await modelCalls()).toHaveLength(1);
+  });
 });
 
 describe("a call on the subscription", () => {

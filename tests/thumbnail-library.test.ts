@@ -17,6 +17,7 @@ import { membersOf } from "@/lib/video/thumbnails/search";
 import { all, change, removeReference } from "@/lib/video/thumbnails/store";
 import type { Source, ThumbnailReference } from "@/lib/video/thumbnails/types";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { picturesIn } from "@/lib/video/thumbnails/local";
 import { claudeStandIn, drawn, studied, videoId, wordsOf, youtubeStandIn, type ClaudeStandIn, type YouTubeStandIn } from "./helpers/thumbnail-stand-ins";
 
 let workdir: string;
@@ -107,6 +108,31 @@ describe("learning from videos", () => {
     const source = await done(videos(1, 3));
     expect(source).toMatchObject({ status: "done", found: 2, studied: 2 });
     expect(source.leftOut).toEqual([{ what: `youtube.com/watch?v=${videoId(2)}`, why: expect.stringContaining("private") }]);
+  });
+
+  it("keeps the ones YouTube did not answer about, says so, and takes them in when it goes on", async () => {
+    youtube.away = new Set([2, 3]);
+    const source = await done(videos(1, 4));
+    expect(source).toMatchObject({ status: "failed", error: { code: "unreachable", message: expect.stringContaining("2 videos") }, found: 2, studied: 2, leftOut: [] });
+    youtube.away.clear();
+    expect(await done(learner.resume(source.id))).toMatchObject({ status: "done", error: null, found: 4, studied: 4, leftOut: [] });
+    // Nobody waits for each of many when none can be reached.
+    youtube.away = new Set(Array.from({ length: 100 }, (_, i) => 100 + i));
+    const asked = youtube.asked.length;
+    expect(await done(videos(100, 100))).toMatchObject({ status: "failed", found: 0, error: { message: expect.stringContaining("100 videos") } });
+    expect(youtube.asked.length - asked).toBe(24);
+  });
+
+  it("counts the ones it could not study, and tries only those once more when asked", async () => {
+    claude.instead = (kind, call) => (kind === "study" ? { seen: studied(call) > 1 ? [{ n: 1, idea: "Only one", comp: "split", uses: [] }] : [], drafts: [] } : undefined);
+    const source = await done(videos(1, 6));
+    const without = (await references()).filter((r) => !r.study).length;
+    expect(without).toBeGreaterThan(0);
+    expect(source).toMatchObject({ status: "done", found: 6, unstudied: without });
+    claude.instead = () => undefined;
+    const calls = claude.calls.length;
+    expect(await done(learner.resume(source.id))).toMatchObject({ status: "done", unstudied: 0, studied: 6 });
+    expect(studied(claude.calls[calls].call)).toBe(without);
   });
 
   it("asks once more for the ones an answer passed over, and says so when that fails too", async () => {
@@ -218,6 +244,57 @@ describe("learning from videos", () => {
     expect((await references())[0].again).toBeUndefined();
   });
 
+  it("studies only the one that is asked for, and leaves its stopped collection as it was", async () => {
+    let studies = 0;
+    claude.instead = async (kind, _call, signal) => {
+      if (kind === "study" && ++studies > 1) await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    };
+    const { id } = await learner.start(videos(1, 60));
+    await vi.waitFor(async () => expect((await references()).some((r) => r.study)).toBe(true), 10_000);
+    await learner.stop(id);
+    await learner.idle();
+    const before = (await references()).filter((r) => r.study);
+    claude.instead = () => undefined;
+    const calls = claude.calls.length;
+    const after = await done(learner.again(before[0].id));
+    expect(after).toMatchObject({ id, status: "stopped", error: null });
+    expect(claude.calls.slice(calls).filter((c) => c.kind === "study").map((c) => studied(c.call))).toEqual([1]);
+    expect((await references()).filter((r) => r.study)).toHaveLength(before.length);
+    // Going on still does the rest.
+    expect(await done(learner.resume(id))).toMatchObject({ status: "done", studied: 60 });
+  });
+
+  it("follows a pattern that is joined or removed while something is being studied", async () => {
+    await done(videos(1, 6));
+    const [a, b] = await patterns();
+    for (const [from, into] of [[a.id, b.id], [b.id, null]] as const) {
+      let release = () => {};
+      const held = new Promise<void>((resolve) => (release = resolve));
+      claude.instead = async (kind) => void (kind === "study" && (await held));
+      const made = claude.made("study");
+      await learner.start(videos(into ? 50 : 70, 6));
+      await vi.waitFor(() => expect(claude.made("study")).toBe(made + 1), 10_000);
+      await learner.removePattern(from, into);
+      release();
+      await learner.idle();
+      const known = new Set((await patterns()).map((p) => p.id));
+      expect((await references()).flatMap((r) => r.patterns).filter((p) => !known.has(p))).toEqual([]);
+      if (into) expect((await references()).every((r) => r.patterns.includes(into))).toBe(true);
+    }
+  });
+
+  it("adds nothing to the patterns a person chose, also when placing them had failed before", async () => {
+    claude.instead = (kind) => (kind === "group" ? new ThumbnailFailure("plan", "No.") : undefined);
+    const { id } = await done(videos(1, 2));
+    await change("references", (items) => void Object.assign(items[0], { patterns: ["pat-mine"], corrected: ["patterns"] }));
+    claude.instead = () => undefined;
+    await done(learner.resume(id));
+    const [chosen, other] = await references();
+    expect(chosen.patterns).toEqual(["pat-mine"]);
+    expect(chosen.drafts).toBeUndefined();
+    expect(other.patterns).toHaveLength(1);
+  });
+
   it("hands a study on when the reference it was made for is removed", async () => {
     youtube.looksLike.set(2, 1);
     await done(videos(1, 2));
@@ -241,6 +318,23 @@ describe("what YouTube says", () => {
     const calls = claude.calls.length;
     expect(await done(learner.resume(source.id, true))).toMatchObject({ found: 3, studied: 3 });
     expect(studied(claude.calls[calls].call)).toBe(1);
+  });
+
+  it("is never written down with what is still to be taken in, and the key is in no address", async () => {
+    vi.stubEnv("YOUTUBE_API_KEY", "stand-in-key");
+    youtube.uploads = [2, 4].map((n) => ({ n, seconds: 700 }));
+    claude.instead = async (kind, _call, signal) => {
+      if (kind === "study") await new Promise((resolve) => signal.addEventListener("abort", resolve));
+    };
+    const first = await learner.start(videos(1, 1));
+    await vi.waitFor(() => expect(claude.made("study")).toBe(1));
+    const { id } = await learner.start({ kind: "channel", name: "@even", request: "https://www.youtube.com/@even", limit: 50 });
+    await vi.waitFor(async () => expect((await all("sources")).find((s) => s.id === id)!.todo).toHaveLength(2), 10_000);
+    await learner.stop(id);
+    expect(await readFile(path.join(workdir, "data/thumbnail-library/sources.json"), "utf8")).not.toMatch(/"views"|"publishedAt"|"seconds"/);
+    expect(youtube.asked.filter((a) => a.startsWith("/videos"))).toHaveLength(1);
+    expect(youtube.asked.join()).not.toContain("stand-in-key");
+    await learner.stop(first.id);
   });
 
   it("is forgotten after 30 days, key or no key", async () => {
@@ -284,6 +378,16 @@ describe("what is on this computer", () => {
     // What Claude is told holds neither a file's name nor its place.
     expect(claude.calls.every((c) => !/smaller|mine|\.jpg|\.png/.test(wordsOf(c.call)))).toBe(true);
     expect(await readdir(path.join(workdir, "data/thumbnail-library/pictures"))).toHaveLength(3);
+  });
+
+  it("says when folders lie too deep to be read", async () => {
+    const folder = path.join(workdir, "mine");
+    const deep = path.join(folder, "2/3/4/5/6");
+    await mkdir(deep, { recursive: true });
+    await writeFile(path.join(deep, "deep.jpg"), await drawn(1));
+    await expect(picturesIn(folder, 10)).rejects.toThrow("first 5 levels");
+    await writeFile(path.join(folder, "2/3/4/5", "in reach.jpg"), await drawn(2));
+    expect(await done({ kind: "folder", name: "mine", request: folder, limit: 10 })).toMatchObject({ found: 1, leftOut: [{ what: "One folder far inside", why: expect.stringContaining("five levels") }] });
   });
 
   it("says how many it did not take when there are more than were asked for", async () => {

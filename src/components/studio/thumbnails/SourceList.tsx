@@ -64,6 +64,11 @@ export function SourceList({ sources, thumbnails, onShow, label }: { sources: re
                       {s.found > 0 ? "Go on" : "Try again"}
                     </button>
                   )}
+                  {s.status === "done" && !!s.unstudied && (
+                    <button type="button" className="btn btn-primary btn-sm" title="Only the ones that could not be studied" onClick={() => void thumbnails.act((c) => c.control(s.id, "go_on"))}>
+                      Try them again
+                    </button>
+                  )}
                   {s.status === "done" && ["channel", "folder", "research"].includes(s.kind) && (
                     <button type="button" className="btn btn-ghost btn-sm" title="Only what is new is studied" onClick={() => void thumbnails.act((c) => c.control(s.id, "look_again"))}>
                       Look for new ones

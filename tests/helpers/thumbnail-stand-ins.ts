@@ -19,6 +19,8 @@ export const address = (n: number): string => `https://www.youtube.com/watch?v=$
 export interface YouTubeStandIn {
   /** Every path that was asked for. */
   asked: string[];
+  /** Videos YouTube does not answer about just now. */
+  away: Set<number>;
   /** Videos that are private. */
   hidden: Set<number>;
   /** Videos with the picture of another. */
@@ -30,7 +32,7 @@ export interface YouTubeStandIn {
 
 /** YouTube's public description, pictures and Data API, on this computer. */
 export async function youtubeStandIn(setEnv: (name: string, value: string) => void): Promise<YouTubeStandIn> {
-  const state: Omit<YouTubeStandIn, "close"> = { asked: [], hidden: new Set(), looksLike: new Map(), uploads: [] };
+  const state: Omit<YouTubeStandIn, "close"> = { asked: [], away: new Set(), hidden: new Set(), looksLike: new Map(), uploads: [] };
   const numberOf = (id: string) => Number(id.replace("video", ""));
   const server = http.createServer(async (request, response) => {
     const url = new URL(request.url!, "http://127.0.0.1");
@@ -38,6 +40,7 @@ export async function youtubeStandIn(setEnv: (name: string, value: string) => vo
     const json = (body: unknown, status = 200) => response.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
     if (url.pathname === "/oembed") {
       const n = numberOf(new URL(url.searchParams.get("url")!).searchParams.get("v")!);
+      if (state.away.has(n)) return json({}, 503);
       return state.hidden.has(n) ? json({}, 401) : json({ title: `Title ${n}`, author_name: n % 2 ? "Odd Channel" : "Even Channel", width: 200, height: 113 });
     }
     if (url.pathname.startsWith("/vi/")) {

@@ -48,6 +48,7 @@ export function outcomeOf(s: Source): string {
   if (s.known > 0) parts.push(`${s.known.toLocaleString("en-US")} known already`);
   if (s.newPatterns > 0) parts.push(`${count(s.newPatterns, "new idea or pattern", "new ideas and patterns")}`);
   if (s.metPatterns > 0) parts.push(`${s.metPatterns} met again`);
+  if (s.unstudied) parts.push(`${s.unstudied.toLocaleString("en-US")} could not be studied`);
   if (s.leftOut.length > 0) parts.push(`${s.leftOut.length} left out`);
   return parts.join(" · ");
 }
@@ -55,7 +56,7 @@ export function outcomeOf(s: Source): string {
 export function effortOf({ ms, usage }: Source): string {
   const time = ms < 90_000 ? `${Math.max(1, Math.round(ms / 1000))} seconds` : `${Math.round(ms / 60_000)} minutes`;
   if (usage.calls === 0) return `Took ${time} and used nothing of your Claude plan.`;
-  return `Took ${time} and ${count(usage.calls, "request")} on your Claude plan, about $${usage.estimatedUsd.toFixed(2)} at list prices. Nothing was billed.`;
+  return `Took ${time} and ${count(usage.calls, "request")} on your Claude plan, about $${usage.estimatedUsd.toFixed(2)} at list prices. ${usage.outside ? `${usage.outside === 1 ? "One was" : `${usage.outside} were`} stopped because it did not run on your plan alone, which may have cost a little.` : "Nothing was billed."}`;
 }
 export const leftOutSaid = ({ what, why }: LeftOutItem): string => `${what}: ${why}`;
 

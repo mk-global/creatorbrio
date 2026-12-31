@@ -20,7 +20,7 @@ import { combinedWith, matching, NO_FILTER, ranked, waysOf } from "@/lib/video/t
 import { all, change } from "@/lib/video/thumbnails/store";
 import { begin, readableOn, readTemplate, within } from "@/lib/video/thumbnails/templates";
 import type { Pattern, Source, Template, ThumbnailLibraryView } from "@/lib/video/thumbnails/types";
-import { outcomeOf } from "@/lib/video/studio/thumbnails";
+import { effortOf, outcomeOf } from "@/lib/video/studio/thumbnails";
 import { address, claudeStandIn, drawn, wordsOf, youtubeStandIn, type ClaudeStandIn, type YouTubeStandIn } from "./helpers/thumbnail-stand-ins";
 import { STUDIO_ORIGIN } from "./helpers/studio-routes";
 
@@ -85,7 +85,10 @@ afterAll(async () => {
 describe("who may use it", () => {
   it("is the person on this app's own page, for every route", async () => {
     const routes: [keyof typeof load, string][] = [["library", "GET"], ["sources", "GET"], ["sources", "POST"], ["source", "POST"], ["source", "DELETE"], ["pictures", "POST"], ["picture", "GET"], ["reference", "PUT"], ["reference", "POST"], ["reference", "DELETE"], ["pattern", "PUT"], ["pattern", "POST"], ["pattern", "DELETE"], ["ask", "POST"], ["templates", "POST"], ["template", "PUT"], ["template", "DELETE"]];
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const agent = { authorization: `Bearer ${apiContext().authority.mintRunToken("prod-any", "run-any")}` };
     for (const [route, method] of routes) {
+      expect((await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers: agent })).status, `${method} ${route} by an agent`).toBe(403);
       for (const headers of [{ "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }, { authorization: "Bearer not-a-run" }, { host: "evil.example" }] as Record<string, string>[]) {
         const { status } = await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers });
         if (route === "picture" && "x-creatorbrio-request" in headers) continue;
@@ -191,6 +194,19 @@ describe("what the person makes of it", () => {
     expect((await getBrandById(brand.id))!.thumbnails).toEqual({ prefer: [{ id: b.id, name: b.name }] });
     await call("pattern", "PUT", { id: b.id, body: { brand: { brandId: brand.id, as: null } } });
     expect((await getBrandById(brand.id))!.thumbnails).toBeUndefined();
+  });
+
+  it("refuses one pattern too many for a brand, which could not be saved any more", async () => {
+    const { patterns: [a, b] } = await four();
+    const full = Array.from({ length: 60 }, (_, i) => ({ id: `pat-${i}`, name: `Pattern ${i}` }));
+    const { id } = await createBrand({ name: "A Channel", thumbnails: { prefer: full } });
+    const prefer = (pattern: Pattern, as: string | null) => call<{ error: { message: string } }>("pattern", "PUT", { id: pattern.id, body: { name: "Changed", brand: { brandId: id, as } } });
+    const refused = await prefer(a, "prefer");
+    expect([refused.status, refused.body.error.message]).toEqual([409, "A brand can prefer at most 60 patterns. Take one away first."]);
+    expect((await library()).patterns[0].name).toBe(a.name);
+    expect((await prefer(b, "avoid")).status).toBe(200);
+    const { thumbnails } = (await getBrandById(id))!;
+    expect(pickBrandThumbnails({ thumbnails })).toEqual({ ok: true, thumbnails: { prefer: full, avoid: [{ id: b.id, name: "Changed" }] } });
   });
 
   it("keeps the person's own words when a pattern is written up", async () => {
@@ -308,4 +324,8 @@ it("says of a collection what it gave, and nothing it did not", async () => {
   expect(outcomeOf(source)).toBe("3 references · 2 new ideas and patterns");
   await change("sources", (items) => void Object.assign(items[0], { newPatterns: 0, known: 2, leftOut: [{ what: "a", why: "b" }] }));
   expect(outcomeOf((await library()).sources[0])).toBe("3 references · 2 known already · 1 left out");
+  expect(effortOf(source)).toMatch(/Nothing was billed\.$/);
+  const odd = { ...source, unstudied: 2, usage: { ...source.usage, outside: 1 } };
+  expect(outcomeOf(odd)).toBe("3 references · 2 new ideas and patterns · 2 could not be studied");
+  expect(effortOf(odd)).toMatch(/One was stopped because it did not run on your plan alone, which may have cost a little\.$/);
 });

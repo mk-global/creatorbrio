@@ -38,7 +38,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
     return (
       <>
         <p>
-          A provider key, such as your ElevenLabs, Brave Search or Gemini key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
+          A provider key, such as your ElevenLabs, Brave Search, Gemini or YouTube key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
           one of these. You can still open, arrange and export existing work.
         </p>
         <div>

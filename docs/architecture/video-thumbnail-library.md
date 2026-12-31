@@ -46,6 +46,16 @@ That is why a familiar technique adds an example instead of another pattern, and
 - Each step looks only for what is still missing, so **Go on** after a stop, a restart or a used-up plan repeats no call whose result was kept.
 
 **Study it again** on a reference is the one way to pay twice, and the person's own corrections stay.
+It studies that reference alone and leaves its collection as far as it was.
+
+### What did not work out
+
+- A video YouTube says is private or gone is left out, with the reason. One it could not be asked about stays on the list, and the collection ends as failed so that **Go on** tries it again.
+- A reference Claude gave no usable answer about is counted on its collection (`unstudied`), which offers to try only those again.
+- A call that had begun to run on something other than the plan is stopped and counted apart (`usage.outside`), because it may have cost a little.
+
+A person may join or remove a pattern while something is being studied.
+Such a study knows the pattern by its old id and writes it later, so `Learner.removePattern()` is the one way to take a pattern away: it keeps where the pattern went until the server ends.
 Do not raise `STUDY_VERSION` to redo a library: nothing reads it to do so, and nothing should.
 
 ### What bounds it
@@ -70,7 +80,7 @@ Its pages, search and feeds are closed to machines by its terms and its `robots.
 
 - **Pictures are never stored.** The page shows them from YouTube's own address. When a video is taken down its picture is gone, and what was learned stays.
 - **Without a key** a channel is searched for on the web by Claude. That finds some of its videos, and the collection says so. Each found video counts only when YouTube says it is that channel's.
-- **With `YOUTUBE_API_KEY`** (free, no billing) the channel's own list is read, Shorts are passed over and counted, and public views, date and length are kept with the day YouTube said so. They are asked for again after 25 days and dropped after 30, wherever they are read, as [its developer policies](https://developers.google.com/youtube/terms/developer-policies) require.
+- **With `YOUTUBE_API_KEY`** (free, no billing) the channel's own list is read, Shorts are passed over and counted, and public views, date and length are kept with the day YouTube said so. They are asked for again after 25 days and dropped after 30, wherever they are read, as [its developer policies](https://developers.google.com/youtube/terms/developer-policies) require. They are kept on references only, never with what is still to be taken in.
 - **No figure of our own** is worked out from what the Data API says, such as views against a channel's average. The policies forbid derived metrics unless YouTube has [accepted the application](https://developers.google.com/youtube/terms/derived-metrics-policy).
 
 ## What it does not claim

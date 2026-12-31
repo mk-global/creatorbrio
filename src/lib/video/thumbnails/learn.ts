@@ -56,6 +56,9 @@ export interface LearnRequest {
   todo?: Candidate[];
 }
 
+/** Where patterns went that the person joined to another (its id) or removed (null) while something was being studied. */
+type Gone = Map<string, string | null>;
+
 export interface LearnerOptions {
   caller?: ThumbnailCaller;
 }
@@ -73,6 +76,8 @@ export class Learner {
   private working = false;
   private readonly call: ThumbnailCaller;
   private refreshed = 0;
+  /** A study under way still knows a pattern by the id it had, and writes it later; a restart ends every study, so this need not be kept. */
+  private readonly gone: Gone = new Map();
 
   constructor({ caller = claudeThumbnailCaller() }: LearnerOptions = {}) {
     this.call = caller;
@@ -129,11 +134,22 @@ export class Learner {
     await this.end(id, work, STOPPED);
   }
 
-  /** Studies one reference anew, in the collection it came with. */
+  /** Studies this one reference anew, in the collection it came with, whose other references are left as they are. */
   async again(id: string): Promise<Source> {
+    if (this.live.size >= WAITING) throw new TooManySources();
     const reference = await changeOne("references", id, (r) => Object.assign(r, { again: true, problem: null }));
-    const from = (await all("sources")).find((s) => reference.sources.includes(s.id) && s.todo !== null);
-    if (from) return this.resume(from.id);
+    const from = (await all("sources")).find((s) => reference.sources.includes(s.id) && s.todo !== null && !this.live.has(s.id));
+    if (from) {
+      this.live.set(from.id, new AbortController());
+      try {
+        const source = await changeOne("sources", from.id, (s) => Object.assign(s, { status: "running", stage: "waiting", error: null, pid: process.pid }));
+        this.enqueue(from.id, { reference: id, status: from.status, error: from.error });
+        return viewOf(source);
+      } catch (error) {
+        this.live.delete(from.id);
+        throw error;
+      }
+    }
     return this.start({ kind: reference.videoId ? "videos" : "pictures", name: reference.title ?? reference.name ?? "One picture", request: "", limit: 1, todo: [{ referenceId: id }] });
   }
 
@@ -141,7 +157,24 @@ export class Learner {
   async develop(id: string, signal: AbortSignal): Promise<void> {
     const pattern = (await all("patterns")).find((p) => p.id === id);
     if (!pattern) throw new NotInLibrary();
-    await new Work(null, this.call, signal).writeGroup([pattern], membersOf(await all("references")));
+    await new Work(null, this.call, signal, this.gone).writeGroup([pattern], membersOf(await all("references")));
+  }
+
+  /** Takes a pattern away; its references go to `into`, or are left without it. */
+  async removePattern(id: string, into: string | null): Promise<void> {
+    // Said first: whatever a study writes from here on follows it, and what it wrote before is put right below.
+    this.gone.set(id, into);
+    try {
+      await change("patterns", (items) => {
+        const at = items.findIndex((p) => p.id === id);
+        if (at === -1) throw new NotInLibrary();
+        items.splice(at, 1);
+      });
+    } catch (error) {
+      if (!(error instanceof NotInLibrary)) this.gone.delete(id);
+      throw error;
+    }
+    await change("references", (items) => items.forEach((r) => r.patterns.includes(id) && (r.patterns = there(r.patterns, this.gone))));
   }
 
   isLive(id: string): boolean {
@@ -154,9 +187,9 @@ export class Learner {
   }
 
   /** Looks for what a source names, a few sources at a time, and then queues it to be studied. */
-  private enqueue(id: string): void {
+  private enqueue(id: string, only: Only | null = null): void {
     const { signal } = this.live.get(id)!;
-    const work = new Work(id, this.call, signal);
+    const work = new Work(id, this.call, signal, this.gone, only);
     const ready = async () => {
       while (this.finding >= FINDING_AT_ONCE && !signal.aborted) {
         await new Promise<void>((resolve) => {
@@ -193,7 +226,9 @@ export class Learner {
     const told = stopped || error === null ? null : saidOf(error);
     if (told?.code === "internal_error") console.error("[thumbnails] source_failed", { id, name: (error as Error)?.name });
     const status = error === null ? "done" : stopped || told?.code === "stopped" ? "stopped" : "failed";
-    const source = await changeOne("sources", id, (s) => Object.assign(s, { status, error: told, stage: null, ms: s.ms + work.ms })).catch(() => null);
+    // With one reference studied anew, the collection is as far as it was before.
+    const now = work.only && status !== "failed" ? { status: work.only.status, error: work.only.error } : { status, error: told };
+    const source = await changeOne("sources", id, (s) => Object.assign(s, { ...now, stage: null, ms: s.ms + work.ms })).catch(() => null);
     this.live.delete(id);
     if (source) console.info("[thumbnails] source_ended", { id, kind: source.kind, status: source.status, code: source.error?.code, found: source.found, known: source.known, studied: source.studied, newPatterns: source.newPatterns, calls: source.usage.calls, ms: source.ms });
   }
@@ -220,17 +255,33 @@ function saidOf(error: unknown): { code: string; message: string } {
   return { code: "internal_error", message: "Something went wrong while this was being studied. What was done is kept." };
 }
 
-type Fresh = { reference: ThumbnailReference } | { leftOut: LeftOutItem } | { sharedWith: string };
+type Fresh = { reference: ThumbnailReference } | { leftOut: LeftOutItem } | { sharedWith: string } | { later: Candidate };
+/** One reference to be studied anew, and how its collection stood. */
+type Only = { reference: string } & Pick<Source, "status" | "error">;
+
+/** These patterns by what they are now: a joined one is the one it went to, a removed one is none. */
+function there(ids: readonly string[], gone: Gone): string[] {
+  const now = ids.map((id) => {
+    let at: string | null = id;
+    while (at !== null && gone.has(at)) at = gone.get(at)!;
+    return at;
+  });
+  return [...new Set(now.filter((id) => id !== null))];
+}
 
 /** One source being worked on. */
 class Work {
   /** Pictures of this source at the size they are studied, so none is fetched twice while it is worked on. */
   private readonly pictures = new Map<string, Buffer>();
+  /** What YouTube's Data API said of videos still to be taken in. Never written before they are references, which forget it in time. */
+  private facts = new Map<string, YouTubeFacts>();
+  /** Videos YouTube could not be asked about, which are still to be taken in. */
+  private unreached = 0;
   private failures = 0;
   /** How long it was worked on, waiting aside. */
   ms = 0;
 
-  constructor(private readonly id: string | null, private readonly call: ThumbnailCaller, private readonly signal: AbortSignal) {}
+  constructor(private readonly id: string | null, private readonly call: ThumbnailCaller, private readonly signal: AbortSignal, private readonly gone: Gone, readonly only: Only | null = null) {}
 
   private async source(): Promise<StoredSource> {
     const source = (await all("sources")).find((s) => s.id === this.id);
@@ -246,8 +297,8 @@ class Work {
   }
   /** What a call used, written after it whatever came of it. */
   private readonly spends: Promise<unknown>[] = [];
-  private readonly spent = (usd: number): void => {
-    if (this.id) this.spends.push(this.edit((s) => (s.usage = { calls: s.usage.calls + 1, estimatedUsd: Math.round((s.usage.estimatedUsd + usd) * 1e4) / 1e4 })).catch(() => undefined));
+  private readonly spent = (usd: number, outside = false): void => {
+    if (this.id) this.spends.push(this.edit(({ usage }) => Object.assign(usage, { calls: usage.calls + 1, estimatedUsd: Math.round((usage.estimatedUsd + usd) * 1e4) / 1e4 }, outside ? { outside: (usage.outside ?? 0) + 1 } : {})).catch(() => undefined));
   };
   private leaveOut(items: LeftOutItem[]): Promise<unknown> {
     return items.length === 0 ? Promise.resolve() : this.edit((s) => (s.leftOut = [...s.leftOut, ...items]));
@@ -267,7 +318,7 @@ class Work {
   prepare(): Promise<void> {
     return this.timed(async () => {
       const source = await this.source();
-      if (source.todo !== null) return;
+      if (source.todo !== null || this.only) return;
       await this.stage("finding");
       const todo = await this.find(source);
       await this.edit((s) => Object.assign(s, { todo, stage: "waiting" }));
@@ -279,10 +330,11 @@ class Work {
       try {
         this.signal.throwIfAborted();
         await this.edit((s) => Object.assign(s, { stage: "looking", began: s.began ?? new Date().toISOString() }));
-        await this.takeIn(await this.source());
+        if (!this.only) await this.takeIn(await this.source());
         await this.studyAll();
         await this.stage("patterns");
         await this.writeUps();
+        if (this.unreached > 0) throw new YouTubeFailure("unreachable", `YouTube could not be asked about ${this.unreached === 1 ? "one video" : `${this.unreached} videos`} just now. Go on to try again; the rest is done.`);
       } finally {
         // Also of one that ended early: what it did is kept, and is said.
         await this.count().catch(() => undefined);
@@ -294,7 +346,8 @@ class Work {
 
   private async find({ kind, request, limit }: StoredSource): Promise<Candidate[]> {
     if (kind === "folder") {
-      const { paths, more } = await picturesIn(request, limit);
+      const { paths, more, tooDeep } = await picturesIn(request, limit);
+      if (tooDeep > 0) await this.leaveOut([{ what: tooDeep === 1 ? "One folder far inside" : `${tooDeep} folders far inside`, why: "Folders are read five levels deep. Choose one of them to study what it holds." }]);
       if (more > 0) await this.leaveOut([{ what: `${more} more pictures`, why: `You asked for at most ${limit}.` }]);
       return paths.map((p) => ({ path: p }));
     }
@@ -313,7 +366,8 @@ class Work {
         s.name = name || s.name;
         s.note = `${videos.length} of its newest videos, from YouTube's own list${more ? "; it has older ones" : ", which is all of them"}${short > 0 ? `. ${short} of ${SHORT_SECONDS / 60} minutes or less were passed over, because Shorts are shown without a thumbnail` : ""}.`;
       });
-      return videos;
+      this.facts = new Map(videos.map((v) => [v.videoId, v.facts]));
+      return videos.map(({ videoId }) => ({ videoId }));
     }
     const found = await findOfChannel(`${channelSaid(channel)} (${channelAddress(channel)})`, this.call, this.signal, this.spent);
     if (!found.searched) throw new ThumbnailFailure("no_web_search", "Claude could not search the web just now. Try again later.");
@@ -370,6 +424,7 @@ class Work {
   /** Makes references of what is still to be taken in, some at a time, each kept before the next. */
   private async takeIn({ todo, kind }: StoredSource): Promise<void> {
     const left = [...(todo ?? [])];
+    const later: Candidate[] = [];
     while (left.length > 0) {
       this.signal.throwIfAborted();
       const now = left.splice(0, 24);
@@ -386,16 +441,21 @@ class Work {
       });
       for (const id of notNeeded) await dropPicture(id);
       await this.leaveOut(fresh.flatMap((f) => ("leftOut" in f ? [f.leftOut] : [])));
-      await this.edit((s) => (s.todo = [...left]));
+      const unreached = fresh.flatMap((f) => ("later" in f ? [f.later] : []));
+      later.push(...unreached);
+      // None could be reached: the others would only be waited for one by one.
+      if (unreached.length === now.length) later.push(...left.splice(0));
+      await this.edit((s) => (s.todo = [...left, ...later]));
       await this.count();
     }
+    this.unreached = later.length;
   }
 
   private async taken(candidate: Candidate, kind: SourceKind, byVideo: ReadonlyMap<string, string>): Promise<Fresh[]> {
     if ("referenceId" in candidate) return [{ sharedWith: candidate.referenceId }];
     if ("videoId" in candidate) {
       const there = byVideo.get(candidate.videoId);
-      return [there ? { sharedWith: there } : await this.ofVideo(candidate.videoId, candidate.facts)];
+      return [there ? { sharedWith: there } : await this.ofVideo(candidate.videoId)];
     }
     try {
       if (kind !== "video_file") return [await this.local(await readPicture(candidate.path), "picture", path.basename(candidate.path))];
@@ -410,8 +470,9 @@ class Work {
     }
   }
 
-  private async ofVideo(videoId: string, facts?: YouTubeFacts): Promise<Fresh> {
+  private async ofVideo(videoId: string): Promise<Fresh> {
     try {
+      const facts = this.facts.get(videoId);
       const { title, channel } = await publicVideo(videoId, this.signal);
       const picture = await videoPicture(videoId, this.signal);
       if (!picture) return { leftOut: { what: title, why: "YouTube has no thumbnail for it." } };
@@ -420,6 +481,7 @@ class Work {
       return { reference };
     } catch (error) {
       if (this.signal.aborted) throw error;
+      if ((error instanceof WebVideoFailure && error.code === "youtube_unreachable") || (error instanceof YouTubeFailure && error.code === "unreachable")) return { later: { videoId } };
       return { leftOut: { what: `youtube.com/watch?v=${videoId}`, why: error instanceof WebVideoFailure || error instanceof YouTubeFailure ? error.message : "Its picture could not be read." } };
     }
   }
@@ -441,6 +503,7 @@ class Work {
       s.found = mine.length;
       s.known = mine.filter((r) => r.sameAs || (r.sources[0] !== id && r.study)).length;
       s.studied = mine.filter((r) => !r.sameAs && r.study && r.sources[0] === id).length;
+      s.unstudied = mine.filter((r) => !r.sameAs && !r.study && r.problem && r.verdict !== "discarded").length;
       s.newPatterns = fresh;
       s.metPatterns = used.size - fresh;
     });
@@ -448,9 +511,14 @@ class Work {
 
   // -- studying -------------------------------------------------------------------
 
+  /** Whether this work is about it. */
+  private concerns(r: ThumbnailReference): boolean {
+    return this.only ? r.id === this.only.reference : r.sources.includes(this.id!);
+  }
+
   private async studyAll(): Promise<void> {
     for (;;) {
-      const waiting = (await all("references")).filter((r) => r.sources.includes(this.id!) && !r.sameAs && (!r.study || r.again) && !r.problem && r.verdict !== "discarded");
+      const waiting = (await all("references")).filter((r) => this.concerns(r) && !r.sameAs && (!r.study || r.again) && !r.problem && r.verdict !== "discarded");
       if (waiting.length === 0) break;
       await this.stage("studying");
       const wave = waiting.slice(0, AT_ONCE * BATCH);
@@ -480,7 +548,7 @@ class Work {
       return picture && { id: r.id, title: r.title, channel: r.channel, kind: r.kind, picture };
     })).filter((i) => i !== null);
     const shown = new Set(items.map((i) => i.id));
-    await this.problem(group.filter((r) => !shown.has(r.id)), "Its picture is not there any more.");
+    await this.problem(group.filter((r) => !shown.has(r.id)), "Its picture could not be fetched. Study it again to try once more.");
     if (items.length === 0) return;
     let missed: readonly ThumbnailReference[];
     try {
@@ -493,7 +561,7 @@ class Work {
           const s = found.get(r.id);
           if (!s) continue;
           const own = Object.fromEntries(STUDY_TEXTS.filter((k) => r.corrected?.includes(k) && r.study).map((k) => [k, r.study![k]]));
-          Object.assign(r, { study: { ...s.study, ...own }, studiedBy, problem: null, patterns: [...new Set([...(r.corrected?.includes("patterns") ? r.patterns : []), ...s.patterns])] });
+          Object.assign(r, { study: { ...s.study, ...own }, studiedBy, problem: null, patterns: r.corrected?.includes("patterns") ? r.patterns : there(s.patterns, this.gone) });
           delete r.again;
           // A frame may serve a known technique, and is no evidence of a new one.
           const its = r.kind === "frame" ? [] : s.drafts.flatMap((k) => keyed.get(k) ?? []);
@@ -537,7 +605,8 @@ class Work {
     await change("references", (items) => {
       for (const r of items) {
         if (!r.drafts?.some((d) => to.has(d.key))) continue;
-        r.patterns = [...new Set([...r.patterns, ...r.drafts.flatMap((d) => to.get(d.key) ?? [])])];
+        // The person's own choice of patterns stands.
+        if (!r.corrected?.includes("patterns")) r.patterns = there([...r.patterns, ...r.drafts.flatMap((d) => to.get(d.key) ?? [])], this.gone);
         r.drafts = r.drafts.filter((d) => !to.has(d.key));
         if (r.drafts.length === 0) delete r.drafts;
       }
@@ -546,8 +615,10 @@ class Work {
 
   /** Writes up every pattern that was seen twice and has no words yet. */
   private async writeUps(): Promise<void> {
-    const members = membersOf(await all("references"));
-    const waiting = (await all("patterns")).filter((p) => p.make === "" && (members.get(p.id)?.length ?? 0) > 1);
+    const references = await all("references");
+    const members = membersOf(references);
+    const its = this.only && new Set(references.find((r) => r.id === this.only!.reference)?.patterns);
+    const waiting = (await all("patterns")).filter((p) => p.make === "" && (members.get(p.id)?.length ?? 0) > 1 && (!its || its.has(p.id)));
     const groups = evenly(waiting, WRITTEN_TOGETHER);
     for (let i = 0; i < groups.length; i += AT_ONCE) await everyOne(groups.slice(i, i + AT_ONCE).map((g) => this.writeGroup(g, members)));
   }

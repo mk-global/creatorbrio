@@ -186,7 +186,7 @@ function FromComputer({ kind, onClose, onChosen }: { kind: "folder" | "file"; on
   return (
     <Modal
       title={kind === "folder" ? "Study a folder of pictures" : "Study a video's picture"}
-      description={kind === "folder" ? "Every picture in the folder and in the folders inside it. CreatorBrio keeps a copy of each; your files are not changed." : "If a cover is stored with the video, that is studied. If not, a few of its frames are, and they are called frames: a frame is not a thumbnail anyone made."}
+      description={kind === "folder" ? "Every picture in the folder and in the folders inside it, five levels deep. CreatorBrio keeps a copy of each; your files are not changed." : "If a cover is stored with the video, that is studied. If not, a few of its frames are, and they are called frames: a frame is not a thumbnail anyone made."}
       onClose={onClose}
     >
       <div className="mt-4">

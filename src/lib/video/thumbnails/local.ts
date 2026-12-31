@@ -13,7 +13,8 @@ import { lookOf } from "./look";
 
 const PICTURE = /\.(jpe?g|png|webp|avif|gif|tiff?)$/i;
 const MAX_BYTES = 40 * 1024 * 1024;
-const DEEP = 3;
+/** How many levels of folders are read, the chosen one included. */
+const DEEP = 5;
 const FRAMES = 3;
 const LOOKED_AT = 12;
 
@@ -23,8 +24,8 @@ export class LocalFailure extends Error {
   }
 }
 
-/** The pictures in a folder and the folders in it, by name; at most `limit`, and how many more there are. */
-export async function picturesIn(folder: string, limit: number): Promise<{ paths: string[]; more: number }> {
+/** The pictures in a folder and the folders in it, by name; at most `limit`, how many more there are, and how many folders lie too deep to be read. */
+export async function picturesIn(folder: string, limit: number): Promise<{ paths: string[]; more: number; tooDeep: number }> {
   if (!path.isAbsolute(folder) || folder.includes("\0")) throw new LocalFailure("not_found", "Choose a folder on this computer.");
   const real = await realpath(/*turbopackIgnore: true*/ folder).catch(() => null);
   if (!real) throw new LocalFailure("not_found", "There is no folder at that place any more. Choose it again.");
@@ -33,16 +34,21 @@ export async function picturesIn(folder: string, limit: number): Promise<{ paths
   const inside = (p: string) => own !== null && (p === own || p.startsWith(`${own}${path.sep}`));
   if (inside(real)) throw new LocalFailure("inside_data_directory", "Files inside CreatorBrio's own data folder cannot be studied.");
   const paths: string[] = [];
+  let tooDeep = 0;
   const walk = async (dir: string, depth: number): Promise<void> => {
     if (inside(dir)) return;
     const entries = (await readdir(/*turbopackIgnore: true*/ dir, { withFileTypes: true }).catch(() => [])).filter((e) => !e.name.startsWith(".")).sort((a, b) => a.name.localeCompare(b.name, "en", { numeric: true }));
     // Links are not followed: they could lead anywhere, or round in a circle.
     for (const e of entries) if (e.isFile() && PICTURE.test(e.name)) paths.push(path.join(/*turbopackIgnore: true*/ dir, e.name));
-    if (depth < DEEP) for (const e of entries) if (e.isDirectory()) await walk(path.join(/*turbopackIgnore: true*/ dir, e.name), depth + 1);
+    for (const e of entries) {
+      if (!e.isDirectory()) continue;
+      if (depth < DEEP) await walk(path.join(/*turbopackIgnore: true*/ dir, e.name), depth + 1);
+      else tooDeep++;
+    }
   };
   await walk(real, 1);
-  if (paths.length === 0) throw new LocalFailure("no_pictures", "There are no pictures in this folder.");
-  return { paths: paths.slice(0, limit), more: Math.max(0, paths.length - limit) };
+  if (paths.length === 0) throw new LocalFailure("no_pictures", tooDeep > 0 ? `There are no pictures in the first ${DEEP} levels of this folder. Choose a folder further in.` : "There are no pictures in this folder.");
+  return { paths: paths.slice(0, limit), more: Math.max(0, paths.length - limit), tooDeep };
 }
 
 /** Refuses anything that is not a picture that can be opened. */

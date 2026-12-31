@@ -16,7 +16,7 @@
  * A place on this computer is given once, and never sent back or logged.
  */
 import { getBrandById, listBrands, updateBrandById } from "@/lib/brand";
-import { withPattern } from "@/lib/brand-thumbnails";
+import { THUMBNAIL_LIMITS, withPattern } from "@/lib/brand-thumbnails";
 import { AnswerRefused } from "@/lib/video/library/understanding/answer";
 import { ImportFailure } from "@/lib/video/media/registry";
 import { bounded } from "@/lib/video/motion/api";
@@ -187,7 +187,10 @@ export const changeReference = (request: Request, id: string): Promise<Response>
     if (Object.keys(study).length > 0 || patterns !== undefined)
       await changeOne("references", own.sameAs ?? id, (r) => {
         if (r.study) Object.assign(r.study, study);
-        if (patterns !== undefined) r.patterns = [...new Set(patterns as string[])];
+        if (patterns !== undefined) {
+          r.patterns = [...new Set(patterns as string[])];
+          delete r.drafts;
+        }
         r.corrected = [...new Set([...(r.corrected ?? []), ...(r.study ? Object.keys(study) : []), ...(patterns !== undefined ? ["patterns"] : [])])];
       });
     return okResponse({ saved: true });
@@ -210,16 +213,18 @@ export const changePattern = (request: Request, id: string): Promise<Response> =
     const texts = PATTERN_TEXTS.filter((k) => f[k] !== undefined).map((k) => [k, patternWords(words(f[k], "the text", LIMITS.text + 200, { empty: k !== "name" && k !== "what" && k !== "family", lines: true }), k)] as const);
     const brand = f.brand === undefined ? null : selectFields(Object(f.brand) as Record<string, unknown>, ["brandId", "as"]);
     if (brand && !["prefer", "avoid", null].includes(brand.as as string | null)) throw refuse("a brand prefers a pattern, avoids it or neither");
+    const its = brand && (await getBrandById(String(brand.brandId)));
+    if (brand && !its) return errorResponse(404, { code: "brand_not_found", message: "This brand is not there any more." });
+    // Refused here, because a brand with more could not be saved or imported any more.
+    const list = brand?.as === "prefer" ? its!.thumbnails?.prefer : brand?.as === "avoid" ? its!.thumbnails?.avoid : undefined;
+    if (list && list.length >= THUMBNAIL_LIMITS.patterns && !list.some((p) => p.id === id))
+      return errorResponse(409, { code: "brand_full", message: `A brand can ${brand!.as} at most ${THUMBNAIL_LIMITS.patterns} patterns. Take one away first.` });
     const pattern = await changeOne("patterns", id, (p) => {
       Object.assign(p, Object.fromEntries(texts));
       if (texts.length > 0) p.corrected = [...new Set([...(p.corrected ?? []), ...texts.map(([k]) => k)])];
       if (f.preference !== undefined) p.preference = f.preference as typeof p.preference;
     });
-    if (brand) {
-      const its = await getBrandById(String(brand.brandId));
-      if (!its) return errorResponse(404, { code: "brand_not_found", message: "This brand is not there any more." });
-      await updateBrandById(its.id, { thumbnails: tidy(withPattern(its.thumbnails, pattern, brand.as as "prefer" | "avoid" | null)) });
-    }
+    if (its) await updateBrandById(its.id, { thumbnails: tidy(withPattern(its.thumbnails, pattern, brand!.as as "prefer" | "avoid" | null)) });
     return okResponse({ pattern });
   });
 
@@ -241,7 +246,6 @@ export const developPattern = (request: Request, id: string): Promise<Response> 
     const patterns = await all("patterns");
     const other = patterns.find((p) => p.id === into);
     if (!other || !patterns.some((p) => p.id === id)) throw new NotInLibrary();
-    await change("references", (items) => items.forEach((r) => r.patterns.includes(id) && (r.patterns = [...new Set(r.patterns.map((p) => (p === id ? into : p)))])));
     for (const brand of (await listBrands()).brands) {
       const as = brand.thumbnails?.prefer?.some((p) => p.id === id) ? "prefer" : brand.thumbnails?.avoid?.some((p) => p.id === id) ? "avoid" : null;
       if (!as) continue;
@@ -249,21 +253,13 @@ export const developPattern = (request: Request, id: string): Promise<Response> 
       const without = withPattern(brand.thumbnails, { id, name: "" }, null);
       await updateBrandById(brand.id, { thumbnails: tidy(said ? without : withPattern(without, other, as)) });
     }
-    await dropPattern(id);
+    await learner().removePattern(id, into);
     return okResponse({ pattern: other });
-  });
-
-const dropPattern = (id: string) =>
-  change("patterns", (items) => {
-    const at = items.findIndex((p) => p.id === id);
-    if (at === -1) throw new NotInLibrary();
-    items.splice(at, 1);
   });
 
 export const forgetPattern = (request: Request, id: string): Promise<Response> =>
   answers(request, async () => {
-    await dropPattern(id);
-    await change("references", (items) => items.forEach((r) => (r.patterns = r.patterns.filter((p) => p !== id))));
+    await learner().removePattern(id, null);
     return okResponse({ removed: true });
   });
 

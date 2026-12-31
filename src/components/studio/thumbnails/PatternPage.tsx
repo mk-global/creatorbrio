@@ -28,7 +28,7 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
   const [opening, setOpening] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [into, setInto] = useState<Pattern | null>(null);
-  const { selectedBrandId } = useApp();
+  const { selectedBrandId, reload: reloadBrands } = useApp();
   const p = patterns.get(id);
   const back = <BackLink onClick={() => onOpen({ view: "patterns" })}>Patterns</BackLink>;
   if (!p)
@@ -141,7 +141,12 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
         onConfirm={() => {
           const target = into!;
           setInto(null);
-          void thumbnails.act((c) => c.merge(id, target.id), "Joined.").then((done) => done && onOpen({ pattern: target.id }));
+          void thumbnails.act((c) => c.merge(id, target.id), "Joined.").then(async (done) => {
+            if (!done) return;
+            // What brands think of it moved too; an older copy, saved, would bring this pattern back.
+            await reloadBrands();
+            onOpen({ pattern: target.id });
+          });
         }}
       />
       <ConfirmDialog

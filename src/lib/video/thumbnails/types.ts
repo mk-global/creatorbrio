@@ -164,6 +164,8 @@ export interface Usage {
   calls: number;
   /** At list prices, as the CLI reports it: a measure of plan use, never a bill. */
   estimatedUsd: number;
+  /** Calls stopped because they had begun to run on something other than the plan, such as paid extra usage. */
+  outside?: number;
 }
 
 /** One request to learn from something, with how far it got. */
@@ -182,6 +184,8 @@ export interface Source {
   /** Of them, those that needed no study: known before, or the same picture. */
   known: number;
   studied: number;
+  /** Those that could not be studied; each says why. */
+  unstudied?: number;
   /** Patterns that were new to the library, and known ones it added examples to. */
   newPatterns: number;
   metPatterns: number;
