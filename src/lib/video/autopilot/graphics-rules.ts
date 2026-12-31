@@ -447,7 +447,7 @@ export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, b
     (g.brandId === null || g.brandId === brandId) &&
     Boolean(g.editorial?.purpose && g.editorial.useWhen) &&
     picturesNeeded(g.content.design) <= pictures &&
-    g.category !== "transition" &&
+    g.category !== "transition" && g.category !== "effect" &&
     !never.includes(g.category) &&
     fits(g);
   const rank = (g: LibraryGraphic) => (g.favourite ? 0 : g.brandId === brandId ? 1 : 2);

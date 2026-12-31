@@ -1,15 +1,16 @@
 "use client";
 
 /**
- * Learn from a video (#529), on this computer or public on YouTube (#530): choose it, have its best graphics found or point
- * at one, then compare each with the graphic made from it, correct and refine.
+ * Learn from a video (#529), on this computer or public on YouTube (#530): choose it, say what to learn from it (#608) or point
+ * at a moment, then compare each technique with what was made of it, correct and refine.
  */
 import { useEffect, useState } from "react";
 import { ArrowLeft, Loader2, Trash2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import type { MotionAsk } from "@/lib/video/studio/api";
-import { clock } from "@/lib/video/studio/motion-library";
+import { AREA_LABELS, clock } from "@/lib/video/studio/motion-library";
+import { cn } from "@/lib/utils";
 import { Modal, ModalFooter } from "../../library/Modal";
 import { SectionPage } from "../../StudioNav";
 import { useStudioApi } from "../../workspace";
@@ -20,9 +21,9 @@ import { ChooseVideo } from "./ChooseVideo";
 import { SearchPanel } from "./SearchPanel";
 import { StretchPicker } from "./StretchPicker";
 import { useReference } from "./useReference";
-import { allLookedThrough, lookedThrough, webLookedThrough } from "./sent";
+import { learnSends } from "./sent";
 import { WebStretchPicker } from "./WebStretchPicker";
-import { callsLeft, foundReport, isLeft } from "@/lib/video/motion/reference-types";
+import { AREAS, foundReport, isLeft, type Area } from "@/lib/video/motion/reference-types";
 import { addressOf } from "@/lib/video/motion/youtube-address";
 
 interface Props {
@@ -43,9 +44,9 @@ export function LearnPage(props: Props) {
   if (id !== "new") return <Studied {...props} />;
   return (
     <SectionPage>
-      <Back onClick={onLibrary}>Motion Graphics</Back>
+      <Back onClick={onLibrary}>Creative Library</Back>
       <h1 className="type-title mt-3">Learn from a video</h1>
-      <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">CreatorBrio studies how the graphics in it are built and how they move, and makes original ones for you that work the same way.</p>
+      <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">CreatorBrio studies its motion graphics, transitions, effects and editing, and turns them into original templates and techniques you can use again.</p>
       <ChooseVideo onChosen={(chosen, moment) => onLearn(chosen, { atUs: moment })} />
     </SectionPage>
   );
@@ -59,6 +60,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   const [sending, setSending] = useState<"search" | "study" | "resume" | null>(null);
   const [problem, setProblem] = useState<{ at: "search" | "study" | "resume"; message: string } | null>(null);
   // The person's choice, or the newest there is.
+  const [picked, setPicked] = useState<Area | "asked" | null>(null);
   const [chosen, setChosen] = useState<string | null | undefined>(animationId ?? undefined);
   const opened = reference !== null;
   useEffect(() => {
@@ -70,7 +72,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   if (!reference) {
     return (
       <SectionPage>
-        <Back onClick={onLibrary}>Motion Graphics</Back>
+        <Back onClick={onLibrary}>Creative Library</Back>
         {error ? (
           <div role="alert" className="panel mt-6 flex flex-wrap items-center gap-3 px-5 py-4 text-[15px] text-ink">
             <span className="min-w-0 flex-1">{error.missing ? "This video is not among the ones you studied any more." : error.message}</span>
@@ -93,18 +95,28 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   const running = jobs.filter((j) => j.status === "running");
   const searching = running.some((j) => j.kind === "search");
   const found = search?.found ?? [];
-  // What a search found comes in its own order, the best first, before what the person pointed at, the newest first.
-  const animations = [...found.flatMap((a) => reference.animations.find((x) => x.id === a) ?? []), ...reference.animations.filter((a) => !found.includes(a.id)).reverse()];
+  // What was asked for comes in its own order, the best first, then what the person pointed at, the newest first, then what else the video holds.
+  const all = [...found.flatMap((a) => reference.animations.find((x) => x.id === a) ?? []), ...reference.animations.filter((a) => !found.includes(a.id) && !a.found).reverse(), ...reference.animations.filter((a) => !found.includes(a.id) && a.found).sort((a, b) => b.found!.worth - a.found!.worth)];
+  const kindOf = (a: (typeof all)[number]): Area => a.found?.area ?? "graphic";
+  // What was asked for has a view of its own when the video holds more.
+  const partly = found.length > 0 && found.length < all.length;
+  const kind = picked === "asked" && !partly ? null : picked;
+  const inKind = (a: (typeof all)[number], k: typeof picked) => k === null || (k === "asked" ? found.includes(a.id) : kindOf(a) === k);
+  const kinds = [...(partly ? (["asked"] as const) : []), ...AREAS.filter((k) => all.some((a) => kindOf(a) === k))];
+  const animations = all.filter((a) => inKind(a, kind) || a.id === animationId);
+  // What the button beside the kinds makes, those of a search that failed among them: all that is left of the kind shown.
+  const rest = all.filter((a) => a.found && isLeft(a) && (kind === "asked" || inKind(a, kind)));
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
-  const left = animations.filter((a) => found.includes(a.id) && isLeft(a));
+  const techniqueOf = (techniqueId?: string) => library.techniques.find((t) => t.id === techniqueId) ?? null;
+  const left = all.filter((a) => found.includes(a.id) && isLeft(a));
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
-  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : search.count === null ? allLookedThrough(reference.web !== null, search.looked ? left.length : null) : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft({ count: search.count, looked: search.looked }, left.length));
-  // How the last search ended, for a person who was not here when it did.
-  const ended = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
-  // A search for all of them says how far it is at any time, also when its request is no longer kept.
-  const closing = search?.count === null && found.length > 0 ? foundReport(search, reference.animations) : ended;
+  // How long the video is while nobody looked through it: that is done once.
+  const unseen = reference.film ? null : (reference.durationUs ?? 0) / 1e6;
+  const goingOn = !search ? undefined : search.looked && reference.film && left.length === 0 ? "Nothing of it is left to make." : learnSends(reference.web !== null, unseen, search.looked && reference.film ? left.length : search.count);
+  const rhythm = reference.film?.rhythm;
+  const closing = !searching && found.length > 0 ? foundReport(search!, reference.animations) : null;
   const nothing = search?.looked === true && found.length === 0 && !searching;
-  const changing = library.jobs.filter((j) => j.kind === "change" && j.status !== "done" && j.status !== "cancelled" && animations.some((a) => a.graphicId === j.graphicId));
+  const changing = library.jobs.filter((j) => j.kind === "change" && j.status !== "done" && j.status !== "cancelled" && all.some((a) => a.graphicId === j.graphicId));
   const told = [...jobs, ...changing.filter((j) => !jobs.includes(j))].filter((j) => j.status === "running" || j.status === "failed");
   const shown = chosen === undefined || (chosen && !animations.some((a) => a.id === chosen)) ? (animations.find((a) => a.technique || a.graphicId)?.id ?? animations[0]?.id ?? null) : chosen;
 
@@ -152,7 +164,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
         <JobList jobs={told} onCancel={cancel} onDismiss={dismiss} onAgain={again} onOpen={onOpen} goingOn={goingOn} />
         {stopped && (
           <div className="flex flex-wrap items-center gap-3 rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One graphic that was found is" : `${left.length} graphics that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again. {goingOn}</span>
+            <span className="min-w-0 flex-1 basis-[240px]">{search.looked ? `${left.length === 1 ? "One technique that was found is" : `${left.length} techniques that were found are`} not made yet.` : "Looking through this video stopped before it was done."} What is done already is not done again. {goingOn}</span>
             <button type="button" className="btn btn-quiet btn-sm" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", resume: true })}>
               Go on
             </button>
@@ -165,17 +177,41 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
         )}
         {nothing && (
           <p role="status" className="rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-            {search.count === null ? foundReport(search, []) : search.ask ? "What you described was not found in this video. Go to its moment below and study that." : "No motion graphic worth learning from was found in this video. If you know of one, go to its moment below."}
+            {foundReport(search, [])}
           </p>
         )}
       </div>
 
-      {animations.length > 0 && (
+      {all.length > 0 && (
         <section aria-labelledby="learned" className="mt-7">
           <h2 id="learned" className="type-section">
             What was found
           </h2>
           {closing && <p className="mt-1.5 max-w-[80ch] text-[14px] text-graphite">{closing}</p>}
+          {rhythm && rhythm.longShot > rhythm.shortShot && (
+            <p className="mt-1.5 max-w-[80ch] text-[14px] text-graphite">
+              Its pace: something new fills the picture about every {rhythm.medianShot.toFixed(1)} seconds, mostly after {rhythm.shortShot.toFixed(1)} to {rhythm.longShot.toFixed(1)}.
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap items-center gap-2">
+            {kinds.length > 1 &&
+              [null, ...kinds].map((k) => (
+                <button key={k ?? "all"} type="button" aria-pressed={kind === k} onClick={() => setPicked(k)} className={cn("h-8 rounded-full px-3 text-[13px] font-medium", kind === k ? "bg-ink text-sheet" : "bg-sheet text-ink shadow-[inset_0_0_0_1px_var(--color-rule)] hover:shadow-[inset_0_0_0_1px_var(--color-rule-strong)]")}>
+                  {k === null ? "All" : k === "asked" ? "What you asked for" : AREA_LABELS[k]} {all.filter((a) => inKind(a, k)).length}
+                </button>
+              ))}
+            {rest.length > 0 && !searching && !stopped && (
+              <button type="button" className="btn btn-quiet btn-sm ml-auto" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", count: "all", ...(kind && kind !== "asked" ? { areas: [kind] } : {}), brandId: search?.brandId ?? null })}>
+                {rest.length === 1 ? "Make the one that is left" : `Make all ${rest.length} that are left`}
+              </button>
+            )}
+          </div>
+          {rest.length > 0 && !searching && !stopped && <p className="mt-2 text-right text-[13px] text-graphite">{learnSends(reference.web !== null, null, rest.length)}</p>}
+          {problem?.at === "resume" && !stopped && (
+            <p role="alert" className="mt-2 text-right text-[14px] text-alert">
+              {problem.message}
+            </p>
+          )}
           <ul className="mt-4 space-y-3">
             {animations.map((a) => (
               <AnimationCard
@@ -183,7 +219,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 reference={reference}
                 animation={a}
                 graphic={graphicOf(a.graphicId)}
-                working={running.some((j) => j.reference?.animationId === a.id) || changing.some((j) => j.graphicId === a.graphicId && j.status === "running") || (searching && left[0]?.id === a.id)}
+                working={running.some((j) => j.reference?.animationId === a.id) || changing.some((j) => j.graphicId === a.graphicId && j.status === "running") || false}
                 waiting={searching && left.includes(a)}
                 open={shown === a.id}
                 onToggle={() => setChosen(shown === a.id ? null : a.id)}
@@ -191,7 +227,8 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 onCorrected={corrected}
                 onReload={reload}
                 onOpenGraphic={onOpen}
-                coveredBy={graphicOf(a.covered?.graphicId ?? null)}
+                coveredBy={graphicOf(a.covered?.graphicId ?? null) ?? techniqueOf(a.covered?.techniqueId)}
+                described={techniqueOf(a.techniqueId)}
               />
             ))}
           </ul>
@@ -200,11 +237,11 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
 
       <section aria-label="What to learn" className="mt-8 grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
         <div className="panel p-5 sm:p-6">
-          <h2 className="mb-1 text-[17px] font-semibold text-ink">Its best graphics</h2>
-          <SearchPanel web={reference.web !== null} busy={searching} sending={sending === "search"} error={problem?.at === "search" ? problem.message : null} onSearch={({ count, ask: words, brandId }) => void request("search", { kind: "search", instruction: words, count, brandId })} />
+          <h2 className="mb-3 text-[17px] font-semibold text-ink">What do you want to learn from it?</h2>
+          <SearchPanel web={reference.web !== null} seconds={unseen} busy={searching} sending={sending === "search"} error={problem?.at === "search" ? problem.message : null} onLearn={({ ask: words, ...asked }) => void request("search", { kind: "search", instruction: words, ...asked })} />
         </div>
         <div className="panel p-5 sm:p-6">
-          <h2 className="mb-3 text-[17px] font-semibold text-ink">One you have in mind</h2>
+          <h2 className="mb-3 text-[17px] font-semibold text-ink">A moment you have in mind</h2>
           <Picker reference={reference} atUs={atUs} sending={sending === "study"} error={problem?.at === "study" ? problem.message : null} onStudy={(stretch, words) => void request("study", { kind: "study", instruction: words, ...stretch })} />
         </div>
       </section>

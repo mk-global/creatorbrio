@@ -8,19 +8,20 @@
 import { useEffect, useId, useState } from "react";
 import { ChevronDown, Loader2, Sparkles } from "lucide-react";
 
-import type { GraphicSummary, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, LibraryTechnique, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { ReferenceAnimation, ReferenceView } from "@/lib/video/motion/reference-types";
 import type { MotionAsk } from "@/lib/video/studio/api";
-import { clock } from "@/lib/video/studio/motion-library";
+import { AREA_LABELS, clock } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 import { useStudioApi } from "../../workspace";
 import { AskBox } from "../AskBox";
 import { GraphicPlayer } from "../GraphicPlayer";
+import { NOT_A_TEMPLATE, Settings } from "../TechniqueCard";
 import { problemOf, storedPreview } from "../useMotion";
 import { BrandLook } from "./BrandLook";
 import { ReferencePlayer } from "./ReferencePlayer";
 import { TechniqueForm, type TechniqueWords } from "./TechniqueForm";
-import { COMPARED, STUDIED, WATCHED } from "./sent";
+import { COMPARED, learnSends, STUDIED, WATCHED } from "./sent";
 
 interface Props {
   reference: ReferenceView;
@@ -28,7 +29,9 @@ interface Props {
   /** The graphic made from it, when it is still in the library. */
   graphic: GraphicSummary | null;
   /** The graphic that already moves this way, when it is still in the library. */
-  coveredBy: GraphicSummary | null;
+  coveredBy: GraphicSummary | LibraryTechnique | null;
+  /** The technique the library keeps it as, when it is no template. */
+  described: LibraryTechnique | null;
   /** Something about this animation is being worked on. */
   working: boolean;
   /** A search will come to it by itself. */
@@ -45,10 +48,11 @@ interface Props {
 const inOneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 const same = (a: TechniqueWords, b: TechniqueWords) => a.summary === b.summary && a.steps.join("\n") === b.steps.join("\n");
 
-export function AnimationCard({ reference, animation, graphic, coveredBy, working, waiting, open, onToggle, onAsk, onCorrected, onReload, onOpenGraphic }: Props) {
+export function AnimationCard({ reference, animation, graphic, coveredBy, described, working, waiting, open, onToggle, onAsk, onCorrected, onReload, onOpenGraphic }: Props) {
   const api = useStudioApi();
   const id = useId();
-  const { technique, problem, covered, alsoUs = [] } = animation;
+  const { technique, problem, covered, found, use, alsoUs = [] } = animation;
+  const area = found?.area ?? "graphic";
   // What is typed belongs to the reading it was typed over: a new study shows its own words.
   const [typed, setTyped] = useState<{ over: number; words: TechniqueWords } | null>(null);
   const words = typed?.over === animation.revision ? typed.words : null;
@@ -85,7 +89,18 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, workin
       setSaying("");
     });
 
-  const name = technique?.name ?? (problem ? (problem.code === "no_graphic" ? "Nothing to learn from here" : "Could not be studied") : working ? "Being studied" : waiting ? "Next to be studied" : "Not studied");
+  const name = technique?.name ?? found?.name ?? (problem ? (problem.code === "no_graphic" ? "Nothing to learn from here" : "Could not be studied") : working ? "Being studied" : waiting ? "Next to be studied" : "Not studied");
+  const state = graphic
+    ? `Ready: ${graphic.name}`
+    : animation.techniqueId
+      ? described ? "Described in your library" : "Described"
+      : covered
+        ? `You have it: ${coveredBy?.name ?? covered.name}`
+        : problem
+          ? problem.code === "no_graphic" ? "Not there on a closer look" : "Could not be made"
+          : waiting || working
+            ? "Being worked on"
+            : technique ? "No graphic made yet" : found ? "Not made" : "";
   return (
     <li className="panel scroll-mt-4" data-animation={animation.id}>
       <h3>
@@ -94,9 +109,7 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, workin
           <span className="min-w-0 flex-1">
             <span className="block text-[15px] font-semibold break-words text-ink">{name}</span>
             <span className="mt-0.5 block text-[13px] text-graphite">
-              {clock(animation.startUs)} to {clock(animation.endUs)}
-              {alsoUs.length > 0 && ` · Used ${alsoUs.length + 1} times`}
-              {graphic ? ` · Made: ${graphic.name}` : covered ? ` · You have it: ${coveredBy?.name ?? covered.name}` : technique ? " · No graphic made yet" : ""}
+              {[...(found ? [AREA_LABELS[area]] : []), `${clock(animation.startUs)} to ${clock(animation.endUs)}`, ...(alsoUs.length > 0 ? [`Used ${alsoUs.length + 1} times`] : []), ...(state ? [state] : [])].join(" · ")}
             </span>
           </span>
           <ChevronDown className={cn("size-5 shrink-0 text-graphite transition-transform", open && "rotate-180")} aria-hidden />
@@ -105,13 +118,28 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, workin
       {open && (
         <div id={id} className="border-t border-rule p-5">
           {animation.why && <p className="mb-4 max-w-[80ch] text-[14px] text-graphite">{animation.why}</p>}
+          {found?.purpose && <p className="mb-4 max-w-[80ch] text-[14px] text-ink">{found.purpose}</p>}
           {alsoUs.length > 0 && <p className="mb-4 max-w-[80ch] text-[14px] text-graphite">Also at {alsoUs.map(clock).join(", ")}.</p>}
+          {found && found.same.length > 0 && (
+            <details className="mb-4 max-w-[80ch] text-[14px] text-graphite">
+              <summary className="cursor-pointer font-medium text-ink">Taken for the same technique: {found.same.length} more</summary>
+              <ul className="mt-2 space-y-1.5">
+                {found.same.map((s, i) => (
+                  <li key={i}>
+                    {clock(s.atUs)}: {s.what}
+                  </li>
+                ))}
+              </ul>
+              <p className="mt-2">One of them that is different after all can be studied by itself: go to its moment below.</p>
+            </details>
+          )}
+          {animation.techniqueId && !graphic && area !== "graphic" && <p className="mb-4 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">{NOT_A_TEMPLATE[area]}</p>}
           {covered && !graphic && (
             <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[10px] bg-ground px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">
-                {coveredBy ? `\u201c${coveredBy.name}\u201d in your library already moves this way, so no second one was made.` : `\u201c${covered.name}\u201d moved this way when this was looked at. It is not in your library any more.`} You can still make one below.
+                {coveredBy ? `\u201c${coveredBy.name}\u201d in your library already works this way, so no second one was made.` : `\u201c${covered.name}\u201d worked this way when this was looked at. It is not in your library any more.`} To have one of its own, {found ? "make it anyway" : "study it"}.
               </span>
-              {coveredBy && (
+              {coveredBy && covered.graphicId && (
                 <button type="button" className="btn btn-quiet btn-sm" onClick={() => onOpenGraphic(coveredBy.id)}>
                   Open it
                 </button>
@@ -129,10 +157,15 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, workin
           {(problem || (!technique && !working && !waiting)) && (
             <div role={problem ? "alert" : undefined} className="mt-5 flex flex-wrap items-center gap-3 rounded-[10px] bg-early-bg px-4 py-3 text-[14px] text-ink">
               <span className="min-w-0 flex-1 basis-[240px]">
-                {problem?.message ?? "This was not studied to the end."}
-                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{reference.web ? WATCHED : STUDIED}</span>}
+                {problem?.message ?? (found ? "This was found and not made." : "This was not studied to the end.")}
+                {!technique && <span className="mt-0.5 block text-[13px] text-graphite">{found ? learnSends(reference.web !== null, null, 1) : reference.web ? WATCHED : STUDIED}</span>}
               </span>
-              {!technique && (
+              {!technique && found && (
+                <button type="button" className="btn btn-primary btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "search", instruction: "", referenceId: reference.id, animationIds: [animation.id], brandId: reference.search?.brandId ?? null }))}>
+                  {problem ? "Try again" : covered ? "Make it anyway" : "Make it"}
+                </button>
+              )}
+              {!technique && !found && (
                 <button type="button" className="btn btn-quiet btn-sm" disabled={busy || working} onClick={() => void doing(() => onAsk({ kind: "study", instruction: "", referenceId: reference.id, animationId: animation.id }))}>
                   {problem ? "Study it again" : "Study it"}
                 </button>
@@ -168,6 +201,11 @@ export function AnimationCard({ reference, animation, graphic, coveredBy, workin
               <ChevronDown className={cn("size-4 transition-transform", explained && "rotate-180")} aria-hidden />
               How it was understood
             </button>
+          )}
+          {use && (explained || !graphic) && use.settings.length > 0 && (
+            <div className="mt-6 max-w-[640px]">
+              <Settings settings={use.settings} />
+            </div>
           )}
           {technique && (explained || !graphic) && (
             <div className="mt-4 grid gap-x-10 gap-y-6 border-t border-rule pt-5 lg:grid-cols-[minmax(0,1fr)_320px]">

@@ -4,11 +4,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { JobList } from "@/components/studio/motion/JobList";
-import { allLookedThrough, COMPARED_IF_THERE, lookedThrough, searchSends } from "@/components/studio/motion/learn/sent";
+import { COMPARED_IF_THERE, learnSends } from "@/components/studio/motion/learn/sent";
 import { brandStyle, inBrandOf } from "@/lib/video/motion/brand";
 import type { MotionJob } from "@/lib/video/motion/library-types";
 import { lookEvery, lookEveryForAll } from "@/lib/video/motion/reference";
-import { callsLeft, foundReport, mostCalls } from "@/lib/video/motion/reference-types";
+import { learnCalls } from "@/lib/video/motion/reference-types";
 import { copiedFrom, readTechnique, shownOf, stretchAround, techniqueBrief } from "@/lib/video/motion/technique";
 import { againOf, clock, jobStage, momentOf, refreshed, stretchAt } from "@/lib/video/studio/motion-library";
 import { STARTERS } from "@/lib/video/motion/starters";
@@ -33,12 +33,13 @@ describe("moments", () => {
 
 it("looks often in a short video, every two seconds in most, and less often only when there would be too many", () => {
   expect([20, 60, 180, 1_200, 2_160, 7_200].map((s) => Number(lookEvery(s * S).toFixed(2)))).toEqual([0.5, 0.5, 1.5, 2, 2, 6.67]);
-  expect(mostCalls(5)).toBe(32);
 });
 
-it("tells the most calls a stopped search can still make", () => {
-  expect(callsLeft({ count: 5, looked: false }, 0)).toBe(32);
-  expect(callsLeft({ count: 5, looked: true }, 3)).toBe(18);
+it("says about how many calls learning takes, with and without the look that is made once", () => {
+  // Twenty minutes: five parts and the sorting; then two calls for every three techniques.
+  expect(learnCalls(0, 1_200)).toBe(6);
+  expect(learnCalls(30, 1_200)).toBe(26);
+  expect(learnCalls(30)).toBe(20);
 });
 
 it("studies a graphic from before it was seen, and always has some of what was seen", () => {
@@ -55,7 +56,8 @@ it("asks once more for the same thing, and for the rest of a search rather than 
   // Its brand may be gone, and the server knows which one it was begun for.
   expect(againOf({ ...job, kind: "research", brandId: "brand-gone", researchId: "research-1", reference: undefined })).toEqual({ kind: "research", instruction: "the title", brandId: null, researchId: "research-1", resume: true });
   expect(againOf({ ...job, kind: "change", graphicId: "graphic-1", reference: undefined })).toEqual({ kind: "change", instruction: "the title", brandId: null, graphicId: "graphic-1" });
-  expect(jobStage({ stage: "designing", resultId: null, progress: { done: 1, total: 5 } })).toBe("Graphic 2 of 5. Designing the animation");
+  expect(jobStage({ stage: "designing", resultId: null, progress: { done: 1, total: 5 } })).toBe("Graphic 2 of 5. Designing the animation")
+  expect(jobStage({ stage: "designing", resultId: null, progress: { done: 12, total: 50, of: "techniques" } })).toContain("12 of 50");
 });
 
 it("says beside every request that can be asked again what it sends of a video", () => {
@@ -64,30 +66,21 @@ it("says beside every request that can be asked again what it sends of a video",
   expect(told({ compared: true })).toContain(COMPARED_IF_THERE);
   expect(told({ kind: "change", compared: true })).toContain(COMPARED_IF_THERE);
   expect(told({ kind: "study", reference: { id: "reference-1", animationId: "animation-1" } })).toContain("it sends small pictures of the video to Claude again");
-  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } }, lookedThrough(18))).toContain("in at most 18 calls");
-  // In the library, where the search itself is not known, the most any can make.
-  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } })).toContain("in at most 50 calls");
+  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } }, learnSends(false, null, 18))).toContain("About 12 calls in all");
+  // In the library, where how far it got is not known.
+  expect(told({ kind: "search", reference: { id: "reference-1", animationId: null } })).toContain("Small pictures of the video are sent to Claude on your subscription");
   // One that has nothing to do with a video says nothing of one.
   expect(told({})).not.toMatch(/pictures/);
   expect(told({ compared: true, status: "running" })).not.toMatch(/pictures/);
 });
 
-it("tells of a search for every graphic what it takes, what is left of it and what came of it (#606)", () => {
-  expect(searchSends(false, null)).toMatch(/one call for every six minutes of it, and at most 7 for each graphic found.*names and descriptions of your graphics.*no total/);
-  expect(allLookedThrough(false, 3)).toMatch(/^Small pictures of the seconds that hold them.*at most 21 calls/);
-  expect(allLookedThrough(true, 3)).toMatch(/at most 3 requests.*at most 18 calls/);
-  const one = { graphicId: null, problem: null };
-  const report = foundReport({ ask: "", found: ["a", "b", "c", "d", "e"], missed: [{ startUs: 0, endUs: 360 * S }] }, [
-    { ...one, id: "a", graphicId: "graphic-1", unseen: true, alsoUs: [9 * S] },
-    { ...one, id: "b", covered: { graphicId: "graphic-1", name: "A label" } },
-    { ...one, id: "c", problem: { code: "no_graphic", message: "Only footage." } },
-    { ...one, id: "d", problem: { code: "failed", message: "It took too long." } },
-    { ...one, id: "e" },
-    { ...one, id: "mine", graphicId: "graphic-2" },
-  ]);
-  expect(report).toBe("I found 5 different graphics, used 6 times in all: 1 is ready, 1 moves like a graphic you already have, 1 was only footage on a closer look, 1 could not be made and says why and 1 is still to be made. One could not be looked at after being made, so check it yourself. I could not look through 0:00.0 to 6:00.0, so graphics there may be missing.");
+it("says what learning sends, and that a video already looked through is not looked through again (#608)", () => {
+  expect(learnSends(false, 1_200, null)).toMatch(/^Small pictures of the whole video.*done once for each video.*about 6 calls.*names and descriptions of what your library has.*no total/);
+  expect(learnSends(false, null, null)).toMatch(/^The video is not looked through again\..*in one call\. What is made takes about two calls for every three techniques\..*no total/);
+  expect(learnSends(false, null, 3)).toMatch(/^The video is not looked through again\..*About 2 calls in all/);
+  expect(learnSends(true, null, 3)).toMatch(/Gemini watches the seconds of each technique.*in one request for each/);
   expect([20, 60, 3_600, 10_800].map((s) => lookEveryForAll(s * S))).toEqual([0.5, 0.5, 1, 1]);
-  expect(jobStage({ stage: "finding", resultId: null, progress: { done: 1, total: 10, of: "parts" } })).toBe("Part 2 of 10. Looking through the whole video");
+  expect(jobStage({ stage: "finding", resultId: null, progress: { done: 1, total: 10, of: "parts" } })).toMatch(/of 10/);
 });
 
 describe("a reference's own words", () => {

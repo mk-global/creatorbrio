@@ -7,10 +7,11 @@
 import { randomUUID } from "node:crypto";
 import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { displaySize } from "@/lib/video/render/placement";
+import type { Note } from "./catalogue";
 import type { ReferenceFile } from "./reference";
 import type { Seen } from "./technique";
 import type { WebVideo } from "./youtube";
-import type { LeftOut, ReferenceAnimation, ReferenceSearch, ReferenceView } from "./reference-types";
+import type { FilmRhythm, LeftOut, ReferenceAnimation, ReferenceSearch, ReferenceView } from "./reference-types";
 
 const FOLDER = "motion-references";
 const ID = /^reference-[0-9a-f-]{36}$/;
@@ -18,7 +19,20 @@ const ID = /^reference-[0-9a-f-]{36}$/;
 export const KEPT = 40;
 
 /** `ask` is what the person asked to look at, for when it is studied again. */
-export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it (#606): it is part of that report, and takes no other's place. */ ofAll?: true; /** It failed among others in a row and is tried once more. */ again?: true };
+export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it before videos were understood whole (#606). */ ofAll?: true; /** Left by such a search. */ again?: true; /** The person asked for it though the library has it. */ anyway?: true };
+/** What was seen in a whole video (#608), kept so that it is never looked through twice. */
+export interface StoredFilm {
+  /** Null for a video on the web, which is not measured here. */
+  rhythm: FilmRhythm | null;
+  /** Seconds between the pictures that were looked at. */
+  every: number;
+  /** In seconds of the video. `notes` is null while a part was not looked at, `missed` when it could not be. */
+  parts: { from: number; until: number; notes: Note[] | null; missed?: true }[];
+  /** Its notes were sorted into techniques, which are among the animations. */
+  sorted?: true;
+  /** When what is still to be made was last compared with the library, and for which brand. */
+  compared?: { at: string; brandId: string | null };
+}
 export interface StoredReference {
   format: 1;
   id: string;
@@ -27,9 +41,9 @@ export interface StoredReference {
   /** Or the public one on the web (#530). One of the two is there. */
   web?: WebVideo;
   search: ReferenceSearch | null;
-  /** What each part of the video that was already looked at holds, until all of it was: a search that stops pays for none of them twice. */
+  film?: StoredFilm;
+  /** Left by a search from before `film` was kept. */
   seen?: Seen[][];
-  /** Where the part begins that a search for all graphics gave back to be looked at once more. */
   givenBackUs?: number;
   animations: StoredAnimation[];
   createdAt: string;
@@ -54,13 +68,14 @@ const fileOf = (id: string): string => {
 };
 
 /** A reference for the page: without its place on this computer, and without what was left out. */
-export function referenceView({ id, file, web, search, animations, createdAt, updatedAt }: StoredReference): ReferenceView {
+export function referenceView({ id, file, web, search, film, animations, createdAt, updatedAt }: StoredReference): ReferenceView {
   return {
     id,
     ...(file ? { name: file.name, web: null, durationUs: file.durationUs, ...displaySize(file.video) } : { name: web!.title, web: { videoId: web!.videoId, channel: web!.channel }, durationUs: web!.durationUs, width: web!.width, height: web!.height }),
     search,
-    animations: animations.map(({ leftOut, ask, ofAll, again, ...animation }) => {
-      void [leftOut, ask, ofAll, again];
+    film: film?.sorted ? { rhythm: film.rhythm } : null,
+    animations: animations.map(({ leftOut, ask, ofAll, again, anyway, ...animation }) => {
+      void [leftOut, ask, ofAll, again, anyway];
       return animation;
     }),
     createdAt, updatedAt,
@@ -124,16 +139,16 @@ export const newAnimation = (stretch: { startUs: number; endUs: number; alsoUs?:
 
 /**
  * Adds animations, and lets go of the oldest that nothing was made from when
- * there are too many. A graphic never loses what it was learned from, and what
- * a search found stays until it was made or could not be. What a search for all
- * graphics found stays altogether and is not counted, so it neither goes nor
- * pushes out what the person studied.
+ * there are too many. A graphic never loses what it was learned from. What a
+ * look through the whole video found stays altogether and is not counted, so it
+ * neither goes nor pushes out what the person studied.
  */
 export function addAnimations(reference: StoredReference, added: StoredAnimation[]): void {
   reference.animations.push(...added);
   const coming = new Set(reference.search?.found);
-  for (let over = reference.animations.filter((a) => !a.ofAll).length - KEPT; over > 0; over--) {
-    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && !a.ofAll && (a.problem !== null || !coming.has(a.id)));
+  const whole = (a: StoredAnimation) => Boolean(a.ofAll || a.found);
+  for (let over = reference.animations.filter((a) => !whole(a)).length - KEPT; over > 0; over--) {
+    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && !whole(a) && (a.problem !== null || !coming.has(a.id)));
     if (at === -1) return;
     reference.animations.splice(at, 1);
   }

@@ -1,9 +1,9 @@
 /** What the Motion Graphics Library keeps of a graphic, and what the page and the server exchange about it (#528). */
 import type { LayoutWarning } from "./layout";
-import type { LearnedFrom } from "./reference-types";
+import type { Area, LearnedFrom, TechniqueUse } from "./reference-types";
 import type { MotionDesign, MotionValues, StyleOverride } from "./types";
 
-export const CATEGORIES = ["character", "title", "lower-third", "timeline", "comparison", "statistic", "quote", "list", "explainer", "wellness", "transition", "other"] as const;
+export const CATEGORIES = ["character", "title", "lower-third", "timeline", "comparison", "statistic", "quote", "list", "explainer", "wellness", "transition", "effect", "other"] as const;
 export type MotionCategory = (typeof CATEGORIES)[number];
 
 /** What a graphic is for, in words an editor, a person or later an automatic one, can choose by. */
@@ -103,7 +103,7 @@ export interface MotionJob {
   /** It changes or varies a graphic that was learned from a video, and is compared with that video. */
   compared?: true;
   /** How many graphics a search makes, or how many parts of the video or videos are looked through first, and how many are done with. */
-  progress?: { done: number; total: number; of?: "videos" | "parts" };
+  progress?: { done: number; total: number; of?: "videos" | "parts" | "techniques" };
   /** A search for every different graphic of the video (#606). */
   all?: true;
   /** The video is on the web, so Gemini watches it (#530). */
@@ -138,4 +138,32 @@ export interface MotionUsage {
 export interface MonthUsage extends MotionUsage {
   month: string;
   requests: number;
+}
+
+/**
+ * A technique the library knows but has no template of (#608): it changes the
+ * footage itself, or is a decision of the editor. It says exactly how it works
+ * and what can be set, and is never offered as something that can be rendered.
+ */
+export interface LibraryTechnique {
+  format: 1;
+  id: string;
+  area: Exclude<Area, "graphic">;
+  name: string;
+  /** What happens, and what it does for the viewer. */
+  summary: string;
+  /** When an editor would reach for it. */
+  purpose: string;
+  /** What moves or changes, in order, each with its time. */
+  steps: string[];
+  look: string;
+  notes: string[];
+  /** How long it took where it was read. */
+  seconds: number;
+  use: Omit<TechniqueUse, "drawn">;
+  /** Where it was seen, the first one being where it was read; the videos stay where they are. */
+  seenIn: LearnedFrom[];
+  favourite: boolean;
+  createdAt: string;
+  updatedAt: string;
 }

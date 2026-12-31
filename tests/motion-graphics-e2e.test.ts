@@ -103,7 +103,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
 
   it("makes one from words, changes it, reuses it in a video with other words, and exports that video", { timeout: 420_000 }, async () => {
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
-    await press("Motion Graphics", "link");
+    await press("Creative Library", "link");
     await shows("Cinematic character introduction");
     await page.locator("form textarea").fill("Introduce a person by name on a dark ground");
     await press("Create it");
@@ -182,8 +182,8 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await page.goto(`${app.url}/studio?section=motion&graphic=starter-lower-third`, { waitUntil: "networkidle0" });
     await fill("Name", "Iris Vale");
     await drawn("Iris");
-    await press("Motion Graphics");
-    await shows("Your graphics");
+    await press("Creative Library");
+    await shows("Your library");
     await page.goBack();
     await drawn("Iris");
     expect(await page.$$eval("input, textarea", (all) => all.map((e) => (e as HTMLInputElement).value))).toContain("Iris Vale");
@@ -229,7 +229,8 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     const lose = (r: HTTPRequest) => void (r.method() === "POST" && new URL(r.url()).pathname.startsWith("/api/video/motion/jobs/") ? r.abort() : r.continue());
     page.on("request", lose);
     await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('ul[aria-label="Being made"] li')].find((li) => li.innerText.includes("This one cannot be made"))!.querySelectorAll("button").forEach((b) => b.innerText === "Dismiss" && b.click()));
-    await page.waitForFunction(() => document.querySelector<HTMLElement>('[role="status"]')?.innerText.includes("The app did not answer."), { timeout: 30_000 });
+    // Any of them: a request still shown as being made is a status too, and stands before the messages.
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLElement>('[role="status"]')].some((s) => s.innerText.includes("The app did not answer.")), { timeout: 30_000 });
     page.off("request", lose);
     await page.setRequestInterception(false);
     await shows("This one cannot be made");

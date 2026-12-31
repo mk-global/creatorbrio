@@ -9,7 +9,7 @@
  * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
  */
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, rename } from "node:fs/promises";
+import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -30,6 +30,10 @@ const CLAUDE = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 if (process.argv[2] === "auth") {
+  if (fs.existsSync(path.join(__dirname, "signed-out"))) {
+    console.log(JSON.stringify({ loggedIn: false }));
+    process.exit(1);
+  }
   console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
   process.exit(0);
 }
@@ -42,20 +46,31 @@ process.stdin.on("data", (d) => (input += d)).on("end", async () => {
   fs.appendFileSync(log, JSON.stringify(input) + "\\n");
   if (waits) return void setTimeout(() => {}, 600_000);
   const { codeOn } = await import(${JSON.stringify(path.resolve(__dirname, "helpers/sheet-code.mjs"))});
-  const sheets = await Promise.all((input.match(/\\/\\S+\\/sheet-\\d+\\.jpg/g) ?? []).map((file) => codeOn(fs.readFileSync(file))));
+  const sheets = await Promise.all((input.match(/\\/\\S+\\/[\\w-]+\\.jpg/g) ?? []).map((file) => codeOn(fs.readFileSync(file))));
   const design = ${JSON.stringify(STARTERS.find((s) => s.id === "starter-lower-third")!.design)};
   if (input.includes("faster")) design.duration = 3;
-  const answer = input.includes("YOUR DESIGN:")
-    ? { good: true }
-    : input.includes("THE LIBRARY HAS:")
-      ? { same: input.includes("Label number 10") ? "g1" : "" }
-    : input.includes("Give every different graphic")
-      ? { sheets, found: Array.from({ length: 10 }, (_, i) => ({ first: 1 + i * 3.5, last: 3 + i * 3.5, again: i === 0 ? [38] : [], same: 0, kind: "label number " + (i + 1), why: "Label number " + (i + 1) + " that says who is seen.", worth: 3 })) }
-    : input.includes("Give at most")
-      ? { sheets, found: [{ first: 6, last: 7.5, kind: "name label", why: "A red label that says who is seen.", worth: 5 }, { first: 18, last: 19.5, kind: "red box", why: "A box that sits still.", worth: 3 }] }
-      : sheets.length > 0
-        ? { sheets, verdict: "graphic", why: "A label.", technique: { name: /Label number \\d+/.exec(input)?.[0] ?? "Label that appears at once", summary: "A label appears low on the left and holds.", first: 0.5, last: 2.5, startsBefore: false, endsAfter: false, steps: [{ at: 0.5, what: "The label appears." }, { at: 0.6, what: "It holds for about two seconds." }], look: "A small box low on the left.", over: "footage", notes: ["How it leaves is not certain."], leftOut: { words: [], marks: [] } } }
-        : { name: "Learned label", description: "A label appears.", category: "lower-third", tags: ["label"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: "Made from the technique.", design };
+  const numbered = (pattern) => [...input.matchAll(pattern)].map((m) => ({ n: Number(m[1]), said: m[2] }));
+  const made = { description: "A label appears.", category: "lower-third", tags: ["label"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: "Made from the technique.", design };
+  const told = { summary: "A label appears low on the left and holds.", first: 0.5, last: 2.5, startsBefore: false, endsAfter: false, steps: [{ at: 0.5, what: "The label appears." }, { at: 0.6, what: "It holds for about two seconds." }], look: "A small box low on the left.", over: "footage", notes: ["How it leaves is not certain."], leftOut: { words: [], marks: [] } };
+  let answer;
+  if (input.startsWith("NOTES ON THE VIDEO")) {
+    const groups = {};
+    for (const [, n, area, name] of input.split("\\n\\n")[0].matchAll(/^(\\d+)\\. \\[(\\w+)[^\\]]*\\] ([^:\\n]+)/gm)) (groups[name] ??= { area, notes: [] }).notes.push(Number(n));
+    answer = { techniques: Object.entries(groups).map(([name, g]) => ({ name, area: g.area, notes: g.notes, best: g.notes[0], for: "Says who is seen.", worth: name === "Red box" ? 3 : 4, have: "" })) };
+  } else if (input.startsWith("WHAT THE PERSON WANTS")) answer = { chosen: numbered(/^(\\d+)\\. \\[(\\w+)\\] (?:Name label|Red box)/gm).map((t) => t.n) };
+  else if (input.startsWith("MOMENT 1")) answer = { sheets, techniques: numbered(/^MOMENT (\\d+), [\\d.]+ seconds \\[(\\w+)\\]/gm).map(({ n, said }) => ({ n, seen: true, ...told, drawn: false, settings: [{ name: "Length", value: "0.5 s", range: "0.2 to 1 s" }], useWhen: "Someone is seen.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" })) };
+  else if (input.includes("ITS DESIGN:")) answer = { graphics: numbered(/^===== GRAPHIC (\\d+): (.+) =====$/gm).map(({ n }) => ({ n, problems: [], edits: [] })) };
+  else if (input.includes("===== GRAPHIC")) answer = { graphics: numbered(/^===== GRAPHIC (\\d+): (.+) =====$/gm).map(({ n, said }) => ({ n, name: "Learned " + said.toLowerCase(), ...made })) };
+  else if (input.includes("NOTES ON") || /from \\d+ to \\d+ seconds/.test(input)) answer = { sheets, notes: [
+    { area: "graphic", first: 6, last: 7.5, again: [30], what: "Name label: a red label that says who is seen", worth: 5 },
+    { area: "graphic", first: 18, last: 19.5, again: [], what: "Red box: a box that sits still", worth: 3 },
+    { area: "graphic", first: 29, last: 31, again: [], what: "Third label: one nobody asked for", worth: 2 },
+    { area: "transition", first: 12, last: 12.5, again: [], what: "Burst zoom: the shot bursts at the viewer", worth: 4 },
+    { area: "editing", first: 25, last: 27, again: [], what: "Held breath: a still before a reveal", worth: 3 },
+  ] };
+  else if (input.includes("YOUR DESIGN:")) answer = { good: true };
+  else if (sheets.length > 0) answer = { sheets, verdict: "graphic", why: "A label.", technique: { name: "Label that appears at once", ...told } };
+  else answer = { name: "Learned label", ...made };
   process.stdout.write(JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.25, structured_output: answer }));
 });
 `;
@@ -100,22 +115,26 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await page.locator("button ::-p-text(Learn from a video)").setTimeout(30_000).click();
     for (const name of ["Home folder", "Films", "A long one.mp4"]) await press(name);
     await press("Use this video");
-    await shows("Its best graphics");
-    await shows("in at most 32 calls");
-    await page.locator('textarea[placeholder^="The map"]').fill("labels");
-    await press("Find and make them");
-    await shows("Label that appears at once", 90_000);
+    await shows("What do you want to learn from it?");
+    await shows("That is done once for each video");
+    await page.locator("form textarea").fill("labels");
+    await press("Learn it");
+    await shows("Name label", 90_000);
     await done();
-    await shows("Made: Learned label");
+    await shows("Ready: Learned name label");
+    await shows("2 techniques that fit what you asked for: 2 are ready to use.");
     // Before anything else is asked, the page says that pictures go along.
     await shows("Very small grey pictures of the original go to Claude too");
     const first = await reference();
-    expect(first.animations.map((a) => [a.why, a.graphicId !== null])).toEqual([["A red label that says who is seen.", true], ["A box that sits still.", true]]);
-    expect((await asked())[0]).toContain("labels");
+    const named = (r: StoredReference, name: string) => r.animations.find((x) => x.found?.name === name)!;
+    // Everything in it is known, and only what was asked for was made.
+    expect(first.animations.map((x) => [x.found!.name, x.graphicId !== null]).sort()).toEqual([["Burst zoom", false], ["Held breath", false], ["Name label", true], ["Red box", true], ["Third label", false]]);
+    expect((await asked()).filter((i) => i.startsWith("WHAT THE PERSON WANTS"))[0]).toContain("labels");
+    expect((await asked()).filter((i) => /from 0 to 40 seconds/.test(i))).toHaveLength(1);
 
     // The original loops its own seconds beside what was made from it.
     await drawn("Maya");
-    const [a] = first.animations;
+    const a = named(first, "Name label");
     const at = () => page.$eval("li video", (v) => (v as HTMLVideoElement).currentTime * 1e6);
     await expect.poll(at, { timeout: 30_000 }).toBeGreaterThan(a.startUs);
     const seen: number[] = [];
@@ -136,7 +155,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await press("Add a line");
     await page.locator('textarea[aria-label="Line 3"]').fill("It leaves by sliding back.");
     await press("Create it");
-    await expect.poll(async () => (await reference()).animations[0].revision, { timeout: 30_000 }).toBe(2);
+    await expect.poll(async () => named(await reference(), "Name label").revision, { timeout: 30_000 }).toBe(2);
     await expect.poll(async () => (await stored("motion-jobs.json")).jobs.length, { timeout: 30_000 }).toBe(2);
     await done();
     const making = (await asked()).filter((i) => i.includes("THE TECHNIQUE") && !i.includes("YOUR DESIGN:")).at(-1)!;
@@ -146,7 +165,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     expect(making).not.toContain("A long one");
 
     // Closer to the original, as a new version of the same graphic.
-    const graphicId = (await reference()).animations[0].graphicId!;
+    const graphicId = named(await reference(), "Name label").graphicId!;
     await page.locator('textarea[placeholder^="The panel should"]').fill("It should be faster");
     await press("Change it");
     await expect.poll(async () => (await stored(`motion-graphics/${graphicId}.json`)).revision, { timeout: 60_000 }).toBe(2);
@@ -166,17 +185,18 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
       return button.contains(document.elementFromPoint(x + width / 2, y + height / 2));
     }, { timeout: 30_000 });
     await press("Study this");
-    await expect.poll(async () => (await reference()).animations.length, { timeout: 30_000 }).toBe(3);
+    await expect.poll(async () => (await reference()).animations.length, { timeout: 30_000 }).toBe(6);
     await done();
-    expect((await reference()).animations[2]).toMatchObject({ startUs: 29_500_000, endUs: 37_500_000, why: null, graphicId: null, technique: { name: "Label that appears at once" } });
+    expect((await reference()).animations.at(-1)).toMatchObject({ startUs: 29_500_000, endUs: 37_500_000, why: null, graphicId: null, technique: { name: "Label that appears at once" } });
     await shows("No graphic made yet");
+    // The study of a moment and the making of it are requests of their own; the video was looked through once.
     expect(problems).toEqual([]);
   });
 
   it("keeps a correction on the page when an older answer arrives after it", { timeout: 120_000 }, async () => {
     const { id, animations } = await reference();
     const [library, video] = ["/api/video/motion/graphics", `/api/video/motion/references/${id}`];
-    await openHolding(page, `${app.url}/studio?section=motion&learn=${id}&animation=${animations[2].id}`, library);
+    await openHolding(page, `${app.url}/studio?section=motion&learn=${id}&animation=${animations.at(-1)!.id}`, library);
     await shows("What was found");
     await holdAnswers(page, video);
     await letGo(page, library);
@@ -187,12 +207,12 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await page.waitForFunction(() => ![...document.querySelectorAll("button")].some((b) => b.textContent?.trim() === "Save corrections"), { timeout: 30_000 });
     await letGo(page, video);
     expect(await page.$eval(line, (e) => (e as HTMLTextAreaElement).value)).toContain("It grows from its middle.");
-    expect((await reference()).animations[2].technique!.steps[0]).toContain("It grows from its middle.");
+    expect((await reference()).animations.at(-1)!.technique!.steps[0]).toContain("It grows from its middle.");
   });
 
   it("says on a graphic where it was learned, and gives it the look of the brand whose video it is placed in", { timeout: 240_000 }, async () => {
     const { animations, id } = await reference();
-    const graphicId = animations[1].graphicId!;
+    const graphicId = animations.find((x) => x.found?.name === "Red box")!.graphicId!;
     const colors = { primary: "#24483e", secondary: "#7fa99b", accent: "#d98e6a", background: "#f6f1e8", surface: "#e9efe6" };
     await page.goto(`${app.url}/studio?section=motion&graphic=${graphicId}`, { waitUntil: "networkidle0" });
     const saved = await page.evaluate(async (body) => (await fetch("/api/brand", { method: "PUT", headers: { "content-type": "application/json" }, body })).status, JSON.stringify({ name: "Still Water", colors }));
@@ -277,30 +297,98 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     expect(problems.splice(0).filter((p) => !p.startsWith("409 ") || !p.endsWith("/video"))).toEqual([]);
   });
 
-  it("makes every graphic of a video and says what came of each (#606)", { timeout: 420_000 }, async () => {
+  it("learns everything from a video, tells templates from what is only described, and answers later questions from what it knows (#608)", { timeout: 420_000 }, async () => {
     await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
     await page.locator("button ::-p-text(Learn from a video)").setTimeout(30_000).click();
     for (const name of ["Home folder", "Films", "Many.mp4"]) await press(name);
     await press("Use this video");
-    await shows("Its best graphics");
-    await page.select("form select", "all");
+    await shows("What do you want to learn from it?");
+    // With no choice made it is a small number, never everything.
+    expect(await page.$eval("form select", (s) => (s as HTMLSelectElement).value)).toBe("5");
+    expect(await page.$eval("form select", (s) => [...(s as HTMLSelectElement).options].map((o) => o.value))).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "all"]);
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("There is no total");
+    // Words written and taken back leave the first suggestion with its small number, not the "all" of another.
+    await press("All transitions");
     await shows("There is no total");
-    await shows("every different graphic in it");
+    await page.focus("form textarea");
+    await page.keyboard.type("x");
+    await page.keyboard.press("Backspace");
+    expect(await page.$eval("form select", (s) => (s as HTMLSelectElement).value)).toBe("5");
+    expect(await page.$$eval('form [aria-pressed="true"]', (all) => all.map((b) => b.textContent))).toEqual(["The most useful"]);
+    await press("Every useful technique");
+    await shows("There is no total");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-choose.png`, fullPage: true });
-    await press("Find and make them all");
-    await shows("still to be made", 90_000);
-    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-working.png`, fullPage: true });
-    await shows("I found 10 different graphics, used 11 times in all: 9 are ready and 1 moves like a graphic you already have.", 240_000);
-    expect(await page.$$("li[data-animation]")).toHaveLength(10);
-    await shows("Used 2 times");
-    await shows("You have it:");
-    await page.locator("li[data-animation]:last-child button[aria-expanded]").click();
-    await shows("already moves this way, so no second one was made");
+    await press("All motion graphics");
+    await press("Learn it");
+    await shows("3 techniques: 3 are ready to use.", 120_000);
+    expect(await page.$$("li[data-animation]")).toHaveLength(5);
+    // One shot has no pace to tell of.
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Its pace");
+    const looks = async () => (await asked()).filter((i) => /from 0 to 40 seconds/.test(i)).length;
+    const before = await looks();
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-done.png`, fullPage: true });
+
+    // What was asked for can be seen by itself.
+    await press("What you asked for 3");
+    expect(await page.$$("li[data-animation]")).toHaveLength(3);
+    await press("All 5");
+
+    // What else it holds is there to be made, and the video is not looked through again.
+    await shows("The video is not looked through again.");
+    await shows("Make all 2 that are left");
+    // A press that is refused says why, beside the button.
+    const many = path.join(path.dirname(app.scratch), "home", "Films", "Many.mp4");
+    await rename(many, `${many}.away`);
+    await press("Make all 2 that are left");
+    await page.waitForSelector('section[aria-labelledby="learned"] [role="alert"]', { timeout: 30_000 });
+    await rename(`${many}.away`, many);
+    expect(problems.splice(0).filter((p) => !p.startsWith("409 "))).toEqual([]);
+    // After a search that failed, what it had chosen and did not make is still counted: the button makes that too.
+    const signedOut = path.join(path.dirname(app.scratch), "signed-out");
+    await writeFile(signedOut, "");
+    await press("Make all 2 that are left");
+    await shows("2 are still to be made", 120_000);
+    await rm(signedOut);
+    await shows("Make all 2 that are left");
+    // With one kind shown, it makes what is left of that kind and nothing else.
+    await press("Transitions 1");
+    await press("Make the one that is left");
+    await shows("One technique: 1 is described in your library", 120_000);
+    await press("All 5");
+    expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(1);
+    await press("Make the one that is left");
+    await shows("5 techniques: 3 are ready to use and 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).", 120_000);
+    expect(await looks()).toBe(before);
+    expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(2);
 
     // What came of it is still told when the request itself is long forgotten.
     await page.reload({ waitUntil: "networkidle0" });
-    await shows("I found 10 different graphics");
+    await shows("2 are described in your library");
+    await press("Transitions 1");
+    expect(await page.$$("li[data-animation]")).toHaveLength(1);
+    expect(problems).toEqual([]);
+  });
+
+  it("shows described techniques apart from templates in the library, and lets a person name, star and delete one", { timeout: 120_000 }, async () => {
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "load" });
+    await shows("Described techniques");
+    await shows("there is no template to place in a video yet");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/library.png`, fullPage: true });
+    await press("Editing techniques 1");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Burst zoom");
+    await page.locator("button ::-p-text(Held breath)").click();
+    await shows("Use it when");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/technique.png` });
+    await press("Rename");
+    await page.locator('input[aria-label="Name"]').fill("Silence before a reveal");
+    await press("Save name");
+    await press("Make it a favourite");
+    await shows("A favourite");
+    await page.waitForFunction(() => document.querySelector('[role="dialog"], dialog')?.textContent?.includes("Silence before a reveal"), { timeout: 15_000 });
+    await press("Remove");
+    await press("Remove it");
+    await shows("Nothing of this kind yet.");
+    expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(1);
     expect(problems).toEqual([]);
   });
 });

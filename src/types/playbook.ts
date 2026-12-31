@@ -34,8 +34,8 @@ export interface PlaybookMusic {
 }
 
 /** The kinds of motion graphic that can be chosen for a video by itself: never a transition. */
-export type GraphicKind = Exclude<MotionCategory, "transition">;
-export const GRAPHIC_KINDS = CATEGORIES.filter((c): c is GraphicKind => c !== "transition");
+export type GraphicKind = Exclude<MotionCategory, "transition" | "effect">;
+export const GRAPHIC_KINDS = CATEGORIES.filter((c): c is GraphicKind => c !== "transition" && c !== "effect");
 export const GRAPHIC_ENERGIES = ["calm", "medium", "high", "any"] as const;
 export const GRAPHIC_PACES = ["slower", "as-designed", "faster"] as const;
 export const GRAPHIC_SIZES = ["smaller", "as-designed", "larger"] as const;

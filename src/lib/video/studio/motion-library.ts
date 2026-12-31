@@ -6,8 +6,8 @@
  */
 import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
-import type { GraphicSummary, JobStage, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
-import { clock, REFERENCE_LIMITS } from "@/lib/video/motion/reference-types";
+import type { GraphicSummary, JobStage, LibraryTechnique, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
+import { clock, REFERENCE_LIMITS, type Area } from "@/lib/video/motion/reference-types";
 import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
@@ -23,7 +23,7 @@ export const isMotionClip = (clip: Clip): boolean => clip.kind === "graphics" &&
 
 export const CATEGORY_LABELS: Record<MotionCategory, string> = {
   character: "Characters", title: "Titles", "lower-third": "Lower thirds", timeline: "Timelines", comparison: "Comparisons", statistic: "Numbers",
-  quote: "Quotes", list: "Lists", explainer: "Explainers", wellness: "Wellness", transition: "Transitions", other: "Other",
+  quote: "Quotes", list: "Lists", explainer: "Explainers", wellness: "Wellness", transition: "Transitions", effect: "Effects", other: "Other",
 };
 
 const STAGES: Record<JobStage, string> = {
@@ -34,7 +34,7 @@ const STAGES: Record<JobStage, string> = {
   choosing: "Choosing the techniques worth having",
   finding: "Looking through the whole video",
   studying: "Looking closely at how it moves",
-  comparing: "Comparing it with the graphics you have",
+  comparing: "Comparing them with what your library has",
   designing: "Designing the animation",
   checking: "Checking that it draws",
   looking: "Watching it back and putting right what is off",
@@ -42,7 +42,14 @@ const STAGES: Record<JobStage, string> = {
 };
 /** What is happening with a request now. Once something is saved it says that it can already be used. */
 export const jobStage = ({ stage, resultId, progress }: Pick<MotionJob, "stage" | "resultId" | "progress">): string =>
-  resultId ? "Ready to use. Taking one more look at it" : progress && progress.done < progress.total ? `${progress.of === "videos" ? "Video" : progress.of === "parts" ? "Part" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}` : STAGES[stage];
+  resultId
+    ? "Ready to use. Taking one more look at it"
+    : !progress || progress.done >= progress.total
+      ? STAGES[stage]
+      : // Several are worked on together, so what is told is how many are done.
+        progress.of === "techniques" || progress.of === "parts"
+        ? `${progress.done} of ${progress.total} ${progress.of} done. ${STAGES[stage]}`
+        : `${progress.of === "videos" ? "Video" : "Graphic"} ${progress.done + 1} of ${progress.total}. ${STAGES[stage]}`;
 
 /** The request that asks for a job once more: the same, or for a search or a research the rest of it. */
 export function againOf({ kind, instruction, brandId, graphicId, reference, researchId }: MotionJob): MotionAsk {
@@ -75,24 +82,42 @@ export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0
   return `This month: ${n(requests, "request")}, ${n(calls, "call")} to Claude on your subscription${outside > 0 ? "" : ", not billed separately"}. At list prices that is about $${estimatedUsd.toFixed(2)}${unpriced > 0 ? `, without ${n(unpriced, "stopped call")}` : ""}.${watched > 0 ? ` Gemini was asked to watch ${watched === 1 ? "once" : `${watched} times`}.` : ""}${outside > 0 ? ` ${n(outside, "call")} did not run on your plan alone and ${outside === 1 ? "was" : "were"} stopped: look at Usage in your claude.ai settings.` : ""}`;
 }
 
+/** The four parts of the creative library (#608), as people read them. */
+export const AREA_LABELS: Record<Area, string> = { graphic: "Motion graphics", transition: "Transitions", effect: "Visual effects", editing: "Editing techniques" };
+/** Where in the library a graphic is: a transition or an effect that can be drawn is a graphic too. */
+export const areaOf = (g: Pick<GraphicSummary, "category">): Area => (g.category === "transition" || g.category === "effect" ? g.category : "graphic");
+
 export interface LibraryFilter {
+  area: Area | null;
   query: string;
   category: MotionCategory | null;
   collection: string | null;
   favourites: boolean;
   brandId: string | null;
 }
-export const NO_FILTER: LibraryFilter = { query: "", category: null, collection: null, favourites: false, brandId: null };
+export const NO_FILTER: LibraryFilter = { area: null, query: "", category: null, collection: null, favourites: false, brandId: null };
 
 /** Every word of the search must be somewhere in the graphic's own words. A brand shows its graphics and those for every brand. */
 export function matching(graphics: readonly GraphicSummary[], filter: LibraryFilter): GraphicSummary[] {
   const words = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
   return graphics.filter((g) => {
+    if (filter.area && areaOf(g) !== filter.area) return false;
     if (filter.category && g.category !== filter.category) return false;
     if (filter.collection && g.collection !== filter.collection) return false;
     if (filter.favourites && !g.favourite) return false;
     if (filter.brandId && g.brandId !== null && g.brandId !== filter.brandId) return false;
     const text = [g.name, g.description, CATEGORY_LABELS[g.category], g.collection ?? "", ...g.tags].join(" ").toLowerCase();
+    return words.every((w) => text.includes(w));
+  });
+}
+
+/** The described techniques a search shows. They are for every brand, and have no kind or collection, so a filter on one of those leaves them out. */
+export function matchingTechniques(techniques: readonly LibraryTechnique[], filter: LibraryFilter): LibraryTechnique[] {
+  if (filter.category || filter.collection) return [];
+  const words = filter.query.toLowerCase().split(/\s+/).filter(Boolean);
+  return techniques.filter((t) => {
+    if ((filter.area && t.area !== filter.area) || (filter.favourites && !t.favourite)) return false;
+    const text = [t.name, t.summary, t.purpose, AREA_LABELS[t.area], t.use.useWhen, ...t.use.mood].join(" ").toLowerCase();
     return words.every((w) => text.includes(w));
   });
 }
