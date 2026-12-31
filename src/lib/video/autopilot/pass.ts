@@ -29,7 +29,7 @@ import { loudnessOf, picturesShown } from "@/lib/video/assistant/watch";
 import { DRAFT_VERSION } from "@/lib/video/render/draft";
 import { LAST_FILE, lastFacts, MEASURED_BY, takenBack, type LastFact, type Unmeasured } from "./last-file";
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, groundOf, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -4053,7 +4053,7 @@ export class Pass {
 
   private async background(): Promise<void> {
     const started = Date.now();
-    const input = backgroundInput(this.doc, this.deps.brand.colors);
+    const input = backgroundInput(this.doc, this.graphicsOnly && this.deps.brand.look ? groundOf(this.deps.brand.look) : this.deps.brand.colors);
     const fp = fingerprint({ kind: "background", unit: this.productionId, inputs: { generator: BACKGROUND_GENERATOR, background: input } });
     const current = backgroundMediaId(this.doc);
     const record = await this.deps.ledger.readStep(fp.fingerprint);

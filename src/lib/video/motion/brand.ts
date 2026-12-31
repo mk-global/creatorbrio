@@ -38,7 +38,14 @@ export function mix(a: string, b: string, share: number): string {
   return `#${from.map((c, i) => Math.round(c + (to[i] - c) * share).toString(16).padStart(2, "0")).join("")}`;
 }
 
-/** The brand's own colour that reads best on its background, when one reads well; else near-black or white. */
+/** The least contrast at which a shape can be told from the ground it is drawn on. */
+const SEEN = 1.5;
+
+/**
+ * The text is the brand's own colour that reads best on its background, when one reads well; else near-black or white.
+ * A primary or secondary colour that cannot be told from the background, as when a brand uses one colour for both,
+ * becomes a tone between the background and the text (#615): a bar or a card drawn in it would not be seen at all.
+ */
 export function brandStyle(brand: Pick<BrandConfig, "colors" | "fonts">): MotionStyle {
   const { colors, fonts } = brand;
   const background = hex(colors.background, "#ffffff");
@@ -49,7 +56,8 @@ export function brandStyle(brand: Pick<BrandConfig, "colors" | "fonts">): Motion
   const dark = "#14161a";
   const readable = [primary, secondary].filter((c) => contrast(c, background) >= 8).sort((a, b) => contrast(b, background) - contrast(a, background))[0];
   const text = readable ?? (contrast(dark, background) >= contrast("#ffffff", background) ? dark : "#ffffff");
-  const palette: Palette = { background, surface, primary, secondary, accent, text, muted: mix(text, background, 0.36) };
+  const seen = (color: string) => (contrast(color, background) >= SEEN ? color : mix(background, text, 0.34));
+  const palette: Palette = { background, surface, primary: seen(primary), secondary: seen(secondary), accent, text, muted: mix(text, background, 0.36) };
   return { palette, fonts: { heading: closestFont(fonts.heading), body: closestFont(fonts.body) } };
 }
 

@@ -58,7 +58,9 @@ import { SILENT_DB } from "./film-sound";
 import { piecesUs } from "./take-pieces";
 import type { SceneShot } from "./picture-layout";
 import { LABEL_SECONDS, type SceneLabel } from "./episode-labels";
+import { brandStyle, contrast } from "@/lib/video/motion/brand";
 import type { FilmStyle } from "@/lib/video/motion/film-look";
+import type { BrandConfig } from "@/types/brand";
 import type { PlacedGraphic } from "./graphics-layout";
 import { JOIN_FRAMES, roomPieces, type RoomBed } from "./room-tone";
 import type { Finding } from "./types";
@@ -77,6 +79,19 @@ const FALLBACK = { primary: "#1a1a2e", secondary: "#16213e" };
 export interface BackgroundInput {
   canvas: { width: number; height: number };
   colors: { primary: string; secondary: string };
+}
+
+/** The least contrast of the captions' white with the ground they are read on. */
+const READS_WHITE = 7;
+
+/**
+ * The background's colours in a video whose pictures are motion graphics (#615): the ground those are drawn on in the
+ * brand's look, so that the video does not change design each time one ends. The brand's own two colours where that
+ * ground is too light for the captions.
+ */
+export function groundOf(brand: Pick<BrandConfig, "colors" | "fonts">): { primary: string; secondary: string } {
+  const { background, surface } = brandStyle(brand).palette;
+  return Math.min(contrast(background, "#ffffff"), contrast(surface, "#ffffff")) >= READS_WHITE ? { primary: background, secondary: surface } : brand.colors;
 }
 
 /** The background's input, with colours a person typed reduced to safe hex values. */
