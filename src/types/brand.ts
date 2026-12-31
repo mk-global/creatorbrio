@@ -65,6 +65,10 @@ export interface BrandThumbnails {
   direction?: string;
   prefer?: BrandPattern[];
   avoid?: BrandPattern[];
+  /** What the person decided while making thumbnails and chose to keep for the next ones (#614). */
+  kept?: string[];
+  /** Concepts are prepared by themselves when a video of the brand is finished (#614); absent, only when asked for. */
+  automatic?: true;
 }
 
 export interface BrandConfig {

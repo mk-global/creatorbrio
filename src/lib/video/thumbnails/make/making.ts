@@ -1,0 +1,394 @@
+/**
+ * The work on one project (#614), from what it still lacks: `maker.ts` runs
+ * it. Whoever changes a step keeps this: what is done is stored at once, and a
+ * step that finds it done does nothing.
+ */
+import { getBrandById } from "@/lib/brand";
+import { ImageGenerationError } from "@/lib/image-service";
+import { AnswerRefused } from "@/lib/video/library/understanding/answer";
+import { visionReady } from "@/lib/vision/vision";
+import { STOPS, ThumbnailFailure, type ThumbnailCaller } from "../claude";
+import { all, NotInLibrary } from "../store";
+import type { Pattern } from "../types";
+import { brandSaid } from "./brand";
+import { changed, compose, review, Unusable, type Pictured } from "./compose";
+import type { Design, DesignChange } from "./design";
+import { factsOf } from "./facts";
+import { fitWords, paint, PaintFailure, type ReadPicture } from "./paint";
+import { keepAsset, momentAt, momentsOf, PictureFailure, takeFrom, type Film } from "./pictures";
+import { addVersion, currentOf, MAKE_LIMITS, type Asset, type Concept, type Project, type Wish, type Work } from "./project";
+import { askForChange, type Asked, type Desk } from "./change";
+import { givenSheet, type Sources } from "./sources";
+import { changeProject, listTemplates, keepBytes, newId, readBytes, readProject, type StoredProject } from "./store";
+import { think, type AtHand } from "./think";
+
+import type { Maker, MakerOptions } from "./maker";
+
+/** A failure in words for the person; nothing of the system's own. */
+export function said(error: unknown): { code: string; message: string } {
+  if (error instanceof ThumbnailFailure || error instanceof PictureFailure || error instanceof PaintFailure) return { code: error.code, message: error.message };
+  if (error instanceof ImageGenerationError) return { code: error.code, message: error.message };
+  if (error instanceof AnswerRefused || error instanceof Unusable) return { code: "unusable", message: "Claude did not give an answer that could be used. Go on to try again." };
+  return { code: "failed", message: "Something went wrong here. Go on to try again; what was done is kept." };
+}
+
+/** Pictures of a project, by id. */
+export const reader = (): ReadPicture => {
+  const held = new Map<string, ReturnType<typeof readBytes>>();
+  return (id) => {
+    const one = held.get(id) ?? readBytes(id);
+    held.set(id, one);
+    return one;
+  };
+};
+
+/** One project's work, from what it still lacks. */
+export class Making {
+  private project!: StoredProject;
+  private from!: Sources;
+  private patterns: Pattern[] = [];
+  private brand: string | null = null;
+  private readonly read = reader();
+
+  constructor(private readonly id: string, private readonly maker: Maker, private readonly signal: AbortSignal) {}
+
+  private readonly spent = (usd: number, outside?: boolean): void => {
+    void changeProject(this.id, (p) => {
+      p.usage.calls++;
+      p.usage.estimatedUsd = Math.round((p.usage.estimatedUsd + usd) * 1e4) / 1e4;
+      if (outside) p.usage.outside = (p.usage.outside ?? 0) + 1;
+    }).catch(() => undefined);
+  };
+  private async stage(stage: Work["stage"]): Promise<void> {
+    this.signal.throwIfAborted();
+    this.project = await changeProject(this.id, (p) => {
+      if (p.work) p.work.stage = stage;
+      return structuredClone(p);
+    });
+  }
+  private note(...notes: string[]): Promise<void> {
+    return changeProject(this.id, (p) => void (p.notes = [...new Set([...p.notes, ...notes.filter(Boolean)])].slice(-20)));
+  }
+
+  async all(anew: boolean): Promise<void> {
+    await this.stage("reading");
+    await this.about();
+    const waiting = this.project.concepts.some((c) => c.state !== "looked");
+    if (anew || !waiting) await this.ideas();
+    await this.stage("pictures");
+    await this.getPictures();
+    await this.stage("designing");
+    await this.design();
+    await this.stage("looking");
+    await this.look();
+  }
+
+  /** What every step needs: the brand in words, and the library's techniques, the preferred ones first. */
+  private async about(): Promise<void> {
+    const brand = this.project.brandId ? await getBrandById(this.project.brandId) : null;
+    this.brand = brand && brandSaid(brand);
+    const avoided = new Set(brand?.thumbnails?.avoid?.map((p) => p.id));
+    const liked = new Set([...(brand?.thumbnails?.prefer?.map((p) => p.id) ?? []), ...this.project.brief.patternIds]);
+    this.patterns = (await all("patterns")).filter((p) => p.preference !== "avoided" && !avoided.has(p.id)).map((p) => (liked.has(p.id) ? { ...p, preference: "preferred" as const } : p)).sort((a, b) => Number(b.preference === "preferred") - Number(a.preference === "preferred"));
+    this.from = await this.maker.sources(this.project);
+  }
+
+  /* ---------------- a change asked for ---------------- */
+
+  /** Answers how many wholly new concepts were asked for as well, if any. */
+  async change(turnId: string, conceptId: string, asked: Asked): Promise<{ count: number; words: string } | null> {
+    this.project = await readProject(this.id);
+    await this.about();
+    const draw = (design: Design) => paint(design, { read: this.read, width: 1280, format: "jpeg", signal: this.signal });
+    const numbered = this.project.concepts.map((concept, i) => ({ concept, n: i + 1, design: currentOf(concept)?.design })).filter((c): c is typeof c & { design: Design } => c.design !== undefined);
+    const here = numbered.find((c) => c.concept.id === conceptId);
+    if (!here) throw new NotInLibrary();
+    // The nearest others: a project may have two dozen by now.
+    const beside = numbered.filter((c) => c !== here).sort((a, b) => Math.abs(a.n - here.n) - Math.abs(b.n - here.n)).slice(0, 5).sort((a, b) => a.n - b.n);
+    const desk: Desk = {
+      ...here,
+      drawn: await draw(here.design),
+      story: this.project.story,
+      brand: this.brand,
+      beside: await Promise.all(beside.map(async (b) => ({ ...b, drawn: await draw(b.design) }))),
+      assets: this.project.assets.slice(-24),
+      sheets: await Promise.all((this.project.sheets ?? []).map(async (s) => (await this.read(s)).bytes)),
+      talk: this.project.talk,
+      hand: { finds: this.from.finds, frames: this.project.frames.length, cuts: await visionReady(), makes: (await this.maker.pictures()) !== null },
+      lessons: [],
+    };
+    let answer = await askForChange(asked, desk, [], [], this.maker.call, this.signal, this.spent);
+    if (answer.wishes.length > 0) {
+      const got: Pictured[] = [];
+      const problems: string[] = [];
+      for (const wish of answer.wishes) {
+        const result = await grant(wish, this.project, this.from, this.maker.pictures, this.signal, this.spent);
+        if ("problem" in result) {
+          problems.push(`${wish.words || wish.key}: ${result.problem}`);
+          continue;
+        }
+        this.project = await changeProject(this.id, (p) => (keepResult(p, undefined, result), structuredClone(p)));
+        got.push({ asset: result.asset, what: wish.words, bytes: (await this.read(result.asset.id)).bytes });
+      }
+      answer = await askForChange(asked, desk, got, problems, this.maker.call, this.signal, this.spent);
+    }
+    const { assets } = this.project;
+    const base = answer.beginFrom === null ? null : (desk.beside.find((b) => b.n === answer.beginFrom)?.design ?? null);
+    const known = new Set((await factsOf(here.design, this.read, this.signal)).map((f) => f.key));
+    const done = async (from: Design, change: DesignChange) => {
+      const next = changed(from, change, assets);
+      const fitted = (await fitWords(next.design, "fill", { read: this.read, only: resized(from, next.design), signal: this.signal })).design;
+      return { ...next, design: fitted };
+    };
+    let next = await done(base ?? here.design, answer.change);
+    // Only what the change itself brought about is put right, once.
+    const wrong = next.touched.length > 0 ? (await factsOf(next.design, this.read, this.signal)).filter((f) => !known.has(f.key)) : [];
+    if (wrong.length > 0) {
+      const [fixed] = await review([{ concept: here.concept, design: next.design, drawn: await draw(next.design), facts: [...wrong.map((f) => f.says), `The person just asked: "${asked.words}". Put right only what was measured, and keep what they asked for.`], pictures: assets.filter((a) => next.design.layers.some((l) => l.kind === "picture" && l.picture === a.id)) }], this.maker.call, this.signal, this.spent).catch((error: unknown) => {
+        if (this.signal.aborted) throw error;
+        return [null];
+      });
+      if (fixed) {
+        const better = await done(next.design, fixed.change);
+        next = { design: better.design, touched: [...new Set([...next.touched, ...better.touched])], held: next.held };
+      }
+    }
+    const variations = await Promise.all(answer.variations.map(async (v) => ({ ...v, ...(await done(base ?? here.design, v.change)) })));
+    const at = new Date().toISOString();
+    return changeProject(this.id, (p) => {
+      const concept = p.concepts.find((c) => c.id === conceptId);
+      const turn = p.talk.find((t) => t.id === turnId);
+      if (!concept || !turn) return null;
+      const now = currentOf(concept)!.design;
+      const design = next.touched.length === 0 && !base ? null : JSON.stringify(now) === JSON.stringify(here.design) ? next.design : merged(here.design, next.design, now);
+      const heldSaid = next.held.length > 0 ? ` ${next.held.map((n) => `"${n}"`).join(" and ")} ${next.held.length === 1 ? "is" : "are"} locked and stayed as ${next.held.length === 1 ? "it was" : "they were"}.` : "";
+      if (design) {
+        const id = newId("ver");
+        addVersion(concept, { id, design, said: asked.words.slice(0, 160), by: "asked", at });
+        turn.version = id;
+      }
+      if (answer.titles.length > 0 || answer.title) concept.titles = [...new Set([...(answer.title ? [answer.title] : []), ...concept.titles, ...answer.titles])].slice(0, 16);
+      if (answer.title && !p.brief.titleLocked) concept.title = answer.title;
+      const after = p.concepts.indexOf(concept) + 1;
+      const made = variations
+        .filter((v) => v.touched.length > 0)
+        .slice(0, MAKE_LIMITS.concepts - p.concepts.length)
+        .map((v): Concept => {
+          const c: Concept = { ...structuredClone(concept), id: newId("con"), name: v.name, idea: v.idea || concept.idea, versions: [], current: null, of: concept.id, state: "looked", createdAt: at };
+          addVersion(c, { id: newId("ver"), design: v.design, said: v.idea || asked.words.slice(0, 160), by: "asked", at });
+          return c;
+        });
+      p.concepts.splice(after, 0, ...made);
+      Object.assign(turn, { state: "done", said: `${answer.said || (design ? "Done." : "Nothing was changed.")}${heldSaid}`, touched: next.touched, ...(made.length > 0 ? { made: made.map((c) => c.id) } : {}), ...(answer.keep && p.brandId ? { keep: answer.keep } : {}) });
+      return answer.concepts;
+    });
+  }
+
+  /* ---------------- ideas ---------------- */
+
+  private async ideas(): Promise<void> {
+    const work = this.project.work!;
+    const film = this.from.film;
+    let looked: Awaited<ReturnType<typeof momentsOf>> = { moments: [], sheets: [] };
+    if (film) {
+      // A video that cannot be read costs its pictures, not the thumbnail.
+      looked = await momentsOf(film, this.signal).catch(async (error: unknown) => {
+        if (this.signal.aborted || !(error instanceof PictureFailure)) throw error;
+        await this.note(error.message);
+        return { moments: [], sheets: [] };
+      });
+      const sheets = await Promise.all(looked.sheets.map((bytes) => keepBytes({ bytes, type: "image/jpeg" })));
+      await changeProject(this.id, (p) => void Object.assign(p, { frames: looked.moments, sheets }));
+    }
+    const script = await this.from.words(this.signal);
+    if (this.from.notes.length > 0) await this.note(...this.from.notes);
+    if (script && !this.project.brief.script) await changeProject(this.id, (p) => void (p.brief.script = script.slice(0, MAKE_LIMITS.script)));
+    const makes = await this.maker.pictures();
+    const given = this.project.assets.filter((a) => a.kind === "given" || a.kind === "logo");
+    const hand: AtHand = {
+      sheets: looked.sheets,
+      frames: looked.moments.length,
+      given: given.length > 0 ? { sheet: await givenSheet(given), ids: given.map((a) => a.id) } : null,
+      finds: this.from.finds,
+      makes: makes !== null,
+      cuts: await visionReady(),
+      script,
+      patterns: this.patterns,
+      lessons: await this.from.lessons(),
+      brand: this.brand,
+    };
+    await this.stage("thinking");
+    const thought = await think(this.project, work, hand, this.maker.call, this.signal, this.spent);
+    if (thought.concepts.length === 0) throw new Unusable();
+    const at = new Date().toISOString();
+    await changeProject(this.id, (p) => {
+      p.story ??= thought.story;
+      if (thought.note) p.notes = [...new Set([...p.notes, thought.note])].slice(-20);
+      if (p.name === "") p.name = (p.brief.title || thought.concepts[0].titles[0] || thought.concepts[0].name).slice(0, MAKE_LIMITS.name);
+      for (const c of thought.concepts) p.concepts.push({ id: newId("con"), ...c, title: c.titles[0], versions: [], current: null, state: "planned", createdAt: at });
+    });
+  }
+
+  /* ---------------- pictures ---------------- */
+
+  private async getPictures(): Promise<void> {
+    for (const concept of this.project.concepts.filter((c) => c.state === "planned")) {
+      for (const wish of concept.wishes.filter((w) => !w.got)) {
+        const result = await grant(wish, this.project, this.from, this.maker.pictures, this.signal, this.spent);
+        this.project = await changeProject(this.id, (p) => {
+          const w = p.concepts.find((c) => c.id === concept.id)?.wishes.find((x) => x.key === wish.key);
+          keepResult(p, w, result);
+          return structuredClone(p);
+        });
+      }
+      await changeProject(this.id, (p) => void Object.assign(p.concepts.find((c) => c.id === concept.id) ?? {}, { state: "pictured" }));
+    }
+  }
+
+  /* ---------------- designs ---------------- */
+
+  private async design(): Promise<void> {
+    const base = this.project.brief.templateId ? ((await listTemplates()).find((t) => t.id === this.project.brief.templateId)?.design ?? null) : null;
+    const todo = this.project.concepts.filter((c) => c.state === "pictured");
+    const failures: unknown[] = [];
+    // At the same time: each is a call of its own, and a person waits for the first one.
+    await Promise.all(
+      todo.map(async (concept) => {
+        try {
+          const made = await designOne(concept, this.project, { brand: this.brand, patterns: this.patterns, base, words: [this.project.brief.words, this.project.work?.words].filter(Boolean).join(" ") }, this.maker.call, this.read, this.signal, this.spent);
+          await changeProject(this.id, (p) => {
+            const c = p.concepts.find((x) => x.id === concept.id);
+            if (!c) return;
+            addVersion(c, { id: newId("ver"), design: made.design, said: made.said || "The first design", by: "made", at: new Date().toISOString() });
+            c.state = "designed";
+          });
+        } catch (error) {
+          if (this.signal.aborted) throw error;
+          failures.push(error);
+          await changeProject(this.id, (p) => void Object.assign(p.concepts.find((c) => c.id === concept.id) ?? {}, { problem: said(error).message }));
+        }
+      })
+    );
+    // One that failed can be gone on with; the others are shown. What would stop every call stops the work.
+    const stop = failures.find((f) => f instanceof ThumbnailFailure && STOPS.includes(f.code)) ?? (failures.length === todo.length ? failures[0] : undefined);
+    if (stop) throw stop;
+    if (failures.length > 0) await this.note(`${failures.length === 1 ? "One concept" : `${failures.length} concepts`} could not be designed. Go on to try again.`);
+  }
+
+  private async look(): Promise<void> {
+    // Nothing the person has changed by now is touched.
+    const todo = this.project.concepts.filter((c) => c.state === "designed" && c.versions.length === 1);
+    if (todo.length === 0) return;
+    const items = [];
+    for (const concept of todo) {
+      const design = currentOf(concept)!.design;
+      const assets = usedBy(concept, this.project.assets);
+      items.push({ concept, design, drawn: await paint(design, { read: this.read, width: 1280, format: "jpeg", signal: this.signal }), facts: (await factsOf(design, this.read, this.signal)).map((f) => f.says), pictures: assets });
+    }
+    let seen: Awaited<ReturnType<typeof review>>;
+    try {
+      seen = await review(items, this.maker.call, this.signal, this.spent);
+    } catch (error) {
+      if (this.signal.aborted || (error instanceof ThumbnailFailure && STOPS.includes(error.code))) throw error;
+      // The designs are there; only their second look is not.
+      seen = items.map(() => null);
+    }
+    for (const [i, item] of items.entries()) {
+      const answer = seen[i];
+      const next = answer && changed(item.design, answer.change, item.pictures);
+      const design = next && next.touched.length > 0 ? (await fitWords(next.design, "fill", { read: this.read, only: resized(item.design, next.design), signal: this.signal })).design : null;
+      await changeProject(this.id, (p) => {
+        const c = p.concepts.find((x) => x.id === item.concept.id);
+        if (!c) return;
+        c.state = "looked";
+        if (design && c.versions.length === 1) addVersion(c, { id: newId("ver"), design, said: "Looked at once more and improved", by: "made", at: new Date().toISOString() });
+      });
+    }
+  }
+}
+
+/** The pictures a concept has: what its wishes became, and what its design shows. */
+export function usedBy(concept: Concept, assets: readonly Asset[]): Asset[] {
+  const ids = new Set([...concept.wishes.flatMap((w) => w.got ?? []), ...(currentOf(concept)?.design.layers.flatMap((l) => (l.kind === "picture" && l.picture ? [l.picture] : [])) ?? [])]);
+  return assets.filter((a) => ids.has(a.id));
+}
+
+/** The text layers whose words, font or place are not what they were, and so need their size worked out. */
+export function resized(was: Design, is: Design): Set<string> {
+  const key = (d: Design) => new Map(d.layers.flatMap((l) => (l.kind === "text" ? [[l.id, JSON.stringify([l.text, l.font, l.weight, l.w, l.h, l.line, l.spacing, l.caps, l.italic])] as const] : [])));
+  const old = key(was);
+  return new Set([...key(is)].filter(([id, k]) => old.get(id) !== k).map(([id]) => id));
+}
+
+/** What was changed from `was` to `made`, done to a design the person has changed by hand meanwhile: their changes stay. */
+export function merged(was: Design, made: Design, now: Design): Design {
+  const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+  const layers = made.layers.flatMap((l) => {
+    const [before, mine] = [was.layers.find((x) => x.id === l.id), now.layers.find((x) => x.id === l.id)];
+    if (!before) return [l];
+    if (!mine) return [];
+    return [same(before, mine) ? l : mine];
+  });
+  for (const mine of now.layers) if (!was.layers.some((l) => l.id === mine.id)) layers.push(mine);
+  return { ground: same(was.ground, now.ground) ? made.ground : now.ground, layers };
+}
+
+export type Granted = { asset: Asset; also: Asset[] } | { problem: string };
+
+/** Records what a wish became in its project. */
+export function keepResult(project: Project, wish: Wish | undefined, result: Granted): void {
+  if ("problem" in result) {
+    if (wish) wish.problem = result.problem;
+    return;
+  }
+  for (const a of [...result.also, result.asset]) if (!project.assets.some((o) => o.id === a.id)) project.assets.push(a);
+  if (wish) {
+    wish.got = result.asset.id;
+    delete wish.problem;
+  }
+}
+
+/** Gets one picture. What cannot be had is told and left out; only a stop ends the work. */
+export async function grant(wish: Wish, project: Pick<Project, "assets" | "frames">, from: Sources, pictures: NonNullable<MakerOptions["pictures"]>, signal: AbortSignal, spent: (usd: number) => void): Promise<Granted> {
+  const film: Film | null = from.film;
+  try {
+    let whole: Asset | undefined;
+    if (wish.from === "given") whole = project.assets.find((a) => a.id === wish.asset);
+    else if (wish.from === "film") {
+      const moment = project.frames.find((f) => f.n === wish.frame);
+      if (film && moment) whole = project.assets.find((a) => a.kind === "film" && a.from?.atUs === moment.atUs && !a.from.part && a.from.video === film.name) ?? (await momentAt(film, moment.atUs, signal));
+    } else if (wish.from === "find") {
+      const found = await from.find(wish.words, signal, spent);
+      whole = found && (await keepAsset(found.bytes, { kind: "film", name: found.name, from: { mediaId: found.mediaId, atUs: found.atUs, video: found.name } }, signal));
+    } else {
+      const make = await pictures();
+      if (!make) return { problem: "The local image service is not running, so this picture was not made." };
+      whole = await keepAsset(await make(wish, signal), { kind: "made", name: wish.words.slice(0, 120), from: { prompt: wish.words, model: "local image service" } }, signal);
+    }
+    if (!whole) return { problem: wish.from === "find" ? "No moment was found that shows this." : "This picture is not there any more." };
+    if (!wish.part && !wish.cut) return { asset: whole, also: [] };
+    try {
+      return { asset: await takeFrom(whole, { part: wish.part, cut: wish.cut }, signal), also: [whole] };
+    } catch (error) {
+      if (signal.aborted || !(error instanceof PictureFailure) || !wish.cut) throw error;
+      // What cannot be cut out is still a picture.
+      return { asset: wish.part ? await takeFrom(whole, { part: wish.part }, signal) : whole, also: [whole] };
+    }
+  } catch (error) {
+    if (signal.aborted) throw error;
+    return { problem: said(error).message };
+  }
+}
+
+export async function designOne(concept: Concept, project: Pick<Project, "assets" | "story">, about: { brand: string | null; patterns: readonly Pattern[]; base: Design | null; words: string }, call: ThumbnailCaller, read: ReadPicture, signal: AbortSignal, spent: (usd: number) => void): Promise<{ design: Design; said: string }> {
+  const pictures: Pictured[] = [];
+  for (const w of concept.wishes) {
+    const asset = w.got ? project.assets.find((a) => a.id === w.got) : undefined;
+    if (asset && !pictures.some((p) => p.asset.id === asset.id)) pictures.push({ asset, what: w.from === "make" ? "" : w.words, bytes: (await read(asset.id)).bytes });
+  }
+  const named = new Set(concept.patterns.map((p) => p.id));
+  const missing = concept.wishes.filter((w) => !w.got).map((w) => `${w.words} (${w.problem ?? "not there"})`);
+  const made = await compose(concept, { story: project.story, ...about, patterns: about.patterns.filter((p) => named.has(p.id)), missing }, pictures, call, signal, spent);
+  return { ...made, design: (await fitWords(made.design, "fill", { read, signal })).design };
+}
+
