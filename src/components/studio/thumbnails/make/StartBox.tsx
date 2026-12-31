@@ -150,7 +150,7 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
         <p className={cn("mt-3 text-[13.5px]", error ? "text-alert" : "text-graphite")} role={error ? "alert" : undefined}>
           {error ?? (
             <>
-              You get different reasons to click, each with titles, ready to change.{" "}
+              You get different reasons to click, each with titles, ready to change. What you give goes to Claude as text and small pictures.{" "}
               <button type="button" className="font-medium text-ink underline underline-offset-4" disabled={busy} onClick={() => void begin(false)}>
                 {has("templateId") ? "Or open the template and do it yourself" : "Or begin with an empty picture"}
               </button>

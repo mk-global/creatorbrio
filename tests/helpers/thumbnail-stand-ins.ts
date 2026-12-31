@@ -61,9 +61,13 @@ export async function youtubeStandIn(setEnv: (name: string, value: string) => vo
   return Object.assign(state, { close: () => new Promise<void>((done) => void (server.closeAllConnections(), server.close(() => done()))) });
 }
 
-export type Kind = "study" | "group" | "write" | "find" | "ask";
+export type Kind = "study" | "group" | "write" | "find" | "ask" | "meant" | "overview" | "look" | "check" | "choose";
 export const kindOf = (call: ThumbnailCall): Kind =>
-  call.web ? "find" : call.system.includes('"seen":[') ? "study" : call.system.includes('"drafts":{"D1"') ? "group" : call.system.includes('"techniques":[') ? "ask" : "write";
+  call.web ? "find" : (Object.entries(INSIDE).find(([, shape]) => call.system.includes(shape))?.[0] as Kind | undefined) ?? usualKind(call);
+/** The calls that look inside a video (#613), by the shape each asks for. */
+const INSIDE = { meant: '{"meant":', overview: '{"stretches":', look: '"pictures":[4,5]', check: '"take":"a"', choose: '"more":[{"text"' };
+const usualKind = (call: ThumbnailCall): Kind =>
+  call.system.includes('"seen":[') ? "study" : call.system.includes('"drafts":{"D1"') ? "group" : call.system.includes('"techniques":[') ? "ask" : "write";
 export const wordsOf = (call: ThumbnailCall): string => call.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
 /** How many thumbnails a study call holds. */
 export const studied = (call: ThumbnailCall): number => call.content.filter((c) => c.type === "text" && /^\d+\. /.test(c.text)).length;
@@ -102,6 +106,12 @@ export function claudeStandIn(): ClaudeStandIn {
       const place = (name: string) => known(name) ?? `N${names.indexOf(name) + 1}`;
       return { new: names.filter((n) => !known(n)).map((n) => ({ key: place(n), name: n, family: "Contrast", what: `${n}, for any subject.` })), drafts: Object.fromEntries(drafts.map((d) => [`D${d[1]}`, [place(d[2])]])) };
     }
+    if (kind === "meant") return { meant: "inside" };
+    if (kind === "overview") return { stretches: [] };
+    if (kind === "look") return { about: "", examples: [], lessons: [] };
+    if (kind === "check") return { seen: [...words.matchAll(/^(\d+)a?\. /gm)].map((m) => ({ n: Number(m[1]), take: "a", thumbnail: true, why: "", box: null, covered: "", over: null, sure: true, same: null, library: false })) };
+    // Everything, as for a wish that asks for all of it.
+    if (kind === "choose") return { examples: [...words.matchAll(/^(\d+)\. at /gm)].map((m) => Number(m[1])), lessons: [...words.matchAll(/^L(\d+)\. at /gm)].map((m) => Number(m[1])), more: [], known: {}, note: "All of it." };
     if (kind === "find") return { searched: true, channels: [], videos: [] };
     if (kind === "ask") return { techniques: [{ n: "P1", why: "It fits." }, { n: "P99", why: "It does not exist." }], references: [{ n: "R1", why: "It shows it." }], note: "" };
     const ids = [...words.matchAll(/^(T?\d+)\. /gm)].map((m) => m[1]);

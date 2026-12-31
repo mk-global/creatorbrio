@@ -10,7 +10,7 @@ import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import type { Pattern, Template, ThumbnailReference } from "@/lib/video/thumbnails/types";
+import type { Lesson, Pattern, ThumbnailReference } from "@/lib/video/thumbnails/types";
 import { appBrowser, appBrowserTestMissing, inCi } from "./helpers/app-browser";
 import { startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 import { drawn } from "./helpers/thumbnail-stand-ins";
@@ -18,6 +18,7 @@ import { drawn } from "./helpers/thumbnail-stand-ins";
 const MISSING = appBrowserTestMissing();
 const SHOTS = process.env.CREATORBRIO_TEST_SCREENSHOTS;
 const AT = "2026-12-01T00:00:00.000Z";
+const VIEWED = `viw-${"0".repeat(32)}`;
 
 const pattern = (id: string, name: string, over: Partial<Pattern> = {}): Pattern => ({
   id, name, family: "Contrast", what: `${name}, for any subject.`, why: "It leaves a question open.", make: "Choose one thing and leave the rest out.", avoid: "When the video does not answer it.", title: "It names what the picture leaves out.", fits: ["explainer"],
@@ -73,6 +74,9 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
   it("is a section of its own, says what it understood, and keeps pictures whose study could not run", { timeout: 120_000 }, async () => {
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle2" });
     await page.locator('::-p-aria([name="Thumbnails"][role="link"])').click();
+    // Making comes first; the library is its other side.
+    await shows("What is the video about?");
+    await press("Library");
     await shows("What should it learn from?");
     await page.type("#learn-from", "https://example.com/a.jpg");
     await shows("This is not the address of a YouTube video or channel");
@@ -136,33 +140,80 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     expect(await page.$eval(brand, (s) => (s as HTMLSelectElement).value)).toBe("prefer");
   });
 
-  it("opens a layout as a template that is changed by hand and by keyboard, and stays changed", { timeout: 120_000 }, async () => {
+  it("leads from a pattern to making a thumbnail with it", { timeout: 120_000 }, async () => {
     await open("&pattern=pat-1");
-    await press("Open as a template");
-    await shows("CreatorBrio does not make a finished thumbnail from it yet.");
-    const stored = async () => (await read<Template>("templates"))[0];
-    const headline = async () => (await stored()).parts.find((p) => p.role === "headline")!;
-    const words = await page.waitForSelector('button[aria-label^="Words"]');
-    const box = (await words!.boundingBox())!;
-    await page.mouse.move(box.x + 20, box.y + 20);
+    await press("Make one with this");
+    await shows("What is the video about?");
+    await shows("One lone object");
+  });
+
+  it("shows what a video taught, its thumbnails with their moment, and lets the person put them right", { timeout: 120_000 }, async () => {
+    const references = await read<ThumbnailReference>("references");
+    const showing = (n: number, as: "before" | "after", sure: boolean) => ({ viewing: VIEWED, n, video: "lesson.mp4", atUs: 2_000_000, fromUs: 1_000_000, untilUs: 4_000_000, box: [10, 15, 50, 20] as [number, number, number, number], as, set: "a", covered: n === 2 ? "a hand on the left" : "", says: `Said of number ${n}`, sure });
+    Object.assign(references[1], { kind: "shown", shown: [showing(1, "before", true)] });
+    Object.assign(references[2], { kind: "shown", shown: [showing(2, "after", false)] });
+    await writeFile(at("references"), JSON.stringify({ items: references }));
+    const viewings = path.join(app.dataDir, "thumbnail-library", "viewings");
+    await mkdir(path.join(viewings, VIEWED), { recursive: true });
+    await writeFile(path.join(viewings, `${VIEWED}.json`), JSON.stringify({ id: VIEWED, name: "lesson.mp4", videoId: null, durationUs: 9e6, about: "", heard: "speech", said: [], examples: [], lessons: [], complete: true, createdAt: AT }));
+    await writeFile(path.join(viewings, VIEWED, "at-2000.jpg"), await drawn(40, { width: 360, height: 640 }));
+    const lesson = (id: string, over: Partial<Lesson>): Lesson => ({ id, text: "Show one thing.", basis: "claimed", applies: "", patterns: ["pat-1"], examples: [], from: { viewing: VIEWED, n: 1, video: "lesson.mp4", videoId: null, atUs: 2_000_000 }, sources: [], addedAt: AT, ...over });
+    await writeFile(at("lessons"), JSON.stringify({ items: [lesson("les-1", { examples: [references[1], references[2]].map((r, i) => ({ what: "x", as: i ? "after" : "before", atUs: 2_000_000, referenceId: r.id })) }), lesson("les-2", { text: "Yellow gets more clicks.", performance: true, patterns: [] })] }));
+
+    await open("&view=lessons");
+    await shows("Show one thing.");
+    await shows("How something performed cannot be checked here.");
+    await shot("thumbnails-lessons");
+    await press("Correct the lesson: Show one thing.");
+    await page.locator('textarea[aria-label="The lesson"]').fill("Show one thing only.");
+    await press("Save");
+    await eventually(async () => expect((await read<Lesson>("lessons"))[0]).toMatchObject({ text: "Show one thing only.", corrected: ["text", "applies"] }));
+    await press("See them side by side");
+    await shows("In the video it was shown in");
+    await shows("Said of number 1");
+
+    await open("&pattern=pat-1");
+    await shows("What videos teach about it");
+
+    await open(`&reference=${references[2].id}`);
+    await shows("Partly hidden: a hand on the left. Nothing was filled in.");
+    await shows("It is not certain that this is a whole thumbnail.");
+    await press("Its edges are wrong");
+    const moment = await page.waitForSelector('[aria-label^="Its edges."]');
+    await moment!.scrollIntoView();
+    const box = (await moment!.boundingBox())!;
+    await page.mouse.move(box.x + box.width * 0.2, box.y + box.height * 0.3);
     await page.mouse.down();
-    await page.mouse.move(box.x + 20, box.y + 120, { steps: 4 });
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.6, { steps: 4 });
     await page.mouse.up();
-    await eventually(async () => expect((await headline()).y).toBeGreaterThan(30));
-    const y = (await headline()).y;
-    await words!.focus();
-    await page.keyboard.press("ArrowDown");
-    await eventually(async () => expect((await headline()).y).toBeCloseTo(y + 1, 1));
-    await page.locator("textarea").fill("It fell");
-    await eventually(async () => expect((await headline()).text).toBe("It fell"));
-    await shot("thumbnails-template");
-    await page.reload({ waitUntil: "networkidle2" });
-    await shows("It fell");
+    await shot("thumbnails-edges");
+    await press("Cut it out");
+    await eventually(async () => {
+      const [s] = (await read<ThumbnailReference>("references"))[2].shown!;
+      expect(s.sure).toBe(true);
+      [20, 30, 60, 30].forEach((v, i) => expect(Math.abs(s.box[i] - v)).toBeLessThan(1.5));
+    });
+    await page.waitForFunction(() => !document.body.innerText.includes("It is not certain that this"));
+    await press("Before and after");
+    await shows("Said of number 2");
+  });
+
+  it("says what can be done with a video from elsewhere, and takes the wish along", { timeout: 120_000 }, async () => {
+    await open();
+    await page.type("#learn-from", "Find every thumbnail in https://www.instagram.com/reel/abc/");
+    await shows("Nothing is taken from Instagram.");
+    await press("Choose the file");
+    await shows("Learn from a video");
+    expect(await page.$eval("#video-wish", (t) => (t as HTMLTextAreaElement).value)).toBe("Find every thumbnail in this video");
+    await shot("thumbnails-elsewhere");
+    await page.keyboard.press("Escape");
+    await page.locator("#learn-from").fill("What does he teach in https://www.youtube.com/watch?v=video000001");
+    await shows("a free Gemini key is needed");
   });
 
   it("fits a narrow window, and never ran into an error", { timeout: 120_000 }, async () => {
     await page.setViewport({ width: 420, height: 900 });
-    for (const query of ["", "&view=references", "&view=collections", "&pattern=pat-1", `&reference=${(await read<ThumbnailReference>("references"))[1].id}`]) {
+    for (const query of ["", "&view=references", "&view=lessons", "&view=collections", "&pattern=pat-1", `&reference=${(await read<ThumbnailReference>("references"))[1].id}`]) {
       await open(query);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth), query).toBeLessThanOrEqual(0);
     }

@@ -431,7 +431,9 @@ describe("what is on this computer", () => {
     // Nobody made it as a thumbnail, so it is no evidence of a technique.
     expect(await patterns()).toEqual([]);
     expect(new Set((await references()).map((r) => r.kind))).toEqual(new Set(["frame"]));
-    expect(wordsOf(claude.calls[0].call)).toContain("nobody made as a thumbnail");
+    // It was looked inside first, and showed none.
+    expect(claude.calls[0].kind).toBe("look");
+    expect(wordsOf(claude.calls.find((c) => c.kind === "study")!.call)).toContain("nobody made as a thumbnail");
 
     const covered = path.join(workdir, "covered.mp4");
     const cover = path.join(workdir, "its-cover-art.jpg");

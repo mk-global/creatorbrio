@@ -19,6 +19,8 @@ import type { RenderPlan } from "@/lib/video/render/plan";
 import { loadPictures } from "@/lib/video/render/pictures";
 import type { Production } from "@/types/production";
 import { ThumbnailFailure } from "../claude";
+import { lessonLine, lessonsFor } from "../lessons";
+import { all } from "../store";
 import type { Film } from "./pictures";
 import type { Asset } from "./project";
 import { readBytes, type StoredProject } from "./store";
@@ -36,8 +38,8 @@ export interface Sources {
   /** The collection moments can be looked for in, by name. */
   finds: string | null;
   find(words: string, signal: AbortSignal, spent: (usd: number) => void): Promise<FoundPicture | undefined>;
-  /** What was learned from presenters, as lines. */
-  lessons(): Promise<string[]>;
+  /** What presenters teach that fits these patterns and words, as lines. */
+  lessons(patternIds: readonly string[], words: string): Promise<string[]>;
   /** What the person should know of how it was read. */
   notes: string[];
 }
@@ -54,7 +56,7 @@ export function alive(pid: number): boolean {
 export async function sourcesOf(project: StoredProject): Promise<Sources> {
   const ctx = apiContext();
   const { brief } = project;
-  const sources: Sources = { film: null, words: async () => brief.script, finds: null, find: async () => undefined, lessons: async () => [], notes: [] };
+  const sources: Sources = { film: null, words: async () => brief.script, finds: null, find: async () => undefined, lessons: async (ids, words) => lessonsFor(await all("lessons"), ids, words).map(lessonLine), notes: [] };
   let collectionId = brief.collectionId;
   if (brief.productionId) {
     const loaded = await ctx.store.load(brief.productionId);

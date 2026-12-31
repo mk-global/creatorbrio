@@ -191,7 +191,7 @@ export default function SettingsPage() {
         >
           <p>
             Optional. Motion Graphics can learn from public videos on YouTube, and research a subject&apos;s channels, with a Gemini API key of your own. Google&apos;s
-            Gemini watches the video; CreatorBrio never downloads it. Whether the key works is only known when a video is watched.
+            Gemini watches the video; CreatorBrio never downloads it. Thumbnails uses it for what is shown and explained inside a video. Whether the key works is only known when a video is watched.
           </p>
           <p>
             A key from Google AI Studio in a project without billing is free. Its requests are limited, it is often overloaded, and Google may use what it is sent to
@@ -286,8 +286,14 @@ export default function SettingsPage() {
           </p>
           <p>
             When you name channels, videos or a subject in Thumbnails, YouTube is asked for the titles, channels and thumbnails of the videos, what to search for goes to Claude, whose web search looks for them, and small copies of the thumbnails
-            with their titles and channels go to Claude to be studied. Of pictures, folders and videos on this computer, small copies of the pictures are sent, never their names or places. When you ask the library something, your
+            with their titles and channels go to Claude to be studied. Of pictures, folders and videos on this computer, small copies of the pictures are sent, never their names or places. Of a video you want to learn from, still pictures from all of it and what is said in it, as text, go to Claude, and never its sound; with what you want from it, what was kept of
+            that video goes to Claude again. When you give the address of a video on YouTube together with what you want from it, your words go to Claude, and if you mean what is shown inside it, Google&apos;s Gemini is sent the address and the same fixed instructions
+            for every video, and what it found goes to Claude. When you ask the library something, your
             question, what it knows in words, and the name, audience, style words and thumbnail preferences of the brand you chose go to Claude. YouTube&apos;s thumbnails are shown from YouTube and never kept.
+          </p>
+          <p>
+            Making a thumbnail sends Claude what you wrote, the title, the script or what is said in the video as text, small pictures of its moments, the pictures you gave, the designs made so far and what you ask of them, what the library knows in words, and the
+            brand&apos;s name, colours, fonts, style words and thumbnail preferences. A file&apos;s place, the video itself, its sound and other people&apos;s thumbnails are never sent. When a brand prepares thumbnails for finished videos, that happens by itself for each of them.
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about

@@ -8,10 +8,9 @@
  * - a TEMPLATE is a layout a person opened, with words and colours to edit.
  */
 
-import type { ImageValue } from "@/lib/video/motion/types";
 
-/** What a reference's picture is. A frame is never called a thumbnail. */
-export const PICTURE_KINDS = ["published", "picture", "cover", "frame"] as const;
+/** What a reference's picture is. A frame is never called a thumbnail; one that is `shown` was presented inside a video, and cut out of it. */
+export const PICTURE_KINDS = ["published", "picture", "cover", "frame", "shown"] as const;
 export type PictureKind = (typeof PICTURE_KINDS)[number];
 
 export const FIELDS = ["film_tv", "explainer", "science", "business", "history", "technology", "psychology", "wellness", "news", "sport", "gaming", "food", "travel", "lifestyle", "other"] as const;
@@ -78,6 +77,36 @@ export interface YouTubeFacts {
   readAt: string;
 }
 
+/** What a thumbnail is in the video that shows it (#613). */
+export const SHOWN_AS = ["example", "before", "after", "version", "in_progress", "concept", "passing"] as const;
+export type ShownAs = (typeof SHOWN_AS)[number];
+
+/** One time a video showed this thumbnail. The same one may be shown by several videos. */
+export interface Showing {
+  /** The kept record of that video, and which of its examples this is. */
+  viewing: string;
+  n: number;
+  /** What the person calls the file. */
+  video: string;
+  /** The moment its picture was taken from, and from when to when it was on screen. */
+  atUs: number;
+  fromUs: number;
+  untilUs: number;
+  /** Where it stood in the video's picture, in percent from the upper left corner. */
+  box: [x: number, y: number, w: number, h: number];
+  as: ShownAs;
+  /** The thumbnails of one video that belong together, such as an original and its improved version. */
+  set: string | null;
+  /** What hides a part of it, in a few words; empty when all of it can be seen. */
+  covered: string;
+  /** Where in the moment the thing that hides it stands, in percent of the video's picture. */
+  over?: Showing["box"];
+  /** What the presenter says of it: their claim, in short. */
+  says: string;
+  /** False while it is not certain that this is a thumbnail at all, or where it ends. */
+  sure: boolean;
+}
+
 export interface ThumbnailReference {
   id: string;
   kind: PictureKind;
@@ -89,6 +118,8 @@ export interface ThumbnailReference {
   name: string | null;
   look: Look;
   facts?: YouTubeFacts;
+  /** The videos it was shown in. */
+  shown?: Showing[];
   /** The collections it came with. */
   sources: string[];
   study: Study | null;
@@ -110,6 +141,31 @@ export interface ThumbnailReference {
   note: string;
   addedAt: string;
 }
+
+/** What a lesson rests on: what anybody can see in the pictures, what the presenter says, or what Claude concludes. */
+export const BASES = ["seen", "claimed", "inferred"] as const;
+export type Basis = (typeof BASES)[number];
+
+/** Something a video teaches about thumbnails (#613). It stands beside others that say the opposite: each says when it holds, and none is a rule. */
+export interface Lesson {
+  id: string;
+  text: string;
+  basis: Basis;
+  /** It says how something performed, which nobody can check from here. */
+  performance?: true;
+  /** What it is for, or when it holds; empty when that was not said. */
+  applies: string;
+  patterns: string[];
+  /** What it was shown with. A video on YouTube gives no pictures, only their moments. */
+  examples: { what: string; as: ShownAs; atUs: number; referenceId: string | null }[];
+  /** Where it comes from: the kept record, its number there, and the moment. */
+  from: { viewing: string; n: number; video: string; videoId: string | null; atUs: number };
+  sources: string[];
+  /** The parts the person put right. */
+  corrected?: string[];
+  addedAt: string;
+}
+export const LESSON_TEXTS = ["text", "applies"] as const;
 
 export const SLOT_ROLES = ["background", "subject", "second", "object", "headline", "number", "label", "mark"] as const;
 export type SlotRole = (typeof SLOT_ROLES)[number];
@@ -164,6 +220,8 @@ export interface Usage {
   calls: number;
   /** At list prices, as the CLI reports it: a measure of plan use, never a bill. */
   estimatedUsd: number;
+  /** Requests to Gemini's free service, for videos on YouTube. */
+  watched?: number;
   /** Calls stopped because they had begun to run on something other than the plan, such as paid extra usage. */
   outside?: number;
 }
@@ -175,10 +233,14 @@ export interface Source {
   name: string;
   /** What the person gave: an address, a place on this computer, or words. */
   request: string;
+  /** What the person wants from a video they named. */
+  wish?: string;
+  /** The kept record of the video it looked inside. */
+  viewing?: string;
   /** The most references to take. */
   limit: number;
   status: "running" | "done" | "stopped" | "failed";
-  stage: "waiting" | "finding" | "looking" | "studying" | "patterns" | null;
+  stage: "waiting" | "finding" | "watching" | "taking" | "looking" | "studying" | "patterns" | null;
   /** References it brought, those already known included. */
   found: number;
   /** Of them, those that needed no study: known before, or the same picture. */
@@ -189,6 +251,8 @@ export interface Source {
   /** Patterns that were new to the library, and known ones it added examples to. */
   newPatterns: number;
   metPatterns: number;
+  /** What it taught about thumbnails, in lessons. */
+  lessons?: number;
   leftOut: LeftOutItem[];
   /** What was found out about the request, in words, such as how complete a channel is. */
   note: string | null;
@@ -200,42 +264,20 @@ export interface Source {
   updatedAt: string;
 }
 
-/** A layout a person opened, with everything in it to change. */
-export interface TemplatePart extends Slot {
-  id: string;
-  /** Its words; empty for a part that holds a picture. */
-  text: string;
-  /** Which of the template's colours it is drawn in. */
-  colour: "ground" | "ink" | "accent";
-  /** The picture that stands in it: a photograph or a moment of a video in the person's own media library. */
-  picture: ImageValue | null;
-}
-export interface Template {
-  id: string;
-  name: string;
-  /** The pattern it was begun from. */
-  patternId: string | null;
-  brandId: string | null;
-  colours: { ground: string; ink: string; accent: string };
-  font: string;
-  parts: TemplatePart[];
-  createdAt: string;
-  updatedAt: string;
-}
-
 /** A source as the page reads it, and the library: pictures' own bytes are never in it. */
 export interface ThumbnailLibraryView {
   references: ThumbnailReference[];
   patterns: Pattern[];
   sources: Source[];
-  templates: Template[];
+  lessons: Lesson[];
   /** Whether a YouTube key is set, with which a channel's whole list and public views can be read. */
   youtube: boolean;
+  /** Whether Gemini is set up, which watches a public YouTube video. */
+  watches: boolean;
 }
 
 export const LIMITS = {
   upload: 60,
-  parts: 14,
   /** References of one request, and what the page offers. */
   perRequest: 500,
   usual: 50,

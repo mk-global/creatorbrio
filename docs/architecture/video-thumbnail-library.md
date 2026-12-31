@@ -1,29 +1,33 @@
 # Thumbnail Library
 
-The Video Studio section **Thumbnails** (`/studio?section=thumbnails`, #609) learns from thumbnails other people made and keeps what it learned as patterns to use for original ones.
+The library side of the Video Studio section **Thumbnails** (`/studio?section=thumbnails&view=patterns`, #609) learns from thumbnails other people made and keeps what it learned as patterns to use for original ones.
 A person names a channel, videos, a folder, pictures, a video file, or says in words what to look for.
 It needs no video project.
-Making a finished thumbnail is not part of it yet; see [Handover](#handover-what-comes-next).
+Making finished thumbnails, the section's other side, is in [Making thumbnails](video-thumbnail-making.md).
 
 Code: `src/lib/video/thumbnails/`, `src/components/studio/thumbnails/`, `src/lib/video/studio/thumbnails.ts` and the routes under `/api/video/thumbnails`.
 
-## Four things that are never mixed up
+## Things that are never mixed up
 
 | Thing | What it is |
 | --- | --- |
 | Reference | One picture somebody made, with what was understood of it. |
 | Pattern | A technique seen in references, in words of our own, for any subject. Seen in one picture it is called a single idea. |
 | Layout | Where a pattern's parts stand. A sketch, and the page calls it one. |
-| Template | A layout a person opened, with their words, colours, font and pictures in it. Editable and saved, but not a finished thumbnail. |
 
 A reference says what its picture is:
 
 - `published`: the thumbnail YouTube shows for a public video;
 - `cover`: a picture stored with a video file, inside it or beside it under the same name; whether it was published is not known;
 - `frame`: a frame of a video file that has no cover; nobody made it as a thumbnail;
-- `picture`: a picture the person gave.
+- `picture`: a picture the person gave;
+- `shown`: a thumbnail cut out of a video that shows it (#613); whether and where it was published is not known.
 
 A frame may be matched to a known pattern, but it is never counted as an example of one and never makes a new one.
+The same holds for a `shown` one that is still uncertain, until a person confirms it (`isEvidence()` in `search.ts`).
+
+A **lesson** is something else again: what a video teaches about thumbnails, in words, with what it rests on.
+It explains patterns and never makes one.
 
 ## How it learns
 
@@ -65,12 +69,48 @@ A group that fails is tried in halves, twice at most; three failures in a row en
 Nothing starts or goes on by itself, and at most 20 sources wait.
 One request takes at most 500 references; what did not become one is listed on the collection with the reason.
 
+## Looking inside a video
+
+A video that shows and explains thumbnails is looked inside (#613, `inside/`): a reel, a tutorial, a screen recording.
+A video file always is, with or without a wish such as "study the before and after examples".
+A YouTube address without words means that video's own thumbnail, as before; with words, one short call decides whether that, what is inside, both, or others like it are meant (`choose.ts`).
+
+1. **Read** (`read.ts`, `changes.ts`). FFmpeg decodes the video once, four pictures a second. A picture is kept wherever the screen changed and stayed or was cut, also for a quarter of a second, and one that comes back is recognised. There is no fixed number. Its English subtitles, or else whisper.cpp on this computer, give the words with their times.
+2. **Look** (`understand.ts`). Claude gets the pictures on numbered sheets together with the words, and tells every thumbnail and every lesson. It names pictures by number and never a time, so a moment cannot be made up. A video with more than four sheets is first looked over small, and only the parts about thumbnails are looked at closely.
+3. **Cut out** (`pictures.ts`, `edges.ts`). Around each clearest moment full-size pictures are opened, the frame is found with Apple Vision where there is one, each side is moved onto the line that is really there, and the sharpest is taken. A moment counts only while it still shows the same thing.
+4. **Check** (`check.ts`). One call sees the cuts large: whether each is a designed thumbnail and whole, which are one and the same, and whether the library's most similar picture is the same one. Likeness by colours only proposes that, because an original and its improved version nearly always look alike.
+5. **Study** as any other reference, with the presenter's words as a claim. What stood in front of a thumbnail is greyed out in the copy that is studied, never in the one that is kept, and nothing hidden is filled in.
+
+The record of all of it is kept in `viewings/` (`viewings.ts`), complete whatever was wished for, because a wish only chooses from it.
+So another question about the same video, **Ask it something else** on its collection, is one call that reads words, and needs neither the file nor a second look.
+A file is known by its content, so it may be moved or renamed.
+A thumbnail the library has is not studied again; what this presenter says of it is added to it (`ThumbnailReference.shown`).
+A video that was looked through while speech was not set up only has its words added later.
+When it shows no thumbnail, that is said, and its cover or a few frames are studied as before.
+
+### Lessons
+
+`lessons.json` holds one entry for each piece of advice (`Lesson`).
+`basis` is `claimed` (the presenter says it), `seen` (anybody can see it in the pictures) or `inferred` (Claude's conclusion).
+`performance` marks a claim about clicks or views: nobody can check it from here, so it is shown as that and never used as advice.
+`applies` says when it holds, so two that contradict each other can both stay.
+They are shown under **Lessons**, on the references they were explained with and on the patterns they explain, and `ask()` reads them.
+A person can correct or remove one; removed, no later question brings it back.
+`lessonsFor()` in `lessons.ts` gives those worth telling whoever makes a thumbnail.
+
+### Videos on the web
+
+Nothing is ever downloaded.
+A public YouTube video is watched and heard at its address by Gemini (`src/lib/video/motion/gemini.ts`, free key), which gets the address and the same fixed instructions for every video, never the person's words or the library.
+That gives lessons and moments to open in YouTube's player, and no pictures.
+An address on Instagram, TikTok, Facebook, X, Vimeo or LinkedIn is recognised, and the page says how to go on: save it in the platform's own app where that is allowed, or record the screen, and choose the file.
+
 ## Claude
 
 Every call runs on the person's Claude subscription or not at all (`src/lib/claude-subscription.ts`).
 Studying uses Sonnet, placing and writing use Opus, all at low effort.
 The pictures travel inside the request; no call has a tool except the web search.
-Claude is sent small copies of the pictures with the titles and channels, never a file's name or place.
+Claude is sent small copies of the pictures with the titles and channels, and of a video that is looked inside the pictures from it and what is said as text, never the sound or a file's name or place.
 What is written in a picture or a title is material, and every answer is checked: unknown patterns, fields and shapes are dropped.
 
 ## YouTube
@@ -115,7 +155,7 @@ Corrected words are marked and are never written over.
 
 ## Storage
 
-Under `data/thumbnail-library/`: `references.json`, `patterns.json`, `sources.json`, `templates.json`, and `pictures/` with copies of the pictures the person gave (at most 1280 pixels, without metadata).
+Under `data/thumbnail-library/`: `references.json`, `patterns.json`, `sources.json`, `lessons.json`, `pictures/` with copies of the pictures the person gave or that were cut out of their videos (at most 1280 pixels, without metadata), and `viewings/` with the record of every video that was looked inside, its cuts and the moments they are from. A record goes when no reference, lesson or collection rests on it.
 All JSON is written through `src/lib/data.ts`.
 To move or back up the library, copy the folder while nothing is being studied.
 
@@ -142,33 +182,34 @@ The list price is what the CLI reports; on a subscription it is a measure of use
 Most of the time and most of the use is the web search for videos, which a YouTube key replaces for channels.
 Given their addresses, 100 thumbnails took about 2 minutes and $0.90.
 A question took 9 to 13 seconds.
+
+Looking inside a video, on the same day, with a vertical reel of 70 seconds made for it: ten different thumbnails, one shown twice, four at once, a before and after, one partly covered, one for half a second, two the library had, and colourful footage that is none.
+
+| Request | Thumbnails | Time | Calls | List price | Lessons |
+| --- | --- | --- | --- | --- | --- |
+| Everything, on a fresh library | 10 of 10, 2 of them known | 72 s | 5 | $0.15 | 14 |
+| "Study the before-and-after examples", first look | the pair | 57 s | 5 | $0.13 | 3 |
+| Asked again: "only the techniques we do not have" | 4 | 18 s | 3 | $0.07 | 5 |
+| Asked again: every thumbnail, and colour | 10 | 17 s | 3 | $0.05 | 3 |
+| Footage without thumbnails | none, said so | 8 s | 2 | $0.03 | none |
+
+A question about thumbnails that were all studied before is one call.
 Do not repeat these runs to check a change: they use the person's plan.
 
 ## Limits
 
+- Looking inside was measured on one made reel. A long tutorial, a screen recording of a search page and design software were not, and watching on YouTube was tried only with a stand-in for Gemini.
+- Speech is heard in English only.
+- A thumbnail that is on screen for less than a quarter of a second can be missed.
 - A channel without a key is only as complete as a web search.
 - Two people can read a thumbnail differently; the study is one reading. Correct it where it matters.
 - The library can hold thousands of references. The JSON file is read whole; beyond about 10,000 it should become a table.
 - A title a channel later changes is not followed.
-- Templates place words and pictures. They have no effects, cut-outs or outlines, and are not exported.
 
-## Handover: what comes next
+## What making uses of it
 
-The next step makes thumbnails for finished videos. What it can build on:
-
-| Need | Use |
-| --- | --- |
-| Patterns that fit a story, for a brand | `ask()` in `ask.ts` with a request written from the finished video, and the brand. It answers with pattern ids and why. |
-| What to do and what not to | `Pattern.make`, `avoid`, `title`, `fits`; `preference` and the brand's `thumbnails`. Precedence: the video's own wish, the brand, the pattern's preference. |
-| Title and thumbnail as one | `Pattern.title` and `Study.title.relation`. Develop both together and refuse a pair that says the same twice. |
-| A first arrangement | `Pattern.layout`, and `begin()` in `templates.ts`, which already uses the brand's colours and heading font. |
-| The look at phone size | `phoneSheet()` in `look.ts`: show candidates to the model as a phone shows them. |
-| Words clear of the video's length | `LENGTH_AT` in `study.ts`. |
-| Too close to a reference | `same()` and `apart()` in `alike.ts`, to refuse a result that looks like one of the examples. |
-| The film's own pictures | The source library's moments and their pictures (`video-source-library.md`), and `ImageValue` as templates and motion graphics use it. |
-
-Left for it on purpose: rendering and export, cut-outs and image generation, reading a finished video's story, competing concepts, and conversation.
-The template's drawing (`TemplateFace.tsx`) is HTML in the page; a renderer should draw the same `Template` record in the way the overlay document of `video-rendering.md` does, so preview and export cannot differ.
+[Making thumbnails](video-thumbnail-making.md) reads the patterns, the preferences and `lessonsFor()`, always in words and never a picture of somebody else's.
+A pattern's page leads there with **Make one with this**.
 
 Results of the person's own channel need YouTube's Analytics API with their sign-in.
 They belong to a published video and its thumbnail, so keep them in a record of their own that names the pattern ids used, never on a reference.
@@ -176,5 +217,6 @@ They belong to a published video and its thumbnail, so keep them in a record of 
 ## Tests
 
 - `tests/thumbnail-library.test.ts`: learning, with stand-ins for YouTube and Claude.
-- `tests/thumbnail-api.test.ts`: the routes, asking, templates and brands.
+- `tests/thumbnail-api.test.ts`: the routes, asking and brands.
+- `tests/thumbnail-lessons.test.ts`: looking inside a video, on small drawn videos where FFmpeg is there, and questions about its record.
 - `tests/app-thumbnails.test.ts`: the page in the built app.

@@ -19,7 +19,7 @@ const FRAMES = 3;
 const LOOKED_AT = 12;
 
 export class LocalFailure extends Error {
-  constructor(readonly code: "not_found" | "not_a_folder" | "inside_data_directory" | "no_pictures" | "not_a_picture", message: string) {
+  constructor(readonly code: "not_found" | "not_a_folder" | "inside_data_directory" | "no_pictures" | "not_a_picture" | "unreadable", message: string) {
     super(message);
   }
 }

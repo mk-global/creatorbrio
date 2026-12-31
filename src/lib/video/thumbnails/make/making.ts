@@ -115,7 +115,7 @@ export class Making {
       sheets: await Promise.all((this.project.sheets ?? []).map(async (s) => (await this.read(s)).bytes)),
       talk: this.project.talk,
       hand: { finds: this.from.finds, frames: this.project.frames.length, cuts: await visionReady(), makes: (await this.maker.pictures()) !== null },
-      lessons: [],
+      lessons: await this.from.lessons(here.concept.patterns.map((p) => p.id), asked.words),
     };
     let answer = await askForChange(asked, desk, [], [], this.maker.call, this.signal, this.spent);
     if (answer.wishes.length > 0) {
@@ -219,7 +219,7 @@ export class Making {
       cuts: await visionReady(),
       script,
       patterns: this.patterns,
-      lessons: await this.from.lessons(),
+      lessons: await this.from.lessons(this.patterns.flatMap((p) => (p.preference === "preferred" ? [p.id] : [])), `${this.project.brief.title} ${this.project.brief.words}`),
       brand: this.brand,
     };
     await this.stage("thinking");

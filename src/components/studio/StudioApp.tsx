@@ -11,7 +11,7 @@
  *   Motion Graphics (#528), on one graphic with `&graphic=<id>`; `thumbnails`,
  *   making thumbnails (#614), on one with `&project=` or beginning with a
  *   pattern with `&with=`, and the Thumbnail Library (#609), on one of its views with `&view=` or on one
- *   thing with `&pattern=`, `&reference=`, `&compare=` or `&template=`;
+ *   thing with `&pattern=`, `&reference=` or `&compare=`;
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
@@ -145,7 +145,7 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
 
 /** What of the Thumbnails section an address opens; making one unless it names something. */
 function thumbnailPlace(params: { get(name: string): string | null }): ThumbnailPlace {
-  for (const kind of ["project", "pattern", "reference", "compare", "template"] as const) {
+  for (const kind of ["project", "pattern", "reference", "compare"] as const) {
     const id = params.get(kind);
     if (id) return { [kind]: id } as ThumbnailPlace;
   }
