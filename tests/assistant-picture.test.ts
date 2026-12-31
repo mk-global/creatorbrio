@@ -96,6 +96,10 @@ describe("transitions and effects asked for in words (#615)", () => {
     // What it was shortened to belonged to the look that is gone.
     expect(changed.draft.picture).toHaveLength(1);
     expect(changed.draft.picture[0]).not.toHaveProperty("seconds");
+    // Nor is the reason given for the look before a reason for this one (#615).
+    const reasoned = (why?: string) => make({ ...history.current, timeline: { ...history.current.timeline, picture: history.current.timeline.picture!.map((e) => ({ ...e, why: "It goes as softly as it came." })) } }, [read({ do: "adjust", treatment: "T2", look: "starter-dip-to-black", ...(why ? { why } : {}) })], refs);
+    expect((await reasoned()).draft.picture[1]).not.toHaveProperty("why");
+    expect((await reasoned("The night ends here.")).draft.picture[1]).toMatchObject({ why: "The night ends here." });
     const same = await make(history.current, [read({ do: "adjust", treatment: "T1" })], refs);
     expect(same).toMatchObject({ changes: [], idle: [{ at: 0 }], ops: [] });
   });

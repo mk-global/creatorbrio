@@ -45,7 +45,7 @@ export type Change =
   | { do: "add_graphic"; line: string; to: string | null; what: string }
   | { do: "transition"; into: string; look: string; seconds: number | null; why: string }
   | { do: "effect"; over: string; to: string | null; look: string; strength: number | null; at: string | null; why: string; /** Where `at` was found in the picture, by the server. */ point?: Point | null }
-  | { do: "adjust"; treatment: string; look: string | null; seconds: number | null; strength: number | null; at: string | null; point?: Point | null }
+  | { do: "adjust"; treatment: string; look: string | null; seconds: number | null; strength: number | null; at: string | null; /** Why the other look, when there is one. */ why: string; point?: Point | null }
   | { do: "remove_treatment"; treatment: string }
   | { do: "card"; line: string; text: string }
   | { do: "plain_picture"; line: string }
@@ -80,7 +80,7 @@ const FIELDS: Record<Change["do"], readonly string[]> = {
   add_graphic: ["line", "to", "what"],
   transition: ["into", "look", "seconds", "why"],
   effect: ["over", "to", "look", "strength", "at", "why"],
-  adjust: ["treatment", "look", "seconds", "strength", "at"],
+  adjust: ["treatment", "look", "seconds", "strength", "at", "why"],
   remove_treatment: ["treatment"],
   card: ["line", "text"],
   plain_picture: ["line"],
@@ -742,6 +742,9 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           next.from = { id: look.id, name: look.name };
           delete next.strength;
           if (next.kind === "transition") delete next.seconds;
+          // The reason was the other look's, and the editor shows it as why this one is there.
+          delete next.why;
+          if (change.why) next.why = change.why;
         }
         if (change.seconds !== null) {
           if (next.kind !== "transition") {
