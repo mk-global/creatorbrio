@@ -18,6 +18,7 @@ export const SECTIONS = [
   { id: "videos", label: "My Videos" },
   { id: "library", label: "Media Library" },
   { id: "motion", label: "Creative Library" },
+  { id: "thumbnails", label: "Thumbnails" },
 ] as const;
 export type StudioSection = (typeof SECTIONS)[number]["id"];
 

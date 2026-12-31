@@ -23,6 +23,8 @@ export interface AppStatus {
   research?: { search: { configured: boolean; provider?: "brave" | "claude" | null } };
   /** Whether a Gemini key is set, with which public videos can be studied for motion graphics (#530). */
   webVideos?: { configured: boolean };
+  /** Whether a YouTube key is set, with which a channel's whole list of videos can be read (#609). */
+  channelLists?: { configured: boolean };
   /** Which narration engines are set up here (#347): never a key or an address. */
   /** `local.voices`: what the local speech server offers, when it is set up and lists them (#502). */
   narration?: { engines: { elevenlabs: { configured: boolean }; local: { configured: boolean; voices?: string[] | null } } };

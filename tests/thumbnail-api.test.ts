@@ -1,0 +1,331 @@
+/**
+ * The Thumbnail Library through its real routes (#609): a person's only, what
+ * they put right and prefer, asking, templates, and what a brand wants of its
+ * thumbnails.
+ */
+import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import sharp from "sharp";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { PUT as PUT_BRAND } from "@/app/api/brands/[id]/route";
+import { createBrand, getBrandById } from "@/lib/brand";
+import { pickBrandThumbnails, withPattern } from "@/lib/brand-thumbnails";
+import { wantedOf } from "@/lib/video/thumbnails/address";
+import { answerWith } from "@/lib/video/thumbnails/api";
+import { ask, type Answer } from "@/lib/video/thumbnails/ask";
+import { Learner } from "@/lib/video/thumbnails/learn";
+import { combinedWith, matching, NO_FILTER, ranked, waysOf } from "@/lib/video/thumbnails/search";
+import { all, change } from "@/lib/video/thumbnails/store";
+import { begin, readableOn, readTemplate, within } from "@/lib/video/thumbnails/templates";
+import type { Pattern, Source, Template, ThumbnailLibraryView } from "@/lib/video/thumbnails/types";
+import { effortOf, outcomeOf } from "@/lib/video/studio/thumbnails";
+import { address, claudeStandIn, drawn, wordsOf, youtubeStandIn, type ClaudeStandIn, type YouTubeStandIn } from "./helpers/thumbnail-stand-ins";
+import { STUDIO_ORIGIN } from "./helpers/studio-routes";
+
+type Handler = (request: Request, context?: { params: Promise<{ id: string }> }) => Promise<Response>;
+const load = {
+  library: () => import("@/app/api/video/thumbnails/route"),
+  sources: () => import("@/app/api/video/thumbnails/sources/route"),
+  source: () => import("@/app/api/video/thumbnails/sources/[id]/route"),
+  pictures: () => import("@/app/api/video/thumbnails/pictures/route"),
+  picture: () => import("@/app/api/video/thumbnails/pictures/[id]/route"),
+  reference: () => import("@/app/api/video/thumbnails/references/[id]/route"),
+  pattern: () => import("@/app/api/video/thumbnails/patterns/[id]/route"),
+  ask: () => import("@/app/api/video/thumbnails/ask/route"),
+  templates: () => import("@/app/api/video/thumbnails/templates/route"),
+  template: () => import("@/app/api/video/thumbnails/templates/[id]/route"),
+} as const;
+
+let workdir: string;
+let before: string;
+let youtube: YouTubeStandIn;
+let claude: ClaudeStandIn;
+let learner: Learner;
+
+async function call<T = Record<string, unknown>>(route: keyof typeof load, method: string, { id = "", body, raw, query = "", headers = {} }: { id?: string; body?: unknown; raw?: Buffer; query?: string; headers?: Record<string, string> } = {}): Promise<{ status: number; body: T; response: Response }> {
+  const handler = ((await load[route]()) as unknown as Record<string, Handler>)[method];
+  const sent = { host: "127.0.0.1:3000", "sec-fetch-site": "same-origin", "x-creatorbrio-request": "studio", ...(method === "GET" ? {} : { origin: STUDIO_ORIGIN }), ...(body === undefined ? {} : { "content-type": "application/json" }), ...headers };
+  const response = await handler(new Request(`${STUDIO_ORIGIN}/api/video/thumbnails/x${query}`, { method, headers: sent, body: raw ? new Uint8Array(raw) : body === undefined ? undefined : JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+  return { status: response.status, body: (response.headers.get("content-type")?.includes("json") ? await response.clone().json() : null) as T, response };
+}
+const library = async () => (await call<ThumbnailLibraryView>("library", "GET")).body;
+const learn = async (body: unknown) => {
+  const { status, body: said } = await call<{ source: Source }>("sources", "POST", { body });
+  expect(status).toBe(202);
+  await learner.idle();
+  return (await library()).sources.find((s) => s.id === said.source.id)!;
+};
+
+beforeAll(async () => {
+  before = process.cwd();
+  workdir = await realpath(await mkdtemp(path.join(tmpdir(), "creatorbrio-thumbnails-api-")));
+  process.chdir(workdir);
+  vi.stubEnv("YOUTUBE_API_KEY", "");
+  vi.spyOn(console, "info").mockImplementation(() => {});
+  youtube = await youtubeStandIn((name, value) => vi.stubEnv(name, value));
+});
+beforeEach(async () => {
+  await rm(path.join(workdir, "data"), { recursive: true, force: true });
+  claude = claudeStandIn();
+  learner = (globalThis as { __creatorbrioThumbnails?: Learner }).__creatorbrioThumbnails = new Learner({ caller: claude.call });
+  answerWith(claude.call);
+});
+afterAll(async () => {
+  answerWith(null);
+  delete (globalThis as { __creatorbrioThumbnails?: Learner }).__creatorbrioThumbnails;
+  await youtube.close();
+  vi.unstubAllEnvs();
+  vi.restoreAllMocks();
+  process.chdir(before);
+  await rm(workdir, { recursive: true, force: true });
+});
+
+describe("who may use it", () => {
+  it("is the person on this app's own page, for every route", async () => {
+    const routes: [keyof typeof load, string][] = [["library", "GET"], ["sources", "GET"], ["sources", "POST"], ["source", "POST"], ["source", "DELETE"], ["pictures", "POST"], ["picture", "GET"], ["reference", "PUT"], ["reference", "POST"], ["reference", "DELETE"], ["pattern", "PUT"], ["pattern", "POST"], ["pattern", "DELETE"], ["ask", "POST"], ["templates", "POST"], ["template", "PUT"], ["template", "DELETE"]];
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const agent = { authorization: `Bearer ${apiContext().authority.mintRunToken("prod-any", "run-any")}` };
+    for (const [route, method] of routes) {
+      expect((await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers: agent })).status, `${method} ${route} by an agent`).toBe(403);
+      for (const headers of [{ "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }, { authorization: "Bearer not-a-run" }, { host: "evil.example" }] as Record<string, string>[]) {
+        const { status } = await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers });
+        if (route === "picture" && "x-creatorbrio-request" in headers) continue;
+        expect([401, 403], `${method} ${route} ${JSON.stringify(headers)}`).toContain(status);
+      }
+    }
+  });
+});
+
+describe("what to learn from", () => {
+  it("is understood before anything is sent", () => {
+    expect(wantedOf(" ")).toBeNull();
+    expect(wantedOf(`${address(1)}\n${address(2)}, https://youtu.be/video000003?t=4`)).toMatchObject({ kind: "videos", addresses: { length: 3 } });
+    expect(wantedOf("https://www.youtube.com/@some.channel/videos")).toEqual({ kind: "channels", addresses: ["https://www.youtube.com/@some.channel/videos"] });
+    expect(wantedOf("Business documentaries like https://www.youtube.com/@some")).toEqual({ kind: "research" });
+    expect(wantedOf("https://example.com/picture.jpg")).toEqual({ kind: "unknown", address: "https://example.com/picture.jpg" });
+    expect(wantedOf(`${address(1)} https://www.youtube.com/@some`)).toMatchObject({ kind: "unknown" });
+  });
+
+  it.each([
+    [{ kind: "videos", addresses: ["https://example.com/watch?v=video000001"] }, 422, "not_an_address"],
+    [{ kind: "videos", addresses: [] }, 400, "invalid_field"],
+    [{ kind: "channel", request: "https://www.youtube.com/watch?v=video000001" }, 422, "no_channel"],
+    [{ kind: "folder", request: "/nowhere/at/all" }, 422, "not_found"],
+    [{ kind: "folder", request: "relative/folder" }, 422, "not_found"],
+    [{ kind: "research", request: " " }, 400, "invalid_field"],
+    [{ kind: "research", request: "x", limit: 10_000 }, 400, "invalid_field"],
+    [{ kind: "pictures", references: ["ref-unknown"] }, 400, "invalid_field"],
+    [{ kind: "everything" }, 400, "invalid_field"],
+    [{ kind: "research", request: "x", status: "done" }, 400, "unknown_field"],
+  ])("refuses %j with a reason", async (body, status, code) => {
+    const answer = await call<{ error: { code: string; message: string } }>("sources", "POST", { body });
+    expect([answer.status, answer.body.error.code]).toEqual([status, code]);
+    expect((await library()).sources).toEqual([]);
+  });
+
+  it("never sends back a place on this computer, and refuses the app's own data", async () => {
+    const folder = path.join(workdir, "private place");
+    await mkdir(folder, { recursive: true });
+    await writeFile(path.join(folder, "one.jpg"), await drawn(1));
+    const source = await learn({ kind: "folder", request: folder });
+    expect(source).toMatchObject({ name: "private place", request: "", found: 1 });
+    expect(JSON.stringify(await library())).not.toContain(workdir);
+    const own = await call<{ error: { code: string } }>("sources", "POST", { body: { kind: "folder", request: path.join(workdir, "data") } });
+    expect(own.body.error.code).toBe("inside_data_directory");
+  });
+
+  it("takes pictures from the page, keeps each once without what a camera wrote into it, and shows it", async () => {
+    const withPlace = await sharp(await drawn(3)).withExif({ IFD0: { ImageDescription: "at home" } }).jpeg().toBuffer();
+    const add = () => call<{ referenceId: string }>("pictures", "POST", { raw: withPlace, query: "?name=mine.jpg", headers: { "content-type": "image/jpeg" } });
+    const { referenceId } = (await add()).body;
+    expect((await add()).body.referenceId).toBe(referenceId);
+    expect(await learn({ kind: "pictures", references: [referenceId] })).toMatchObject({ name: "mine.jpg", found: 1, studied: 1 });
+    const shown = await call("picture", "GET", { id: referenceId, headers: { "x-creatorbrio-request": "", "sec-fetch-dest": "image" } });
+    expect([shown.status, shown.response.headers.get("content-type")]).toEqual([200, "image/jpeg"]);
+    expect((await sharp(Buffer.from(await shown.response.arrayBuffer())).metadata()).exif).toBeUndefined();
+    expect((await call("picture", "GET", { id: "../../brands" })).status).toBe(404);
+    expect((await call<{ error: { code: string } }>("pictures", "POST", { raw: Buffer.from("no"), headers: { "content-type": "image/jpeg" } })).body.error.code).toBe("not_a_picture");
+  });
+
+  it("forgets a collection and keeps what was learned from it", async () => {
+    const { id } = await learn({ kind: "videos", addresses: [address(1), address(2)] });
+    expect((await call("source", "DELETE", { id })).status).toBe(200);
+    const now = await library();
+    expect([now.sources.length, now.references.length, now.patterns.length]).toEqual([0, 2, 2]);
+    // One of them can still be studied again, though what it came with is gone.
+    expect((await call("reference", "POST", { id: now.references[0].id, body: {} })).status).toBe(202);
+    await learner.idle();
+  });
+});
+
+describe("what the person makes of it", () => {
+  const four = async () => {
+    await learn({ kind: "videos", addresses: [1, 2, 3, 4].map(address) });
+    return library();
+  };
+
+  it("puts an interpretation right, for every reference that shares it", async () => {
+    youtube.looksLike.set(2, 1);
+    const { references, patterns } = await four();
+    youtube.looksLike.clear();
+    const twin = references.find((r) => r.sameAs)!;
+    expect(twin.study).not.toBeNull();
+    expect((await call("reference", "PUT", { id: twin.id, body: { verdict: "kept", note: "Bold", study: { idea: "A better reading" }, patterns: [patterns[0].id] } })).status).toBe(200);
+    const now = (await library()).references;
+    const [first, second] = [now.find((r) => r.id === twin.sameAs)!, now.find((r) => r.id === twin.id)!];
+    expect([first.study!.idea, second.study!.idea]).toEqual(["A better reading", "A better reading"]);
+    expect(first).toMatchObject({ verdict: null, note: "", corrected: ["idea", "patterns"], patterns: [patterns[0].id] });
+    expect(second).toMatchObject({ verdict: "kept", note: "Bold" });
+    expect((await call("reference", "PUT", { id: twin.id, body: { patterns: ["pat-unknown"] } })).status).toBe(400);
+    expect((await call("reference", "PUT", { id: twin.id, body: { look: {} } })).status).toBe(400);
+  });
+
+  it("joins two patterns, with their examples and what brands think of them", async () => {
+    const { patterns: [a, b] } = await four();
+    const brand = await createBrand({ name: "A Channel" });
+    await call("pattern", "PUT", { id: a.id, body: { brand: { brandId: brand.id, as: "prefer" } } });
+    expect((await getBrandById(brand.id))!.thumbnails).toEqual({ prefer: [{ id: a.id, name: a.name }] });
+    expect((await call("pattern", "POST", { id: a.id, body: { action: "merge", into: b.id } })).status).toBe(200);
+    const now = await library();
+    expect(now.patterns.map((p) => p.id)).toEqual([b.id]);
+    expect(now.references.every((r) => r.patterns.join() === b.id)).toBe(true);
+    expect((await getBrandById(brand.id))!.thumbnails).toEqual({ prefer: [{ id: b.id, name: b.name }] });
+    await call("pattern", "PUT", { id: b.id, body: { brand: { brandId: brand.id, as: null } } });
+    expect((await getBrandById(brand.id))!.thumbnails).toBeUndefined();
+  });
+
+  it("refuses one pattern too many for a brand, which could not be saved any more", async () => {
+    const { patterns: [a, b] } = await four();
+    const full = Array.from({ length: 60 }, (_, i) => ({ id: `pat-${i}`, name: `Pattern ${i}` }));
+    const { id } = await createBrand({ name: "A Channel", thumbnails: { prefer: full } });
+    const prefer = (pattern: Pattern, as: string | null) => call<{ error: { message: string } }>("pattern", "PUT", { id: pattern.id, body: { name: "Changed", brand: { brandId: id, as } } });
+    const refused = await prefer(a, "prefer");
+    expect([refused.status, refused.body.error.message]).toEqual([409, "A brand can prefer at most 60 patterns. Take one away first."]);
+    expect((await library()).patterns[0].name).toBe(a.name);
+    expect((await prefer(b, "avoid")).status).toBe(200);
+    const { thumbnails } = (await getBrandById(id))!;
+    expect(pickBrandThumbnails({ thumbnails })).toEqual({ ok: true, thumbnails: { prefer: full, avoid: [{ id: b.id, name: "Changed" }] } });
+  });
+
+  it("keeps the person's own words when a pattern is written up", async () => {
+    await learn({ kind: "videos", addresses: [address(1)] });
+    const [idea] = (await library()).patterns;
+    expect(idea.make).toBe("");
+    await call("pattern", "PUT", { id: idea.id, body: { why: "Because I say so.", preference: "preferred" } });
+    expect((await call("pattern", "POST", { id: idea.id, body: { action: "write" } })).status).toBe(200);
+    expect((await library()).patterns[0]).toMatchObject({ why: "Because I say so.", make: "Choose one thing.", preference: "preferred" });
+  });
+
+  it("answers a question only with what the library holds, and tells Claude whom it is for", async () => {
+    const { patterns, references } = await four();
+    const brand = await createBrand({ name: "A Channel" });
+    await call("pattern", "PUT", { id: patterns[1].id, body: { brand: { brandId: brand.id, as: "avoid" } } });
+    const { body } = await call<{ answer: Answer }>("ask", "POST", { body: { request: "very little text", brandId: brand.id } });
+    expect(body.answer).toEqual({ patterns: [{ id: patterns[0].id, why: "It fits." }], references: [{ id: references[0].id, why: "It shows it." }], note: "" });
+    const told = wordsOf(claude.calls.at(-1)!.call);
+    expect(told).toContain("THE CHANNEL IT IS FOR: A Channel");
+    expect(told).toContain(`Avoids: ${patterns[1].name}`);
+    expect(claude.calls.at(-1)!.call.content.every((c) => c.type === "text")).toBe(true);
+    await call("pattern", "PUT", { id: patterns[0].id, body: { preference: "avoided" } });
+    expect((await call<{ answer: Answer }>("ask", "POST", { body: { request: "very little text" } })).body.answer.patterns).toEqual([]);
+  });
+
+  it("asks nothing of Claude about an empty library", async () => {
+    expect((await call<{ answer: Answer }>("ask", "POST", { body: { request: "anything" } })).body.answer.note).toContain("Nothing has been studied");
+    expect(claude.calls).toEqual([]);
+  });
+});
+
+describe("a large library", () => {
+  it("is asked about in one call of bounded size that still holds some of every pattern", async () => {
+    await learn({ kind: "videos", addresses: [address(1), address(2)] });
+    const [one] = await all("references");
+    const pattern = (await all("patterns"))[0];
+    const patterns: Pattern[] = Array.from({ length: 100 }, (_, i) => ({ ...pattern, id: `p${i}` }));
+    const many = Array.from({ length: 3_000 }, (_, i) => ({ ...one, id: `r${i}`, patterns: [`p${i % 100}`] }));
+    await ask("something", many, patterns, null, claude.call, new AbortController().signal, () => undefined);
+    const lines = wordsOf(claude.calls.at(-1)!.call).split("\n").filter((l) => /^R\d+\. /.test(l));
+    expect(lines.length).toBeGreaterThan(200);
+    expect(lines.length).toBeLessThanOrEqual(400);
+    for (let i = 1; i <= 100; i++) expect(lines.some((l) => l.endsWith(`(P${i})`))).toBe(true);
+  });
+
+  it("is filtered and searched in the page at once", async () => {
+    await learn({ kind: "videos", addresses: [address(1), address(2)] });
+    const [one] = await all("references");
+    const many = Array.from({ length: 5_000 }, (_, i) => ({ ...one, id: `r${i}`, title: i === 4_321 ? "The collapse of an airline" : `Title ${i}`, study: { ...one.study!, people: i % 3, text: { words: i % 5, role: "label" as const } } }));
+    const began = performance.now();
+    expect(matching(many, new Map(), { ...NO_FILTER, query: "airline collaps" }).map((r) => r.id)).toEqual(["r4321"]);
+    expect(matching(many, new Map(), { ...NO_FILTER, people: "none", text: "none" })).toHaveLength(334);
+    expect(performance.now() - began).toBeLessThan(2_000);
+    expect(ranked(["a red door", "a blue door"], (x) => x, "blue door")[0]).toBe("a blue door");
+  });
+});
+
+it("says how a pattern is staged and what it is combined with, more than once", async () => {
+  await learn({ kind: "videos", addresses: [address(1), address(2)] });
+  const [one] = await all("references");
+  const shown = [["a", "split"], ["a", "split"], ["b", "several"]].map(([other, composition]) => ({ ...one, patterns: ["p", other], study: { ...one.study!, composition: composition as "split" } }));
+  expect(waysOf(shown)).toEqual([{ composition: "split", count: 2 }, { composition: "several", count: 1 }]);
+  expect(combinedWith("p", shown)).toEqual([{ patternId: "a", count: 2 }]);
+});
+
+describe("templates", () => {
+  it("begin from a pattern's layout in the brand's colours, are changed, and refuse what cannot be drawn", async () => {
+    await learn({ kind: "videos", addresses: [address(1), address(2), address(3)] });
+    const pattern = (await library()).patterns.find((p) => p.make)!;
+    const brand = await createBrand({ name: "A Channel" });
+    const { status, body } = await call<{ template: Template }>("templates", "POST", { body: { patternId: pattern.id, brandId: brand.id } });
+    expect(status).toBe(201);
+    expect(body.template).toMatchObject({ name: pattern.name, patternId: pattern.id, font: brand.fonts.heading, colours: { ground: brand.colors.background, accent: brand.colors.accent }, parts: [{ role: "headline", text: "Your words", picture: null }] });
+    const { id, name, colours, font, parts } = body.template;
+    const changed = { name, colours, font, parts: [{ ...parts[0], x: 95, w: 60, text: "Two words" }] };
+    expect((await call<{ template: Template }>("template", "PUT", { id, body: changed })).body.template.parts[0]).toMatchObject({ x: 40, w: 60, text: "Two words" });
+    for (const bad of [{ name: " " }, { colours: { ...colours, ink: "red" } }, { font: "x; } body {" }, { parts: [{ ...parts[0], role: "script" }] }, { parts: [{ ...parts[0], role: "subject", picture: { mediaId: "../x" } }] }, { parts: [parts[0], parts[0]] }]) expect((await call("template", "PUT", { id, body: { ...changed, ...bad } })).status).toBe(400);
+    expect((await call("template", "DELETE", { id })).status).toBe(200);
+    expect((await library()).templates).toEqual([]);
+  });
+
+  it("have something to begin with without a pattern, and words that can be read on their ground", () => {
+    const empty = begin(null, null);
+    expect(empty.parts.map((p) => p.role)).toEqual(["subject", "headline"]);
+    expect(readTemplate(empty)).toMatchObject({ name: "New template" });
+    expect([readableOn("#ffffff"), readableOn("#101010")]).toEqual(["#14161a", "#ffffff"]);
+    expect(within({ x: -5, y: 99, w: 1, h: 200 })).toEqual({ x: 0, y: 0, w: 4, h: 100 });
+  });
+});
+
+describe("what a brand wants of its thumbnails", () => {
+  const put = (id: string, body: unknown) => PUT_BRAND(new Request(`${STUDIO_ORIGIN}/api/brands/${id}`, { method: "PUT", headers: { host: "127.0.0.1:3000", "content-type": "application/json", origin: STUDIO_ORIGIN }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
+
+  it("is stored with the brand, left alone by a save that does not name it, and removed when emptied", async () => {
+    const { id } = await createBrand({ name: "A Channel" });
+    expect((await put(id, { thumbnails: { direction: " One face. ", prefer: [{ id: "pat-1", name: "Two rivals" }], avoid: [] } })).status).toBe(200);
+    const wanted = { direction: "One face.", prefer: [{ id: "pat-1", name: "Two rivals" }] };
+    expect((await getBrandById(id))!.thumbnails).toEqual(wanted);
+    await put(id, { name: "Renamed" });
+    expect((await getBrandById(id))!.thumbnails).toEqual(wanted);
+    await put(id, { thumbnails: { direction: "", prefer: [], avoid: [] } });
+    expect((await getBrandById(id))!.thumbnails).toBeUndefined();
+  });
+
+  it("refuses what it cannot mean, and changes nothing", async () => {
+    const pattern = { id: "pat-1", name: "Two rivals" };
+    for (const thumbnails of ["dark", { style: "dark" }, { direction: 4 }, { direction: "x".repeat(1_001) }, { prefer: [{ id: "pat-1" }] }, { prefer: [{ ...pattern, id: "a b" }] }, { prefer: [pattern], avoid: [pattern] }]) expect(pickBrandThumbnails({ thumbnails })).toMatchObject({ ok: false });
+    expect(withPattern({ prefer: [pattern] }, pattern, "avoid")).toEqual({ direction: "", prefer: [], avoid: [pattern] });
+  });
+});
+
+it("says of a collection what it gave, and nothing it did not", async () => {
+  await learn({ kind: "videos", addresses: [address(1), address(2), address(3)] });
+  const [source] = (await library()).sources;
+  expect(outcomeOf(source)).toBe("3 references · 2 new ideas and patterns");
+  await change("sources", (items) => void Object.assign(items[0], { newPatterns: 0, known: 2, leftOut: [{ what: "a", why: "b" }] }));
+  expect(outcomeOf((await library()).sources[0])).toBe("3 references · 2 known already · 1 left out");
+  expect(effortOf(source)).toMatch(/Nothing was billed\.$/);
+  const odd = { ...source, unstudied: 2, usage: { ...source.usage, outside: 1 } };
+  expect(outcomeOf(odd)).toBe("3 references · 2 new ideas and patterns · 2 could not be studied");
+  expect(effortOf(odd)).toMatch(/One was stopped because it did not run on your plan alone, which may have cost a little\.$/);
+});
