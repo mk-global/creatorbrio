@@ -813,8 +813,7 @@ describe("edits through the changes route", () => {
     expect(after.report.steps).toContainEqual(expect.objectContaining({ kind: "render", outcome: "skipped", why: "the finished video is made once you stop editing" }));
     expect(ran).not.toContain("realize:scene-1");
     expect(after.state).toBe("idle");
-    // This controller has no assistant, so nobody directs the cut.
-    expect(await calls()).toBe(FIRST_RUN_CALLS - 1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("make the run see a person's undo at once and pause on it, with nothing else to trigger it", { timeout: 60_000 }, async () => {
@@ -870,8 +869,7 @@ describe("edits through the changes route", () => {
     const after = await passes();
     expect(after.passes).toBeGreaterThan(waiting.passes);
     expect(after.state).toBe("idle");
-    // This controller has no assistant, so nobody directs the cut.
-    expect(await calls()).toBe(FIRST_RUN_CALLS - 1);
+    expect(await calls()).toBe(FIRST_RUN_CALLS);
   });
 
   it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
