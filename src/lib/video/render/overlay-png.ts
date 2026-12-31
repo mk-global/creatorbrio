@@ -49,18 +49,18 @@ function chunk(type: string, data: Buffer): Buffer {
 }
 
 /** An RGBA PNG from rows that are already PNG-filtered (each prefixed with its filter byte). */
-function encodeRgba(width: number, height: number, filteredRows: Buffer): Buffer {
+function encodeRgba(width: number, height: number, filteredRows: Buffer, level: number): Buffer {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
   ihdr[8] = 8;
   ihdr[9] = COLOUR_RGBA;
-  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(filteredRows, { level: 6 })), chunk("IEND", Buffer.alloc(0))]);
+  return Buffer.concat([SIGNATURE, chunk("IHDR", ihdr), chunk("IDAT", deflateSync(filteredRows, { level })), chunk("IEND", Buffer.alloc(0))]);
 }
 
 /** A fully transparent RGBA PNG of the given size. */
 export function transparentPng(width: number, height: number): Buffer {
-  return encodeRgba(width, height, Buffer.alloc((width * 4 + 1) * height));
+  return encodeRgba(width, height, Buffer.alloc((width * 4 + 1) * height), 6);
 }
 
 interface Parsed {
@@ -95,36 +95,37 @@ function parse(png: Buffer): Parsed {
   return { width: header.readUInt32BE(0), height: header.readUInt32BE(4), colourType, idat: Buffer.concat(idat) };
 }
 
-function paeth(a: number, b: number, c: number): number {
-  const p = a + b - c;
-  const pa = Math.abs(p - a);
-  const pb = Math.abs(p - b);
-  const pc = Math.abs(p - c);
-  return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-}
-
-/** Reverses PNG row filtering, giving the raw pixel rows without filter bytes. */
-function unfilter(data: Buffer, width: number, height: number, bpp: number): Buffer {
-  const stride = width * bpp;
-  if (data.length !== (stride + 1) * height) throw new PngShapeError("an overlay frame's pixel data has the wrong length");
-  const out = Buffer.alloc(stride * height);
-  let p = 0;
+/**
+ * PNG-filtered RGB rows as filtered RGBA rows with an opaque alpha channel,
+ * without working out a pixel: a filter reads only the same channel of the
+ * neighbours, so the three colours keep their bytes, and what a channel of
+ * 255 filters to depends on the filter and on which neighbours there are.
+ * A video whose pictures are graphics has a frame like this for every frame
+ * it lasts (#615).
+ */
+function withOpaqueAlpha(rgb: Buffer, width: number, height: number): Buffer {
+  if (rgb.length !== (width * 3 + 1) * height) throw new PngShapeError("an overlay frame's pixel data has the wrong length");
+  const out = Buffer.allocUnsafe((width * 4 + 1) * height);
+  let o = 0;
+  let i = 0;
   for (let y = 0; y < height; y++) {
-    const type = data[p++];
-    const row = y * stride;
-    const prev = row - stride;
-    for (let x = 0; x < stride; x++) {
-      const raw = data[p++];
-      const a = x >= bpp ? out[row + x - bpp] : 0;
-      const b = y > 0 ? out[prev + x] : 0;
-      let value: number;
-      if (type === 0) value = raw;
-      else if (type === 1) value = raw + a;
-      else if (type === 2) value = raw + b;
-      else if (type === 3) value = raw + ((a + b) >> 1);
-      else if (type === 4) value = raw + paeth(a, b, x >= bpp && y > 0 ? out[prev + x - bpp] : 0);
-      else throw new PngShapeError(`an overlay frame uses unknown PNG filter ${type}`);
-      out[row + x] = value & 0xff;
+    const type = rgb[i++];
+    out[o++] = type;
+    let first: number;
+    let rest: number;
+    if (type === 0) first = rest = 255;
+    else if (type === 1) [first, rest] = [255, 0];
+    else if (type === 2) first = rest = y > 0 ? 0 : 255;
+    else if (type === 3) [first, rest] = y > 0 ? [128, 0] : [255, 128];
+    else if (type === 4) [first, rest] = [y > 0 ? 0 : 255, 0];
+    else throw new PngShapeError(`an overlay frame uses unknown PNG filter ${type}`);
+    for (let x = 0; x < width; x++) {
+      out[o] = rgb[i];
+      out[o + 1] = rgb[i + 1];
+      out[o + 2] = rgb[i + 2];
+      out[o + 3] = x === 0 ? first : rest;
+      o += 4;
+      i += 3;
     }
   }
   return out;
@@ -141,18 +142,6 @@ export function toRgbaPng(png: Buffer, width: number, height: number): Buffer {
     throw new PngShapeError(`an overlay frame is ${parsed.width}x${parsed.height}, not the canvas's ${width}x${height}`);
   }
   if (parsed.colourType === COLOUR_RGBA) return png;
-  const rgb = unfilter(inflateSync(parsed.idat), width, height, 3);
-  const rows = Buffer.alloc((width * 4 + 1) * height);
-  let o = 0;
-  let i = 0;
-  for (let y = 0; y < height; y++) {
-    rows[o++] = 0;
-    for (let x = 0; x < width; x++) {
-      rows[o++] = rgb[i++];
-      rows[o++] = rgb[i++];
-      rows[o++] = rgb[i++];
-      rows[o++] = 255;
-    }
-  }
-  return encodeRgba(width, height, rows);
+  // FFmpeg unpacks it at once, so it is packed for speed.
+  return encodeRgba(width, height, withOpaqueAlpha(inflateSync(parsed.idat), width, height), 1);
 }

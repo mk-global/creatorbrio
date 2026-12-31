@@ -690,9 +690,18 @@ function readRgba(png: Buffer): { width: number; height: number; colourType: num
   }
   const raw = inflateSync(Buffer.concat(idat));
   const pixels = Buffer.alloc(width * height * 4);
+  // Every row filter undone as the PNG specification says, on its own and not through the code under test.
+  const stride = width * 4;
   for (let y = 0; y < height; y++) {
-    expect(raw[y * (width * 4 + 1)]).toBe(0);
-    raw.copy(pixels, y * width * 4, y * (width * 4 + 1) + 1, (y + 1) * (width * 4 + 1));
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const left = x >= 4 ? pixels[y * stride + x - 4] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const corner = x >= 4 && y > 0 ? pixels[(y - 1) * stride + x - 4] : 0;
+      const p = left + up - corner;
+      const nearest = [left, up, corner].reduce((best, v) => (Math.abs(p - v) < Math.abs(p - best) ? v : best));
+      pixels[y * stride + x] = raw[y * (stride + 1) + 1 + x] + [0, left, up, (left + up) >> 1, nearest][filter];
+    }
   }
   return { width, height, colourType, pixels, chunks };
 }
