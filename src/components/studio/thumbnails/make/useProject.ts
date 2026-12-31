@@ -92,6 +92,8 @@ export function useProject(id: string): ProjectDesk {
   const edit = useCallback(
     (conceptId: string, design: Design, said: string) => {
       setLocal((m) => new Map(m).set(conceptId, design));
+      // Words being written anew have none for a moment; what comes next is saved.
+      if (design.layers.some((l) => l.kind === "text" && !l.text.trim())) return;
       waiting.current.set(conceptId, { design, said });
       setSaving("saving");
       clearTimeout(timer.current);
