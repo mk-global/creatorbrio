@@ -13,7 +13,7 @@ import { coloursOf, recoloured } from "./edit";
 export interface PartActions {
   /** Makes the words as large as their place takes. */
   onFill: () => void;
-  /** Its words were changed: they are made smaller where they no longer fit. */
+  /** Its words or their letters were changed: they are made smaller where they no longer fit. */
   onWords: () => void;
   onReplacePicture: () => void;
   onCut: () => Promise<void>;
@@ -51,18 +51,20 @@ function TextFields({ layer, change, actions }: { layer: TextLayer; change: Chan
   const [face, setFace] = useState<string | null>(null);
   const known = FACES.some(([f]) => f === layer.font);
   const mark = layer.marks?.[0];
+  /** A change after which the words may need more room than they have. */
+  const letters = (to: Partial<TextLayer>) => (change(to), actions.onWords());
   return (
     <div className="space-y-1">
       <label className="block text-[13px] text-graphite">
         <span className="sr-only">Its words</span>
-        <textarea rows={2} maxLength={200} value={layer.text} onChange={(e) => (change({ text: e.target.value }), actions.onWords())} className="field !min-h-[72px] !text-[15px] !font-semibold" />
+        <textarea rows={2} maxLength={200} value={layer.text} onChange={(e) => letters({ text: e.target.value })} className="field !min-h-[72px] !text-[15px] !font-semibold" />
       </label>
       <div className="flex flex-wrap items-center gap-2 py-1">
-        <Choice label="Font" value={known ? layer.font : "other"} onChange={(v) => (v === "other" ? setFace(layer.font) : (setFace(null), change({ font: v })))} options={[...FACES.map(([f]) => [f, f] as const), ["other", known ? "Another font…" : layer.font]]} />
-        <Choice label="Weight" value={String(layer.weight)} onChange={(v) => change({ weight: Number(v) })} options={[["300", "Light"], ["400", "Regular"], ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"], ["800", "Heavy"]]} />
+        <Choice label="Font" value={known ? layer.font : "other"} onChange={(v) => (v === "other" ? setFace(layer.font) : (setFace(null), letters({ font: v })))} options={[...FACES.map(([f]) => [f, f] as const), ["other", known ? "Another font…" : layer.font]]} />
+        <Choice label="Weight" value={String(layer.weight)} onChange={(v) => letters({ weight: Number(v) })} options={[["300", "Light"], ["400", "Regular"], ["500", "Medium"], ["600", "Semibold"], ["700", "Bold"], ["800", "Heavy"]]} />
       </div>
       {(face !== null || !known) && (
-        <input aria-label="A font by its Google Fonts name" placeholder="Its Google Fonts name" value={face ?? layer.font} maxLength={60} onChange={(e) => setFace(e.target.value)} onBlur={(e) => isFace(e.target.value.trim()) && change({ font: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="field !h-9 !text-[14px]" />
+        <input aria-label="A font by its Google Fonts name" placeholder="Its Google Fonts name" value={face ?? layer.font} maxLength={60} onChange={(e) => setFace(e.target.value)} onBlur={(e) => isFace(e.target.value.trim()) && e.target.value.trim() !== layer.font && letters({ font: e.target.value.trim() })} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} className="field !h-9 !text-[14px]" />
       )}
       <Slider label="Size" value={layer.size} min={24} max={420} onChange={(size) => change({ size })} />
       <div className="flex flex-wrap items-center justify-between gap-2 py-1">
@@ -86,15 +88,15 @@ function TextFields({ layer, change, actions }: { layer: TextLayer; change: Chan
       </Row>
       {mark && <ColourField label="Their colour" value={mark.colour} onChange={(colour) => change({ marks: [{ ...mark, colour }, ...layer.marks!.slice(1)] })} />}
       <More title="Letters">
-        <Toggle label="Capitals" on={layer.caps ?? false} onChange={(on) => change({ caps: on || undefined })} />
-        <Toggle label="Slanted" on={layer.italic ?? false} onChange={(on) => change({ italic: on || undefined })} />
-        <Slider label="Lines apart" value={layer.line} min={0.7} max={1.6} step={0.01} onChange={(line) => change({ line })} />
-        <Slider label="Letters apart" value={layer.spacing ?? 0} min={-80} max={200} plain={0} onChange={(spacing) => change({ spacing: spacing || undefined })} />
-        <Toggle label="A ground behind the words" on={Boolean(layer.box)} onChange={(on) => change({ box: on ? { colour: "#000000", pad: 16, round: 8 } : undefined })} />
+        <Toggle label="Capitals" on={layer.caps ?? false} onChange={(on) => letters({ caps: on || undefined })} />
+        <Toggle label="Slanted" on={layer.italic ?? false} onChange={(on) => letters({ italic: on || undefined })} />
+        <Slider label="Lines apart" value={layer.line} min={0.7} max={1.6} step={0.01} onChange={(line) => letters({ line })} />
+        <Slider label="Letters apart" value={layer.spacing ?? 0} min={-80} max={200} plain={0} onChange={(spacing) => letters({ spacing: spacing || undefined })} />
+        <Toggle label="A ground behind the words" on={Boolean(layer.box)} onChange={(on) => letters({ box: on ? { colour: "#000000", pad: 16, round: 8 } : undefined })} />
         {layer.box && (
           <>
             <ColourField label="Its colour" value={layer.box.colour} onChange={(colour) => change({ box: { ...layer.box!, colour } })} />
-            <Slider label="Its room" value={layer.box.pad} min={0} max={60} onChange={(pad) => change({ box: { ...layer.box!, pad } })} />
+            <Slider label="Its room" value={layer.box.pad} min={0} max={60} onChange={(pad) => letters({ box: { ...layer.box!, pad } })} />
             <Slider label="Its corners" value={layer.box.round} min={0} max={60} onChange={(round) => change({ box: { ...layer.box!, round } })} />
           </>
         )}

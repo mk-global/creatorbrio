@@ -41,6 +41,11 @@ export async function onItsEdges(picture: Buffer, size: Size, box: Box): Promise
   let sides = 0;
   /** The line nearest to `at` that is nearly as clear as the clearest one. */
   const line = (at: number, reach: number, most: number, share: (i: number) => number): number => {
+    // A side at the picture's own edge has no line there, and stays: a line further in, as of a border, is not it.
+    if (at <= 1 || at >= most - 1) {
+      sides++;
+      return at;
+    }
     const tried: { i: number; seen: number }[] = [];
     for (let i = Math.max(1, Math.ceil(at - reach)); i <= Math.min(most - 2, Math.floor(at + reach)); i++) tried.push({ i, seen: share(i) });
     const clearest = Math.max(0, ...tried.map((t) => t.seen));

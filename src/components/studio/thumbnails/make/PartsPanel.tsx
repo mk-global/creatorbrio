@@ -19,7 +19,8 @@ export interface PartsPanelProps {
   chosen: string | null;
   also: ReadonlySet<string>;
   onChoose: (id: string | null, more?: boolean) => void;
-  onEdit: (design: Design, said: string) => void;
+  /** A change, done to the design as it is when it is made. */
+  onEdit: (change: (now: Design) => Design, said: string) => void;
   onAddPicture: () => void;
   actions: PartActions;
 }
@@ -34,13 +35,18 @@ const NEW = {
 
 export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onAddPicture, actions }: PartsPanelProps) {
   const layer = design.layers.find((l) => l.id === chosen);
-  const add = (what: keyof typeof NEW) => {
-    const added = addLayer(design, structuredClone(NEW[what]) as unknown as Omit<Layer, "id">);
-    if (!added) return;
-    onEdit(added.design, `Added ${NEW[what].name.toLowerCase()}`);
-    onChoose(added.id);
+  /** Adds a part and chooses it. */
+  const put = (part: Omit<Layer, "id">, said: string) => {
+    let id: string | null = null;
+    onEdit((now) => {
+      const added = addLayer(now, part);
+      id = added?.id ?? null;
+      return added?.design ?? now;
+    }, said);
+    if (id) onChoose(id);
   };
-  const set = (id: string, to: Partial<Layer>, said: string) => onEdit(setLayer(design, id, (l) => ({ ...l, ...to }) as Layer), said);
+  const add = (what: keyof typeof NEW) => put(structuredClone(NEW[what]) as unknown as Omit<Layer, "id">, `Added ${NEW[what].name.toLowerCase()}`);
+  const set = (id: string, to: Partial<Layer>, said: string) => onEdit((now) => setLayer(now, id, (l) => ({ ...l, ...to }) as Layer), said);
   return (
     <div>
       <div className="flex items-center justify-between">
@@ -70,7 +76,7 @@ export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onA
             <li key={l.id} className={cn("group flex h-9 items-center gap-1 rounded-[8px] pr-1", l.id === chosen ? "bg-ink text-sheet" : also.has(l.id) ? "bg-hover text-ink shadow-[inset_3px_0_0_var(--color-ink)]" : "text-ink hover:bg-hover")}>
               <button type="button" aria-pressed={l.id === chosen || also.has(l.id)} onClick={(e) => onChoose(l.id === chosen && !e.shiftKey ? null : l.id, e.shiftKey)} className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-[8px] px-2 text-left text-[13.5px]">
                 <Icon className="size-4 shrink-0 opacity-70" aria-hidden />
-                <span className={cn("truncate", l.hidden && "line-through opacity-60")}>{l.kind === "text" ? l.text.replace(/\s+/g, " ") : l.name}</span>
+                <span className={cn("truncate", l.hidden && "line-through opacity-60")}>{l.kind !== "text" ? l.name : l.text.trim() ? l.text.replace(/\s+/g, " ") : `${l.name} (empty)`}</span>
               </button>
               <IconButton label={l.held ? `Unlock ${l.name}` : `Lock ${l.name}, so nothing changes it`} shown={l.held || l.id === chosen} onClick={() => set(l.id, { held: l.held ? undefined : true }, `${l.held ? "Unlocked" : "Locked"} "${l.name}"`)}>
                 {l.held ? <Lock className="size-3.5" aria-hidden /> : <Unlock className="size-3.5" aria-hidden />}
@@ -91,10 +97,10 @@ export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onA
           <section aria-label={layer.name}>
             <div className="mb-2 flex items-center gap-1">
               <h3 className="mr-auto min-w-0 truncate text-[15px] font-semibold text-ink">{layer.name}</h3>
-              <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label="Bring it forward" title="Bring it forward" disabled={design.layers.at(-1)?.id === layer.id} onClick={() => onEdit(moveLayer(design, layer.id, 1), `Brought "${layer.name}" forward`)}>
+              <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label="Bring it forward" title="Bring it forward" disabled={design.layers.at(-1)?.id === layer.id} onClick={() => onEdit((now) => moveLayer(now, layer.id, 1), `Brought "${layer.name}" forward`)}>
                 <ArrowUp className="size-4" aria-hidden />
               </button>
-              <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label="Send it back" title="Send it back" disabled={design.layers[0]?.id === layer.id} onClick={() => onEdit(moveLayer(design, layer.id, -1), `Sent "${layer.name}" back`)}>
+              <button type="button" className="btn btn-ghost btn-sm btn-icon" aria-label="Send it back" title="Send it back" disabled={design.layers[0]?.id === layer.id} onClick={() => onEdit((now) => moveLayer(now, layer.id, -1), `Sent "${layer.name}" back`)}>
                 <ArrowDown className="size-4" aria-hidden />
               </button>
               <button
@@ -102,12 +108,7 @@ export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onA
                 className="btn btn-ghost btn-sm btn-icon"
                 aria-label="Copy it"
                 title="Copy it"
-                onClick={() => {
-                  const copied = addLayer(design, { ...structuredClone(layer), x: layer.x + 3, y: layer.y + 3, held: undefined } as Layer);
-                  if (!copied) return;
-                  onEdit(copied.design, `Copied "${layer.name}"`);
-                  onChoose(copied.id);
-                }}
+                onClick={() => put({ ...structuredClone(layer), x: layer.x + 3, y: layer.y + 3, held: undefined } as Layer, `Copied "${layer.name}"`)}
               >
                 <Copy className="size-4" aria-hidden />
               </button>
@@ -118,7 +119,7 @@ export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onA
                 title="Remove it"
                 disabled={layer.held}
                 onClick={() => {
-                  onEdit({ ...design, layers: design.layers.filter((l) => l.id !== layer.id) }, `Removed "${layer.name}"`);
+                  onEdit((now) => ({ ...now, layers: now.layers.filter((l) => l.id !== layer.id || l.held) }), `Removed "${layer.name}"`);
                   onChoose(null);
                 }}
               >
@@ -130,7 +131,7 @@ export function PartsPanel({ design, assets, chosen, also, onChoose, onEdit, onA
         ) : (
           <section aria-label="Background">
             <h3 className="mb-1 text-[15px] font-semibold text-ink">Behind everything</h3>
-            <PaintField label="Colour" value={design.ground} onChange={(ground) => onEdit({ ...design, ground }, "Changed the background colour")} />
+            <PaintField label="Colour" value={design.ground} onChange={(ground) => onEdit((now) => ({ ...now, ground }), "Changed the background colour")} />
           </section>
         )}
       </div>

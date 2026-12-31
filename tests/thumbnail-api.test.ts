@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PUT as PUT_BRAND } from "@/app/api/brands/[id]/route";
 import { createBrand, getBrandById } from "@/lib/brand";
@@ -72,6 +72,10 @@ beforeEach(async () => {
   claude = claudeStandIn();
   learner = (globalThis as { __creatorbrioThumbnails?: Learner }).__creatorbrioThumbnails = new Learner({ caller: claude.call });
   answerWith(claude.call);
+});
+// Nothing is left learning when the next test takes the data away.
+afterEach(async () => {
+  await learner.idle();
 });
 afterAll(async () => {
   answerWith(null);
@@ -335,14 +339,14 @@ it("says of a collection what it gave, and nothing it did not", async () => {
 
 describe("what a video taught (#613)", () => {
   const VIEWED = viewingId("a file");
-  const seed = async () => {
+  const seed = async (known: string | null = null) => {
     const moment = await sharp({ create: { width: 360, height: 640, channels: 3, background: "#203040" } }).composite([{ input: await drawn(8, { width: 320, height: 180 }), left: 20, top: 100 }]).jpeg().toBuffer();
     await begun(VIEWED, { name: "lesson.mp4", videoId: null, durationUs: 9e6 });
     await keepInViewing(VIEWED, "1", await drawn(8, { width: 200, height: 112 }));
     await keepInViewing(VIEWED, momentName(2e6), moment);
     await edited(VIEWED, (v) => Object.assign(v, {
       heard: "speech", said: [], complete: true,
-      examples: [{ n: 1, what: "Coloured blocks", as: "example", set: null, atUs: 2e6, fromUs: 2e6, untilUs: 3e6, box: [10, 10, 60, 20], covered: "", sure: false, title: null, channel: null, says: "", known: null }],
+      examples: [{ n: 1, what: "Coloured blocks", as: "example", set: null, atUs: 2e6, fromUs: 2e6, untilUs: 3e6, box: [10, 10, 60, 20], covered: "", sure: false, title: null, channel: null, says: "", known }],
       lessons: [{ n: 1, text: "Show one thing.", basis: "claimed", performance: false, applies: "", atUs: 2e6, examples: [1], patterns: [], technique: "" }],
     }));
     const { id } = await learner.start({ kind: "video_file", name: "lesson.mp4", request: "", viewing: VIEWED, limit: 9 });
@@ -380,6 +384,23 @@ describe("what a video taught (#613)", () => {
     expect(await viewing(VIEWED)).not.toBeNull();
     expect((await call(last, "DELETE", { id: ids[last] })).status).toBe(200);
     expect(await viewing(VIEWED)).toBeNull();
+  });
+
+  it.each([["reference", "lesson"], ["lesson", "reference"]] as const)("forgets it too when one of the two was a thumbnail the library had and recognised in it: the %s, then the %s", async (first, last) => {
+    const had = await learn({ kind: "videos", addresses: [address(8)] });
+    const [published] = (await library()).references;
+    const id = await seed(published.id);
+    const { references, lessons } = await library();
+    expect(references).toMatchObject([{ id: published.id, kind: "published", shown: [{ viewing: VIEWED, n: 1 }] }]);
+    const ids = { reference: published.id, lesson: lessons[0].id };
+    for (const source of [had.id, id]) expect((await call("source", "DELETE", { id: source })).status).toBe(200);
+    expect((await call(first, "DELETE", { id: ids[first] })).status).toBe(200);
+    expect(await viewing(VIEWED)).not.toBeNull();
+    // Removed here, it does not come back as another one with a further question about the video.
+    if (first === "reference") expect((await viewing(VIEWED))!.examples[0].dropped).toBe(true);
+    expect((await call(last, "DELETE", { id: ids[last] })).status).toBe(200);
+    expect(await viewing(VIEWED)).toBeNull();
+    expect((await call("moment", "GET", { id: VIEWED, query: "?at=2000" })).status).toBe(404);
   });
 
   it("shows the moment, and cuts a thumbnail anew where the person says it ends", async () => {

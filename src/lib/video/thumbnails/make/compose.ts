@@ -81,7 +81,7 @@ export async function compose(concept: Pick<Concept, "name" | "idea" | "plan" | 
         ...(about.words ? [`THE PERSON SAYS: ${about.words}`] : []),
         ...(about.brand ? [`THE CHANNEL: ${about.brand}\nIts colours and font are where to begin, not a cage: keep it recognisable, and let the idea decide.`] : []),
         ...(about.patterns.length > 0 ? [`TECHNIQUES the director had in mind:\n${about.patterns.map((p) => `- ${p.name}: ${p.make || p.what}`).join("\n")}`] : []),
-        ...(about.base ? [`BEGIN FROM THIS DESIGN, which the person chose as a template: keep its structure, fonts and style, and put this video's words, pictures and drawings into it.\n${JSON.stringify(about.base)}`] : []),
+        ...(about.base ? [`BEGIN FROM THIS DESIGN, which the person chose as a template: keep its structure, fonts and style, and put this video's words, pictures and drawings into it. Its own pictures are among those below, under their ids. A words layer with "text":"" is empty: give it words or leave it out.\n${JSON.stringify(about.base)}`] : []),
         ...(about.missing.length > 0 ? [`COULD NOT BE HAD: ${about.missing.join(" ")}`] : []),
         pictures.length > 0 ? "THE PICTURES THERE ARE, each after its description:" : "THERE ARE NO PICTURES: everything is drawn.",
       ].join("\n\n")

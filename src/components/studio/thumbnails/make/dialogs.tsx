@@ -6,12 +6,12 @@ import { MAKE_LIMITS } from "@/lib/video/thumbnails/make/project";
 import { Modal, ModalFooter } from "../../library/Modal";
 import { Choice } from "../parts";
 
-/** More concepts for a project that has some (#614). */
-export function MoreIdeas({ onClose, onMake, onEmpty }: { onClose: () => void; onMake: (count: number, words: string) => void; onEmpty: () => void }) {
+/** Concepts for a project, its first or more of them (#614). */
+export function MoreIdeas({ first, onClose, onMake, onEmpty }: { first: boolean; onClose: () => void; onMake: (count: number, words: string) => void; onEmpty: () => void }) {
   const [words, setWords] = useState("");
   const [count, setCount] = useState("3");
   return (
-    <Modal title="More ideas" description="Other reasons to click than the ones you have." onClose={onClose} width={560}>
+    <Modal title={first ? "Make concepts" : "More ideas"} description={first ? "Different reasons to click, each with titles." : "Other reasons to click than the ones you have."} onClose={onClose} width={560}>
       <label className="mt-4 block text-[14px] font-semibold text-ink">
         What should they be like?
         <span className="font-normal text-graphite"> (optional)</span>

@@ -119,6 +119,17 @@ describe("the edges of a thumbnail", () => {
     expect(sides).toBe(4);
     box.forEach((v, i) => expect(Math.abs(v - real[i])).toBeLessThan(0.4));
   });
+  it("stay at the picture's own edge, where there is no line to find", async () => {
+    const size = { width: 720, height: 405 };
+    // A thumbnail that fills the picture, with a border of its own, and one that lies against the left edge.
+    const full = await sharp({ create: { ...size, channels: 3, background: "#ffffff" } }).composite([{ input: await drawn(4, { width: 640, height: 325 }), left: 40, top: 40 }]).png().toBuffer();
+    expect(await onItsEdges(full, size, [0, 0, 100, 100])).toEqual({ box: [0, 0, 100, 100], sides: 4 });
+    const left = await sharp({ create: { ...size, channels: 3, background: "#2a3038" } }).composite([{ input: await drawn(4, { width: 480, height: 270 }), left: 0, top: 60 }]).png().toBuffer();
+    const real = [0, (60 / 405) * 100, (480 / 720) * 100, (270 / 405) * 100] as const;
+    const { box, sides } = await onItsEdges(left, size, [0, real[1] + 0.9, real[2] - 1.2, real[3] - 1.4]);
+    expect([box[0], sides]).toEqual([0, 4]);
+    box.forEach((v, i) => expect(Math.abs(v - real[i])).toBeLessThan(0.4));
+  });
   it("stay where they were told to be when nothing marks them", async () => {
     const size = { width: 400, height: 400 };
     const plain = await sharp({ create: { ...size, channels: 3, background: "#888888" } }).jpeg().toBuffer();
@@ -331,13 +342,14 @@ it("puts the looks through a long video together without mixing up their numbers
 describe.skipIf(FFMPEG_MISSING !== null)("a video on this computer", () => {
   const FRAME = { width: 540, height: 960 };
   const BOX = [(30 / 540) * 100, (130 / 960) * 100, (480 / 540) * 100, (270 / 960) * 100] as const;
-  /** A vertical video whose scenes last a second and a half each: null for one without a thumbnail. */
-  async function film(name: string, scenes: (number | null)[]): Promise<string> {
+  /** A vertical video whose scenes last a second and a half each: null for one without a thumbnail, a number for one at the usual place, or one shown another way. */
+  async function film(name: string, scenes: (number | null | { n: number; width: number; left: number; top: number })[]): Promise<string> {
     const inputs: string[] = [];
     for (const [i, n] of scenes.entries()) {
       const file = path.join(workdir, `${name}-${i}.png`);
       const ground = sharp({ create: { ...FRAME, channels: 3, background: i % 2 ? "#26313a" : "#2c2630" } });
-      await writeFile(file, await ground.composite(n === null ? [{ input: await drawn(500 + i, { width: 540, height: 960 }) }] : [{ input: await drawn(n, THUMB), left: 30, top: 130 }]).png().toBuffer());
+      const at = n === null ? null : typeof n === "number" ? { n, width: THUMB.width, left: 30, top: 130 } : n;
+      await writeFile(file, await ground.composite(at === null ? [{ input: await drawn(500 + i, { width: 540, height: 960 }) }] : [{ input: await drawn(at.n, { width: at.width, height: (at.width * 9) / 16 }), left: at.left, top: at.top }]).png().toBuffer());
       inputs.push("-loop", "1", "-t", "1.5", "-i", file);
     }
     const out = path.join(workdir, `${name}.mp4`);
@@ -388,6 +400,29 @@ describe.skipIf(FFMPEG_MISSING !== null)("a video on this computer", () => {
     expect(source).toMatchObject({ found: 1, lessons: 1, leftOut: [{ what: "Thumbnail 2", why: "Not a thumbnail: a chart" }] });
     expect((await all("references"))[0].shown![0].says).toBe("First. Again.");
     expect((await all("lessons"))[0].examples).toHaveLength(1);
+  });
+
+  it("knows one for the same as one an earlier call kept, when there are more than one call holds", { timeout: 90_000 }, async () => {
+    // Twenty thumbnails, and then the first of them once more, smaller and lower, as in a recap.
+    const video = await film("many", [...Array.from({ length: 20 }, (_, i) => i + 1), null, { n: 1, width: 384, left: 78, top: 420 }]);
+    const many = [...Array.from({ length: 20 }, (_, i) => seen(i + 1, i + 1)), seen(21, 22, { box: [(78 / 540) * 100, (420 / 960) * 100, (384 / 540) * 100, (216 / 960) * 100] })];
+    const checks: ThumbnailCall[] = [];
+    claude.instead = (kind, call) => {
+      if (kind === "look") return { about: "A lesson", examples: many, lessons: [] };
+      if (kind !== "check") return undefined;
+      checks.push(call);
+      return checks.length === 2 ? { seen: [{ n: 21, take: "a", thumbnail: true, box: null, covered: "", over: null, sure: true, same: 1, library: false }] } : undefined;
+    };
+    expect(await done(file(video))).toMatchObject({ status: "done", found: 20 });
+    expect(await all("references")).toHaveLength(20);
+    expect(checks).toHaveLength(2);
+    // What one call holds is asked as before; the next is also shown the kept ones, small and under their numbers, without judging them again.
+    const judged = "Judged already, each under its number";
+    expect(wordsOf(checks[0])).not.toContain(judged);
+    expect(checks[0].content.filter((c) => c.type === "image")).toHaveLength(20);
+    expect(wordsOf(checks[1])).toContain(judged);
+    expect(checks[1].content.filter((c) => c.type === "image")).toHaveLength(2);
+    expect(wordsOf(checks[1]).split("\n").filter((line) => /^\d+\. /.test(line))).toEqual(["21. Thumbnail 21"]);
   });
 
   it("recognises one the library has, when the check agrees", { timeout: 60_000 }, async () => {

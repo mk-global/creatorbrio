@@ -2,12 +2,14 @@
  * What a finished video, or one on this computer, is to making a thumbnail
  * (#614): its newest export and never a draft of it, the footage behind each
  * moment, its words; and the export itself asking for a thumbnail to be
- * prepared. The pictures are small ones FFmpeg makes.
+ * prepared. The pictures are small ones FFmpeg makes. Making stands in, with no
+ * browser and nothing that looks, and each test waits for it to end.
  */
 import { copyFile, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import sharp from "sharp";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const rendered = vi.hoisted(() => ({ video: null as ((draft: boolean, workDir: string) => Promise<void>) | null }));
 vi.mock("@/lib/video/render/pipeline", async () => {
@@ -27,6 +29,13 @@ vi.mock("@/lib/video/thumbnails/make/begin", async (original) => {
   return { ...actual, prepareFor: vi.fn(actual.prepareFor) };
 });
 
+vi.mock("@/lib/video/thumbnails/make/paint", async (original) => ({
+  ...(await original<typeof import("@/lib/video/thumbnails/make/paint")>()),
+  paint: async (_design: unknown, { width, format }: { width: number; format: "jpeg" | "png" }) => sharp({ create: { width, height: (width * 9) / 16, channels: 3, background: "#204060" } }).toFormat(format).toBuffer(),
+  fitWords: async (design: unknown) => ({ design, measured: [] }),
+}));
+vi.mock("@/lib/vision/vision", async (original) => ({ ...(await original<typeof import("@/lib/vision/vision")>()), visionReady: async () => false, see: async (pictures: unknown[]) => pictures.map(() => null) }));
+
 import { createBrand } from "@/lib/brand";
 import { runTool } from "@/lib/video/media/tools";
 import { apiContext } from "@/lib/video/production/api/handlers";
@@ -44,6 +53,7 @@ import { director, noVideo } from "./helpers/thumbnail-making";
 const AT = "2026-01-01T00:00:00.000Z";
 let workdir: string;
 let before: string;
+let maker: Maker;
 
 const exported = async (production: Production) => {
   const ctx = apiContext();
@@ -51,8 +61,11 @@ const exported = async (production: Production) => {
   const loaded = await ctx.store.load(production.id);
   if (loaded.status !== "ok") throw new Error(loaded.status);
   return async (draft: boolean) => {
+    const asked = vi.mocked(prepareFor).mock.calls.length;
     await ctx.renders.request(loaded.state.history.current, "instagram", draft);
     await ctx.renders.idle();
+    // What the export asks for comes a moment after it.
+    if (!draft) await vi.waitFor(() => expect(vi.mocked(prepareFor).mock.calls.length).toBeGreaterThan(asked));
   };
 };
 const project = (brief: Partial<StoredProject["brief"]>, videoPath: string | null = null) => ({ brief: { script: "", productionId: null, collectionId: null, ...brief }, videoPath }) as StoredProject;
@@ -71,7 +84,12 @@ beforeEach(async () => {
   await rm(path.join(workdir, "data"), { recursive: true, force: true });
   rendered.video = null;
   vi.mocked(prepareFor).mockClear();
-  makeWith(new Maker({ caller: director().call, sources: async () => noVideo(), pictures: async () => null }));
+  makeWith((maker = new Maker({ caller: director().call, sources: async () => noVideo(), pictures: async () => null })));
+});
+// Making goes on after the export: none of it is left for when the data is taken away, or the folder is given back.
+afterEach(async () => {
+  await Promise.all(vi.mocked(prepareFor).mock.results.map((r) => r.value));
+  await maker.idle();
 });
 afterAll(async () => {
   await restartApi();

@@ -4,8 +4,8 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { addLayer, coloursOf, layerAt, moveLayer, recoloured, shift, snapped } from "@/components/studio/thumbnails/make/edit";
-import { applyChange, readDesign, type Design, type DrawingLayer } from "@/lib/video/thumbnails/make/design";
+import { addLayer, coloursOf, dragged, intoPicture, layerAt, moveLayer, recoloured, shift, snapped } from "@/components/studio/thumbnails/make/edit";
+import { applyChange, readDesign, type Design, type DrawingLayer, type ShapeLayer } from "@/lib/video/thumbnails/make/design";
 import { drawDesign, drawParts } from "@/lib/video/thumbnails/make/draw";
 import { merged, resized } from "@/lib/video/thumbnails/make/making";
 import { addVersion, after, before, type Concept } from "@/lib/video/thumbnails/make/project";
@@ -65,6 +65,86 @@ describe("a change asked for", () => {
     expect(next.layers[0]).toMatchObject({ picture: null, wanted: "A steel ball" });
   });
 
+  /** One part of each kind, with every setting it can have set to something of its own. */
+  const full = readDesign(
+    {
+      ground: { from: "#000000", to: "#ffffff", angle: 90 },
+      layers: [
+        { id: "pic", kind: "picture", name: "The face", picture: "a1", x: 5, y: 6, w: 50, h: 60, turn: 10, opacity: 80, blend: "screen", fit: "contain", zoom: 2, at: [10, 20], flip: true, round: 20, brightness: 120, contrast: 110, saturation: 90, warmth: 30, blur: 4, tint: { colour: "#ff0000", strength: 40 }, fade: { left: 20 }, outline: { colour: "#00ff00", width: 6 }, shadow: { colour: "#111111", x: 2, y: 3, blur: 4, strength: 50 }, glow: { colour: "#0000ff", size: 20, strength: 70 } },
+        { id: "words", kind: "text", name: "The words", text: "TOO BIG", font: "Anton", weight: 600, size: 150, colour: "#ff0000", align: "center", valign: "top", line: 0.9, spacing: 20, caps: true, italic: true, marks: [{ words: "BIG", colour: "#00ff00" }], box: { colour: "#000000", pad: 10, round: 5 } },
+        { id: "shape", kind: "shape", name: "The arrow", shape: "arrow", fill: { from: "#ffffff", to: "#000000", angle: 45 }, stroke: "#123456", width: 20, round: 4, flip: true },
+        { id: "lit", kind: "light", name: "The lamp", light: "glow", colour: "#ff8800", strength: 40, angle: 90, reach: 30, at: [20, 30] },
+        { id: "drawn", kind: "drawing", name: "The gear", paper: [200, 100], items: [{ form: "circle", x: 1, y: 1, w: 8, h: 8, fill: "#ffffff" }] },
+      ],
+    },
+    PICTURES
+  )!.design;
+  /** For every setting, something it cannot be read as: a sheet's label for a picture, a number as a word, and so on. */
+  const WRONG: Record<string, unknown> = {
+    name: "  ", x: "200", y: "left", w: "50%", h: {}, turn: "a bit", opacity: "half", blend: "burn", hidden: "no",
+    picture: "A1", fit: "stretch", zoom: "2x", at: "top", flip: "yes", round: "very", brightness: "brighter", contrast: "high", saturation: "low", warmth: "warm", blur: "soft",
+    tint: "red", fade: "left", outline: "thick", shadow: true, glow: "soft",
+    text: 42, font: "Anton, sans-serif", weight: "bold", size: "200", colour: "yellow", align: "justify", valign: "baseline", line: "tight", spacing: "wide", caps: "upper", italic: "slanted", marks: "BIG", box: "black",
+    shape: "star", fill: "blue", stroke: "green", width: "thick",
+    light: "sun", strength: "strong", angle: "up", reach: "far",
+    paper: [100], items: "1 forms",
+  };
+
+  it.each(full.layers.flatMap((l) => Object.keys(l).filter((key) => key !== "id" && key !== "kind").map((key) => [l.id, key] as const)))("leaves a setting as it was when its new value cannot be used: %s %s", (id, key) => {
+    expect(WRONG, `no unusable value for ${key}`).toHaveProperty(key);
+    const changed = applyChange(full, { change: [{ id, set: { [key]: WRONG[key] } }] }, PICTURES);
+    expect([changed.touched, changed.design]).toEqual([[], full]);
+  });
+
+  it.each([
+    ["pic", { outline: { width: "thick" } }],
+    ["pic", { shadow: { colour: "black" } }],
+    ["pic", { glow: { size: "big" } }],
+    ["pic", { tint: { strength: "much" } }],
+    ["pic", { fade: { left: "a lot" } }],
+    ["words", { box: { pad: "wide" } }],
+    ["words", { marks: [{ words: "BIG", colour: "yellow" }] }],
+    ["shape", { fill: { from: "red" } }],
+    ["shape", { fill: { centre: "#ffffff" } }],
+    ["drawn", { items: [{ form: "path", d: "url(x)", fill: "#ffffff" }] }],
+  ])("also inside a setting: %s %j", (id, set) => {
+    expect(applyChange(full, { change: [{ id, set }] }, PICTURES).design).toEqual(full);
+  });
+
+  it("takes what can be used of a change, and keeps the rest of a setting that it does not say", () => {
+    const at = (id: string, set: object) => applyChange(full, { change: [{ id, set }] }, PICTURES).design.layers.find((l) => l.id === id)!;
+    expect(at("pic", { shadow: { colour: "black", blur: 40 } })).toMatchObject({ shadow: { colour: "#111111", x: 2, y: 3, blur: 40, strength: 50 } });
+    expect(at("pic", { fade: { right: 30 } })).toMatchObject({ fade: { left: 20, right: 30 } });
+    expect(at("words", { size: "200", colour: "#00f" })).toMatchObject({ size: 150, colour: "#0000ff" });
+    expect(at("drawn", { items: "1 forms", x: 12 })).toMatchObject({ x: 12, items: full.layers[4].kind === "drawing" ? full.layers[4].items : [] });
+    expect(at("shape", { fill: { angle: 10 } })).toMatchObject({ fill: { from: "#ffffff", to: "#000000", angle: 10 } });
+    // A round gradient takes the place of a straight one whole.
+    expect((at("shape", { fill: { centre: "#ff0000", edge: "#000000" } }) as ShapeLayer).fill).toEqual({ centre: "#ff0000", edge: "#000000", at: [50, 50], reach: 75 });
+    expect(at("shape", { fill: "#00ff00" })).toMatchObject({ fill: "#00ff00" });
+    // Null still takes a setting away, also one inside another.
+    expect(at("pic", { shadow: null, fade: { left: null }, picture: null })).not.toHaveProperty("shadow");
+    expect(at("pic", { fade: { left: null } })).not.toHaveProperty("fade");
+    expect(at("pic", { picture: null })).toMatchObject({ picture: null });
+    const ground = (value: unknown) => applyChange(full, { ground: value }, PICTURES).design.ground;
+    expect([ground("blue"), ground({ angle: "up" }), ground({ angle: 10 }), ground("#ff0000")]).toEqual([full.ground, full.ground, { from: "#000000", to: "#ffffff", angle: 10 }, "#ff0000"]);
+  });
+
+  it("passes over names every object has, which are no settings", () => {
+    const set = JSON.parse('{"constructor":{"name":"x"},"__proto__":{"toString":1},"toString":2,"shadow":{"constructor":1}}') as object;
+    expect(applyChange(full, { change: [{ id: "pic", set }] }, PICTURES).design).toEqual(full);
+  });
+
+  it("removes a words part whose words it takes away, and adds none without any", () => {
+    for (const text of ["", "   ", null]) {
+      const changed = applyChange(design(), { change: [{ id: "words", set: { text } }], add: [{ layer: { kind: "text", text: " " } }] }, PICTURES);
+      expect([changed.touched, changed.design.layers.map((l) => l.id)]).toEqual([["The words"], ["face", "ball", "dark"]]);
+    }
+    // One the person left empty is theirs: it can be moved, and given words again.
+    const empty = readDesign({ ...design(), layers: design().layers.map((l) => (l.kind === "text" ? { ...l, text: "" } : l)) }, PICTURES, true)!.design;
+    expect(applyChange(empty, { change: [{ id: "words", set: { x: 3 } }] }, PICTURES).design.layers[2]).toMatchObject({ id: "words", text: "", x: 3 });
+    expect(applyChange(empty, { change: [{ id: "words", set: { text: "\nBACK\n" } }] }, PICTURES).design.layers[2]).toMatchObject({ text: "BACK", size: 120 });
+  });
+
   it("keeps what the person changed by hand while it was worked on", () => {
     const was = design();
     const made = applyChange(was, { change: [{ id: "ball", set: { x: 10 } }, { id: "words", set: { text: "NO WAY" } }] }, PICTURES).design;
@@ -74,6 +154,50 @@ describe("a change asked for", () => {
     expect(both.layers[1].x).toBe(10);
     expect(both.layers[2]).toMatchObject({ x: 1, text: "TOO BIG" });
     expect([...resized(was, made)]).toEqual(["words"]);
+  });
+});
+
+describe("words a person took away", () => {
+  const typed = (text: unknown) => readDesign({ ground: "#000000", layers: [{ id: "under", kind: "shape", x: 0, y: 0, w: 50, h: 50 }, { id: "words", kind: "text", text, size: 150, box: { colour: "#ff0000" }, x: 0, y: 0, w: 50, h: 50 }] }, PICTURES, true)!;
+
+  it("are stored as a part with none, and empty lines as they were typed", () => {
+    for (const text of ["", "  ", "TOO\n", "\n\nBIG"]) expect(typed(text)).toMatchObject({ unusable: 0, design: { layers: [{ id: "under" }, { id: "words", text, size: 150 }] } });
+    // What says nothing of its words is still no words part, and what Claude writes is not taken empty.
+    expect(typed(undefined).unusable).toBe(1);
+    expect(readDesign({ layers: [{ kind: "text", text: "" }] }, PICTURES)).toMatchObject({ unusable: 1, design: { layers: [] } });
+  });
+
+  it("are drawn as nothing, their ground with them, and are not clicked", () => {
+    const html = drawDesign(typed("").design, { prefix: "t", address: (id) => id });
+    expect(html).not.toContain('data-layer="words"');
+    expect(html).not.toContain("#ff0000");
+    expect(layerAt(typed("").design, 10, 10)).toBe("under");
+    expect(layerAt(typed("BIG").design, 10, 10)).toBe("words");
+  });
+});
+
+describe("a change that was begun a while ago", () => {
+  it("is a drag of only what was dragged, done to the design as it is by then", () => {
+    const was = design();
+    const [, ball, words] = was.layers;
+    // Meanwhile the words were changed elsewhere, and the ball made larger there.
+    const now: Design = { ground: "#ff0000", layers: was.layers.map((l) => (l.id === "words" ? { ...l, text: "NEW", x: 40 } : l.id === "ball" ? { ...l, w: 44 } : l)) };
+    const moved = dragged(ball, { ...ball, x: ball.x + 5 }, new Set(["words"]))(now);
+    expect(moved.ground).toBe("#ff0000");
+    expect(moved.layers[1]).toEqual({ ...now.layers[1], x: ball.x + 5 });
+    expect(moved.layers[2]).toEqual({ ...now.layers[2], x: 45 });
+    // Nothing that was not dragged, and nothing that is gone or locked by then.
+    expect(dragged(words, { ...words })(now)).toBe(now);
+    expect(dragged(ball, { ...ball, x: 1 })({ ...now, layers: [] }).layers).toEqual([]);
+    const locked = { ...now, layers: now.layers.map((l) => ({ ...l, held: true as const })) };
+    expect(dragged(ball, { ...ball, x: 1 })(locked)).toBe(locked);
+  });
+
+  it("puts a picture only into the part that still shows what it showed", () => {
+    const d: Design = { ...design(), layers: design().layers.map((l) => (l.id === "face" ? { ...l, held: undefined, x: 3 } : l)) };
+    expect(intoPicture(d, "face", "a1", { picture: "a2" }).layers[0]).toMatchObject({ picture: "a2", x: 3 });
+    for (const [id, shows] of [["face", "a9"], ["gone", "a1"], ["words", "a1"]] as const) expect(intoPicture(d, id, shows, { picture: "a2" })).toBe(d);
+    expect(intoPicture(design(), "face", "a1", { picture: "a2" })).toEqual(design());
   });
 });
 

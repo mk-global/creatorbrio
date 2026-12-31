@@ -134,7 +134,9 @@ async function takeOut(id: string, file: VideoFile, examples: readonly Example[]
   const checked: Checked[] = [];
   for (let i = 0; i < items.length; i += CHECKED_TOGETHER) {
     const these = items.slice(i, i + CHECKED_TOGETHER);
-    checked.push(...(await work.twice(() => checkCuts(these, work.call, work.signal, work.spent))));
+    // Each distinct one once, also past what one call holds.
+    const kept = checked.filter((c) => c.thumbnail && c.sameAs === null);
+    checked.push(...(await work.twice(() => checkCuts(these, work.call, work.signal, work.spent, kept))));
   }
   const kept = new Map<number, Example & { also: number[] }>();
   const best = new Map<number, Checked>();

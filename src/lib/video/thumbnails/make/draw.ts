@@ -152,6 +152,8 @@ function picture(layer: PictureLayer, options: DrawOptions): string {
 }
 
 function text(layer: TextLayer): string {
+  // Words taken away are shown as nothing, their ground with them.
+  if (!layer.text.trim()) return "";
   const { box } = layer;
   const line = [
     `font-family:'${layer.font}',Inter,Helvetica,sans-serif`,

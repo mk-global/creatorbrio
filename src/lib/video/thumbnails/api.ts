@@ -270,11 +270,11 @@ export const forgetReference = (request: Request, id: string): Promise<Response>
   answers(request, async () => {
     const gone = (await all("references")).find((r) => r.id === id);
     await removeReference(id);
-    // The copies kept with the video go too, and another question about it does not bring them back.
-    if (gone?.kind === "shown") for (const s of gone.shown ?? []) await dropExample(s.viewing, s.n);
+    // The copies kept with the video go too, and another question about it does not bring them back: also of one that was recognised there.
+    for (const s of gone?.shown ?? []) await dropExample(s.viewing, s.n);
     await change("lessons", (items) => items.forEach((l) => l.examples.forEach((e) => e.referenceId === id && (e.referenceId = null))));
-    // What is kept of a video, with what was said in it, goes with the last thing that rested on it.
-    if (gone?.kind === "shown") for (const video of new Set(gone.shown?.map((s) => s.viewing))) await forgetUnused(video);
+    // What is kept of a video, with what was said in it, goes with the last thing that rested on it, whatever kind of reference that was.
+    for (const video of new Set(gone?.shown?.map((s) => s.viewing))) await forgetUnused(video);
     return okResponse({ removed: true });
   });
 

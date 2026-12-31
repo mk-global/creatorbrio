@@ -12,7 +12,7 @@ import { all, NotInLibrary } from "../store";
 import type { Pattern } from "../types";
 import { brandSaid } from "./brand";
 import { changed, compose, review, Unusable, type Pictured } from "./compose";
-import { DESIGN_LIMITS, newLayerId, type Design, type DesignChange } from "./design";
+import { DESIGN_LIMITS, newLayerId, picturesIn, type Design, type DesignChange } from "./design";
 import { factsOf } from "./facts";
 import { fitWords, paint, PaintFailure, type ReadPicture } from "./paint";
 import { keepAsset, momentAt, momentsOf, PictureFailure, takeFrom, type Film } from "./pictures";
@@ -173,6 +173,8 @@ export class Making {
         turn.version = id;
       }
       if (answer.titles.length > 0 || answer.title) concept.titles = [...new Set([...(answer.title ? [answer.title] : []), ...concept.titles, ...answer.titles])].slice(0, 16);
+      // A decided title stays, and the reply must not say otherwise: what it wanted is offered among the others.
+      const decided = Boolean(p.brief.titleLocked && answer.title && answer.title !== concept.title);
       if (answer.title && !p.brief.titleLocked) concept.title = answer.title;
       const after = p.concepts.indexOf(concept) + 1;
       const made = variations
@@ -184,7 +186,8 @@ export class Making {
           return c;
         });
       p.concepts.splice(after, 0, ...made);
-      Object.assign(turn, { state: "done", said: `${answer.said || (design ? "Done." : "Nothing was changed.")}${heldSaid}`, touched: next.touched, ...(made.length > 0 ? { made: made.map((c) => c.id) } : {}), ...(answer.keep && p.brandId ? { keep: answer.keep } : {}) });
+      const reply = decided ? `${design ? "Done." : "Nothing on the picture was changed."} The title is decided and stayed as it was; the other wording is listed under Title.` : answer.said || (design ? "Done." : "Nothing was changed.");
+      Object.assign(turn, { state: "done", said: `${reply}${heldSaid}`, touched: next.touched, ...(made.length > 0 ? { made: made.map((c) => c.id) } : {}), ...(answer.keep && p.brandId ? { keep: answer.keep } : {}) });
       return answer.concepts;
     });
   }
@@ -416,6 +419,11 @@ export async function designOne(concept: Concept, project: Pick<Project, "assets
   for (const w of concept.wishes) {
     const asset = w.got ? project.assets.find((a) => a.id === w.got) : undefined;
     if (asset && !pictures.some((p) => p.asset.id === asset.id)) pictures.push({ asset, what: w.from === "make" ? "" : w.words, bytes: (await read(asset.id)).bytes });
+  }
+  // A template's pictures are there to be kept as well.
+  for (const id of about.base ? picturesIn(about.base) : []) {
+    const asset = project.assets.find((a) => a.id === id);
+    if (asset && !pictures.some((p) => p.asset.id === id)) pictures.push({ asset, what: "A picture of the template", bytes: (await read(id)).bytes });
   }
   const named = new Set(concept.patterns.map((p) => p.id));
   const missing = concept.wishes.filter((w) => !w.got).map((w) => `${w.words} (${w.problem ?? "not there"})`);

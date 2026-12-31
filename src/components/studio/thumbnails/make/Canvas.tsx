@@ -6,7 +6,7 @@ import { useCallback, useRef, useState } from "react";
 import { cn } from "@/lib/utils";
 import { LENGTH_CHIP, type Design, type Layer } from "@/lib/video/thumbnails/make/design";
 import { DesignView } from "./DesignView";
-import { layerAt, setLayer, shift, snapped } from "./edit";
+import { dragged, layerAt, setLayer, shift, snapped } from "./edit";
 
 const STEPS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
 const CORNERS = [
@@ -22,7 +22,7 @@ export interface CanvasProps {
   /** Others chosen with it, which move with it. */
   also: ReadonlySet<string>;
   onChoose: (id: string | null, more?: boolean) => void;
-  onEdit: (design: Design, said: string) => void;
+  onEdit: (change: (now: Design) => Design, said: string) => void;
   onRemove: () => void;
   onRoot: (root: ShadowRoot) => void;
   onFiles: (files: File[]) => void;
@@ -33,10 +33,10 @@ export interface CanvasProps {
 
 export function Canvas({ design, chosen, also, onChoose, onEdit, onRemove, onRoot, onFiles, label, waiting }: CanvasProps) {
   const board = useRef<HTMLDivElement>(null);
-  /** The design while something is dragged; saved when it is let go. */
-  const [moving, setMoving] = useState<Design | null>(null);
+  /** What a drag is doing, done to the design as it is; saved when it is let go. */
+  const [moving, setMoving] = useState<((now: Design) => Design) | null>(null);
   const [lines, setLines] = useState<{ x?: number; y?: number }[]>([]);
-  const shown = moving ?? design;
+  const shown = moving ? moving(design) : design;
   const layer = shown.layers.find((l) => l.id === chosen);
 
   /** Follows the pointer until it is let go; `to` says what the layer is then. */
@@ -46,12 +46,12 @@ export function Canvas({ design, chosen, also, onChoose, onEdit, onRemove, onRoo
       const [x0, y0] = [e.clientX, e.clientY];
       const from = design.layers.find((l) => l.id === id);
       if (!from || from.held || waiting) return;
-      let last: Design | null = null;
+      let last: ((now: Design) => Design) | null = null;
       const move = (m: PointerEvent) => {
         if (!last && Math.hypot(m.clientX - x0, m.clientY - y0) < 3) return;
         const next = to(from, ((m.clientX - x0) / box.width) * 100, ((m.clientY - y0) / box.height) * 100, m, box);
-        last = setLayer(together ? shift(design, together, next.layer.x - from.x, next.layer.y - from.y) : design, id, () => next.layer);
-        setMoving(last);
+        const its = (last = dragged(from, next.layer, together));
+        setMoving(() => its);
         setLines(next.lines ?? []);
       };
       const end = () => {
@@ -129,8 +129,9 @@ export function Canvas({ design, chosen, also, onChoose, onEdit, onRemove, onRoo
     const by = STEPS[e.key];
     if (!by) return;
     e.preventDefault();
-    const step = e.altKey ? 0.25 : 1;
-    onEdit(setLayer(e.shiftKey ? design : shift(design, also, by[0] * step, by[1] * step), layer.id, (l) => (e.shiftKey ? { ...l, w: Math.max(2, l.w + by[0] * step), h: Math.max(2, l.h + by[1] * step) } : { ...l, x: l.x + by[0] * step, y: l.y + by[1] * step })), `${e.shiftKey ? "Sized" : "Moved"} "${layer.name}"`);
+    const [step, sizing] = [e.altKey ? 0.25 : 1, e.shiftKey];
+    const one = (now: Design) => (now.layers.some((l) => l.id === layer.id && !l.held) ? setLayer(sizing ? now : shift(now, also, by[0] * step, by[1] * step), layer.id, (l) => (sizing ? { ...l, w: Math.max(2, l.w + by[0] * step), h: Math.max(2, l.h + by[1] * step) } : { ...l, x: l.x + by[0] * step, y: l.y + by[1] * step })) : now);
+    onEdit(one, `${sizing ? "Sized" : "Moved"} "${layer.name}"`);
   };
   return (
     <div

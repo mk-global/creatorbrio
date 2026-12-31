@@ -40,6 +40,9 @@ export interface Asset {
   addedAt: string;
 }
 
+/** A project's pictures with those it does not have yet. */
+export const withAssets = (assets: readonly Asset[], more: readonly Asset[]): Asset[] => [...assets, ...more.filter((a) => !assets.some((o) => o.id === a.id))];
+
 /** A picture a concept needs, and what came of it. */
 export interface Wish {
   /** What the design calls it until it is there. */

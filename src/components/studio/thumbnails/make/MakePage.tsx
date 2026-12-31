@@ -19,7 +19,7 @@ const POLL_MS = 3_000;
 
 export function MakePage({ calls, list, reload, pattern, onOpen }: { calls: MakingCalls; list: MakingList | null; reload: () => Promise<void>; pattern: Pattern | null; onOpen: (projectId: string) => void }) {
   const { toast, brands } = useApp();
-  const [template, setTemplate] = useState<DesignTemplate | null>(null);
+  const [chosen, setChosen] = useState<{ template: DesignTemplate } | null>(null);
   const [asking, setAsking] = useState<{ remove: ProjectCard | DesignTemplate } | { rename: DesignTemplate } | null>(null);
   const running = list?.projects.some((p) => p.work?.state === "running") ?? false;
   useEffect(() => {
@@ -42,7 +42,7 @@ export function MakePage({ calls, list, reload, pattern, onOpen }: { calls: Maki
   const removing = asking && "remove" in asking ? asking.remove : null;
   return (
     <>
-      <StartBox key={template?.id ?? pattern?.id ?? "new"} calls={calls} templates={list?.templates ?? []} pattern={pattern} template={template} onBegun={(p) => onOpen(p.id)} />
+      <StartBox calls={calls} templates={list?.templates ?? []} pattern={pattern} chosen={chosen} onBegun={(p) => onOpen(p.id)} />
       {!list && (
         <p role="status" className="mt-8 flex items-center gap-2 text-[14px] text-graphite">
           <Loader2 className="size-4 animate-spin" aria-hidden />
@@ -91,7 +91,7 @@ export function MakePage({ calls, list, reload, pattern, onOpen }: { calls: Maki
                   type="button"
                   className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-4"
                   onClick={() => {
-                    setTemplate(t);
+                    setChosen({ template: t });
                     document.getElementById("make-about")?.scrollIntoView({ block: "center" });
                   }}
                 >

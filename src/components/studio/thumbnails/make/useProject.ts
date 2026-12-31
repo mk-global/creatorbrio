@@ -24,7 +24,8 @@ export interface ProjectDesk {
   calls: MakingCalls;
   /** The design as it is on the page, with what is not saved yet. */
   designOf(concept: Concept): Design | null;
-  edit(conceptId: string, design: Design, said: string): void;
+  /** Changes the design as it is now, which may no longer be the one that was there when the change was begun. */
+  edit(conceptId: string, change: (now: Design) => Design, said: string): void;
   change(conceptId: string, action: ConceptAction): Promise<boolean>;
   /** Saves what was changed by hand; false when that failed, and what is stored is not what the page shows. */
   saved(): Promise<boolean>;
@@ -53,6 +54,8 @@ export function useProject(id: string): ProjectDesk {
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const show = useCallback((next: Project) => {
+    // An answer that was on its way while the project was changed says less than the one that came with the change.
+    if (latest.current && next.updatedAt < latest.current.updatedAt) return;
     latest.current = next;
     setProject(next);
     setError(null);
@@ -108,12 +111,16 @@ export function useProject(id: string): ProjectDesk {
   }, [calls, forget, id, reload, show, toast]);
 
   const edit = useCallback(
-    (conceptId: string, design: Design, said: string) => {
-      const from = mine.current.get(conceptId)?.from ?? latest.current?.concepts.find((c) => c.id === conceptId)?.current;
-      if (from) mine.current.set(conceptId, { design, from });
+    (conceptId: string, change: (now: Design) => Design, said: string) => {
+      const concept = latest.current?.concepts.find((c) => c.id === conceptId);
+      const stored = concept && currentOf(concept);
+      // What the page shows, or else what is stored, and the version that is: a save says what it really changes.
+      const now = mine.current.get(conceptId) ?? (stored && { design: stored.design, from: stored.id });
+      if (!now) return;
+      const design = change(now.design);
+      if (design === now.design) return;
+      mine.current.set(conceptId, { design, from: now.from });
       setLocal((m) => new Map(m).set(conceptId, design));
-      // Words being written anew have none for a moment; what comes next is saved.
-      if (design.layers.some((l) => l.kind === "text" && !l.text.trim())) return;
       waiting.current.set(conceptId, { design, said });
       setSaving("saving");
       clearTimeout(timer.current);
@@ -122,6 +129,13 @@ export function useProject(id: string): ProjectDesk {
     [flush]
   );
   useEffect(() => () => void flush(), [flush]);
+
+  /** Saves until nothing waits, also what was changed while saving: true only when what the page shows is what is stored. */
+  const saved = useCallback(async () => {
+    do if (!(await flush())) return false;
+    while (waiting.current.size > 0);
+    return true;
+  }, [flush]);
 
   const act = useCallback<ProjectDesk["act"]>(
     async (work, done) => {
@@ -162,5 +176,5 @@ export function useProject(id: string): ProjectDesk {
   }, [running, calls, id, show]);
 
   const designOf = useCallback((concept: Concept) => local.get(concept.id) ?? currentOf(concept)?.design ?? null, [local]);
-  return { project, error, calls, designOf, edit, change, act, saved: flush, saving, busy: doing > 0 };
+  return { project, error, calls, designOf, edit, change, act, saved, saving, busy: doing > 0 };
 }

@@ -31,7 +31,7 @@ import { StillWorking, theMaker, TooMuchAtOnce } from "./maker";
 import { grant, keepResult } from "./making";
 import { paint, PaintFailure } from "./paint";
 import { keepAsset, momentAt, PictureFailure, takeFrom } from "./pictures";
-import { addVersion, after, before, currentOf, MAKE_LIMITS, type Asset, type Concept, type DesignTemplate, type Part, type Project } from "./project";
+import { addVersion, after, before, currentOf, MAKE_LIMITS, withAssets, type Asset, type Concept, type DesignTemplate, type Part, type Project } from "./project";
 import { changeProject, changeTemplates, listTemplates, newId, readBytes, readSmall, removeProject, sweep, sweepOnce, type StoredProject } from "./store";
 
 type Context = Awaited<ReturnType<typeof authorize>>["ctx"];
@@ -109,9 +109,11 @@ export const editMaking = (request: Request, id: string): Promise<Response> =>
     const { brief } = await briefFrom(fields, ctx);
     const name = fields.name === undefined ? undefined : words(fields.name, "name", MAKE_LIMITS.name);
     const brandId = fields.brandId === undefined ? undefined : await brandFrom(fields.brandId);
+    const template = brief.templateId ? (await listTemplates()).find((t) => t.id === brief.templateId) : undefined;
     await changeProject(id, (p) => {
       if (brief.rework && !p.assets.some((a) => a.id === brief.rework)) throw refuse("this picture is not in the project");
       Object.assign(p.brief, brief);
+      p.assets = withAssets(p.assets, template?.assets ?? []);
       if (name !== undefined) p.name = name;
       if (brandId !== undefined) p.brandId = brandId;
     });
@@ -210,8 +212,9 @@ export const showPicture = (request: Request, id: string): Promise<Response> =>
 
 /* ----------------------------- concepts ----------------------------- */
 
+/** A design the person changed by hand, kept as they have it, also with words they have taken away. */
 const checked = (value: unknown, assets: readonly Asset[]): Design => {
-  const read = readDesign(value, new Set(assets.map((a) => a.id)));
+  const read = readDesign(value, new Set(assets.map((a) => a.id)), true);
   if (!read) throw refuse("this is not a design");
   if (read.unusable > 0) throw refuse("a part of this design cannot be drawn");
   return read.design;

@@ -29,11 +29,12 @@ export interface StartBoxProps {
   templates: readonly DesignTemplate[];
   /** A pattern the person came here with. */
   pattern: Pattern | null;
-  template: DesignTemplate | null;
+  /** A template chosen below the form: a new object at every choice. */
+  chosen: { template: DesignTemplate } | null;
   onBegun: (project: Project) => void;
 }
 
-export function StartBox({ calls, templates, pattern, template, onBegun }: StartBoxProps) {
+export function StartBox({ calls, templates, pattern, chosen, onBegun }: StartBoxProps) {
   const api = useStudioApi();
   const { brands, selectedBrandId } = useApp();
   const [words, setWords] = useState("");
@@ -41,7 +42,7 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
   const [locked, setLocked] = useState(false);
   const [script, setScript] = useState<string | null>(null);
   const [brandId, setBrandId] = useState<string | null>(null);
-  const [given, setGiven] = useState<Given[]>([...(pattern ? [{ key: "patternId" as const, value: pattern.id, name: pattern.name }] : []), ...(template ? [{ key: "templateId" as const, value: template.id, name: template.name }] : [])]);
+  const [given, setGiven] = useState<Given[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [rework, setRework] = useState<File | null>(null);
   const [count, setCount] = useState(String(MAKE_LIMITS.usual));
@@ -51,9 +52,18 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
   const pictures = useRef<HTMLInputElement>(null);
   const old = useRef<HTMLInputElement>(null);
   const text = useRef<HTMLInputElement>(null);
+  /** The project a try that failed had begun, and what it was sent: the next try goes on with it, so none is left empty at every try. */
+  const begun = useRef<{ id: string; ask: string; files: Set<File>; rework: File | null } | null>(null);
   const has = (key: Given["key"]) => given.find((g) => g.key === key)?.value;
   const put = (g: Given) => setGiven((all) => [...all.filter((o) => o.key !== g.key && !(["video", "productionId"].includes(g.key) && ["video", "productionId"].includes(o.key))), g]);
   const brand = brandId ?? selectedBrandId ?? "";
+  // What is chosen outside the form is put into it, and nothing that was typed or added is lost.
+  const [taken, setTaken] = useState<{ pattern?: string; chosen: StartBoxProps["chosen"] }>({ chosen: null });
+  if (taken.pattern !== pattern?.id || taken.chosen !== chosen) {
+    setTaken({ pattern: pattern?.id, chosen });
+    if (pattern && taken.pattern !== pattern.id) put({ key: "patternId", value: pattern.id, name: pattern.name });
+    if (chosen && taken.chosen !== chosen) put({ key: "templateId", value: chosen.template.id, name: chosen.template.name });
+  }
   const ready = Boolean(words.trim() || title.trim() || script?.trim() || has("video") || has("productionId") || rework || files.length > 0);
 
   const begin = async (make: boolean) => {
@@ -63,11 +73,22 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
       const ask: Begin = { words: words.trim(), title: title.trim(), titleLocked: locked && title.trim() !== "", ...(script?.trim() ? { script } : {}), ...(brand ? { brandId: brand } : { brandId: null }) };
       for (const g of given) if (g.key === "patternId") ask.patternIds = [g.value];
         else if (g.key !== "rework") ask[g.key] = g.value;
-      let project = await calls.begin(ask);
-      for (const file of files) project = (await calls.upload(project.id, file)).project;
-      if (rework) {
+      let at = begun.current;
+      let project = at ? await calls.read(at.id).catch(() => null) : null;
+      // What was sent is not taken back from a project: where it was taken from the form, another is begun and that one removed.
+      if (!project || !at || at.ask !== JSON.stringify(ask) || [...at.files].some((f) => !files.includes(f)) || (at.rework && at.rework !== rework)) {
+        if (at) await calls.forget(at.id).catch(() => undefined);
+        project = await calls.begin(ask);
+        at = begun.current = { id: project.id, ask: JSON.stringify(ask), files: new Set(), rework: null };
+      }
+      for (const file of files.filter((f) => !at.files.has(f))) {
+        project = (await calls.upload(project.id, file)).project;
+        at.files.add(file);
+      }
+      if (rework && at.rework !== rework) {
         const { asset } = await calls.upload(project.id, rework);
         project = await calls.edit(project.id, { rework: asset.id });
+        at.rework = rework;
       }
       project = make ? await calls.work(project.id, { action: "make", count: Number(count) }) : await calls.addConcept(project.id, has("templateId"));
       onBegun(project);

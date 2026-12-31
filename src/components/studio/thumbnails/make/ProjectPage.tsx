@@ -13,8 +13,7 @@ import { Menu } from "@/components/app/Menu";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import type { TakePicture } from "@/lib/video/studio/making";
-import type { Design, Layer, PictureLayer } from "@/lib/video/thumbnails/make/design";
-import { sizeWords } from "@/lib/video/thumbnails/make/measure";
+import type { Design, PictureLayer } from "@/lib/video/thumbnails/make/design";
 import { after, before, MAKE_LIMITS, type Asset, type Concept } from "@/lib/video/thumbnails/make/project";
 import type { ThumbnailReference } from "@/lib/video/thumbnails/types";
 import { problemOf } from "../../motion/useMotion";
@@ -22,9 +21,9 @@ import { SectionPage } from "../../StudioNav";
 import { BackLink, Choice } from "../parts";
 import { AskBox } from "./AskBox";
 import { Canvas } from "./Canvas";
-import { ConceptStrip, Unmade } from "./ConceptStrip";
+import { ConceptStrip, NoConcepts, Unmade } from "./ConceptStrip";
 import { DownloadDialog } from "./DownloadDialog";
-import { addLayer, setLayer } from "./edit";
+import { addLayer, intoPicture } from "./edit";
 import { FeedPreview } from "./FeedPreview";
 import { HistoryPanel } from "./HistoryPanel";
 import { MoreIdeas, NameDialog } from "./dialogs";
@@ -32,6 +31,7 @@ import { PartsPanel } from "./PartsPanel";
 import { PictureDialog } from "./PictureDialog";
 import { TitlesPanel } from "./TitlesPanel";
 import { useProject, working } from "./useProject";
+import { useWordsFit } from "./useWordsFit";
 import { WorkLine } from "./WorkLine";
 
 const PANELS = [
@@ -51,31 +51,15 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
   const [panel, setPanel] = useState<Panel>("parts");
   const [open, setOpen] = useState<"feed" | "download" | "ideas" | "picture" | "replace" | "template" | "remove" | null>(null);
   const root = useRef<ShadowRoot | null>(null);
-  /** Words to measure once they are drawn: made as large as their place takes, or only smaller when they no longer fit. */
-  const [fit, setFit] = useState<{ id: string; fill: boolean } | null>(null);
 
   const concept = project?.concepts.find((c) => c.id === picked) ?? project?.concepts.find((c) => c.current) ?? project?.concepts[0] ?? null;
   const design = concept ? designOf(concept) : null;
   const busy = working(project) || desk.busy;
   const making = project?.work?.state === "running";
 
-  const save = useCallback((next: Design, said: string) => concept && edit(concept.id, next, said), [concept, edit]);
+  const save = useCallback((change: (now: Design) => Design, said: string) => void (concept && edit(concept.id, change, said)), [concept, edit]);
   const onRoot = useCallback((r: ShadowRoot) => void (root.current = r), []);
-  // Measured where they are drawn, once the words are there in their new form.
-  useEffect(() => {
-    if (!fit || !design || !root.current) return;
-    const layer = design.layers.find((l) => l.id === fit.id);
-    if (layer?.kind === "text" && layer.text.trim()) {
-      const [sized] = sizeWords(root.current, [{ id: layer.id, size: layer.size, broken: layer.text.includes("\n"), may: true }], fit.fill);
-      if (sized && sized.size !== layer.size)
-        save(
-          setLayer(design, layer.id, (l) => ({ ...l, size: sized.size }) as Layer),
-          fit.fill ? `Made "${layer.name}" fill its space` : `Changed "${layer.name}"`
-        );
-    }
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- one measuring for one change
-    setFit(null);
-  }, [fit, design, save]);
+  const measure = useWordsFit(root, concept?.id, design, save);
 
   const undo = useCallback((action: "undo" | "redo") => concept && void change(concept.id, { action }), [change, concept]);
   useEffect(() => {
@@ -134,28 +118,31 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
       });
       return asset;
     });
+  // A picture may arrive minutes after it was asked for: it is put into the design as it is by then.
   const place = (asset: Asset) => {
     const replacing = open === "replace" ? part : null;
-    setOpen(null);
-    if (!design) return;
-    if (replacing) return save(setLayer(design, replacing, (l) => ({ ...(l as PictureLayer), picture: asset.id, wanted: undefined, fit: asset.kind === "cut" ? "contain" : (l as PictureLayer).fit })), "Put in another picture");
+    const was = design?.layers.find((l) => l.id === replacing);
+    setOpen((o) => (o === "picture" || o === "replace" ? null : o));
+    if (replacing) {
+      if (was?.kind === "picture") save((now) => intoPicture(now, was.id, was.picture, { picture: asset.id, wanted: undefined, ...(asset.kind === "cut" ? { fit: "contain" } : {}) }), "Put in another picture");
+      return;
+    }
     const shape = asset.width / asset.height;
     const h = 80;
     const w = Math.min(90, (h * shape * 9) / 16);
-    const next = addLayer(design, { kind: "picture", name: asset.name.slice(0, 40), x: 50 - w / 2, y: 100 - h, w, h, picture: asset.id, fit: "contain", zoom: 1, at: [50, 50] } as Omit<PictureLayer, "id">);
-    if (!next) return;
-    save(next.design, "Added a picture");
-    choose(next.id);
+    let added: string | null = null;
+    save((now) => {
+      const next = addLayer(now, { kind: "picture", name: asset.name.slice(0, 40), x: 50 - w / 2, y: 100 - h, w, h, picture: asset.id, fit: "contain", zoom: 1, at: [50, 50] } as Omit<PictureLayer, "id">);
+      added = next?.id ?? null;
+      return next?.design ?? now;
+    }, "Added a picture");
+    if (added) choose(added);
   };
   const cut = async () => {
     const layer = design?.layers.find((l) => l.id === part);
-    if (layer?.kind !== "picture" || !layer.picture || !design) return;
+    if (layer?.kind !== "picture" || !layer.picture) return;
     const asset = await take({ from: layer.picture, cut: true });
-    if (!asset) return;
-    save(
-      setLayer(design, layer.id, (l) => ({ ...(l as PictureLayer), picture: asset.id, fit: "contain", zoom: 1, at: [50, 50], fade: undefined, round: undefined })),
-      "Cut out the subject"
-    );
+    if (asset) save((now) => intoPicture(now, layer.id, layer.picture, { picture: asset.id, fit: "contain", zoom: 1, at: [50, 50], fade: undefined, round: undefined }), "Cut out the subject");
   };
   /** What is taken from the stored design waits for what was just changed; where that cannot be saved, nothing is taken. */
   const stored = async (take: () => Promise<unknown>) => {
@@ -171,6 +158,12 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
     );
   const brand = brands.find((b) => b.id === project.brandId) ?? null;
   const chosenPart = design?.layers.find((l) => l.id === part) ?? null;
+  const addEmpty = () =>
+    void act(async (c) => {
+      const next = await c.addConcept(id);
+      setPicked(next.concepts.at(-1)!.id);
+      return next;
+    });
   const show = (c: Concept["id"]) => {
     setPicked(c);
     choose(null);
@@ -196,6 +189,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
       {project.concepts.length === 0 && (
         <div className="mt-5">
           {project.brief.words && <p className="max-w-[80ch] text-[15px] whitespace-pre-wrap text-ink">{project.brief.words}</p>}
+          {!making && <NoConcepts busy={busy} onMake={() => setOpen("ideas")} onEmpty={addEmpty} />}
           {making && (
             <div aria-hidden className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
               {Array.from({ length: project.work?.count ?? 0 }, (_, i) => (
@@ -251,7 +245,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
                 onEdit={save}
                 onRemove={() => {
                   const gone = design.layers.filter((l) => (l.id === part || also.has(l.id)) && !l.held);
-                  save({ ...design, layers: design.layers.filter((l) => !gone.includes(l)) }, `Removed ${gone.length === 1 ? `"${gone[0].name}"` : `${gone.length} parts`}`);
+                  save((now) => ({ ...now, layers: now.layers.filter((l) => l.held || !gone.some((g) => g.id === l.id)) }), `Removed ${gone.length === 1 ? `"${gone[0].name}"` : `${gone.length} parts`}`);
                   choose(null);
                 }}
                 onRoot={onRoot}
@@ -289,7 +283,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
                 onChoose={choose}
                 onEdit={save}
                 onAddPicture={() => setOpen("picture")}
-                actions={{ cuts, onCut: cut, onFill: () => part && setFit({ id: part, fill: true }), onWords: () => part && setFit({ id: part, fill: false }), onReplacePicture: () => setOpen("replace") }}
+                actions={{ cuts, onCut: cut, onFill: () => part && measure(part, true), onWords: () => part && measure(part, false), onReplacePicture: () => setOpen("replace") }}
               />
             )}
             {panel === "title" && <TitlesPanel key={`${concept.id}${concept.title}`} project={project} concept={concept} busy={busy} onTitle={(title) => void change(concept.id, { action: "title", title })} onLock={(title, titleLocked) => void act((c) => c.edit(id, { title, titleLocked }))} onAsk={(words) => void change(concept.id, { action: "ask", words })} />}
@@ -302,6 +296,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
       {(open === "picture" || open === "replace") && <PictureDialog project={project} makes={makes} onUpload={upload} onTake={take} onChoose={place} onClose={() => setOpen(null)} />}
       {open === "ideas" && (
         <MoreIdeas
+          first={project.concepts.length === 0}
           onClose={() => setOpen(null)}
           onMake={(count, words) => {
             setOpen(null);
@@ -309,11 +304,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
           }}
           onEmpty={() => {
             setOpen(null);
-            void act(async (c) => {
-              const next = await c.addConcept(id);
-              setPicked(next.concepts.at(-1)!.id);
-              return next;
-            });
+            addEmpty();
           }}
         />
       )}

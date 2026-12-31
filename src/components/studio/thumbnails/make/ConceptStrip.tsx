@@ -43,6 +43,22 @@ export function ConceptStrip({ concepts, designOf, chosen, onChoose, onMore, wor
   );
 }
 
+/** Nothing is on the project and nothing is being made for it: both ways on are offered. */
+export function NoConcepts({ onMake, onEmpty, busy }: { onMake: () => void; onEmpty: () => void; busy: boolean }) {
+  return (
+    <div className="mt-4 flex flex-wrap items-center gap-3">
+      <p className="text-[15px] text-graphite">There is no thumbnail here yet.</p>
+      <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={onMake}>
+        <Plus className="size-4" aria-hidden />
+        Make concepts
+      </button>
+      <button type="button" className="btn btn-quiet btn-sm" disabled={busy} onClick={onEmpty}>
+        An empty picture
+      </button>
+    </div>
+  );
+}
+
 export function Unmade({ concept, working, large }: { concept: Concept; working: boolean; large?: boolean }) {
   return (
     <span className={cn("flex aspect-video flex-col items-center justify-center gap-2 p-3 text-center text-graphite", large ? "text-[15px]" : "text-[12px]")}>

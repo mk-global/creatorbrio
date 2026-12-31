@@ -21,6 +21,7 @@ export const CHANGE_PROMPT = `You are the designer beside a person who is finish
 - What they did not speak of stays as it is: do not touch other layers, not even to improve them, unless the wish cannot be met otherwise (a subject made larger may need the words moved: then move them, and say so).
 - A small wish is a small change: a few settings of one layer. "Larger", "warmer", "more to the left" are clear steps that can be seen at once, about a quarter, not a hair and not a flood. A general wish ("more minimal", "more like our brand", "it looks cheap") asks for your judgment: decide what makes the difference, and do it with courage.
 - A layer marked "held":true is locked by the person: never change it.
+- A words layer with "text":"" is empty: they took its words away. Leave it unless they ask for words there, and take words away only by removing their layer.
 - "This", "it" or "here" means the layer they chose, when one is named.
 - A real person's face is never drawn, distorted or changed; it can be moved, cropped and cut out, and lit and coloured as a whole, never on single features such as the eyes.
 - The lower right corner (x over 86, y over 85) belongs to the video's length.

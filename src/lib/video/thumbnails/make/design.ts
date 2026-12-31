@@ -246,8 +246,12 @@ function placeOf(v: Loose, kind: string): Place {
   return place;
 }
 
-/** One layer, or null for what cannot be one. A picture that is not in the project is left empty. */
-export function readLayer(v: unknown, pictures: ReadonlySet<string>): Layer | null {
+/**
+ * One layer, or null for what cannot be one. A picture that is not in the
+ * project is left empty. `typed` reads what a person wrote: words taken away
+ * stay a part with none, shown as nothing, and empty lines stay as typed.
+ */
+export function readLayer(v: unknown, pictures: ReadonlySet<string>, typed = false): Layer | null {
   if (!isObject(v)) return null;
   const place = placeOf(v, String(v.kind));
   switch (v.kind) {
@@ -278,8 +282,9 @@ export function readLayer(v: unknown, pictures: ReadonlySet<string>): Layer | nu
       return layer;
     }
     case "text": {
-      const text = words(v.text, DESIGN_LIMITS.text, true).replace(/^\n+|\n+$/g, "");
-      if (!text.trim()) return null;
+      const said = words(v.text, DESIGN_LIMITS.text, true);
+      const text = typed ? said : said.replace(/^\n+|\n+$/g, "");
+      if (!text.trim() && !(typed && typeof v.text === "string")) return null;
       const layer: TextLayer = {
         ...place,
         kind: "text",
@@ -357,13 +362,13 @@ export const newLayerId = (kind: string, taken: ReadonlySet<string>): string => 
 };
 
 /** A design with ids of its own for every layer; what cannot be used is counted, not kept. */
-export function readDesign(value: unknown, pictures: ReadonlySet<string>): { design: Design; unusable: number } | null {
+export function readDesign(value: unknown, pictures: ReadonlySet<string>, typed = false): { design: Design; unusable: number } | null {
   if (!isObject(value) || !Array.isArray(value.layers)) return null;
   const taken = new Set<string>();
   const layers: Layer[] = [];
   let unusable = Math.max(0, value.layers.length - DESIGN_LIMITS.layers);
   for (const v of value.layers.slice(0, DESIGN_LIMITS.layers)) {
-    const layer = readLayer(v, pictures);
+    const layer = readLayer(v, pictures, typed);
     if (!layer) {
       unusable++;
       continue;
@@ -394,6 +399,63 @@ export interface Changed {
   held: string[];
 }
 
+type Takes = (v: unknown, pictures: ReadonlySet<string>) => boolean;
+const finite: Takes = (v) => typeof v === "number" && Number.isFinite(v);
+const tone: Takes = (v) => colour(v) !== null;
+const said: Takes = (v) => typeof v === "string";
+const named: Takes = (v) => typeof v === "string" && v.trim() !== "";
+const yes: Takes = (v) => typeof v === "boolean";
+const spot: Takes = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] === "number" && typeof v[1] === "number" && v.every((n) => Number.isFinite(n));
+const among = (all: readonly string[]): Takes => (v) => all.some((k) => k === v);
+
+/** What each setting of a layer can be changed to. */
+const TAKES: Record<string, Takes> = {
+  name: named, x: finite, y: finite, w: finite, h: finite, turn: finite, opacity: finite, blend: among(BLENDS), hidden: yes,
+  picture: (v, pictures) => typeof v === "string" && pictures.has(v), wanted: named, fit: among(["cover", "contain"]), zoom: finite, at: spot, flip: yes,
+  round: finite, brightness: finite, contrast: finite, saturation: finite, warmth: finite, blur: finite,
+  text: said, font: isFace, weight: finite, size: finite, colour: tone, align: among(["left", "center", "right"]), valign: among(["top", "middle", "bottom"]), line: finite, spacing: finite, caps: yes, italic: yes,
+  marks: (v) => Array.isArray(v) && (v.length === 0 || v.some((m) => isObject(m) && named(m.words, new Set()) && colour(m.colour) !== null)),
+  shape: among(SHAPES), stroke: tone, width: finite, light: among(LIGHTS), strength: finite, angle: finite, reach: finite,
+  paper: spot, items: (v) => Array.isArray(v) && v.some((i) => readItem(i) !== null),
+};
+/** The settings made of settings, and what each of those can be. */
+const WITHIN: Record<string, Record<string, Takes>> = {
+  outline: { colour: tone, width: finite },
+  shadow: { colour: tone, x: finite, y: finite, blur: finite, strength: finite },
+  glow: { colour: tone, size: finite, strength: finite },
+  tint: { colour: tone, strength: finite },
+  fade: { left: finite, right: finite, top: finite, bottom: finite },
+  box: { colour: tone, pad: finite, round: finite },
+  fill: { from: tone, to: tone, angle: finite, centre: tone, edge: tone, at: spot, reach: finite },
+};
+/** A straight gradient and a round one share nothing. */
+const otherWay = (a: Loose, b: Loose): boolean => ("from" in a || "to" in a) && ("centre" in b || "edge" in b);
+/** The new value of a setting made of settings: what it does not say, or says unusably, stays. Undefined when nothing of it can be used. */
+function within(key: string, was: unknown, v: unknown, pictures: ReadonlySet<string>): unknown {
+  if (!isObject(v)) return key === "fill" && tone(v, pictures) ? v : undefined;
+  const good = Object.entries(v).filter(([k, s]) => s === null || (Object.hasOwn(WITHIN[key], k) && WITHIN[key][k](s, pictures)));
+  if (good.length === 0 && Object.keys(v).length > 0) return undefined;
+  const next: Loose = Object.fromEntries(good);
+  const kept = isObject(was) && !otherWay(next, was) && !otherWay(was, next) ? { ...was, ...next } : next;
+  return key === "fill" && !paint(kept) ? undefined : kept;
+}
+/** What of a change's settings is taken: one whose new value cannot be used is left out, so it stays as it was. */
+function takable(old: Layer, set: Loose, pictures: ReadonlySet<string>): Loose {
+  return Object.fromEntries(
+    Object.entries(set).flatMap(([key, v]): [string, unknown][] => {
+      // Null takes a setting away, and of words that leaves none.
+      if (v === null) return [[key, key === "text" ? "" : v]];
+      // The answer's own names: one that every object has by itself is not a setting.
+      if (Object.hasOwn(WITHIN, key)) {
+        const next = within(key, (old as unknown as Loose)[key], v, pictures);
+        return next === undefined ? [] : [[key, next]];
+      }
+      if (Object.hasOwn(TAKES, key) && !TAKES[key](v, pictures)) return [];
+      return [[key, key === "text" ? (v as string).replace(/^\n+|\n+$/g, "") : v]];
+    })
+  );
+}
+
 /** Applies a change; `mayHeld` when the person changes the design by hand. */
 export function applyChange(design: Design, asked: DesignChange, pictures: ReadonlySet<string>): Changed {
   const layers = design.layers.map((l) => structuredClone(l));
@@ -403,13 +465,19 @@ export function applyChange(design: Design, asked: DesignChange, pictures: Reado
   for (const c of Array.isArray(asked.change) ? asked.change.filter(isObject) : []) {
     const i = at(c.id);
     if (i === -1 || !isObject(c.set)) continue;
-    if (layers[i].held) {
-      held.add(layers[i].name);
+    const old = layers[i];
+    if (old.held) {
+      held.add(old.name);
       continue;
     }
-    // Its kind and id stay; a setting given as null goes back to having none.
-    const next = readLayer({ ...layers[i], ...c.set, id: layers[i].id, kind: layers[i].kind }, pictures);
-    if (!next || JSON.stringify(next) === JSON.stringify(layers[i])) continue;
+    // Its kind and id stay; a setting given as null goes back to having none, and one whose new value cannot be used stays.
+    const next = readLayer({ ...old, ...takable(old, c.set, pictures), id: old.id, kind: old.kind }, pictures, true);
+    if (!next || JSON.stringify(next) === JSON.stringify(old)) continue;
+    // Words a change takes away take their part with them; only a person leaves one empty.
+    if (next.kind === "text" && !next.text.trim() && old.kind === "text" && old.text.trim()) {
+      touched.add(layers.splice(i, 1)[0].name);
+      continue;
+    }
     delete next.held;
     layers[i] = next;
     touched.add(next.name);
@@ -443,7 +511,7 @@ export function applyChange(design: Design, asked: DesignChange, pictures: Reado
       if (layers.map((l) => l.id).join() !== was) touched.add("The order of the parts");
     }
   }
-  const ground = paint(asked.ground);
+  const ground = asked.ground === undefined || asked.ground === null ? null : paint(within("fill", design.ground, asked.ground, pictures));
   if (ground && JSON.stringify(ground) !== JSON.stringify(design.ground)) touched.add("The ground");
   return { design: { ground: ground ?? design.ground, layers }, touched: [...touched], held: [...held] };
 }

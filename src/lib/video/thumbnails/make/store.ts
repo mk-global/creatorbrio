@@ -82,6 +82,10 @@ export const firstPreparation = (productionId: string): Promise<boolean> =>
     return true;
   });
 
+/** Takes the note back, for one whose preparing could not begin. */
+export const forgetPreparation = (productionId: string): Promise<void> =>
+  mutateData<{ productions: string[] }, void>(PREPARED, () => ({ productions: [] }), (data) => void (data.productions = data.productions.filter((p) => p !== productionId)));
+
 export const listTemplates = async (): Promise<DesignTemplate[]> => (await readDataSafe<{ items: DesignTemplate[] }>(TEMPLATES, { items: [] })).items;
 export const changeTemplates = <R>(edit: (items: DesignTemplate[]) => R): Promise<R> => mutateData<{ items: DesignTemplate[] }, R>(TEMPLATES, () => ({ items: [] }), ({ items }) => edit(items));
 

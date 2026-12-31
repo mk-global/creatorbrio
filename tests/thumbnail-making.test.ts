@@ -8,14 +8,24 @@ import { mkdtemp, readdir, readFile, realpath, rm, unlink, utimes, writeFile } f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+
+/** What the stand-ins for this computer see, can do and measure: nothing, unless a test says so. */
+const mac = vi.hoisted(() => ({ ready: false, faces: [] as number[][], measured: [] as { id: string; name: string; x: number; y: number; w: number; h: number; over: boolean }[] }));
 
 vi.mock("@/lib/video/thumbnails/make/paint", async (original) => ({
   ...(await original<typeof import("@/lib/video/thumbnails/make/paint")>()),
   paint: async (_design: unknown, { width, format }: { width: number; format: "jpeg" | "png" }) => sharp({ create: { width, height: (width * 9) / 16, channels: 3, background: "#204060" } }).toFormat(format).toBuffer(),
-  fitWords: async (design: unknown) => ({ design, measured: [] }),
+  fitWords: async (design: unknown) => ({ design, measured: mac.measured }),
 }));
-vi.mock("@/lib/vision/vision", async (original) => ({ ...(await original<typeof import("@/lib/vision/vision")>()), visionReady: async () => false, see: async (pictures: unknown[]) => pictures.map(() => null) }));
+vi.mock("@/lib/vision/vision", async (original) => ({
+  ...(await original<typeof import("@/lib/vision/vision")>()),
+  visionReady: async () => mac.ready,
+  see: async (pictures: unknown[]) => pictures.map(() => (mac.faces.length > 0 ? { faces: mac.faces } : null)),
+  cutOut: async () => ({ png: await sharp({ create: { width: 400, height: 400, channels: 4, background: "#cc3300" } }).png().toBuffer(), box: [10, 10, 50, 50], share: 30 }),
+}));
+// The moments of a video that a test stands in for are found without reading it.
+vi.mock("@/lib/video/thumbnails/make/pictures", async (original) => ({ ...(await original<typeof import("@/lib/video/thumbnails/make/pictures")>()), momentsOf: async () => ({ moments: [{ n: 1, atUs: 5_000_000 }, { n: 2, atUs: 9_000_000 }], sheets: [] }) }));
 
 import { createBrand, getBrandById } from "@/lib/brand";
 import { pickBrandThumbnails, withKept } from "@/lib/brand-thumbnails";
@@ -23,7 +33,8 @@ import { brandFile } from "@/lib/brand-file";
 import { ThumbnailFailure } from "@/lib/video/thumbnails/claude";
 import { prepareFor } from "@/lib/video/thumbnails/make/begin";
 import type { Design } from "@/lib/video/thumbnails/make/design";
-import { Maker, makeWith } from "@/lib/video/thumbnails/make/maker";
+import { factsOf } from "@/lib/video/thumbnails/make/facts";
+import { Maker, makeWith, TooMuchAtOnce } from "@/lib/video/thumbnails/make/maker";
 import { currentOf, type Asset, type Project } from "@/lib/video/thumbnails/make/project";
 import { changeProject, keepBytes, sweep } from "@/lib/video/thumbnails/make/store";
 import { STUDIO_ORIGIN } from "./helpers/studio-routes";
@@ -92,6 +103,11 @@ beforeEach(async () => {
   claude = director();
   maker = new Maker({ caller: claude.call, sources: async () => noVideo(), pictures: async () => null });
   makeWith(maker);
+  Object.assign(mac, { ready: false, faces: [], measured: [] });
+});
+// Nothing is left working when the next test takes the data away.
+afterEach(async () => {
+  await maker.idle();
 });
 afterAll(async () => {
   vi.unstubAllEnvs();
@@ -117,6 +133,49 @@ describe("who may use it", () => {
 });
 
 describe("making concepts", () => {
+  it("gives the designer the video's own moment that was asked for, and the subject cut out of another", async () => {
+    mac.ready = true;
+    const film = { path: "/nowhere/the-bearing.mp4", name: "The Bearing", durationUs: 60_000_000, video: {} as never, clean: async (atUs: number) => ({ bytes: await drawn(atUs / 1e6, { width: 640, height: 360 }), mediaId: "m", frameUs: atUs }) };
+    makeWith((maker = new Maker({ caller: claude.call, sources: async () => noVideo({ film }), pictures: async () => null })));
+    claude.instead = (kind, call) => {
+      if (kind === "think") return { story: { about: "Balls", interest: "Odd", audience: "Anyone", feeling: "Wonder" }, concepts: [{ name: "The gap", idea: "A gap", why: "Odd", titles: ["The gap"], techniques: [], plan: "", wishes: [{ key: "p1", from: "film", frame: 2, words: "the gap" }, { key: "p2", from: "film", frame: 1, cut: true, words: "the ball" }] }], note: "" };
+      if (kind !== "compose") return undefined;
+      const ids = [...saidTo(call).matchAll(/^"(a[0-9a-f]{20})": /gm)].map((m) => m[1]);
+      return { said: "Both", design: { ground: "#000000", layers: ids.map((picture, i) => ({ id: `shown_${i}`, kind: "picture", picture, x: i * 50, y: 0, w: 50, h: 100 })) } };
+    };
+    const project = await made(undefined, 1);
+    const [gap, ball] = project.concepts[0].wishes.map((w) => project.assets.find((a) => a.id === w.got)!);
+    expect(gap).toMatchObject({ kind: "film", from: { video: "The Bearing", atUs: 9_000_000 } });
+    expect(ball.kind).toBe("cut");
+    expect(project.assets.find((a) => a.id === ball.from?.asset)).toMatchObject({ kind: "film", from: { atUs: 5_000_000 } });
+    const { call } = claude.calls.find((c) => c.kind === "compose")!;
+    expect(saidTo(call)).toContain(`"${gap.id}": the gap.`);
+    expect(saidTo(call)).toContain(`"${ball.id}": the ball. A cut-out on nothing`);
+    expect(call.content.filter((c) => c.type === "image")).toHaveLength(2);
+    expect(designOf(project).layers.map((l) => l.kind === "picture" && l.picture)).toEqual([gap.id, ball.id]);
+  });
+
+  it("keeps what the second look changes, as a version beside the first", async () => {
+    claude.instead = (kind) => (kind === "review" ? { looked: [{ n: 1, seen: "The ball is small.", change: [{ id: "ball", set: { w: 60 } }], remove: [], add: [] }] } : undefined);
+    const project = await made(undefined, 1);
+    expect(project.concepts[0].versions.map((v) => v.said)).toEqual(["One ball, alone", "Looked at once more and improved"]);
+    expect(designOf(project).layers[0]).toMatchObject({ w: 60, h: 60 });
+  });
+
+  it("tells whoever looks at a design each thing that was measured of it", async () => {
+    const at = (id: string, x: number, y: number, over = false) => ({ id, name: id, x, y, w: 10, h: 8, over });
+    mac.measured = [at("edge", -4, 10), at("length", 89, 89), at("long", 30, 30, true), at("tiny", 50, 50), at("face", 10, 60), at("fine", 60, 20)];
+    mac.faces = [[9, 59, 12, 12]];
+    const text = (id: string, size: number) => ({ id, name: id, kind: "text" as const, text: id, font: "Inter", weight: 800, size, colour: "#ffffff", align: "left" as const, valign: "middle" as const, line: 1, x: 0, y: 0, w: 10, h: 10 });
+    const design: Design = { ground: "#000000", layers: [{ id: "who", name: "Who", kind: "picture", picture: "a1", fit: "cover", zoom: 1, at: [50, 50], x: 0, y: 0, w: 100, h: 100 }, ...mac.measured.map((m) => text(m.id, m.id === "tiny" ? 40 : 120))] };
+    expect((await factsOf(design, async () => Promise.reject(new Error("not read")))).map((f) => f.says)).toEqual(['"edge" runs over the edge of the picture.', '"length" lies where YouTube prints the length.', '"long" does not fit its layer.', '"tiny" is too small to read on a phone.', '"face" runs over a face.']);
+    // And the second look is told of it.
+    mac.faces = [];
+    mac.measured = [{ id: "words", name: "The words", x: -4, y: 10, w: 40, h: 20, over: false }];
+    await made(undefined, 1);
+    expect(saidTo(claude.calls.find((c) => c.kind === "review")!.call)).toContain('Measured: "The words" runs over the edge of the picture.');
+  });
+
   it("thinks once, designs each, looks at them together, and tells what it cost", async () => {
     const project = await made();
     expect(claude.kinds()).toEqual(["think", "compose", "compose", "compose", "review"]);
@@ -330,6 +389,14 @@ describe("changing in words", () => {
     expect(next.concepts[0].title).toBe("Title 1");
   });
 
+  it("says a decided title stayed, whatever the answer says of it, and offers the other wording", async () => {
+    const project = await made({ words: "Balls", title: "How do they get in?", titleLocked: true }, 1);
+    claude.instead = (kind) => (kind === "change" ? { said: "I gave it a punchier title.", title: "They cannot fit", change: [] } : undefined);
+    const { project: next } = await act(project, project.concepts[0].id, { action: "ask", words: "A better title" });
+    expect(next.talk[0].said).toBe("Nothing on the picture was changed. The title is decided and stayed as it was; the other wording is listed under Title.");
+    expect([next.concepts[0].title, next.concepts[0].titles]).toEqual(["How do they get in?", ["They cannot fit", "How do they get in?"]]);
+  });
+
   it("changes nothing when it fails, and can be asked again", async () => {
     const project = await made(undefined, 1);
     claude.instead = (kind) => (kind === "change" ? new ThumbnailFailure("timed_out", "It took too long.") : undefined);
@@ -365,6 +432,46 @@ describe("changing by hand", () => {
     expect((await save({ ...d, layers: [{ kind: "video" }] }, now)).status).toBe(400);
     expect((await save("nothing", now)).status).toBe(400);
     expect(designOf(await read(project.id)).ground).toBe("#ffffff");
+  });
+
+  it("saves words a person took away, and what they change after, and tells Claude the part is empty", async () => {
+    const project = await made(undefined, 1);
+    const [{ id: conceptId, current }] = project.concepts;
+    const d = designOf(project);
+    const emptied = await call("concept", "PUT", { id: project.id, conceptId, body: { design: { ...d, layers: d.layers.map((l) => (l.id === "words" ? { ...l, text: "" } : l)) }, from: current } });
+    expect(emptied.status).toBe(200);
+    const [next] = emptied.body.project.concepts;
+    expect((await call("concept", "PUT", { id: project.id, conceptId, body: { design: { ...currentOf(next)!.design, ground: "#ffffff" }, from: next.current } })).status).toBe(200);
+    expect(designOf(await read(project.id))).toMatchObject({ ground: "#ffffff", layers: [{ id: "ball" }, { id: "words", text: "" }] });
+    expect((await call("export", "GET", { id: project.id, conceptId })).response.status).toBe(200);
+    claude.instead = (kind) => (kind === "change" ? { said: "Moved.", change: [{ id: "words", set: { x: 10 } }] } : undefined);
+    const { project: moved } = await act(project, conceptId, { action: "ask", words: "Move the words left" });
+    expect(designOf(moved).layers[1]).toMatchObject({ text: "", x: 10 });
+    expect(claude.calls.at(-1)!.call.system).toContain('A words layer with "text":"" is empty');
+  });
+
+  /** A template of one picture, whose project is gone. */
+  const keptTemplate = async () => {
+    const { id } = (await call("all", "POST", { body: {} })).body.project;
+    const { asset } = (await call<{ asset: Asset }>("pictures", "POST", { id, raw: await drawn(3), query: "?name=Bench.jpg", headers: { "content-type": "image/jpeg" } })).body;
+    const [{ id: conceptId, current }] = (await call("concepts", "POST", { id, body: {} })).body.project.concepts;
+    await call("concept", "PUT", { id, conceptId, body: { design: { ground: "#101010", layers: [{ id: "bench", kind: "picture", picture: asset.id, x: 0, y: 0, w: 100, h: 100 }] }, from: current } });
+    const { template } = (await call<{ template: { id: string } }>("templates", "POST", { body: { projectId: id, conceptId, name: "A bench" } })).body;
+    await call("one", "DELETE", { id });
+    return { template, asset };
+  };
+
+  it("gives the designer the pictures of a template it begins from, which the designs go on showing", async () => {
+    const { template, asset } = await keptTemplate();
+    claude.instead = (kind) => (kind === "compose" ? { said: "", design: { ground: "#000000", layers: [{ id: "bench", kind: "picture", picture: asset.id, x: 0, y: 0, w: 60, h: 100 }] } } : undefined);
+    const project = await made({ words: "Another", templateId: template.id }, 1);
+    expect(designOf(project).layers[0]).toMatchObject({ picture: asset.id });
+    const { call: asked } = claude.calls.find((c) => c.kind === "compose")!;
+    expect(saidTo(asked)).toContain(`"${asset.id}": A picture of the template.`);
+    expect(asked.content.filter((c) => c.type === "image")).toHaveLength(1);
+    // Also of a template named only after the project was begun.
+    const later = (await call("all", "POST", { body: { words: "Later" } })).body.project;
+    expect((await call("one", "PUT", { id: later.id, body: { templateId: template.id } })).body.project.assets.map((a) => a.id)).toEqual([asset.id]);
   });
 
   it("begins with an empty picture, and with a template that keeps its pictures when its project is gone", async () => {
@@ -447,6 +554,20 @@ describe("what goes with a brand and a video", () => {
     await prepareFor("prod-2");
     await maker.idle();
     expect(await cards()).toEqual([expect.objectContaining({ productionId: "prod-2" })]);
+  });
+
+  it("is still to be prepared when making could not begin, and leaves nothing of that try", async () => {
+    const { apiContext } = await import("@/lib/video/production/api/handlers");
+    const brand = await createBrand({ name: "Even Channel", thumbnails: { automatic: true } });
+    vi.spyOn(apiContext().store, "load").mockResolvedValue({ status: "ok", state: { history: { current: { name: "The Bearing", brandId: brand.id } } } } as never);
+    const cards = async () => (await call<{ projects: unknown[] }>("all", "GET")).body.projects;
+    const start = vi.spyOn(maker, "start").mockRejectedValueOnce(new TooMuchAtOnce());
+    await prepareFor("prod-9");
+    expect(await cards()).toEqual([]);
+    await prepareFor("prod-9");
+    await maker.idle();
+    expect(await cards()).toEqual([expect.objectContaining({ productionId: "prod-9", concepts: 3 })]);
+    start.mockRestore();
   });
 
   const pictures = () => path.join(workdir, "data/thumbnail-projects/pictures");

@@ -10,8 +10,8 @@ import { getBrandById } from "@/lib/brand";
 import { apiContext } from "@/lib/video/production/api/handlers";
 import { theMaker } from "./maker";
 import { keepAsset } from "./pictures";
-import { MAKE_LIMITS, type Asset, type Brief } from "./project";
-import { createProject, firstPreparation, listProjects, newId, type StoredProject } from "./store";
+import { MAKE_LIMITS, withAssets, type Asset, type Brief } from "./project";
+import { createProject, firstPreparation, forgetPreparation, listProjects, listTemplates, newId, removeProject, type StoredProject } from "./store";
 
 export interface Beginning {
   brief: Partial<Brief>;
@@ -26,13 +26,15 @@ const NOTHING: Brief = { words: "", title: "", titleLocked: false, script: "", p
 export async function beginProject({ brief, brandId, videoPath = null, name = "", assets = [] }: Beginning): Promise<StoredProject> {
   const at = new Date().toISOString();
   const logo = brandId ? await logoOf(brandId) : null;
+  // A template brings its pictures, so that what is made from it can go on showing them.
+  const template = brief.templateId ? (await listTemplates()).find((t) => t.id === brief.templateId) : undefined;
   const project: StoredProject = {
     id: newId("thm"),
     name: (name || brief.title || brief.video?.replace(/\.[a-z0-9]{1,5}$/i, "") || "").slice(0, MAKE_LIMITS.name),
     brandId,
     brief: { ...NOTHING, ...brief },
     story: null,
-    assets: [...assets, ...(logo ? [logo] : [])],
+    assets: withAssets([...assets, ...(logo ? [logo] : [])], template?.assets ?? []),
     frames: [],
     concepts: [],
     talk: [],
@@ -76,7 +78,14 @@ export async function prepareFor(productionId: string): Promise<void> {
     if (!from || !(await getBrandById(from.brandId))?.thumbnails?.automatic) return;
     if ((await listProjects()).some((p) => p.productionId === productionId) || !(await firstPreparation(productionId))) return;
     const project = await beginProject({ brief: { productionId, title: from.title }, brandId: from.brandId });
-    await theMaker().start(project.id, { count: MAKE_LIMITS.usual, words: "" });
+    try {
+      await theMaker().start(project.id, { count: MAKE_LIMITS.usual, words: "" });
+    } catch (error) {
+      // It could not begin, so the video is still to be prepared: nothing of this try stays.
+      await removeProject(project.id);
+      await forgetPreparation(productionId);
+      throw error;
+    }
     console.info("[thumbnails] prepared_for_video", { productionId, projectId: project.id });
   } catch (error) {
     console.warn("[thumbnails] preparing_failed", { productionId, name: (error as Error)?.name });

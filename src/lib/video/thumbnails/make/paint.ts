@@ -168,7 +168,8 @@ export interface Measured {
  * those sizes and where all words stand.
  */
 export async function fitWords(design: Design, how: "fill" | "shrink", { read, only, signal }: { read: ReadPicture; only?: ReadonlySet<string>; signal?: AbortSignal }): Promise<{ design: Design; measured: Measured[] }> {
-  const texts = design.layers.flatMap((l) => (l.kind === "text" && !l.hidden ? [{ id: l.id, name: l.name, size: l.size, broken: l.text.includes("\n"), may: !l.held && (!only || only.has(l.id)) }] : []));
+  // Words that are not there have no size to find, and keep theirs for when they come back.
+  const texts = design.layers.flatMap((l) => (l.kind === "text" && !l.hidden && l.text.trim() ? [{ id: l.id, name: l.name, size: l.size, broken: l.text.trim().includes("\n"), may: !l.held && (!only || only.has(l.id)) }] : []));
   if (texts.length === 0) return { design, measured: [] };
   const plain = { ...design, layers: design.layers.filter((l) => l.kind === "text") };
   const found = await onPage({ design: plain, read, scale: 1, signal }, (page) => page.evaluate(sizeWords, null, texts, how === "fill"));

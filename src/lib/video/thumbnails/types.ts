@@ -1,13 +1,13 @@
 /**
  * The Thumbnail Library's records (#609), shared by the server and the page.
  *
- * Four things are kept apart, and never shown as one another:
+ * Kept apart, and never shown as one another:
  * - a REFERENCE is one picture somebody made, with what was understood of it;
  * - a PATTERN is a creative technique seen in references, in words of our own;
  * - a pattern's LAYOUT is where its parts stand: a sketch, not a design;
- * - a TEMPLATE is a layout a person opened, with words and colours to edit.
+ * - a LESSON is what a video teaches about thumbnails, in words, with what it rests on.
+ * The designs a person makes, and keeps as templates, are in `make/project.ts` (#614).
  */
-
 
 /** What a reference's picture is. A frame is never called a thumbnail; one that is `shown` was presented inside a video, and cut out of it. */
 export const PICTURE_KINDS = ["published", "picture", "cover", "frame", "shown"] as const;
