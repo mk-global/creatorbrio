@@ -84,10 +84,10 @@ export function SearchPanel({ web, seconds, busy, sending, error, onLearn }: Pro
         value={ask}
         maxLength={REFERENCE_LIMITS.ask}
         onChange={(e) => {
-          // Without words it is the first suggestion again, with its own number.
-          if (!e.target.value.trim()) take(IDEAS[0]);
-          else setIdea(null);
           setAsk(e.target.value);
+          setIdea(e.target.value.trim() ? null : IDEAS[0]);
+          // Without words it is the first suggestion again, which never means all.
+          if (!e.target.value.trim() && count === "all") setCount(DEFAULT_FINDS);
         }}
         placeholder="Only what would suit my educational channel"
         className="field mt-1.5 !min-h-[64px] !text-[14px]"

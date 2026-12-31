@@ -104,7 +104,8 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   const inKind = (a: (typeof all)[number], k: typeof picked) => k === null || (k === "asked" ? found.includes(a.id) : kindOf(a) === k);
   const kinds = [...(partly ? (["asked"] as const) : []), ...AREAS.filter((k) => all.some((a) => kindOf(a) === k))];
   const animations = all.filter((a) => inKind(a, kind) || a.id === animationId);
-  const rest = all.filter((a) => a.found && !found.includes(a.id) && isLeft(a) && (kind === "asked" || inKind(a, kind)));
+  // What the button beside the kinds makes, those of a search that failed among them: all that is left of the kind shown.
+  const rest = all.filter((a) => a.found && isLeft(a) && (kind === "asked" || inKind(a, kind)));
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
   const techniqueOf = (techniqueId?: string) => library.techniques.find((t) => t.id === techniqueId) ?? null;
   const left = all.filter((a) => found.includes(a.id) && isLeft(a));
@@ -206,6 +207,11 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
             )}
           </div>
           {rest.length > 0 && !searching && !stopped && <p className="mt-2 text-right text-[13px] text-graphite">{learnSends(reference.web !== null, null, rest.length)}</p>}
+          {problem?.at === "resume" && !stopped && (
+            <p role="alert" className="mt-2 text-right text-[14px] text-alert">
+              {problem.message}
+            </p>
+          )}
           <ul className="mt-4 space-y-3">
             {animations.map((a) => (
               <AnimationCard

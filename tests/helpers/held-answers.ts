@@ -31,11 +31,19 @@ function hold(address: string): void {
 /** From now on, answers to reading `address` do not reach the page. */
 export const holdAnswers = (page: Page, address: string): Promise<void> => page.evaluate(hold, address);
 
-/** Opens `url` with the answers to reading `address` held from the start. */
+/**
+ * Opens `url` with the answers to reading `address` held from the start. It
+ * does not wait for a silent network, which a page that plays a video may never
+ * have: the caller waits for what it needs. The holding ends with this page,
+ * also when it could not be opened, or every later page would wait for ever.
+ */
 export async function openHolding(page: Page, url: string, address: string): Promise<void> {
   const { identifier } = await page.evaluateOnNewDocument(hold, address);
-  await page.goto(url, { waitUntil: "networkidle0" });
-  await page.removeScriptToEvaluateOnNewDocument(identifier);
+  try {
+    await page.goto(url, { waitUntil: "load" });
+  } finally {
+    await page.removeScriptToEvaluateOnNewDocument(identifier);
+  }
 }
 
 /** Resolves once an answer from `address` is waiting. */

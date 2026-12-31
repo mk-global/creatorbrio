@@ -9,7 +9,7 @@
  * Skipped without FFmpeg, Chromium or a production build, as studio-e2e is.
  */
 import { execFileSync } from "node:child_process";
-import { readdir, readFile, rename } from "node:fs/promises";
+import { readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import puppeteer, { type Browser, type Page } from "puppeteer";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -30,6 +30,10 @@ const CLAUDE = `#!${process.execPath}
 const fs = require("node:fs");
 const path = require("node:path");
 if (process.argv[2] === "auth") {
+  if (fs.existsSync(path.join(__dirname, "signed-out"))) {
+    console.log(JSON.stringify({ loggedIn: false }));
+    process.exit(1);
+  }
   console.log(JSON.stringify({ loggedIn: true, authMethod: "claude.ai", apiProvider: "firstParty", subscriptionType: "max" }));
   process.exit(0);
 }
@@ -332,6 +336,20 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     // What else it holds is there to be made, and the video is not looked through again.
     await shows("The video is not looked through again.");
     await shows("Make all 2 that are left");
+    // A press that is refused says why, beside the button.
+    const many = path.join(path.dirname(app.scratch), "home", "Films", "Many.mp4");
+    await rename(many, `${many}.away`);
+    await press("Make all 2 that are left");
+    await page.waitForSelector('section[aria-labelledby="learned"] [role="alert"]', { timeout: 30_000 });
+    await rename(`${many}.away`, many);
+    expect(problems.splice(0).filter((p) => !p.startsWith("409 "))).toEqual([]);
+    // After a search that failed, what it had chosen and did not make is still counted: the button makes that too.
+    const signedOut = path.join(path.dirname(app.scratch), "signed-out");
+    await writeFile(signedOut, "");
+    await press("Make all 2 that are left");
+    await shows("2 are still to be made", 120_000);
+    await rm(signedOut);
+    await shows("Make all 2 that are left");
     // With one kind shown, it makes what is left of that kind and nothing else.
     await press("Transitions 1");
     await press("Make the one that is left");
@@ -352,7 +370,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
   });
 
   it("shows described techniques apart from templates in the library, and lets a person name, star and delete one", { timeout: 120_000 }, async () => {
-    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "load" });
     await shows("Described techniques");
     await shows("there is no template to place in a video yet");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/library.png`, fullPage: true });
