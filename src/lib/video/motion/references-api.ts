@@ -156,12 +156,12 @@ async function notUnderWay(animationId: string): Promise<void> {
 /**
  * What a request about a reference asks (`POST jobs`):
  * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
- * - `search`: `{ referenceId, count? }`, its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
+ * - `search`: `{ referenceId, count? }`, a number or `"all"` (#606), its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
  * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
  *
  * Nothing is written here: `prepare` does that once the request has its place.
  */
-export async function referenceRequest(kind: JobRequest["kind"], f: Record<string, unknown>, instruction: string, brandId: string | null): Promise<{ request: Pick<JobRequest, "instruction" | "brandId"> & { reference: NonNullable<JobRequest["reference"]> }; prepare?: () => Promise<unknown> }> {
+export async function referenceRequest(kind: JobRequest["kind"], f: Record<string, unknown>, instruction: string, brandId: string | null): Promise<{ request: Pick<JobRequest, "instruction" | "brandId" | "all"> & { reference: NonNullable<JobRequest["reference"]> }; prepare?: () => Promise<unknown> }> {
   if (typeof f.referenceId !== "string") throw refuse("referenceId must be text");
   const id = f.referenceId;
   const reference = await getReference(id);
@@ -188,17 +188,19 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
   if (f.resume === true) {
     if (!reference.search) throw refuse("there is nothing to go on with");
     // For the brand it was begun for, whoever asks to go on; one that is gone leaves them for every brand.
-    const { ask, brandId: begunFor } = reference.search;
-    return { request: { reference: { id, animationId: null }, instruction: ask, brandId: begunFor && (await getBrandById(begunFor)) ? begunFor : null } };
+    const { ask, brandId: begunFor, count } = reference.search;
+    return { request: { reference: { id, animationId: null }, instruction: ask, brandId: begunFor && (await getBrandById(begunFor)) ? begunFor : null, ...(count === null ? { all: true as const } : {}) } };
   }
   const count = f.count ?? DEFAULT_FINDS;
-  if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}`);
+  const all = count === "all";
+  if (!all && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds)) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}, or "all"`);
   return {
-    request: { reference: { id, animationId: null }, instruction, brandId },
+    request: { reference: { id, animationId: null }, instruction, brandId, ...(all ? { all } : {}) },
     prepare: () =>
       changeReference(id, (r) => {
-        r.search = { count: count as number, ask: instruction, brandId, looked: false };
+        r.search = { count: all ? null : (count as number), ask: instruction, brandId, looked: false };
         delete r.seen;
+        delete r.givenBackUs;
       }),
   };
 }

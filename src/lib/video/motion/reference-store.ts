@@ -18,7 +18,7 @@ const ID = /^reference-[0-9a-f-]{36}$/;
 export const KEPT = 40;
 
 /** `ask` is what the person asked to look at, for when it is studied again. */
-export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string };
+export type StoredAnimation = ReferenceAnimation & { leftOut: LeftOut; ask?: string; /** A search for all graphics found it (#606): it is part of that report, and takes no other's place. */ ofAll?: true; /** It failed among others in a row and is tried once more. */ again?: true };
 export interface StoredReference {
   format: 1;
   id: string;
@@ -29,6 +29,8 @@ export interface StoredReference {
   search: ReferenceSearch | null;
   /** What each part of the video that was already looked at holds, until all of it was: a search that stops pays for none of them twice. */
   seen?: Seen[][];
+  /** Where the part begins that a search for all graphics gave back to be looked at once more. */
+  givenBackUs?: number;
   animations: StoredAnimation[];
   createdAt: string;
   updatedAt: string;
@@ -57,8 +59,8 @@ export function referenceView({ id, file, web, search, animations, createdAt, up
     id,
     ...(file ? { name: file.name, web: null, durationUs: file.durationUs, ...displaySize(file.video) } : { name: web!.title, web: { videoId: web!.videoId, channel: web!.channel }, durationUs: web!.durationUs, width: web!.width, height: web!.height }),
     search,
-    animations: animations.map(({ leftOut, ask, ...animation }) => {
-      void [leftOut, ask];
+    animations: animations.map(({ leftOut, ask, ofAll, again, ...animation }) => {
+      void [leftOut, ask, ofAll, again];
       return animation;
     }),
     createdAt, updatedAt,
@@ -116,20 +118,22 @@ export const changeAnimation = (id: string, animationId: string, edit: (animatio
     return structuredClone(animation);
   });
 
-export const newAnimation = (stretch: { startUs: number; endUs: number }, why: string | null, ask = ""): StoredAnimation => ({
-  id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null, ...(ask ? { ask } : {}),
+export const newAnimation = (stretch: { startUs: number; endUs: number; alsoUs?: number[] }, why: string | null, ask = ""): StoredAnimation => ({
+  id: `animation-${randomUUID()}`, startUs: stretch.startUs, endUs: stretch.endUs, why, technique: null, leftOut: { words: [], marks: [] }, revision: 0, problem: null, graphicId: null, ...(ask ? { ask } : {}), ...(stretch.alsoUs?.length ? { alsoUs: stretch.alsoUs } : {}),
 });
 
 /**
  * Adds animations, and lets go of the oldest that nothing was made from when
  * there are too many. A graphic never loses what it was learned from, and what
- * a search found stays until it was made or could not be.
+ * a search found stays until it was made or could not be. What a search for all
+ * graphics found stays altogether and is not counted, so it neither goes nor
+ * pushes out what the person studied.
  */
 export function addAnimations(reference: StoredReference, added: StoredAnimation[]): void {
   reference.animations.push(...added);
   const coming = new Set(reference.search?.found);
-  for (let over = reference.animations.length - KEPT; over > 0; over--) {
-    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && (a.problem !== null || !coming.has(a.id)));
+  for (let over = reference.animations.filter((a) => !a.ofAll).length - KEPT; over > 0; over--) {
+    const at = reference.animations.findIndex((a) => a.graphicId === null && !added.includes(a) && !a.ofAll && (a.problem !== null || !coming.has(a.id)));
     if (at === -1) return;
     reference.animations.splice(at, 1);
   }

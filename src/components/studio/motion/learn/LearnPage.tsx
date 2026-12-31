@@ -20,9 +20,9 @@ import { ChooseVideo } from "./ChooseVideo";
 import { SearchPanel } from "./SearchPanel";
 import { StretchPicker } from "./StretchPicker";
 import { useReference } from "./useReference";
-import { lookedThrough, webLookedThrough } from "./sent";
+import { allLookedThrough, lookedThrough, webLookedThrough } from "./sent";
 import { WebStretchPicker } from "./WebStretchPicker";
-import { callsLeft } from "@/lib/video/motion/reference-types";
+import { callsLeft, foundReport, isLeft } from "@/lib/video/motion/reference-types";
 import { addressOf } from "@/lib/video/motion/youtube-address";
 
 interface Props {
@@ -96,11 +96,13 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
   // What a search found comes in its own order, the best first, before what the person pointed at, the newest first.
   const animations = [...found.flatMap((a) => reference.animations.find((x) => x.id === a) ?? []), ...reference.animations.filter((a) => !found.includes(a.id)).reverse()];
   const graphicOf = (graphicId: string | null) => library.graphics?.find((g) => g.id === graphicId) ?? null;
-  const left = animations.filter((a) => found.includes(a.id) && !a.graphicId && !a.problem);
+  const left = animations.filter((a) => found.includes(a.id) && isLeft(a));
   const stopped = search !== null && !searching && (!search.looked || left.length > 0) && !jobs.some((j) => j.kind === "search" && j.status === "failed");
-  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft(search, left.length));
+  const goingOn = !search ? undefined : search.looked && left.length === 0 ? "Nothing of it is left to make." : search.count === null ? allLookedThrough(reference.web !== null, search.looked ? left.length : null) : reference.web ? webLookedThrough(search.looked ? left.length : search.count, search.looked) : lookedThrough(callsLeft({ count: search.count, looked: search.looked }, left.length));
   // How the last search ended, for a person who was not here when it did.
-  const closing = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
+  const ended = !searching && found.length > 0 ? (jobs.find((j) => j.kind === "search" && j.status === "done")?.note ?? null) : null;
+  // A search for all of them says how far it is at any time, also when its request is no longer kept.
+  const closing = search?.count === null && found.length > 0 ? foundReport(search, reference.animations) : ended;
   const nothing = search?.looked === true && found.length === 0 && !searching;
   const changing = library.jobs.filter((j) => j.kind === "change" && j.status !== "done" && j.status !== "cancelled" && animations.some((a) => a.graphicId === j.graphicId));
   const told = [...jobs, ...changing.filter((j) => !jobs.includes(j))].filter((j) => j.status === "running" || j.status === "failed");
@@ -163,7 +165,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
         )}
         {nothing && (
           <p role="status" className="rounded-[12px] bg-early-bg px-4 py-3 text-[14px] text-ink">
-            {search.ask ? "What you described was not found in this video. Go to its moment below and study that." : "No motion graphic worth learning from was found in this video. If you know of one, go to its moment below."}
+            {search.count === null ? foundReport(search, []) : search.ask ? "What you described was not found in this video. Go to its moment below and study that." : "No motion graphic worth learning from was found in this video. If you know of one, go to its moment below."}
           </p>
         )}
       </div>
@@ -189,6 +191,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 onCorrected={corrected}
                 onReload={reload}
                 onOpenGraphic={onOpen}
+                coveredBy={graphicOf(a.covered?.graphicId ?? null)}
               />
             ))}
           </ul>

@@ -90,7 +90,7 @@ export interface MotionPreviewView {
 export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research";
 /** The kinds that make one graphic. */
 export type MakeKind = Exclude<JobKind, "study" | "search" | "research">;
-export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "finding" | "designing" | "checking" | "looking" | "saving";
+export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "comparing" | "finding" | "designing" | "checking" | "looking" | "saving";
 export interface MotionJob {
   id: string;
   kind: JobKind;
@@ -102,8 +102,10 @@ export interface MotionJob {
   reference?: { id: string; animationId: string | null };
   /** It changes or varies a graphic that was learned from a video, and is compared with that video. */
   compared?: true;
-  /** How many graphics a search makes, or how many videos a research looks through first, and how many are done with. */
-  progress?: { done: number; total: number; of?: "videos" };
+  /** How many graphics a search makes, or how many parts of the video or videos are looked through first, and how many are done with. */
+  progress?: { done: number; total: number; of?: "videos" | "parts" };
+  /** A search for every different graphic of the video (#606). */
+  all?: true;
   /** The video is on the web, so Gemini watches it (#530). */
   web?: true;
   /** The research into a subject it works on (#530). */

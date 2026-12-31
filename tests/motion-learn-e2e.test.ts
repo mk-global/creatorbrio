@@ -47,10 +47,14 @@ process.stdin.on("data", (d) => (input += d)).on("end", async () => {
   if (input.includes("faster")) design.duration = 3;
   const answer = input.includes("YOUR DESIGN:")
     ? { good: true }
+    : input.includes("THE LIBRARY HAS:")
+      ? { same: input.includes("Label number 10") ? "g1" : "" }
+    : input.includes("Give every different graphic")
+      ? { sheets, found: Array.from({ length: 10 }, (_, i) => ({ first: 1 + i * 3.5, last: 3 + i * 3.5, again: i === 0 ? [38] : [], same: 0, kind: "label number " + (i + 1), why: "Label number " + (i + 1) + " that says who is seen.", worth: 3 })) }
     : input.includes("Give at most")
       ? { sheets, found: [{ first: 6, last: 7.5, kind: "name label", why: "A red label that says who is seen.", worth: 5 }, { first: 18, last: 19.5, kind: "red box", why: "A box that sits still.", worth: 3 }] }
       : sheets.length > 0
-        ? { sheets, verdict: "graphic", why: "A label.", technique: { name: "Label that appears at once", summary: "A label appears low on the left and holds.", first: 0.5, last: 2.5, startsBefore: false, endsAfter: false, steps: [{ at: 0.5, what: "The label appears." }, { at: 0.6, what: "It holds for about two seconds." }], look: "A small box low on the left.", over: "footage", notes: ["How it leaves is not certain."], leftOut: { words: [], marks: [] } } }
+        ? { sheets, verdict: "graphic", why: "A label.", technique: { name: /Label number \\d+/.exec(input)?.[0] ?? "Label that appears at once", summary: "A label appears low on the left and holds.", first: 0.5, last: 2.5, startsBefore: false, endsAfter: false, steps: [{ at: 0.5, what: "The label appears." }, { at: 0.6, what: "It holds for about two seconds." }], look: "A small box low on the left.", over: "footage", notes: ["How it leaves is not certain."], leftOut: { words: [], marks: [] } } }
         : { name: "Learned label", description: "A label appears.", category: "lower-third", tags: ["label"], editorial: { purpose: "Names someone.", useWhen: "They appear.", avoidWhen: "Never.", mood: ["calm"], energy: "calm" }, note: "Made from the technique.", design };
   process.stdout.write(JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.25, structured_output: answer }));
 });
@@ -77,6 +81,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
   beforeAll(async () => {
     app = await startBuiltApp({ chromium: CHROMIUM!, claudeScript: CLAUDE });
     await makeReferenceClip(path.join(path.dirname(app.scratch), "home", "Films"), "A long one.mp4", { seconds: 40, at: [6, 18, 30] });
+    await makeReferenceClip(path.join(path.dirname(app.scratch), "home", "Films"), "Many.mp4", { seconds: 40, at: [1, 8, 15, 22, 29, 36] });
     browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 1000 });
@@ -270,5 +275,32 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await shows("The video is not where it was, or it has changed.");
     expect(await page.evaluate(() => document.body.innerText)).not.toContain("This browser cannot play");
     expect(problems.splice(0).filter((p) => !p.startsWith("409 ") || !p.endsWith("/video"))).toEqual([]);
+  });
+
+  it("makes every graphic of a video and says what came of each (#606)", { timeout: 420_000 }, async () => {
+    await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "networkidle0" });
+    await page.locator("button ::-p-text(Learn from a video)").setTimeout(30_000).click();
+    for (const name of ["Home folder", "Films", "Many.mp4"]) await press(name);
+    await press("Use this video");
+    await shows("Its best graphics");
+    await page.select("form select", "all");
+    await shows("There is no total");
+    await shows("every different graphic in it");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-choose.png`, fullPage: true });
+    await press("Find and make them all");
+    await shows("still to be made", 90_000);
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-working.png`, fullPage: true });
+    await shows("I found 10 different graphics, used 11 times in all: 9 are ready and 1 moves like a graphic you already have.", 240_000);
+    expect(await page.$$("li[data-animation]")).toHaveLength(10);
+    await shows("Used 2 times");
+    await shows("You have it:");
+    await page.locator("li[data-animation]:last-child button[aria-expanded]").click();
+    await shows("already moves this way, so no second one was made");
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-done.png`, fullPage: true });
+
+    // What came of it is still told when the request itself is long forgotten.
+    await page.reload({ waitUntil: "networkidle0" });
+    await shows("I found 10 different graphics");
+    expect(problems).toEqual([]);
   });
 });
