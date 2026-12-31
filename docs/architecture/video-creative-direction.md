@@ -27,6 +27,8 @@ Each holds a whole copy of its recipe, so changing the library never changes a v
 **A treatment belongs to a shot, not to a time.**
 It names its shot by the clip and by the film it shows, or a scene, or the whole video, and is found again every time the video is drawn.
 So it follows its shot when the cut moves or automatic production makes the scene's clips again.
+A trim or a split changes what film a clip shows, so the operation itself tells its transitions and effects anew (`picture/follow.ts`): a transition stays on its own cut, and an effect goes on across a split as if it were not there.
+An effect whose part of the shot is cut away goes with it, and Undo brings both back.
 When its film has left the video it lies on nothing, is never drawn on what came in its place, and the editor says why.
 
 **A transition moves nothing.**
@@ -34,6 +36,7 @@ It lies over the cut, and what it shows beyond the cut is more of the same film.
 How much more there is before the film changes to another shot, goes black or ends is measured from the preview file (`filmHandles`), once for each place.
 The transition leans to the side that has more.
 Where neither side has any, the film runs a little slower under the transition, because a picture that stops while the other moves reads as a fault.
+A transition whose pictures change at once needs no film beyond its cut, and each shot plays at its own speed up to it.
 Words, narration, captions, sound and every length stay as they were.
 
 Only the frames that are treated are drawn by the export's own Chromium; the rest of the video is made as before, and a video without treatments exactly as before.

@@ -2,10 +2,13 @@
 import { describe, expect, it } from "vitest";
 
 import { looksOf } from "@/lib/video/picture/catalogue";
-import { applyChangeSet } from "@/lib/video/production/changes";
+import { channelAt } from "@/lib/video/picture/recipe";
+import { anchorOf, findEdits } from "@/lib/video/picture/resolve";
+import { applyChangeSet, type ProductionOp } from "@/lib/video/production/changes";
 import { admitProduction } from "@/lib/video/production";
 import { planLook, planTreatment, planWithout, stretchToSee, treatedClips, treatmentsOf, type TreatmentPlan } from "@/lib/video/studio/picture-edits";
 import { laneViews } from "@/lib/video/studio/timeline-view";
+import type { EffectEdit, EffectRecipe, PictureEdit } from "@/types/picture";
 import { PRODUCTION_SCHEMA_VERSION, type Clip, type Production, type VideoClip } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 
@@ -90,6 +93,53 @@ describe("a transition or effect set by hand (#615)", () => {
     // About one thing in the picture: it goes on the shot whatever was chosen, in the middle until it is moved.
     const plan = planLook(doc, clipOf(doc, "b"), look("starter-spotlight"), "look-1", { reach: "video" });
     expect(stored(doc, plan).timeline.picture![0]).toMatchObject({ over: { clip: { clipId: "b" } }, point: { x: 0.5, y: 0.45 } });
+  });
+
+  const cut = (doc: Production, ...ops: ProductionOp[]) => stored(doc, { ok: true, edit: { summary: "Cut", ops } } as unknown as TreatmentPlan);
+  const placedIn = (doc: Production) => {
+    const found = findEdits(doc);
+    return { transitions: found.transitions.map((t) => [t.into.clip.id, t.after?.clip.id]), effects: found.effects.map((e) => [e.shot?.clip.id, e.startFrame, e.durationFrames]), idle: found.idle.length };
+  };
+
+  it("stays on a shot that is trimmed, however much of it goes", () => {
+    const doc = film();
+    let now = stored(doc, planLook(doc, clipOf(doc, "b"), look("starter-dissolve"), "look-1"));
+    now = stored(now, planLook(now, clipOf(now, "b"), look("starter-old-film"), "look-2"));
+    // Far shorter than half: the middle of what it showed is gone.
+    const long = { ...now, timeline: { ...now.timeline, tracks: now.timeline.tracks.map((t) => ({ ...t, clips: (t.clips as VideoClip[]).filter((c) => c.id !== "c").map((c) => (c.id === "b" ? { ...c, duration: 300, source: { ...c.source, outUs: 12_000_000 } } : c)) })) } } as Production;
+    long.timeline.picture = long.timeline.picture!.map((e) => (e.kind === "transition" ? { ...e, into: { clip: anchorOf(clipOf(long, "b") as VideoClip) } } : { ...e, over: { clip: anchorOf(clipOf(long, "b") as VideoClip) } }));
+    const short = cut(long, { op: "trimClip", clipId: "b", edge: "out", toFrame: 90 });
+    expect(placedIn(short)).toEqual({ transitions: [["b", "a"]], effects: [["b", 60, 30]], idle: 0 });
+    const later = cut(long, { op: "trimClip", clipId: "b", edge: "in", toFrame: 330 });
+    expect(placedIn(later).effects).toEqual([["b", 330, 30]]);
+  });
+
+  it("stays on its own cut when the shot is split, and an effect goes on across the split as it was", () => {
+    const doc = film();
+    let now = stored(doc, planLook(doc, clipOf(doc, "b"), look("starter-dissolve"), "look-1"));
+    now = stored(now, planLook(now, clipOf(now, "b"), look("starter-push-in"), "look-2"));
+    const whole = now.timeline.picture!.find((e) => e.id === "look-2")!.recipe as EffectRecipe;
+    const split = cut(now, { op: "splitClip", clipId: "b", atFrame: 80, newClipId: "b2" });
+    expect(placedIn(split)).toEqual({ transitions: [["b", "a"]], effects: [["b", 60, 20], ["b2", 80, 40]], idle: 0 });
+    const parts = findEdits(split).effects.map((e) => e.edit.recipe);
+    expect([parts[0].comes, parts[0].leaves, parts[1].comes, parts[1].leaves]).toEqual([whole.comes, 0, 0, whole.leaves]);
+    for (const [name, track] of Object.entries(whole.layer.channels)) {
+      for (const f of [0, 7, 19, 20, 33, 59]) {
+        const [part, t] = f < 20 ? [parts[0], f / 19] : [parts[1], (f - 20) / 39];
+        expect(channelAt(part.layer.channels[name], 0, t), `${name} ${f}`).toBeCloseTo(channelAt(track, 0, f / 59), 1);
+      }
+    }
+  });
+
+  it("leaves out an effect whose part of the shot is cut away, and keeps the time of one that stays", () => {
+    const doc = film();
+    const now = stored(doc, planLook(doc, clipOf(doc, "b"), look("starter-old-film"), "look-1"));
+    const some = cut(now, { op: "setPictureEdits", edits: now.timeline.picture!.map((e) => ({ ...e, over: { ...(e as EffectEdit).over, from: 1, seconds: 0.5 } }) as PictureEdit) });
+    expect(placedIn(some).effects).toEqual([["b", 90, 15]]);
+    expect(placedIn(cut(some, { op: "trimClip", clipId: "b", edge: "in", toFrame: 80 })).effects).toEqual([["b", 90, 15]]);
+    expect(placedIn(cut(some, { op: "splitClip", clipId: "b", atFrame: 80, newClipId: "b2" })).effects).toEqual([["b2", 90, 15]]);
+    expect(cut(some, { op: "trimClip", clipId: "b", edge: "in", toFrame: 110 }).timeline).not.toHaveProperty("picture");
+    expect(placedIn(cut(some, { op: "trimClip", clipId: "b", edge: "out", toFrame: 80 }))).toMatchObject({ effects: [] });
   });
 
   it("shows a transition from just before its cut, and an effect over its shot", () => {

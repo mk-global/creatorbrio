@@ -17,9 +17,11 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 
 import type { DraftLook } from "@/lib/video/assistant/editor";
 import type { DraftReview } from "@/lib/video/assistant/types";
+import { fingerprint } from "@/lib/video/autopilot/fingerprint";
 import type { LastFact } from "@/lib/video/autopilot/last-file";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
+import type { AttemptRecord } from "@/lib/video/autopilot/types";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
@@ -125,13 +127,20 @@ const pauses = (ms: number) => async (look: DraftLook): Promise<DraftReview> => 
   return { ...nothing, changed: ["A pause"] };
 };
 /** Runs until the run says it is done, as the controller does. */
-async function made({ said = [], facts = () => [], craft = true, directs = false, capUsd = 40 }: { capUsd?: number; directs?: boolean; said?: Array<(look: DraftLook) => Promise<DraftReview>>; facts?: (doc: Production) => LastFact[]; craft?: boolean } = {}) {
+async function made({ said = [], facts = () => [], craft = true, directs = false, spent, capUsd = 40 }: { capUsd?: number; directs?: boolean; /** The cut was sent to be directed as often as it may be. */ spent?: true; said?: Array<(look: DraftLook) => Promise<DraftReview>>; facts?: (doc: Production) => LastFact[]; craft?: boolean } = {}) {
   const l = ledger();
   const first = l.newRun(capUsd, AT, 100_000);
   first.pipeline = "narrated";
   first.watches = true;
   if (directs) first.directs = true;
   first.source = { collectionId: COLLECTION, choosesFootage: true, ...(craft ? { craft: true as const } : {}) };
+  if (spent) {
+    const list = l.listAttempts.bind(l);
+    l.listAttempts = async () => {
+      const fp = fingerprint({ kind: "direct", unit: ID, inputs: { cut: String((await doc()).revision) } });
+      return [...(await list()), ...[1, 2, 3].map((i): AttemptRecord => ({ attemptId: `cut-short-${i}`, role: "director", model: "stand-in", effort: "high", capUsd: 0, costUsd: null, status: "uncertain", fingerprint: fp.fingerprint, startedAt: AT, endedAt: AT }) as AttemptRecord)];
+    };
+  }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
@@ -246,6 +255,13 @@ describe("a run that directs its cut (#615)", () => {
     expect(await rendered()).toEqual(["draft", "video"]);
     expect((await doc()).timeline.picture ?? []).toEqual([]);
     expect(report.steps.some((s) => s.kind === "direct")).toBe(false);
+  });
+
+  it("is not held up for ever by a direction that was cut short every time", async () => {
+    // A server that ends in the middle leaves its call counted: three of them, and the video is made without one.
+    const { run } = await made({ directs: true, spent: true });
+    expect([run.state, run.reason, run.directed]).toEqual(["idle", null, { changed: 0, failed: "it could not be done, after several tries" }]);
+    expect(looks.every((l) => l.file !== null)).toBe(true);
   });
 
   it("never directs a video started before", async () => {

@@ -1416,6 +1416,22 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(turn.review!.watched).toBeUndefined();
   });
 
+  it("makes what it decides about one shot, and changes or takes away what lies there already (#615)", async () => {
+    followsRunning();
+    directs = true;
+    const shown = structuredClone(doc());
+    const { fps } = shown.format;
+    shown.timeline.tracks.find((t) => t.kind === "video")!.clips = [0, 1].map((i) => ({ kind: "video", id: `shot-${i}`, start: i * 3 * fps, duration: 3 * fps, sceneId: "scene-1", source: { mediaId: FILM, inUs: i * 60_000_000, outUs: i * 60_000_000 + 3_000_000 }, provenance: { by: "system", changeSetId: "cs-laid" } })) as never;
+    history = { ...history, current: shown };
+    const idea = (title: string, change: object) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [change] });
+    const first = await watch({ file: null, free: false }, { works: "", ideas: [idea("An older picture", { do: "effect", over: "P1", look: "starter-old-film", strength: null, why: "It was long ago." }), idea("Time passes", { do: "transition", into: "P2", look: "starter-dissolve", seconds: null, why: "Hours have passed." })] }, { works: "", ideas: [] });
+    expect(first.turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["An older picture", true], ["Time passes", true]]);
+    expect(doc().timeline.picture!.map((e) => [e.kind, e.by])).toEqual([["effect", "system"], ["transition", "system"]]);
+    const then = await watch({ file: null, free: false }, { works: "", ideas: [idea("Nothing here", { do: "remove_treatment", treatment: "T1" })] }, { works: "", ideas: [] });
+    expect(then.review.changed).toHaveLength(1);
+    expect(doc().timeline.picture).toHaveLength(1);
+  });
+
   it("leaves a motion graphic in a scene the creator holds, and still makes its other ideas (#603)", async () => {
     followsRunning();
     withGraphic();

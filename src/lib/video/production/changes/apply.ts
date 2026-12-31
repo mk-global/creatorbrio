@@ -25,6 +25,7 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
+import { editsOn, followSplit, followTrim } from "@/lib/video/picture/follow";
 import { isPlainObject } from "../primitives";
 import { canonicalJson } from "./realization";
 import { splitFraming, stretchFraming } from "../framing";
@@ -537,6 +538,7 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
   const fps = state.draft.format.fps;
   const end = clip.start + clip.duration;
   const before = clip.duration;
+  const treated = editsOn(state.draft, clip.id);
   const speed = clip.kind === "video" || clip.kind === "audio" ? clip.speed ?? 1 : 1;
   if (op.edge === "in") {
     if (op.toFrame >= end) fail("invalid_op", `${path}.toFrame`, "the new start must be before the clip's end");
@@ -559,6 +561,7 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
   }
   // A still has no source time to lose: its motion plays over whatever length it is given (#513).
   if (clip.kind === "still" && clip.framing) clip.framing = stretchFraming(clip.framing, before, clip.duration);
+  if (clip.kind === "video" || clip.kind === "still") followTrim(state.draft, treated, clip, op.edge === "in" ? before - clip.duration : 0);
   fitToDuration(clip);
   clip.provenance = stamp(state);
   sortClips(track);
@@ -572,6 +575,7 @@ function split(state: ApplyState, op: Extract<ProductionOp, { op: "splitClip" }>
   const left = clip;
   const right = copy(clip) as Clip;
   const leftDuration = op.atFrame - clip.start;
+  const treated = editsOn(state.draft, clip.id);
 
   right.id = op.newClipId;
   right.start = op.atFrame;
@@ -602,6 +606,7 @@ function split(state: ApplyState, op: Extract<ProductionOp, { op: "splitClip" }>
   }
   fitToDuration(left);
   fitToDuration(right);
+  if ((left.kind === "video" || left.kind === "still") && (right.kind === "video" || right.kind === "still")) followSplit(state.draft, treated, left, right);
   left.provenance = stamp(state);
   right.provenance = stamp(state);
   (track.clips as Clip[]).push(right);

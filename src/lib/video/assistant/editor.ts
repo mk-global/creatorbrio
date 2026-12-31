@@ -24,6 +24,7 @@
 import { mutateData, readDataSafe } from "@/lib/data";
 import { applyChangeSet, changedSceneIds, heldBy, keptLabel, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
 import type { ProductionStore } from "@/lib/video/production/store";
+import type { ClipAnchor } from "@/types/picture";
 import type { Clip, Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
 import type { TakeWords } from "@/lib/video/production/narration";
@@ -80,7 +81,7 @@ const LENGTH_TOLERANCE = 0.05;
 interface Proposal {
   changes: Change[];
   picks: Array<[number, FoundFilm]>;
-  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]> ; graphics?: Array<[string, string]>};
+  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]>; graphics?: Array<[string, string]>; shots?: Array<[string, ClipAnchor]>; treatments?: Array<[string, string]> };
   /** The scenes edited by hand when the question was put: a yes is to these being made again, and to no others. */
   byHand: string[];
   /** What each change would replace as it was when it was thought of, so a yes never puts it over newer work. */
@@ -159,8 +160,8 @@ function viewOf(stored: StoredTurn, all: readonly StoredTurn[] = []): AssistantT
   return turn as AssistantTurn;
 }
 const titleIn = (review: StoredTurn, ideaId: string) => review.review?.ideas.find((i) => i.id === ideaId)?.title ?? "One improvement";
-const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []), graphics: new Map(stored.graphics ?? []) });
-const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music], graphics: [...(refs.graphics ?? [])] });
+const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []), graphics: new Map(stored.graphics ?? []), shots: new Map(stored.shots ?? []), treatments: new Map(stored.treatments ?? []) });
+const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music], graphics: [...(refs.graphics ?? [])], shots: [...(refs.shots ?? [])], treatments: [...(refs.treatments ?? [])] });
 const UNDO = /^(please\s+)?((undo|revert)(\s+(that|it|this))?|take(\s+(that|it|this))?\s+back)(\s+(that|it|this|the|my|your|last|change|edit|previous))*(,?\s*please)?[.!]?$/i;
 /** The assistant's own change is meant, not whatever was done last. */
 const YOURS = /\byour\b/i;

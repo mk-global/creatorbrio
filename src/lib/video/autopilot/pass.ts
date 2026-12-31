@@ -3576,6 +3576,7 @@ export class Pass {
     };
     if (!this.affords(DIRECT_CAP_USD)) return over({ changed: 0, failed: "too little of this video's budget is left" }, "skipped", "too little budget is left");
     const fp = fingerprint({ kind: "direct", unit, inputs: { cut: String(this.doc.revision) } });
+    if ((await this.attemptsMade(fp.fingerprint, "director")) >= MAX_ATTEMPTS) return over({ changed: 0, failed: "it could not be done, after several tries" }, "failed", "could not be directed after several tries");
     const attempt = await this.reserve({ fingerprint: fp.fingerprint, role: "director", model: ASSISTANT_MODEL, effort: "high", capUsd: DIRECT_CAP_USD, exhausted: "the cut could not be directed" });
     const keep = new Set((await Promise.all((await this.editorialState()).views.map((v) => this.broughtBack(v)))).flatMap((ids) => [...ids]));
     this.lookRefused = false;

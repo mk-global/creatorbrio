@@ -93,6 +93,21 @@ describe("a transition moves nothing and shows no film that is not the shot's", 
     expect(filmFrame(70, { first: 45, last: 74, until: 74 })).toBe(70);
   });
 
+  it("plays each shot at its own speed up to a hard change of picture, and from it on", () => {
+    const layer = (clipId: string, startFrame: number): VideoLayer => ({ clipId, trackIndex: 0, startFrame, durationFrames: 60 }) as VideoLayer;
+    for (const id of ["starter-dip-to-black", "starter-whip-pan", "starter-zoom-through"]) {
+      const starter = STARTERS.find((s) => s.id === id);
+      if (!starter || (starter.recipe as TransitionRecipe).mix.shape !== "cut") continue;
+      const r = starter.recipe as TransitionRecipe;
+      const { before, after } = placeTransition(r, 20, { out: 60, in: 60 }, { out: 0, in: 0 })!;
+      const plan = { canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 120, video: [layer("a", 0), layer("b", 60)], picture: { transitions: [{ id: "t", trackIndex: 0, startFrame: 60 - before, durationFrames: before + after, recipe: r, strength: 1, from: { clipId: "a", until: 59 }, to: { clipId: "b", since: 0 } }], effects: [] } } as unknown as RenderPlan;
+      for (let f = 60 - before; f < 60 + after; f++) {
+        const seen = drawingAt(plan, 0, f)!.layers.find((l) => l !== null)!;
+        expect([seen.clipId, seen.frame], `${id} ${f}`).toEqual(f < 60 ? ["a", f] : ["b", f - 60]);
+      }
+    }
+  });
+
   it("draws only the frames that are treated, so the rest of a video is made as it always was", () => {
     const layer = (clipId: string, startFrame: number): VideoLayer => ({ clipId, trackIndex: 0, startFrame, durationFrames: 60 }) as VideoLayer;
     const plan = { canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 120, video: [layer("a", 0), layer("b", 60)], picture: { transitions: [{ id: "t", trackIndex: 0, startFrame: 45, durationFrames: 30, recipe: dissolve, strength: 1, from: { clipId: "a", until: 59 }, to: { clipId: "b", since: 0 } }], effects: [] } } as unknown as RenderPlan;

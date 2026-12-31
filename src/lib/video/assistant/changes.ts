@@ -664,7 +664,15 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           return { ...g, removed: true as const };
         });
         if (!draft.structure.graphics) delete draft.structure.graphics;
-        draft.structure.wishes = [...(draft.structure.wishes ?? []).filter((w) => !over.has(w.fromLineId) && !over.has(w.toLineId)), { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what, ...(instead.length > 0 ? { instead } : {}) }];
+        const asked = draft.structure.wishes ?? [];
+        const [before, others] = [asked.filter((w) => over.has(w.fromLineId) || over.has(w.toLineId)), asked.filter((w) => !over.has(w.fromLineId) && !over.has(w.toLineId))];
+        // A request that was not answered yet may itself stand for a graphic: that one is remembered by the request after it.
+        const spanOf = (id: string) => draft.structure!.graphics?.filter((g) => g.id === id).map((g) => [ids.indexOf(g.fromLineId), ids.indexOf(g.toLineId)])[0];
+        for (const id of before.flatMap((w) => w.instead ?? [])) {
+          const span = spanOf(id);
+          if (span && !instead.some((other) => spanOf(other)![0] <= span[1] && spanOf(other)![1] >= span[0])) instead.push(id);
+        }
+        draft.structure.wishes = [...others, { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what, ...(instead.length > 0 ? { instead } : {}) }];
         done.push(`A motion graphic is asked for under ${quoted(line!.text)}: ${short(change.what, 120)}`);
         break;
       }

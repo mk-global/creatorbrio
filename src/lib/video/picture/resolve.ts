@@ -116,7 +116,11 @@ export function findEdits(doc: Pick<Production, "timeline" | "storyboard" | "for
         idle(GONE);
         continue;
       }
-      const from = Math.min(shot.clip.duration - 1, Math.round((edit.over.from ?? 0) * fps));
+      const from = Math.round((edit.over.from ?? 0) * fps);
+      if (from >= shot.clip.duration) {
+        idle("the part of the shot it was made for is not in the video any more");
+        continue;
+      }
       const frames = Math.min(shot.clip.duration - from, edit.over.seconds === undefined ? Infinity : Math.max(1, Math.round(edit.over.seconds * fps)));
       out.effects.push({ edit, shot, startFrame: shot.clip.start + from, durationFrames: frames });
     } else {

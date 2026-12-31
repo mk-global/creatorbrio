@@ -238,6 +238,17 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
     expect(last).toBeGreaterThan(0);
   });
 
+  it("shows every frame of a shot in its order where a treated shot comes in by a hard change of picture", { timeout: 240_000 }, async () => {
+    // A hard change with an effect over the whole video: the incoming shot is read on one side of the transition, then on the other.
+    const hard: TransitionRecipe = { ...WIPE, name: "Hard", mix: { shape: "cut", channels: { mix: [{ t: 0, v: 0 }, { t: 1, v: 1 }] } } };
+    const over: EffectRecipe = { v: 1, kind: "effect", name: "Barely", comes: 0, leaves: 0, layer: { channels: { exposure: 0.02 } } };
+    const plan = await planOf(production(90, [{ ...wipe(), recipe: hard } as PictureEdit, { id: "look-all", kind: "effect", over: { video: true }, recipe: over, by: "user" }]));
+    expect(treatedRanges(plan)).toEqual([{ trackIndex: 0, startFrame: 0, durationFrames: 80 }]);
+    const video = await exported(plan, "both");
+    for (const frame of [0, 29, 31, 38, 39]) expect(far(spotsOf(await pixels(video, at(frame))).red, redAt(20 + frame)), `frame ${frame}`).toBeLessThanOrEqual(BOUND_PX);
+    for (const frame of [40, 41, 47, 49, 50, 51, 52, 55, 60, 79]) expect(far(spotsOf(await pixels(video, at(frame))).blue, blueAt(90 + frame - 40)), `frame ${frame}`).toBeLessThanOrEqual(BOUND_PX);
+  });
+
   it("lays an effect on its shot alone, with the same look in both", { timeout: 240_000 }, async () => {
     const recipe = starterOf("starter-warm-memory")!.recipe as EffectRecipe;
     const effect: PictureEdit = { id: "look-warm", kind: "effect", over: { clip: { clipId: "second" } }, recipe, by: "user" };

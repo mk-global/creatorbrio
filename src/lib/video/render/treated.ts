@@ -218,9 +218,22 @@ export async function drawTreated(options: TreatedOptions): Promise<{ files: Tre
         tools.push(kept);
         for (const t of tools) t.catch(end);
 
-        // One frame after another on each side, whatever order they are asked for in.
-        const turns = [Promise.resolve(), Promise.resolve()];
+        // Each clip's frames are read one after another in the order they are drawn, whatever order and side they are
+        // asked for in: the incoming picture of a transition is the only one after it.
         const shown: Array<string | null> = [null, null];
+        const queues = new Map<string, Promise<void>>();
+        const wanted = drawings.map((d) =>
+          d.layers.map((layer, side) => {
+            if (!layer) return null;
+            const name = `${layer.clipId} ${layer.frame}`;
+            const again = shown[side] === name;
+            shown[side] = name;
+            const before = queues.get(layer.clipId) ?? Promise.resolve();
+            let done = () => {};
+            queues.set(layer.clipId, new Promise((resolve) => (done = resolve)));
+            return { again, before, done };
+          })
+        );
         const written: Array<() => void> = [];
         const turn = drawings.map((_, k) => (k === 0 ? Promise.resolve() : new Promise<void>((resolve) => (written[k] = resolve))));
         handlers.set(String(index), async ([what, at_, side_], request, response) => {
@@ -229,17 +242,10 @@ export async function drawTreated(options: TreatedOptions): Promise<{ files: Tre
           if (!drawing) return void response.writeHead(404).end();
           if (what === "in" && request.method === "GET") {
             const side = side_ === "1" ? 1 : 0;
-            const layer = drawing.layers[side];
-            if (!layer) return void response.writeHead(404).end();
-            const answer = turns[side].then(async () => {
-              const name = `${layer.clipId} ${layer.frame}`;
-              if (shown[side] === name) return null;
-              const pixels = await readers.get(layer.clipId)!.at(layer.frame);
-              shown[side] = name;
-              return pixels;
-            });
-            turns[side] = answer.then(() => undefined, () => undefined);
-            const pixels = await answer;
+            const [layer, turn] = [drawing.layers[side], wanted[k][side]];
+            if (!layer || !turn) return void response.writeHead(404).end();
+            await turn.before;
+            const pixels = await (turn.again ? Promise.resolve(null) : readers.get(layer.clipId)!.at(layer.frame)).finally(turn.done);
             if (!pixels) return void response.writeHead(200, { "content-length": 0 }).end();
             response.writeHead(200, { "content-type": "application/octet-stream", "content-length": pixels.length, "cache-control": "no-store" }).end(pixels);
             return;

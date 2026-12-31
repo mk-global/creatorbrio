@@ -152,19 +152,22 @@ export interface Stretch {
   last: number;
   until?: number;
   since?: number;
+  /** The pictures change at once: each is seen on its own side of the cut, and none has to reach beyond it. */
+  atOnce?: true;
 }
 
-export function stretchOf(t: Pick<PlanTransition, "startFrame" | "durationFrames" | "from" | "to">, layer: { startFrame: number }, which: "out" | "in"): Stretch {
+export function stretchOf(t: Pick<PlanTransition, "startFrame" | "durationFrames" | "from" | "to" | "recipe">, layer: { startFrame: number }, which: "out" | "in"): Stretch {
   const first = t.startFrame - layer.startFrame;
-  return { first, last: first + t.durationFrames - 1, ...(which === "out" ? { until: t.from!.until } : { since: t.to.since }) };
+  return { first, last: first + t.durationFrames - 1, ...(which === "out" ? { until: t.from!.until } : { since: t.to.since }), ...(t.recipe.mix.shape === "cut" ? { atOnce: true as const } : {}) };
 }
 
 /**
  * The frame of its film a clip shows in a transition. Where the film has no more beyond the cut, what there is runs
  * slower under the transition and just reaches: a picture that stopped while the other moves would read as a fault.
  */
-export function filmFrame(own: number, { first, last, until, since }: Stretch): number {
+export function filmFrame(own: number, { first, last, until, since, atOnce }: Stretch): number {
   if (own < first || own > last) return own;
+  if (atOnce) return Math.max(since ?? own, Math.min(until ?? own, own));
   if (until !== undefined && until < last) return until <= first ? until : Math.round(first + ((own - first) * (until - first)) / (last - first));
   if (since !== undefined && since > first) return since >= last ? since : Math.round(last - ((last - own) * (last - since)) / (last - first));
   return own;

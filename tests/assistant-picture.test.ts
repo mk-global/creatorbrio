@@ -12,8 +12,9 @@ import { creativeLibraryOf, libraryInWords } from "@/lib/video/assistant/looks";
 import { placed, placesShown, placesWanted } from "@/lib/video/assistant/places";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
 import { looksOf, shortlist, type Look } from "@/lib/video/picture/catalogue";
-import { applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import type { EffectRecipe } from "@/types/picture";
 import type { Production } from "@/types/production";
 
 const AT = "2027-01-01T10:00:00.000Z";
@@ -148,6 +149,13 @@ describe("transitions and effects asked for in words (#615)", () => {
     expect(replacedBy(history.current, read({ do: "remove_treatment", treatment: "T4" }), refs)).toBeNull();
   });
 
+  it("is part of the scene its shot is in, whatever scene it names, for a change held to some scenes", () => {
+    const { current } = video();
+    const over = (clipId: string, sceneId: string): ProductionOp => ({ op: "setPictureEdits", edits: [{ id: "look-1", kind: "effect", by: "agent", over: { clip: { clipId, sceneId } }, recipe: LOOKS.get("starter-old-film")!.recipe as EffectRecipe }] });
+    const put = (op: ProductionOp) => applyChangeSet(current, { id: "cs-scoped", baseRevision: current.revision, at: AT, by: "user", summary: "Scoped", ops: [op], scope: { sceneIds: ["scene-1"] } }).status;
+    expect([put(over("clip-a", "scene-1")), put(over("clip-c", "scene-2")), put(over("clip-c", "scene-1"))]).toEqual(["applied", "rejected", "rejected"]);
+  });
+
   it("asks for a motion graphic without making one, and never on the film's own words or in a scene edited by hand", async () => {
     const history = video();
     // A scene is the creator's until automatic production has made it.
@@ -161,6 +169,12 @@ describe("transitions and effects asked for in words (#615)", () => {
     expect(made.draft.structure!.wishes).toMatchObject([{ fromLineId: "line-1", toLineId: "line-1", what: "The hour the bakery opens" }]);
     expect(made.draft.structure!.graphics).toBeUndefined();
     expect((await make(doc, [read({ do: "add_graphic", line: "L1", to: "L3", what: "All" })])).problems[0]).toContain("same scene");
+    // Asked again before the first request was answered: the graphic both stand for is still remembered.
+    const shown = structuredClone(doc);
+    shown.storyboard!.structure!.graphics = [{ id: "graphic-1", fromLineId: "line-1", toLineId: "line-1", removed: true } as never];
+    shown.storyboard!.structure!.wishes = [{ id: "wish-0", fromLineId: "line-1", toLineId: "line-1", what: "A clock", instead: ["graphic-1"] }];
+    const again = await make(shown, [read({ do: "add_graphic", line: "L1", to: null, what: "A map" })]);
+    expect(again.draft.structure!.wishes).toMatchObject([{ what: "A map", instead: ["graphic-1"] }]);
     expect((await make(doc, [read({ do: "add_graphic", line: "L1", what: "All" })], undefined, false)).problems[0]).toContain("before motion graphics");
   });
 
