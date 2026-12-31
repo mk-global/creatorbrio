@@ -28,7 +28,10 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
 
   const press = (name: string, role = "button") => page.locator(`::-p-aria([name="${name}"][role="${role}"])`).setTimeout(20_000).click();
   /** An entry of the menu that is open, by its label. */
-  const choose = (label: string) => page.locator('[role="menuitem"]').filter((e, l) => (e as HTMLElement).innerText.startsWith(l as unknown as string), label as never).click();
+  const choose = async (label: string) => {
+    const item = await page.waitForFunction((l) => [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((e) => e.innerText.startsWith(l)), { timeout: 20_000 }, label);
+    await (item.asElement() as ElementHandle<Element>).click();
+  };
   const shows = (text: string) =>
     page.waitForFunction((t) => document.body.innerText.includes(t), { timeout: 20_000 }, text).catch(async () => {
       throw new Error(`"${text}" was not shown; the page says: ${await page.evaluate(() => document.body.innerText)}`);
@@ -176,7 +179,7 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
 
   it("is kept as a template, copied, shown among others, and removed", { timeout: 120_000 }, async () => {
     await page.goto(`${app.url}/studio?section=thumbnails&project=${(await project()).id}`, { waitUntil: "networkidle2" });
-    await press("Among others");
+    await press("As viewers see it");
     await shows("Look away, look back");
     await shot("thumbnail-among-others");
     await page.keyboard.press("Escape");

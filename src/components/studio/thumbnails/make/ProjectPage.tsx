@@ -204,7 +204,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
               <span className="ml-auto flex items-center gap-1.5">
                 <button type="button" className="btn btn-quiet btn-sm" disabled={!design} onClick={() => setOpen("feed")}>
                   <Eye className="size-4" aria-hidden />
-                  Among others
+                  As viewers see it
                 </button>
                 <button type="button" className="btn btn-create btn-sm" disabled={!design} onClick={() => setOpen("download")}>
                   <Download className="size-4" aria-hidden />
@@ -279,7 +279,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
           </div>
         </div>
       )}
-      {open === "feed" && design && concept && <FeedPreview design={design} title={concept.title} channel={brand?.name ?? "Your channel"} references={references} onClose={() => setOpen(null)} />}
+      {open === "feed" && design && concept && <FeedPreview mine={project.concepts.flatMap((c) => (designOf(c) ? [{ id: c.id, design: designOf(c)!, title: c.title }] : []))} chosen={concept.id} channel={brand?.name ?? "Your channel"} references={references} onClose={() => setOpen(null)} />}
       {open === "download" && concept && <DownloadDialog calls={desk.calls} projectId={id} conceptId={concept.id} name={concept.name} onClose={() => setOpen(null)} />}
       {(open === "picture" || open === "replace") && <PictureDialog project={project} makes={makes} onUpload={upload} onTake={take} onChoose={place} onClose={() => setOpen(null)} />}
       {open === "ideas" && (

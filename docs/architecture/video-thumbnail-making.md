@@ -93,7 +93,7 @@ Nothing here changes a production, its narration or its renders.
 
 [YouTube recommends](https://support.google.com/youtube/answer/72431) 3840 by 2160 at 16:9, at least 640 wide, as JPG, GIF or PNG, up to 50 MB on a computer.
 
-**Among others** shows the thumbnail at the sizes YouTube uses on a phone, on a computer and beside a video, between published ones of the library.
+**As viewers see it** shows the thumbnail at the sizes YouTube uses on a phone, on a computer and beside a video, between published ones of the library or beside the project's other concepts.
 
 ## Claude
 
