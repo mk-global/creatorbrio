@@ -187,6 +187,18 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
         <Choice label="Brand" value={project.brandId ?? ""} onChange={(v) => void act((c) => c.edit(id, { brandId: v || null }))} options={brands.map((b) => [b.id, b.name || "Your brand"])} all="No brand" />
       </div>
       <WorkLine project={project} onStop={() => void act((c) => c.work(id, { action: "stop" }))} onGoOn={() => void act((c) => c.work(id, { action: "go_on" }))} />
+      {project.concepts.length === 0 && (
+        <div className="mt-5">
+          {project.brief.words && <p className="max-w-[80ch] text-[15px] whitespace-pre-wrap text-ink">{project.brief.words}</p>}
+          {making && (
+            <div aria-hidden className="mt-5 grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {Array.from({ length: project.work?.count ?? 0 }, (_, i) => (
+                <span key={i} className="paper block aspect-video animate-pulse bg-hover" />
+              ))}
+            </div>
+          )}
+        </div>
+      )}
       {project.concepts.length > 0 && <ConceptStrip concepts={project.concepts} designOf={designOf} chosen={concept?.id ?? null} onChoose={show} onMore={() => setOpen("ideas")} working={busy} />}
       {concept && (
         <div className="mt-3 grid grid-cols-[minmax(0,1fr)] items-start gap-x-8 gap-y-6 lg:grid-cols-[minmax(0,1fr)_330px]">

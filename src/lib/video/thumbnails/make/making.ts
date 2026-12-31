@@ -189,18 +189,23 @@ export class Making {
   private async ideas(): Promise<void> {
     const work = this.project.work!;
     const film = this.from.film;
-    let looked: Awaited<ReturnType<typeof momentsOf>> = { moments: [], sheets: [] };
+    const nothing: Awaited<ReturnType<typeof momentsOf>> = { moments: [], sheets: [] };
+    // Side by side: looking and listening each take most of a minute for a long video.
+    const [looked, script] = await Promise.all([
+      film
+        ? momentsOf(film, this.signal).catch(async (error: unknown) => {
+            // A video that cannot be read costs its pictures, not the thumbnail.
+            if (this.signal.aborted || !(error instanceof PictureFailure)) throw error;
+            await this.note(error.message);
+            return nothing;
+          })
+        : nothing,
+      this.from.words(this.signal),
+    ]);
     if (film) {
-      // A video that cannot be read costs its pictures, not the thumbnail.
-      looked = await momentsOf(film, this.signal).catch(async (error: unknown) => {
-        if (this.signal.aborted || !(error instanceof PictureFailure)) throw error;
-        await this.note(error.message);
-        return { moments: [], sheets: [] };
-      });
       const sheets = await Promise.all(looked.sheets.map((bytes) => keepBytes({ bytes, type: "image/jpeg" })));
       await changeProject(this.id, (p) => void Object.assign(p, { frames: looked.moments, sheets }));
     }
-    const script = await this.from.words(this.signal);
     if (this.from.notes.length > 0) await this.note(...this.from.notes);
     if (script && !this.project.brief.script) await changeProject(this.id, (p) => void (p.brief.script = script.slice(0, MAKE_LIMITS.script)));
     const makes = await this.maker.pictures();

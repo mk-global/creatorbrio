@@ -186,8 +186,12 @@ function VideoDialog({ onClose, onChoose }: { onClose: () => void; onChoose: (pa
       <div className="mt-4">
         <FolderChooser kind="file" chosen={path} onChoose={setPath} />
       </div>
+      <label className="mt-3 block text-[13px] text-graphite">
+        Or paste where it is
+        <input value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/Shared/my-video.mp4" className="field mt-1 !h-10 !text-[14px]" />
+      </label>
       <ModalFooter error={null} onCancel={onClose}>
-        <button type="button" className="btn btn-primary" disabled={!path} onClick={() => onChoose(path)}>
+        <button type="button" className="btn btn-primary" disabled={!path.trim().startsWith("/")} onClick={() => onChoose(path.trim())}>
           Use this video
         </button>
       </ModalFooter>

@@ -43,7 +43,7 @@ export function WorkLine({ project, onStop, onGoOn }: { project: Project; onStop
       )}
       {(story || notes.length > 0) && (
         <details className="text-[14px] text-graphite">
-          <summary className="w-fit cursor-pointer font-medium hover:text-ink">What was understood</summary>
+          <summary className="w-fit cursor-pointer font-medium hover:text-ink">What was understood{notes.length > 0 && `, and ${notes.length === 1 ? "one remark" : `${notes.length} remarks`}`}</summary>
           {story && (
             <p className="mt-1.5 max-w-[80ch] text-ink">
               {story.about} {story.interest}
