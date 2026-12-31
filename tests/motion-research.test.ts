@@ -47,14 +47,14 @@ const FOUND = CHANNELS.map((channel, i) => ({ url: address(i + 1), title: `As th
 
 const calls: MotionCall[] = [];
 const watched: Watch[] = [];
-const kindOf = (c: MotionCall) => (c.web ? "find" : c.input.includes("WHAT WAS SEEN") ? "choose" : c.input.includes("YOUR DESIGN:") ? "look" : "design");
+const kindOf = (c: MotionCall) => (c.web ? "find" : c.input.startsWith("NOTES ON THE VIDEO") ? "sort" : c.input.includes("WHAT WAS SEEN") ? "choose" : /^(YOUR|ITS) DESIGN:/m.test(c.input) ? "look" : "design");
 const made = (kind: string) => calls.filter((c) => kindOf(c) === kind);
 const looks = () => watched.filter((w) => !w.stretch);
 const studies = () => watched.filter((w) => w.stretch);
 const DESIGN = structuredClone(STARTERS.find((s) => s.id === "starter-lower-third")!.design);
 for (const input of DESIGN.inputs) if ("default" in input && typeof input.default === "string") input.default = "Sample words";
 
-let answers: Record<"find" | "choose" | "look" | "design", (c: MotionCall) => unknown>;
+let answers: Record<"find" | "sort" | "choose" | "look" | "design", (c: MotionCall) => unknown>;
 let watcher: (w: Watch) => unknown;
 let known: (videoId: string) => { title: string; channel: string };
 let designs = 0;
@@ -80,7 +80,10 @@ const fresh = async () => {
   (globalThis as { __creatorbrioMotionJobs?: unknown }).__creatorbrioMotionJobs = new MotionJobs({
     caller: async (c) => {
       calls.push(c);
-      return answers[kindOf(c)](c);
+      // What is learned from a video is designed, and looked at, several in one call.
+      const several = [...c.input.matchAll(/^===== GRAPHIC (\d+): /gm)].map((m) => Number(m[1]));
+      if (several.length === 0) return answers[kindOf(c)](c);
+      return { graphics: several.map((n) => (c.input.includes("ITS DESIGN:") ? { n, problems: [], edits: [] } : { n, ...(answers.design(c) as object) })) };
     },
     watcher: async (w) => {
       watched.push(w);
@@ -122,6 +125,7 @@ beforeEach(async () => {
   answers = {
     find: () => ({ searched: true, videos: FOUND }),
     choose: () => ({ chosen: [{ id: "v1.1", same: ["v2.1", "v3.2"], kind: "route map", why: "Shows where a story goes." }, { id: "v1.2", same: ["v1.1"], kind: "ring", why: "Shows a cast." }, { id: "v2.1", same: [], kind: "the first again", why: "Shows a place." }] }),
+    sort: (c) => ({ techniques: [...c.input.split("\n\n")[0].matchAll(/^(\d+)\. \[(\w+)[^\]]*\] ([^.\n]+)/gm)].map(([, n, area, name]) => ({ name, area, notes: [Number(n)], best: Number(n), for: "Shows a place.", worth: 3, have: "" })) }),
     look: () => ({ good: true }),
     design: () => ({ name: `Graphic ${++designs}`, description: "It appears low on the left.", category: "character", tags: ["label"], editorial: { purpose: "p", useWhen: "u", avoidWhen: "a", mood: ["calm"], energy: "calm" }, note: "Made.", design: structuredClone(DESIGN) }),
   };
@@ -150,7 +154,7 @@ describe("a public video", () => {
     const { id } = (await add(address(4))).body.reference;
     expect((await ask({ kind: "search", referenceId: id, count: 2 })).status).toBe(202);
     const [job] = await settled();
-    expect(job).toMatchObject({ status: "done", web: true, note: "2 graphics are ready." });
+    expect(job).toMatchObject({ status: "done", web: true, note: "2 techniques: 2 are ready to use." });
     const graphics = await own();
     expect(graphics).toHaveLength(2);
     for (const g of graphics) {

@@ -18,8 +18,8 @@ import { bySeason } from "@/lib/video/studio/seasons";
 import type { CollectionScenesView, FindView, FolderIndexView, MediaView, SourceCollectionView } from "@/lib/video/studio/types";
 
 describe("the Studio's sections", () => {
-  it("are Overview, My Videos, Media Library, Motion Graphics and Thumbnails, each a link that says which one is open", () => {
-    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library", "Motion Graphics", "Thumbnails"]);
+  it("are Overview, My Videos, Media Library, Creative Library and Thumbnails, each a link that says which one is open", () => {
+    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library", "Creative Library", "Thumbnails"]);
     expect(["videos", "library", "motion", "thumbnails", null, "nowhere"].map(sectionOf)).toEqual(["videos", "library", "motion", "thumbnails", "overview", "overview"]);
     const markup = renderToStaticMarkup(createElement(StudioNav, { current: "library", onSection: () => {}, onCreate: () => {} }));
     expect(markup.match(/<a [^>]*aria-current="page"/g)).toHaveLength(1);

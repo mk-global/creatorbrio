@@ -19,10 +19,11 @@ import { serveFile } from "@/lib/video/production/api/media-handlers";
 import { BeingSearched, motionJobs, NotStudied, type JobRequest } from "./jobs";
 import { inspectReference, sameFile, stretchPicture, type ReferenceFile } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, deleteReference, getReference, listReferences, newAnimation, ReferenceConflict, referenceView, webReference } from "./reference-store";
-import { DEFAULT_FINDS, REFERENCE_LIMITS } from "./reference-types";
+import { AREAS, DEFAULT_FINDS, REFERENCE_LIMITS, type Area } from "./reference-types";
 import { watchConfigured, WatchFailure } from "./gemini";
 import { getResearch } from "./research-store";
 import { answering, refuse, words } from "./requests";
+import { changeTechnique, TechniqueNotFound } from "./technique-store";
 import { publicVideo, WebVideoFailure, youtubeVideo } from "./youtube";
 
 export function listStudied(request: Request): Promise<Response> {
@@ -83,13 +84,17 @@ export function correctReference(request: Request, id: string): Promise<Response
     const summary = words(f.summary, "the description", REFERENCE_LIMITS.summary);
     if (!Array.isArray(f.steps) || f.steps.length < 1 || f.steps.length > REFERENCE_LIMITS.steps) throw refuse(`give 1 to ${REFERENCE_LIMITS.steps} lines`);
     const steps = f.steps.map((step) => words(step, "a line", REFERENCE_LIMITS.step));
-    await changeAnimation(id, f.animationId, (animation) => {
+    const { techniqueId } = await changeAnimation(id, f.animationId, (animation) => {
       if (!animation.technique) throw new NotStudied();
       if (animation.revision !== f.revision) throw new ReferenceConflict();
       const before = animation.technique;
       const read = [before.summary, ...before.steps].filter((line) => !before.corrected?.includes(line));
       animation.technique = { ...before, summary, steps, corrected: [summary, ...steps].filter((line) => !read.includes(line)) };
       animation.revision += 1;
+    });
+    // The library describes it in the same words, as long as it keeps it.
+    if (techniqueId) await changeTechnique(techniqueId, (t) => void Object.assign(t, { summary, steps })).catch((error: unknown) => {
+      if (!(error instanceof TechniqueNotFound)) throw error;
     });
     return okResponse({ reference: referenceView(await getReference(id)) });
   });
@@ -156,7 +161,7 @@ async function notUnderWay(animationId: string): Promise<void> {
 /**
  * What a request about a reference asks (`POST jobs`):
  * - `study`: `{ referenceId, startUs, endUs }` for a stretch, or `{ referenceId, animationId }` to read one again, for what was asked the first time unless other words are given;
- * - `search`: `{ referenceId, count? }`, a number or `"all"` (#606), its `instruction` being what to look for; `{ referenceId, resume: true }` goes on with one that stopped;
+ * - `search`: `{ referenceId, count?, areas? }` (#608), a number or `"all"`, of some kinds of technique or of every kind, its `instruction` being what to look for; `{ referenceId, animationIds }` makes up to eight that were found in it, and `{ referenceId, resume: true }` goes on with one that stopped;
  * - `create`: `{ referenceId, animationId }`, made from its description as it stands now.
  *
  * Nothing is written here: `prepare` does that once the request has its place.
@@ -191,16 +196,34 @@ export async function referenceRequest(kind: JobRequest["kind"], f: Record<strin
     const { ask, brandId: begunFor, count } = reference.search;
     return { request: { reference: { id, animationId: null }, instruction: ask, brandId: begunFor && (await getBrandById(begunFor)) ? begunFor : null, ...(count === null ? { all: true as const } : {}) } };
   }
+  if (f.animationIds !== undefined) {
+    const ids = f.animationIds;
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > REFERENCE_LIMITS.finds || new Set(ids).size !== ids.length || !ids.every((a) => reference.animations.some((x) => x.id === a && x.found))) throw refuse("animationIds are those of techniques found in this video");
+    return {
+      request: { reference: { id, animationId: null }, instruction, brandId, all: true },
+      prepare: () =>
+        changeReference(id, (r) => {
+          r.search = { count: null, ask: "", brandId, looked: true, found: ids as string[] };
+          // Named by the person: what stood in its way before does not any more.
+          for (const a of r.animations) {
+            if (!ids.includes(a.id) || a.graphicId || a.techniqueId) continue;
+            a.problem = null;
+            if (a.covered) a.anyway = true;
+            delete a.covered;
+          }
+        }),
+    };
+  }
   const count = f.count ?? DEFAULT_FINDS;
   const all = count === "all";
   if (!all && (!Number.isInteger(count) || (count as number) < 1 || (count as number) > REFERENCE_LIMITS.finds)) throw refuse(`count is 1 to ${REFERENCE_LIMITS.finds}, or "all"`);
+  if (f.areas !== undefined && !(Array.isArray(f.areas) && f.areas.length > 0 && f.areas.every((a) => AREAS.includes(a as Area)))) throw refuse(`areas is a list of ${AREAS.join(", ")}`);
+  const areas = f.areas === undefined ? null : AREAS.filter((a) => (f.areas as unknown[]).includes(a));
   return {
     request: { reference: { id, animationId: null }, instruction, brandId, ...(all ? { all } : {}) },
     prepare: () =>
       changeReference(id, (r) => {
-        r.search = { count: all ? null : (count as number), ask: instruction, brandId, looked: false };
-        delete r.seen;
-        delete r.givenBackUs;
+        r.search = { count: all ? null : (count as number), ask: instruction, ...(areas ? { areas } : {}), brandId, looked: false };
       }),
   };
 }

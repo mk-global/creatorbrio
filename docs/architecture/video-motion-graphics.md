@@ -1,6 +1,7 @@
-# Motion Graphics
+# The Creative Library: motion graphics and techniques
 
-The Video Studio's **Motion Graphics** section is a library of animated graphics a person makes by describing them (#528, the first of four assignments under #527).
+The Video Studio's **Creative Library** section holds motion graphics, transitions, visual effects and editing techniques (#608).
+It began as a library of animated graphics a person makes by describing them (#528, the first of four assignments under #527), and its address is still `?section=motion`.
 A graphic is described in ordinary words or learned from a video (#529), watched, changed in words or by hand, and used in any number of videos with other content.
 
 ## What a person does
@@ -9,7 +10,7 @@ A graphic is described in ordinary words or learned from a video (#529), watched
 2. **Change** it in words, or set its words, pictures, colours, typefaces, pace and length of hold by hand. Every change is a version to go back to; the last 12 are kept.
 3. **Organise** it: a name, a kind, tags, a collection, a star, and a brand it belongs to, or every brand.
 4. **Make a variation**: at once in a brand's colours and type, or by saying what should differ.
-5. **Learn** one from a video, on this computer or public on YouTube: have its best graphics found, or point at one, and get original graphics that move the same way ([below](#learning-from-a-video)).
+5. **Learn** one from a video, on this computer or public on YouTube: say what to learn from it, or point at a moment, and get original templates that move the same way and descriptions of what cannot be a template yet ([below](#learning-from-a-video)).
 6. **Research** a subject: have successful channels found, and original graphics made from the techniques they share, to keep or discard ([below](#researching-a-subject)).
 7. **Use it in a video**, a new one or one there is. The video gets a copy of its own, edited in the editor's Properties with its own words, pictures, length, look, place and size.
 
@@ -66,7 +67,8 @@ Two of a brand's colours can meet in a design and not read on each other; `reada
 | One graphic by itself, for previews and contact sheets | `document.ts` |
 | The designer: its brief, its answers, its looks at the result | `prompt.ts`, `assistant.ts` |
 | Requests in the background | `jobs.ts` |
-| Learning from a video: its pictures, what Claude reads in them, what is kept, the API | `reference.ts`, `technique.ts`, `reference-store.ts`, `references-api.ts`; the page in `src/components/studio/motion/learn/` |
+| Learning from a whole video: reading it, looking, sorting and choosing, making several at a time, the run itself, described techniques | `film-pass.ts`, `catalogue.ts`, `workshop.ts`, `learning.ts`, `technique-store.ts`, `techniques-api.ts` |
+| Studying a moment: its pictures, what Claude reads in them, what is kept, the API | `reference.ts`, `technique.ts`, `reference-store.ts`, `references-api.ts`; the page in `src/components/studio/motion/learn/` |
 | Storage, the starters and the API | `store.ts`, `starters/`, `api.ts` |
 | Pictures for the document | `src/lib/video/render/pictures.ts` |
 | Placing one in a video | `src/lib/video/studio/motion-library.ts` |
@@ -127,30 +129,109 @@ A call that a restart of the server cut off is not counted.
 
 ## Learning from a video
 
-A person chooses a video on this computer and has CreatorBrio **find its best graphics**, or the ones they describe, in the whole of it, or goes to a moment and has **that one studied**.
-Each ends as an ordinary graphic of the library, beside the original on the page, to be compared, corrected and changed in words.
+A person chooses a video on this computer and says what they want from it: its most useful techniques, every one of them, all of one kind, or anything in their own words.
+A search makes five unless they choose another number, eight at most.
+Only when they choose **all** does it make every one, without a total (#606): nothing is asked for in that way by itself.
+Or they go to a moment and have **that one studied**.
+What comes of it is kept in the Creative Library, beside the original on the page, to be compared, corrected and changed in words.
 
-What is learned is the technique, never the work: what moves, in which order, how it feels, and how it is arranged.
+What is learned is the technique, never the work: what moves, in which order, how it feels, how it is arranged, and what it does for a viewer.
 The words, names, faces, marks and artwork of the video are its own.
 
-1. **Finding** (`findGraphics`, at most two calls): the video is looked through in pictures half a second to two seconds apart, up to 1,080 of them, further apart only in a video over 36 minutes. Claude says where the graphics worth having are, the best first and no two of a kind. A search makes at most eight, five unless the person says otherwise.
-2. **Studying** (`studyTechnique`, one call): at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch. Eight seconds limit one examination, not the video: every graphic a search finds has its own. The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
-3. **Making** (`makeGraphic`): the description is part of the designer's brief, as it stood when the graphic was asked for. When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read. A change or a variation asked for later is compared in the same way, for as long as the video is kept among the studied ones, and the page says so where it is asked.
+### A video is understood once (#608)
 
-### All unique graphics
+Until #608 every graphic of a video was found, studied, compared, designed and looked at by itself, one after the other, and each later question looked through the video again.
+A film of twenty minutes gave 177 graphics to make at about seven minutes each.
+What cost the time was not finding them, which took four minutes, but that nothing was sorted before it was made, that nothing was done together, and that a design was written anew whenever something in it was put right.
 
-A search can be asked for every different graphic of the video instead of a number of them (`count: "all"`, kept as `null`, #606).
-It is meant to be started and left, and has no total on what it finds or makes.
+1. **Reading** (`film-pass.ts`, no AI): the video is decoded once. Its cuts, and changes that take several pictures, are found from small grey pictures, and sheets are made with one picture for every second and more around what happens fast. A sheet is drawn as soon as it is full, so the pictures of a long video are never held together; the sheets are in memory while they are looked at and never written under `data/`.
+2. **Looking** (`lookAtPart` in `catalogue.ts`, one call for about four minutes of the video, side by side): notes of everything somebody made, in all four areas, however plain. Each part is kept as it comes. One that fails is asked once more and then told as a stretch that could not be looked through; when half of them fail, the search stops instead and looks at them when it goes on, because it is not about the parts.
+3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself. An answer that sorts nothing is asked for again.
+4. **Choosing** (`choose` in `learning.ts`): a kind of technique, or a number of them, is chosen by the server from what is known, by how much a technique is worth and how often it is used. Only words of the person need a call, one, that reads the list and not the video.
+5. **Making** (`learnAll`): what was chosen is studied up to eight in one call, designed up to three in one, and looked at up to five in one, six calls side by side at most, and what is furthest along goes first, so finished templates appear from the beginning.
 
-- **Looking** (`findEvery`): a picture for every second, or closer in a video under two minutes, whatever its length, in parts of six minutes with one call each. A part is told what was seen before it, names repeats with their times, and leaves nothing out for being plain. One that is used several times is studied where it is seen best, which an opening that only flashes it seldom is. When the person described something, everything that fits it is given.
-- **A part that fails** is tried once more and then told as a stretch that could not be looked through. Two in a row stop the search, and the first of them is looked at once more when it goes on. Where the pictures of a file end more than ten seconds before the length it states, the rest is told the same way.
-- **Not twice** (`coveredBy`, one call): after its study, and before anything is designed, a technique is compared with the graphics of the library that are for every brand or for the search's own, those made earlier in the same search included. One learned from a video, this or another, is told with what was read of it there, unless it was changed since. Two are one when other words, numbers, pictures, colours or lengths would turn one into the other. In doubt both are made. One that is there already is named on the page, and the person can still have their own made.
-- **Failures in a row**: three graphics that fail one after the other for no reason of their own stop the search and are left to be made when it goes on, once.
-- **The report** (`foundReport`) is worked out from what is kept with the video, so it can be read at any time: how many were found and how often they are used, made, there already, only footage on a closer look, not possible, and still to be made, with the stretches not looked through.
+The understanding is kept with the video (`film` in the stored reference): the notes of every part, and the techniques with their purpose, their worth and every moment they are used.
+A later question starts at step 4, and one about techniques that were made already ends there.
+What the library got since the video was last compared with it, from another video or by hand, is compared before more is made (`compare` in `learning.ts`): one call, and none when nothing came.
+A technique the library has can be made all the same with **Make it anyway**, and one that was not found on a closer look or could not be made is tried again as the kind of technique it is.
 
-Each graphic takes at most seven calls: the study, the comparison and five to make it.
-What bounds a search is the length of the video, what is in it, and the rules above; the limits on one call and on one graphic are the usual ones.
-A public video on the web is looked through by Gemini in one request, as for a number of graphics, and its techniques are compared in the same way.
+**Fewer calls, not only calls at the same time.**
+Side by side is what a service allows; the calls themselves are fewer because one call holds several techniques, and shorter because a correction is a list of **edits**, each a place in the design and its new value (`applyEdits` in `workshop.ts`), instead of the whole design again.
+A design that cannot be drawn is repaired in the same way.
+Edits are read like any design: together when they can be drawn together, else each by itself, so one bad value loses only itself; their places are always those of the design that was looked at.
+A design is written by a lighter model (`LIGHTER_MODEL`) and looked at by the usual one; in the drawings compared it was as good, in half the time.
+
+**When something fails.**
+A call that fails is asked again with a quarter of what was in it, so what always fails ends up alone; a technique has three tries and then says why, and holds up no other.
+Five failures in a row stop the search and mark nothing as impossible.
+Moments that cannot be read from the file, which a busy computer can cause, are read again in the same way and never told as not there; at most eight are read at once, for all the calls together.
+A template the answer of a look says nothing of was not looked at: it is looked at again, and told when it never was.
+A failure every further call would meet, such as a used-up plan, stops it at once.
+When only the watching of a public video stops, such as when Gemini is overloaded, what was watched before is still made.
+Everything is kept as it is done, so **Go on** repeats nothing: not a part that was looked at, a description, or a design. A template that was saved and not looked at yet is looked at then, unless the person changed it.
+
+**Measured** on real videos on 2026-12-31, on one computer and one subscription:
+
+| | Before | #608 |
+|---|---|---|
+| The film of twenty minutes, all of it | 177 graphics, one at a time: 19 made in over two hours, about twenty hours projected for all | 130 distinct techniques in four areas in 33 minutes: 79 templates, 33 described, 17 the library had, 1 not confirmed |
+| Calls to Claude for it | 96 for the first 19, over 800 projected for all | 85, with one stop and eight templates made a second time |
+| Another question about it, in words | Looked through again | One call, 5 seconds, and nothing made twice |
+| A film commentary of 2:16, with all that in the library | Not measured | 14 techniques in under 6 minutes and 8 calls, 2 of them known already |
+
+The time for a video follows how many different techniques are in it more than how long it is.
+
+**What the library saves.** Looking through a video and comparing it cost the same whatever is in it; everything after that is spent only on what the library does not have.
+Measured on 2026-12-31 with a practice video of 69 seconds: twelve techniques of the library drawn again with other words, figures, colours, typefaces and pace, over other backgrounds, and learned twice, asking for all.
+
+| | Library with 149 entries | Only the 12 that come with the app |
+|---|---|---|
+| Distinct techniques sorted out | 17: 11 recognised, 6 new | 26, all new |
+| Calls to Claude | 6 | 20 |
+| Usage, at API prices | US$1.49 | US$5.69 |
+| Of it, for looking and comparing | US$0.47 | US$0.34 |
+| Time | 7.3 minutes | 9.8 minutes |
+
+Time falls less than usage, because what is new is made side by side and one round of making takes minutes however little is in it.
+Eleven of the twelve were recognised; the twelfth, a burning title, no longer looked like fire in other colours and was made again.
+A practice video drawn from the library's own templates is easier to recognise than somebody else's version of a technique: in the real commentary of 2:16 above, mostly unfamiliar, 2 of 14 were known.
+In a first run eighteen were taken for new ones, many of them only parts of known techniques, such as a glow, a label or a backdrop; the rule in `SORT_PROMPT` that a part is no second technique came of that.
+With it the film of twenty minutes sorts into 123 techniques instead of 130, with every note still in one of them.
+
+**When the library grows.** The library goes into the one sorting call as a line for each entry, about 90 tokens: some 14,000 now and, estimated from the length of the text, 92,000 at a thousand entries.
+Up to there it is a small part of what a video costs.
+Somewhere below two thousand it may no longer fit in one call beside the notes, and recognising may get worse before that.
+The first step then is to give each group of notes only the entries that could match it, chosen on this computer by area and words, and next by embeddings if words are not enough; nothing else in the pipeline would change.
+It is not built, because no library is near that size.
+
+A number asked for is never more than eight.
+Asking for all has no total, by the owner's decision for #606; the page says so before it starts, and about how many calls what is known to be left takes.
+
+### Four areas, and what a described technique is
+
+| Area | What it holds | What it becomes |
+|---|---|---|
+| Motion graphics | Whatever is drawn: titles, charts, maps, documents, labels | A template |
+| Transitions | How one shot becomes the next | A template when all of it is drawn over the footage, such as a wipe of shapes; else a described technique |
+| Visual effects | What is done to the picture while it runs | The same |
+| Editing techniques | Pace, order, sound against picture, holding back | A described technique, always |
+
+A **template** is an ordinary graphic of the library: it can be drawn, previewed, edited and placed in a video today.
+A **described technique** (`LibraryTechnique`, `technique-store.ts`) is knowledge and not a template: how it works step by step, what it does for a viewer, when to use it and when not, and what can be set with the value it had and a sensible range.
+It changes the footage or the edit itself, which the editor cannot draw yet, and every card, dialog and report says so.
+It is watched on the source video, at its moments.
+Which of the two a transition or an effect is, is read while it is studied (`drawn`).
+
+A search from before #608 is taken over when it goes on: what it made stays, and what it only found is sorted with the rest.
+
+### Studying a moment
+
+`studyTechnique`, one call: at most eight seconds are looked at in up to 120 pictures, thirty a second for a short stretch.
+The answer is a description in plain sentences with times, which the person can correct, and what could not be seen for certain.
+A graphic asked for from it is made by `makeGraphic`, with the description as it stood when it was asked for.
+When the designer looks at its own work it is also shown the original at the same moments, in grey and only twelve pixels across, so where things are and when they come can be compared, and not even a word that fills the picture can be read.
+A change or a variation asked for later is compared in the same way, for as long as the video is kept among the studied ones, and the page says so where it is asked.
+Techniques made several at a time are compared with the original in the same way.
 
 An animation is described before it is made, instead of giving the designer the pictures, for two reasons.
 The person can see and correct what was understood, and the designer never sees the words and artwork it must not copy.
@@ -171,17 +252,16 @@ Its place on this computer and its file name are never sent to Claude, and its p
 A video that was moved or changed is refused, and the page says so when it is opened, until it is back or chosen again.
 One the browser cannot play is shown as pictures and studied all the same.
 
-**What it may cost in calls.** A study is one call, a graphic at most five, so a search for five makes at most 32, which the page says before it starts. One for all unique graphics has no such number, and the page says that too.
-They run one after the other, on the subscription, under the rules above.
-What is done is kept as it is done: a search that was stopped, or whose server was, goes on when the person says so, for the brand it was begun for, and repeats no call whose result was kept, the two halves of a long look included.
+**What it may cost in calls.** A study of a moment is one call, and a graphic made from it at most five.
+A whole video takes about one call for every four minutes of it and one to sort, once, and then about two for every three techniques; the page says the number before it starts.
+They run on the subscription, under the rules above.
 One search looks through a video at a time, and a request that is refused changes nothing that was there.
-A video that holds fewer graphics than were asked for is told as that.
-A graphic that cannot be made is told with its reason and stops no other; a failure every further call would meet, such as a used-up plan, stops the search.
+A video that holds fewer than were asked for is told as that.
 
 ## Public videos on YouTube
 
 A person can name a public YouTube video by its address instead of choosing a file (#530).
-It is another source of the same thing: a stored reference holds a `file` or a `web` video, and finding, studying, correcting, making and refining are the steps above.
+It is another source of the same thing: a stored reference holds a `file` or a `web` video, and finding, studying, correcting, making and refining are the steps above. Gemini looks for motion graphics only, so nothing else is offered for such a video, and each technique is studied by one request of its own; sorting and making are the same.
 
 - **What the address is** is read strictly (`youtube.ts`): only YouTube's own hosts and an id of the right shape, and `t=` becomes the suggested moment.
 - **Whether it is public** is asked of YouTube's oEmbed answer, once, at one fixed address and following no redirect. It gives the title, the channel and the shape. A video that is private, removed or may not be shown elsewhere is told as that, and nothing is tried another way. That answer does not tell an unlisted video from a public one; Gemini takes only public ones and refuses it.
@@ -243,7 +323,8 @@ How good a channel's graphics are cannot be told from a web search, so they are 
 | File | What it holds |
 |---|---|
 | `data/motion-graphics/<id>.json` | One graphic with its earlier versions. A damaged file hides that graphic only, and the page says so |
-| `data/motion-references/<id>.json` | One video that was studied: where it is, or its public address, title and channel, what was read from it and what was made. No picture of it |
+| `data/motion-references/<id>.json` | One video that was studied: where it is, or its public address, title and channel, the notes and techniques of its whole length when it was looked through, what was read from it and what was made. No picture of it |
+| `data/creative-techniques/<id>.json` | One described technique: how it works, when to use it, what can be set, and where it was seen. No word, name or picture of the video |
 | `data/motion-research/<id>.json` | One subject that was researched: the videos and why, what was seen in them, what was chosen, what was made and what the person decided |
 | `data/motion-library.json` | Which starters were put in the library, and up to which version of their designs |
 | `data/motion-jobs.json` | The latest requests, with what each used. A damaged file is set aside beside the new one when something is asked for next. Also what each month used, which then starts again |
@@ -251,8 +332,10 @@ How good a channel's graphics are cannot be told from a web search, so they are 
 ## API
 
 Under `/api/video/motion`, documented in `api.ts`: `graphics` (list, copy), `graphics/[id]` (read, change by hand, delete), its `restore` and `preview`, `preview` (one being edited), `pictures` (add, see), `jobs` and `jobs/[id]` (ask, follow, stop, dismiss).
+`techniques/[id]` renames, stars or deletes a described technique; the list of `graphics` carries them all.
 Videos to learn from (`references-api.ts`): `references` (list, choose by path or by public address), `references/[id]` (read, correct a description, forget), its `video` (play it, in parts) and `pictures` (a stretch as one picture).
 Studying (`study`), looking through (`search`) and making from a description (`create` with `referenceId` and `animationId`) are requests like any other, sent to `jobs`.
+A `search` takes `areas`, a `count` from 1 to 8 or `"all"`, words in `instruction`, or up to eight `animationIds` to make techniques that were found and not made.
 Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, keep or discard a graphic, forget); beginning one and going on with it are requests of the kind `research`, sent to `jobs`.
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
@@ -304,6 +387,18 @@ A graphic whose ground hides the film counts as original work, and as still fram
 A label over footage changes nothing: the film under it is still what is seen.
 The media a graphic shows are inputs of the render plan like any clip's, so their collection's credits and internal-only marking reach the export.
 
+## What the next assignment starts from
+
+#608 is the first of two: it learns and keeps techniques.
+Applying them by itself in a production is the second, and nothing of it is built.
+
+- **What there is to read.** `listLibrary()` gives templates and described techniques together. A template says what it is for in `editorial`; a described technique in `purpose`, `use.useWhen`, `use.avoidWhen`, `use.mood` and `use.energy`. Both are sentences and not a closed list, on purpose: match them by meaning.
+- **What can be set** of a described technique is `use.settings`: a name, the value it had and a range, in words. They are what a renderer's parameters are to be made from, once for each kind of technique the editor learns to draw, and not a format to be run as it is.
+- **How often and where** a technique was used is in `seenIn`, and a video's own pace in `film.rhythm`: the evidence for how sparingly to use it.
+- **Not chosen automatically yet.** Graphics of the kinds `transition` and `effect` are kept out of the automatic choice (`graphics-rules.ts`), because placing them needs the cut they belong to.
+- **What drawing them takes.** A transition needs two clips to overlap in the timeline and in the render plan; an effect needs a clip to carry a treatment of its own over time. Both belong in one rule that preview and export share, as a still's framing does ([video-rendering.md](video-rendering.md)).
+- **When the editor can draw one**, a described technique can become a template by the way it was learned: its description and settings are kept, and its source moment is there to compare with.
+
 ## Known limits
 
 - An exit that starts the moment the entrance ends is stretched with the clip instead of keeping its pace.
@@ -320,9 +415,10 @@ The media a graphic shows are inputs of the render plan like any clip's, so thei
 - A graphic learned from a video on the web needs a closer look before it is used than one learned from a file ([above](#public-videos-on-youtube)). Its times are Gemini's, and the length of a video is what Gemini said it is.
 - Gemini's free plan limits how much can be watched in a day, and Google changes the limits. A video that is too long to be looked through at once can still have a moment of it studied.
 - Only YouTube's addresses can be named.
-- A search for a number of graphics sees one picture every half second to two seconds, and fewer in a video over 36 minutes: a graphic that is there for less can be missed. Going to its moment finds it.
-  A search for all of them sees one every second, so one that is there for less than that can still be missed.
-- Whether two graphics are one technique is Claude's judgement from descriptions; in doubt it keeps both.
+- A whole video is looked through at one picture a second and closer where the picture changes fast, so something small that is there for less than a second in a still shot can be missed. Going to its moment finds it.
+- Sound is not listened to: an editing technique that is only heard is not found, and what a cut does with sound is not described.
+- Whether two are one technique is Claude's judgement from notes; in doubt it keeps both, and what was taken together is listed.
+- A described technique cannot be placed in a video or drawn by CreatorBrio yet.
 - A search that stopped because the plan was used up does not go on by itself when it resets: the person presses **Go on**.
 - A graphic longer than eight seconds is studied in its first eight.
 - What the format cannot do, such as one shape turning into another or a camera moving through a scene, is replaced by something that feels alike, and the description says so.

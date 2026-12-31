@@ -12,8 +12,8 @@
 import type { Production } from "@/types/production";
 import type { LearnedPreference, PlaybookLesson, PlaybookMix } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
-import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
-import type { ReferenceView } from "@/lib/video/motion/reference-types";
+import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, LibraryTechnique, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { Area, ReferenceView } from "@/lib/video/motion/reference-types";
 import type { ResearchView } from "@/lib/video/motion/research-types";
 import type { CanvasLayout, ImageRef, MotionGraphic } from "@/lib/video/motion/types";
 import type {
@@ -72,8 +72,10 @@ export interface MotionAsk {
   animationId?: string;
   startUs?: number;
   endUs?: number;
-  /** How many graphics a search makes at most, or every different one. */
+  /** How many techniques a search makes at most, or every one that fits; of some kinds, or those named. */
   count?: number | "all";
+  areas?: Area[];
+  animationIds?: string[];
   resume?: true;
 }
 
@@ -280,7 +282,7 @@ export class StudioApi {
 
   // -- motion graphics (#528) ----------------------------------------------------
 
-  motionLibrary(): Promise<{ graphics: GraphicSummary[]; unreadable: number; jobs: MotionJob[]; usage: MonthUsage }> {
+  motionLibrary(): Promise<{ graphics: GraphicSummary[]; techniques: LibraryTechnique[]; unreadable: number; jobs: MotionJob[]; usage: MonthUsage }> {
     return this.call("GET", "/api/video/motion/graphics");
   }
 
@@ -313,6 +315,15 @@ export class StudioApi {
 
   deleteMotionGraphic(id: string): Promise<unknown> {
     return this.call("DELETE", `/api/video/motion/graphics/${enc(id)}`);
+  }
+
+  /** Renames or marks a technique the library describes (#608). */
+  async editTechnique(id: string, change: { name?: string; favourite?: boolean }): Promise<LibraryTechnique> {
+    return (await this.call<{ technique: LibraryTechnique }>("PUT", `/api/video/motion/techniques/${enc(id)}`, change)).technique;
+  }
+
+  deleteTechnique(id: string): Promise<unknown> {
+    return this.call("DELETE", `/api/video/motion/techniques/${enc(id)}`);
   }
 
   /** Asks for a graphic, a change or a variation; it is made in the background. */

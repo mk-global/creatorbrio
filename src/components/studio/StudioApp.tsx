@@ -8,7 +8,7 @@
  *   (`StudioNav.tsx`): the Overview without one, with its three ways to make a
  *   video and the recent productions; `videos`, every production; `library`,
  *   the Media Library, on one collection with `&collection=<id>`; `motion`,
- *   Motion Graphics (#528), on one graphic with `&graphic=<id>`; `thumbnails`,
+ *   the Creative Library (#528, #608), on one graphic with `&graphic=<id>`; `thumbnails`,
  *   the Thumbnail Library (#609), on one of its views with `&view=` or on one
  *   thing with `&pattern=`, `&reference=`, `&compare=` or `&template=`;
  * - `?create=library`, then `&step=direction`: a video from footage;

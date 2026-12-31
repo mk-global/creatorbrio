@@ -650,7 +650,7 @@ describe("what is offered (F1 to F8)", () => {
       (d.inputs[1] as Extract<MotionInput, { type: "list" }>).item.push({ id: "photo", type: "image", label: "Photograph", ...(optional ? { optional } : {}) });
       return graphic(d, "timeline");
     };
-    const library = [one("all"), one("ours", { brandId: "north" }), one("theirs", { brandId: "south" }), one("blank", { editorial: blank }), one("old", { editorial: undefined }), one("intro", {}, starter("character-intro")), one("faces", {}, portraits(true)), one("needs-faces", {}, portraits(false)), one("cut", { category: "transition" }), one("quote", {}, starter("quote"))];
+    const library = [one("all"), one("ours", { brandId: "north" }), one("theirs", { brandId: "south" }), one("blank", { editorial: blank }), one("old", { editorial: undefined }), one("intro", {}, starter("character-intro")), one("faces", {}, portraits(true)), one("needs-faces", {}, portraits(false)), one("cut", { category: "transition" }), one("glow", { category: "effect" }), one("quote", {}, starter("quote"))];
     expect(ids(library)).toEqual(["ours", "all", "faces", "quote"]);
     expect(ids(library, { never: ["quote", "timeline"] })).toEqual(["ours", "all"]);
     // One that needs pictures is offered where there are as many: one of the introduction, one for each event.

@@ -8,7 +8,7 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { geminiWatcher, TRIES, watchConfigured, type Answer, type Watch } from "@/lib/video/motion/gemini";
-import { copiedFrom, LOOK_PROMPT, lookThroughWeb, readTechnique, STUDY_PROMPT, studyWebTechnique } from "@/lib/video/motion/technique";
+import { copiedFrom, lookThroughWeb, readTechnique, STUDY_PROMPT, studyWebTechnique } from "@/lib/video/motion/technique";
 import { publicVideo, standIn, youtubeVideo, type WebVideo } from "@/lib/video/motion/youtube";
 import { addressOf } from "@/lib/video/motion/youtube-address";
 import { refused, streamed, WEB_TECHNIQUE } from "./helpers/watch-stand-in";
@@ -212,7 +212,6 @@ describe("what is read from a video on the web", () => {
   it("keeps the instructions for a video on this computer as they were", () => {
     expect(STUDY_PROMPT).toContain("Each sheet has a code");
     expect(STUDY_PROMPT).not.toContain("Look a second time");
-    expect(LOOK_PROMPT).toContain("one picture every few seconds");
   });
 
   it("is brought to the stretch's own clock when the times are the whole video's", async () => {

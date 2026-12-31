@@ -190,7 +190,7 @@ export default function SettingsPage() {
           status={!status ? checking : status.webVideos?.configured ? <span className="tag tag-ok">Set up</span> : <span className="tag tag-neutral">Not set up</span>}
         >
           <p>
-            Optional. Motion Graphics can learn from public videos on YouTube, and research a subject&apos;s channels, with a Gemini API key of your own. Google&apos;s
+            Optional. The Creative Library can learn from public videos on YouTube, and research a subject&apos;s channels, with a Gemini API key of your own. Google&apos;s
             Gemini watches the video; CreatorBrio never downloads it. Whether the key works is only known when a video is watched.
           </p>
           <p>
@@ -274,8 +274,8 @@ export default function SettingsPage() {
           </p>
           <p>
             When you describe or change a motion graphic, your words, the graphic, drawings of it, and the name, style words, colours and fonts of the brand you
-            chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, what you asked for and the description you may have
-            corrected go to Claude too; when you ask for all unique graphics of a video, the names and descriptions of the graphics you have go with them, so that none is made twice. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
+            chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, of the whole of it once when you ask for more than a moment, what you asked for, the times of its cuts and the description you may have
+            corrected go to Claude too, with the names and descriptions of what your library has, so that nothing is made twice. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
             again, to compare the two. The video file, its sound, its name and its place on this computer are never sent.
           </p>
           <p>

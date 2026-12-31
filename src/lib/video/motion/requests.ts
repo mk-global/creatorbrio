@@ -8,6 +8,7 @@ import { TooHeavy } from "./layout";
 import { ReferenceFailure } from "./reference";
 import { ReferenceConflict, ReferenceNotFound } from "./reference-store";
 import { ResearchNotFound } from "./research-store";
+import { TechniqueNotFound } from "./technique-store";
 import { WebVideoFailure } from "./youtube";
 import { GraphicConflict, GraphicNotFound, InvalidGraphic } from "./store";
 
@@ -52,6 +53,7 @@ const SAID: Record<keyof typeof STATUS, string> = {
 /** A reference's own failures as answers (#529); anything else as it is. */
 function referenceFailure(error: unknown): unknown {
   const answer = (status: number, code: string, message: string) => new HttpFailure(errorResponse(status, { code, message }));
+  if (error instanceof TechniqueNotFound) return answer(404, "technique_not_found", "This technique is not in the library any more.");
   if (error instanceof ReferenceNotFound) return answer(404, "reference_not_found", "This video is not among the ones studied any more.");
   if (error instanceof ReferenceConflict) return answer(409, "description_changed", "This description was changed in the meantime. Look at it again.");
   if (error instanceof BeingSearched) return answer(409, "being_studied", "This video is being looked through already.");

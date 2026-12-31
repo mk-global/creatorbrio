@@ -36,6 +36,7 @@ import { referenceRequest } from "./references-api";
 import { REFERENCE_LIMITS } from "./reference-types";
 import { answering, refuse, words } from "./requests";
 import { createGraphic, deleteGraphic, getGraphic, InvalidGraphic, listGraphics, restoreVersion, saveContent, updateDetails } from "./store";
+import { listTechniques } from "./technique-store";
 import type { CanvasLayout, MotionGraphic } from "./types";
 
 export const MAX_INSTRUCTION = 2_000;
@@ -51,7 +52,7 @@ const viewOf = (graphic: LibraryGraphic): GraphicView => ({ ...graphic, versions
 export function listLibrary(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    return okResponse({ ...(await listGraphics()), jobs: await motionJobs().list(), usage: await motionJobs().usage() });
+    return okResponse({ ...(await listGraphics()), techniques: await listTechniques(), jobs: await motionJobs().list(), usage: await motionJobs().usage() });
   });
 }
 
@@ -303,7 +304,7 @@ export function showPicture(request: Request): Promise<Response> {
 export function startJob(request: Request): Promise<Response> {
   return answering(async () => {
     await authorize(request, null, { human: true });
-    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "resume", "researchId"]);
+    const f = selectFields(await readJsonObject(request), ["kind", "instruction"], ["graphicId", "brandId", "referenceId", "animationId", "startUs", "endUs", "count", "areas", "animationIds", "resume", "researchId"]);
     const { kind } = f;
     if (kind !== "create" && kind !== "change" && kind !== "variation" && kind !== "study" && kind !== "search" && kind !== "research") throw refuse("kind must be create, change, variation, study, search or research");
     const looks = kind === "study" || kind === "search" || kind === "research";
