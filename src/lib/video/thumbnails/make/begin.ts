@@ -10,7 +10,7 @@ import { getBrandById } from "@/lib/brand";
 import { apiContext } from "@/lib/video/production/api/handlers";
 import { theMaker } from "./maker";
 import { keepAsset } from "./pictures";
-import { MAKE_LIMITS, withAssets, type Asset, type Brief } from "./project";
+import { MAKE_LIMITS, withTemplateAssets, type Asset, type Brief } from "./project";
 import { createProject, firstPreparation, forgetPreparation, listProjects, listTemplates, newId, removeProject, type StoredProject } from "./store";
 
 export interface Beginning {
@@ -34,7 +34,7 @@ export async function beginProject({ brief, brandId, videoPath = null, name = ""
     brandId,
     brief: { ...NOTHING, ...brief },
     story: null,
-    assets: withAssets([...assets, ...(logo ? [logo] : [])], template?.assets ?? []),
+    assets: withTemplateAssets([...assets, ...(logo ? [logo] : [])], template?.assets ?? []),
     frames: [],
     concepts: [],
     talk: [],

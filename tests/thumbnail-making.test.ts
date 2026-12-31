@@ -397,6 +397,21 @@ describe("changing in words", () => {
     expect([next.concepts[0].title, next.concepts[0].titles]).toEqual(["How do they get in?", ["They cannot fit", "How do they get in?"]]);
   });
 
+  it("does not claim a change that could not be made, and keeps the words of an answer that named none", async () => {
+    const project = await made(undefined, 1);
+    const [{ id: conceptId }] = project.concepts;
+    const reply = async (answer: object) => {
+      claude.instead = (kind) => (kind === "change" ? answer : undefined);
+      return (await act(project, conceptId, { action: "ask", words: "Larger" })).project.talk.at(-1)!.said;
+    };
+    const named = [{ change: [{ id: "nobody", set: { x: 1 } }] }, { change: [{ id: "ball", set: { shadow: "soft" } }] }, { remove: ["nobody"] }, { add: [{ above: "top", copy: { thumbnail: 9, layer: "x" } }] }, { order: ["ball", "words"] }, { ground: "blue" }, { variations: [{ name: "Another", change: [] }] }];
+    for (const change of named) expect(await reply({ said: "Made it larger.", ...change }), JSON.stringify(change)).toBe("That could not be done as asked, so nothing was changed.");
+    expect(await reply({ said: "Which one do you mean?", change: [], remove: [], add: [], variations: [] })).toBe("Which one do you mean?");
+    // What was done beside it is told in its own words.
+    expect(await reply({ said: "Here is another title.", change: [{ id: "nobody", set: { x: 1 } }], titles: ["Too big to fit"] })).toBe("Here is another title.");
+    expect(await reply({ said: "New ideas are coming.", change: [{ id: "nobody", set: { x: 1 } }], concepts: { count: 1 } })).toBe("New ideas are coming.");
+  });
+
   it("changes nothing when it fails, and can be asked again", async () => {
     const project = await made(undefined, 1);
     claude.instead = (kind) => (kind === "change" ? new ThumbnailFailure("timed_out", "It took too long.") : undefined);
@@ -472,6 +487,40 @@ describe("changing by hand", () => {
     // Also of a template named only after the project was begun.
     const later = (await call("all", "POST", { body: { words: "Later" } })).body.project;
     expect((await call("one", "PUT", { id: later.id, body: { templateId: template.id } })).body.project.assets.map((a) => a.id)).toEqual([asset.id]);
+  });
+
+  it("does not count a template's pictures as ones the person gave, until they give one themselves", async () => {
+    const { template, asset } = await keptTemplate();
+    const told = () => saidTo(claude.calls.findLast((c) => c.kind === "think")!.call);
+    const put = async (id: string, n: number) => (await call("pictures", "POST", { id, raw: await drawn(n), headers: { "content-type": "image/jpeg" } })).status;
+    claude.instead = (kind) => (kind === "compose" ? { said: "", design: { ground: "#000000", layers: [{ id: "bench", kind: "picture", picture: asset.id, x: 0, y: 0, w: 60, h: 100 }] } } : undefined);
+    const project = await made({ words: "Another", templateId: template.id }, 1);
+    expect(told()).toContain("The person gave no pictures.");
+    // Twelve of their own still fit beside it, and no more.
+    for (let n = 40; n < 52; n++) expect(await put(project.id, n)).toBe(201);
+    expect(await put(project.id, 52)).toBe(400);
+    await call("work", "POST", { id: project.id, body: { action: "make", count: 1 } });
+    await maker.idle();
+    expect(told()).toContain("Pictures the person gave: A1 to A12,");
+
+    // Kept as a template again, its picture is still no one's own.
+    const { template: again } = (await call<{ template: { id: string } }>("templates", "POST", { body: { projectId: project.id, conceptId: project.concepts[0].id, name: "Again" } })).body;
+    await made({ words: "A third", templateId: again.id }, 1);
+    expect(told()).toContain("The person gave no pictures.");
+    // Nor when the template comes in after the project was begun, or as a concept of its own.
+    for (const bring of [(id: string) => call("one", "PUT", { id, body: { templateId: template.id } }), (id: string) => call("concepts", "POST", { id, body: { templateId: template.id } })]) {
+      const { id } = (await call("all", "POST", { body: { words: "Later" } })).body.project;
+      expect((await bring(id)).body.project.assets.map((a) => a.id)).toEqual([asset.id]);
+      await call("work", "POST", { id, body: { action: "make", count: 1 } });
+      await maker.idle();
+      expect(told()).toContain("The person gave no pictures.");
+    }
+    // The same picture given by hand is theirs.
+    const other = (await call("all", "POST", { body: { words: "By hand", templateId: template.id } })).body.project;
+    expect(await put(other.id, 3)).toBe(201);
+    await call("work", "POST", { id: other.id, body: { action: "make", count: 1 } });
+    await maker.idle();
+    expect(told()).toContain("Pictures the person gave: A1 to A1,");
   });
 
   it("begins with an empty picture, and with a template that keeps its pictures when its project is gone", async () => {

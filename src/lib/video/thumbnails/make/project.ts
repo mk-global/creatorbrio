@@ -38,10 +38,12 @@ export interface Asset {
     model?: string;
   };
   addedAt: string;
+  /** Brought by a template, and not one the person gave for this video. */
+  template?: true;
 }
 
-/** A project's pictures with those it does not have yet. */
-export const withAssets = (assets: readonly Asset[], more: readonly Asset[]): Asset[] => [...assets, ...more.filter((a) => !assets.some((o) => o.id === a.id))];
+/** A project's pictures with those of a template that it does not have yet, marked as the template's. */
+export const withTemplateAssets = (assets: readonly Asset[], theirs: readonly Asset[]): Asset[] => [...assets, ...theirs.filter((a) => !assets.some((o) => o.id === a.id)).map((a) => ({ ...a, template: true as const }))];
 
 /** A picture a concept needs, and what came of it. */
 export interface Wish {

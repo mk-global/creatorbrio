@@ -191,6 +191,8 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
   let onRead: ((request: HTTPRequest) => void) | null = null;
   /** What is looked at when the file to download is asked for. */
   let onDownload: () => Promise<void> = async () => {};
+  /** A request whose answer is lost on its way: the server does it, and the page hears nothing. */
+  let lose: RegExp | null = null;
   const BALL = { id: "ball", kind: "shape", name: "The ball", shape: "ellipse", fill: "#ffffff", x: 30, y: 30, w: 40, h: 40 };
   const ball = async () => (await design()).layers[0];
 
@@ -199,6 +201,11 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
     page.on("request", async (r) => {
       if (r.method() === "POST" && r.url().includes("/pictures")) await onPicture();
       if (r.url().includes("/picture?")) await onDownload();
+      if (lose && r.method() === "POST" && lose.test(r.url())) {
+        lose = null;
+        await send("POST", r.url(), JSON.parse(r.postData() ?? "{}"));
+        return void r.abort("failed");
+      }
       if (onRead && r.method() === "GET" && /\/make\/thm-[\w-]+$/.test(r.url())) return void onRead(r);
       if (r.method() !== "PUT" || !r.url().includes("/concepts/")) return void r.continue();
       if ((await onSave()) === "through") return void r.continue();
@@ -514,5 +521,50 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
     await page.waitForSelector('[aria-label="Name of the project"]');
     expect(await projects()).toBe(1);
     expect(problems).toEqual([]);
+  });
+
+  it("leaves what was made where the answer was lost, and asks nothing twice", { timeout: 120_000 }, async () => {
+    const folder = path.join(app.dataDir, "thumbnail-projects");
+    const ids = async () => (await readdir(folder)).filter((f) => f.startsWith("thm-")).map((f) => f.slice(0, -5));
+    const one = async (id: string) => JSON.parse(await readFile(path.join(folder, `${id}.json`), "utf-8")) as Project;
+    const title = 'input[aria-label="Title, if you have one"]';
+    const asked: string[] = [];
+    const note = (r: HTTPRequest) => void (r.method() === "POST" && asked.push(new URL(r.url()).pathname.split("/").at(-1)!));
+    page.on("request", note);
+    const open = async (words: string) => {
+      await page.goto(`${app.url}/studio?section=thumbnails`, { waitUntil: "networkidle2" });
+      await page.type(title, words);
+      return ids();
+    };
+    const fresh = async (before: string[]) => (await ids()).filter((id) => !before.includes(id));
+
+    // The empty picture is added, the answer is lost, and one word more is typed.
+    let before = await open("Lost on the way");
+    lose = /\/concepts$/;
+    await press("Or begin with an empty picture");
+    await page.waitForSelector('[role="alert"]');
+    const [first] = await fresh(before);
+    expect((await one(first)).concepts).toHaveLength(1);
+    await page.type(title, " again");
+    await press("Make thumbnails");
+    await page.waitForSelector('[aria-label="Name of the project"]');
+    expect((await one(first)).concepts).toHaveLength(1);
+    expect(await fresh(before)).toHaveLength(2);
+
+    // The making is begun, the answer is lost, and the same is pressed again: that project is opened.
+    before = await open("Lost while making");
+    await (await page.$('input[aria-label="Pictures"]'))!.uploadFile(path.join(files, "bench.jpg") as "x");
+    await shows("bench.jpg");
+    lose = /\/work$/;
+    await press("Make thumbnails");
+    await page.waitForSelector('[role="alert"]');
+    const sent = [...asked];
+    await press("Make thumbnails");
+    await page.waitForSelector('[aria-label="Name of the project"]');
+    expect(asked).toEqual(sent);
+    const [second, ...others] = await fresh(before);
+    expect(others).toEqual([]);
+    expect(page.url()).toContain(second);
+    page.off("request", note);
   });
 });

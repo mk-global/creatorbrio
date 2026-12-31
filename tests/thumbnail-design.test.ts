@@ -4,11 +4,12 @@
  */
 import { describe, expect, it } from "vitest";
 
+import { nextTry } from "@/components/studio/thumbnails/make/begun";
 import { addLayer, coloursOf, dragged, intoPicture, layerAt, moveLayer, recoloured, shift, snapped } from "@/components/studio/thumbnails/make/edit";
 import { applyChange, readDesign, type Design, type DrawingLayer, type ShapeLayer } from "@/lib/video/thumbnails/make/design";
 import { drawDesign, drawParts } from "@/lib/video/thumbnails/make/draw";
 import { merged, resized } from "@/lib/video/thumbnails/make/making";
-import { addVersion, after, before, type Concept } from "@/lib/video/thumbnails/make/project";
+import { addVersion, after, before, type Concept, type Turn, type Work } from "@/lib/video/thumbnails/make/project";
 
 const PICTURES = new Set(["a1"]);
 const design = (): Design =>
@@ -129,6 +130,23 @@ describe("a change asked for", () => {
     expect([ground("blue"), ground({ angle: "up" }), ground({ angle: 10 }), ground("#ff0000")]).toEqual([full.ground, full.ground, { from: "#000000", to: "#ffffff", angle: 10 }, "#ff0000"]);
   });
 
+  it.each([null, false, "none", "transparent", " None "])("takes a setting away when it is to be %j", (none) => {
+    const at = (id: string, set: object) => applyChange(full, { change: [{ id, set }] }, PICTURES).design.layers.find((l) => l.id === id)! as unknown as Record<string, unknown>;
+    for (const [id, key] of [["pic", "outline"], ["pic", "shadow"], ["pic", "glow"], ["pic", "tint"], ["pic", "fade"], ["words", "box"], ["shape", "stroke"], ["shape", "fill"]]) expect(at(id, { [key]: none })[key] ?? null, `${id} ${key}`).toBeNull();
+  });
+
+  it.each([null, false, "none", "transparent"])("leaves a shape what it is seen by when that is to be %j", (none) => {
+    const of = (from: Design, set: object) => applyChange(from, { change: [{ id: "shape", set }] }, PICTURES).design;
+    expect(of(full, { fill: none, stroke: none })).toEqual(full);
+    const lined = of(full, { fill: none });
+    expect(of(lined, { stroke: none })).toEqual(lined);
+    const filled = of(full, { stroke: none });
+    expect(of(filled, { fill: none })).toEqual(filled);
+    // A filling given in place of the line lets the line go.
+    expect(of(lined, { stroke: none, fill: "#00ff00" }).layers[2]).toMatchObject({ fill: "#00ff00", stroke: null });
+    expect(applyChange(full, { ground: none }, PICTURES).design.ground).toEqual(full.ground);
+  });
+
   it("passes over names every object has, which are no settings", () => {
     const set = JSON.parse('{"constructor":{"name":"x"},"__proto__":{"toString":1},"toString":2,"shadow":{"constructor":1}}') as object;
     expect(applyChange(full, { change: [{ id: "pic", set }] }, PICTURES).design).toEqual(full);
@@ -154,6 +172,22 @@ describe("a change asked for", () => {
     expect(both.layers[1].x).toBe(10);
     expect(both.layers[2]).toMatchObject({ x: 1, text: "TOO BIG" });
     expect([...resized(was, made)]).toEqual(["words"]);
+  });
+});
+
+describe("beginning again after a try that failed", () => {
+  const empty = { concepts: [], work: null, talk: [] };
+  // What the form says by then: the same, more in it, something gone from it, or both.
+  const forms = [[false, false], [false, true], [true, false], [true, true]];
+  const left = ["open", "another", "another", "another"];
+  it.each([
+    ["none could be read", null, ["another", "another", "another", "another"]],
+    ["it holds nothing", empty, ["go_on", "go_on", "replace", "replace"]],
+    ["it has a concept", { ...empty, concepts: [{}] as unknown as Concept[] }, left],
+    ["work was begun in it", { ...empty, work: { state: "failed" } as unknown as Work }, left],
+    ["something was asked in it", { ...empty, talk: [{}] as unknown as Turn[] }, left],
+  ])("does this with the begun project when %s", (_, project, expected) => {
+    expect(forms.map(([takenBack, added]) => nextTry(project, { takenBack, added }))).toEqual(expected);
   });
 });
 

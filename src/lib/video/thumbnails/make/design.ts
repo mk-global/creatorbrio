@@ -439,12 +439,15 @@ function within(key: string, was: unknown, v: unknown, pictures: ReadonlySet<str
   const kept = isObject(was) && !otherWay(next, was) && !otherWay(was, next) ? { ...was, ...next } : next;
   return key === "fill" && !paint(kept) ? undefined : kept;
 }
+/** Settings a part may be without, and the words besides null that say it is to have none. */
+const MAY_BE_WITHOUT = ["outline", "shadow", "glow", "tint", "fade", "box", "stroke", "fill"];
+const saysNone = (v: unknown): boolean => v === false || (typeof v === "string" && /^(none|transparent)$/i.test(v.trim()));
 /** What of a change's settings is taken: one whose new value cannot be used is left out, so it stays as it was. */
 function takable(old: Layer, set: Loose, pictures: ReadonlySet<string>): Loose {
-  return Object.fromEntries(
+  const taken: Loose = Object.fromEntries(
     Object.entries(set).flatMap(([key, v]): [string, unknown][] => {
       // Null takes a setting away, and of words that leaves none.
-      if (v === null) return [[key, key === "text" ? "" : v]];
+      if (v === null || (MAY_BE_WITHOUT.includes(key) && saysNone(v))) return [[key, key === "text" ? "" : null]];
       // The answer's own names: one that every object has by itself is not a setting.
       if (Object.hasOwn(WITHIN, key)) {
         const next = within(key, (old as unknown as Loose)[key], v, pictures);
@@ -454,6 +457,10 @@ function takable(old: Layer, set: Loose, pictures: ReadonlySet<string>): Loose {
       return [[key, key === "text" ? (v as string).replace(/^\n+|\n+$/g, "") : v]];
     })
   );
+  // A shape with neither filling nor line cannot be drawn: then neither is taken from it.
+  const next: Loose = { ...old, ...taken };
+  if (old.kind === "shape" && !paint(next.fill) && !colour(next.stroke)) for (const key of ["fill", "stroke"]) if (taken[key] === null) delete taken[key];
+  return taken;
 }
 
 /** Applies a change; `mayHeld` when the person changes the design by hand. */

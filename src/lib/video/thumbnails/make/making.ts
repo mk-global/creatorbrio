@@ -172,6 +172,7 @@ export class Making {
         addVersion(concept, { id, design, said: asked.words.slice(0, 160), by: "asked", at });
         turn.version = id;
       }
+      const titled = JSON.stringify([concept.title, concept.titles]);
       if (answer.titles.length > 0 || answer.title) concept.titles = [...new Set([...(answer.title ? [answer.title] : []), ...concept.titles, ...answer.titles])].slice(0, 16);
       // A decided title stays, and the reply must not say otherwise: what it wanted is offered among the others.
       const decided = Boolean(p.brief.titleLocked && answer.title && answer.title !== concept.title);
@@ -186,7 +187,9 @@ export class Making {
           return c;
         });
       p.concepts.splice(after, 0, ...made);
-      const reply = decided ? `${design ? "Done." : "Nothing on the picture was changed."} The title is decided and stayed as it was; the other wording is listed under Title.` : answer.said || (design ? "Done." : "Nothing was changed.");
+      // Its own words may say it made a change that could not be made: then they are not passed on.
+      const failed = answer.named && !design && held.length === 0 && made.length === 0 && !answer.concepts && JSON.stringify([concept.title, concept.titles]) === titled;
+      const reply = decided ? `${design ? "Done." : "Nothing on the picture was changed."} The title is decided and stayed as it was; the other wording is listed under Title.` : failed ? "That could not be done as asked, so nothing was changed." : answer.said || (design ? "Done." : "Nothing was changed.");
       Object.assign(turn, { state: "done", said: `${reply}${heldSaid}`, touched: next.touched, ...(made.length > 0 ? { made: made.map((c) => c.id) } : {}), ...(answer.keep && p.brandId ? { keep: answer.keep } : {}) });
       return answer.concepts;
     });
@@ -217,7 +220,8 @@ export class Making {
     if (this.from.notes.length > 0) await this.note(...this.from.notes);
     if (script && !this.project.brief.script) await changeProject(this.id, (p) => void (p.brief.script = script.slice(0, MAKE_LIMITS.script)));
     const makes = await this.maker.pictures();
-    const given = this.project.assets.filter((a) => a.kind === "given" || a.kind === "logo");
+    // A template's pictures are not ones the person gave for this video.
+    const given = this.project.assets.filter((a) => (a.kind === "given" || a.kind === "logo") && !a.template);
     const hand: AtHand = {
       sheets: looked.sheets,
       frames: looked.moments.length,

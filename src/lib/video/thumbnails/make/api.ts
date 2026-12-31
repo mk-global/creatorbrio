@@ -31,7 +31,7 @@ import { StillWorking, theMaker, TooMuchAtOnce } from "./maker";
 import { grant, keepResult } from "./making";
 import { paint, PaintFailure } from "./paint";
 import { keepAsset, momentAt, PictureFailure, takeFrom } from "./pictures";
-import { addVersion, after, before, currentOf, MAKE_LIMITS, withAssets, type Asset, type Concept, type DesignTemplate, type Part, type Project } from "./project";
+import { addVersion, after, before, currentOf, MAKE_LIMITS, withTemplateAssets, type Asset, type Concept, type DesignTemplate, type Part, type Project } from "./project";
 import { changeProject, changeTemplates, listTemplates, newId, readBytes, readSmall, removeProject, sweep, sweepOnce, type StoredProject } from "./store";
 
 type Context = Awaited<ReturnType<typeof authorize>>["ctx"];
@@ -113,7 +113,7 @@ export const editMaking = (request: Request, id: string): Promise<Response> =>
     await changeProject(id, (p) => {
       if (brief.rework && !p.assets.some((a) => a.id === brief.rework)) throw refuse("this picture is not in the project");
       Object.assign(p.brief, brief);
-      p.assets = withAssets(p.assets, template?.assets ?? []);
+      p.assets = withTemplateAssets(p.assets, template?.assets ?? []);
       if (name !== undefined) p.name = name;
       if (brandId !== undefined) p.brandId = brandId;
     });
@@ -144,7 +144,12 @@ export const workOn = (request: Request, id: string): Promise<Response> =>
 
 async function added(id: string, assets: readonly Asset[]): Promise<Response> {
   await changeProject(id, (p) => {
-    for (const a of assets) if (!p.assets.some((o) => o.id === a.id)) p.assets.push(a);
+    for (const a of assets) {
+      const there = p.assets.find((o) => o.id === a.id);
+      // One a template had brought is the person's once they give it themselves.
+      if (there) delete there.template;
+      else p.assets.push(a);
+    }
   });
   return okResponse({ asset: assets.at(-1), project: shown(await theMaker().read(id)) }, 201);
 }
@@ -156,7 +161,7 @@ export const addPicture = (request: Request, id: string): Promise<Response> => (
 const keepPicture = (request: Request, id: string): Promise<Response> =>
   answers(request, async () => {
     const project = await theMaker().read(id);
-    if (project.assets.filter((a) => a.kind === "given").length >= MAKE_LIMITS.given) throw refuse(`a project may hold ${MAKE_LIMITS.given} pictures of yours`);
+    if (project.assets.filter((a) => a.kind === "given" && !a.template).length >= MAKE_LIMITS.given) throw refuse(`a project may hold ${MAKE_LIMITS.given} pictures of yours`);
     const name = words(new URL(request.url).searchParams.get("name") ?? "", "name", 200, { empty: true }).replace(/\.[a-z0-9]{1,5}$/i, "") || "A picture";
     return added(id, [await keepAsset(await bounded(request, MAKE_LIMITS.upload), { kind: "given", name }, request.signal)]);
   });
@@ -249,7 +254,7 @@ export const addConcept = (request: Request, id: string): Promise<Response> =>
       if (p.concepts.length >= MAKE_LIMITS.concepts) throw new TooMuchAtOnce();
       concept.title = p.brief.title;
       concept.titles = p.brief.title ? [p.brief.title] : [];
-      for (const a of template?.assets ?? []) if (!p.assets.some((o) => o.id === a.id)) p.assets.push(a);
+      p.assets = withTemplateAssets(p.assets, template?.assets ?? []);
       p.concepts.push(concept);
     });
     return showing(id, 201);

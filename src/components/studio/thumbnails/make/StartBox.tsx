@@ -15,6 +15,7 @@ import { Modal, ModalFooter } from "../../library/Modal";
 import { problemOf } from "../../motion/useMotion";
 import { useStudioApi } from "../../workspace";
 import { Choice } from "../parts";
+import { nextTry } from "./begun";
 
 /** One thing to begin from beside the words, as it is named on the page. */
 interface Given {
@@ -52,7 +53,7 @@ export function StartBox({ calls, templates, pattern, chosen, onBegun }: StartBo
   const pictures = useRef<HTMLInputElement>(null);
   const old = useRef<HTMLInputElement>(null);
   const text = useRef<HTMLInputElement>(null);
-  /** The project a try that failed had begun, and what it was sent: the next try goes on with it, so none is left empty at every try. */
+  /** The project a try that failed had begun, and what it was sent: while it holds nothing the next try goes on with it, so none is left empty at every try. */
   const begun = useRef<{ id: string; ask: string; files: Set<File>; rework: File | null } | null>(null);
   const has = (key: Given["key"]) => given.find((g) => g.key === key)?.value;
   const put = (g: Given) => setGiven((all) => [...all.filter((o) => o.key !== g.key && !(["video", "productionId"].includes(g.key) && ["video", "productionId"].includes(o.key))), g]);
@@ -75,9 +76,14 @@ export function StartBox({ calls, templates, pattern, chosen, onBegun }: StartBo
         else if (g.key !== "rework") ask[g.key] = g.value;
       let at = begun.current;
       let project = at ? await calls.read(at.id).catch(() => null) : null;
-      // What was sent is not taken back from a project: where it was taken from the form, another is begun and that one removed.
-      if (!project || !at || at.ask !== JSON.stringify(ask) || [...at.files].some((f) => !files.includes(f)) || (at.rework && at.rework !== rework)) {
-        if (at) await calls.forget(at.id).catch(() => undefined);
+      const next = nextTry(project, {
+        takenBack: at !== null && (at.ask !== JSON.stringify(ask) || [...at.files].some((f) => !files.includes(f)) || (at.rework !== null && at.rework !== rework)),
+        added: at !== null && (files.some((f) => !at!.files.has(f)) || at.rework !== rework),
+      });
+      // Its answer was lost on the way: what was made of it is looked at, and nothing is asked twice.
+      if (next === "open") return onBegun(project!);
+      if (!project || !at || next !== "go_on") {
+        if (next === "replace") await calls.forget(at!.id).catch(() => undefined);
         project = await calls.begin(ask);
         at = begun.current = { id: project.id, ask: JSON.stringify(ask), files: new Set(), rework: null };
       }

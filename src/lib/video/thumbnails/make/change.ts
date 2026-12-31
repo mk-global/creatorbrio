@@ -81,6 +81,7 @@ const brief = (design: Design): unknown => ({ ...design, layers: design.layers.m
 
 export interface Answered {
   said: string;
+  named: boolean;
   change: DesignChange;
   beginFrom: number | null;
   wishes: Wish[];
@@ -151,14 +152,17 @@ function read(text: string, desk: Desk): Answered {
   const more = (typeof a.concepts === "object" && a.concepts !== null ? a.concepts : null) as Record<string, unknown> | null;
   const count = Math.round(Number(more?.count));
   const wishes = wishesFrom(listOf(a.wishes).map((w) => (w.from === "have" ? { ...w, from: "given" } : w)), { ...desk.hand, given: { sheet: Buffer.alloc(0), ids: desk.assets.map((x) => x.id) } }, desk.hand.frames);
+  const variations = listOf(a.variations).slice(0, MAKE_LIMITS.most);
   return {
     said: clean(a.said, 400),
+    // Whether it named any change to a design, also one that cannot be made.
+    named: [a.change, a.remove, a.add, a.order].some((c) => Array.isArray(c) && c.length > 0) || Boolean(a.ground) || Boolean(a.begin_from) || variations.length > 0,
     change: changeFrom(a, desk),
     beginFrom: desk.beside.some((b) => b.n === Number(a.begin_from)) ? Number(a.begin_from) : null,
     wishes,
     title: clean(a.title, MAKE_LIMITS.title),
     titles: (Array.isArray(a.titles) ? a.titles : []).map((t) => clean(t, MAKE_LIMITS.title)).filter(Boolean).slice(0, 8),
-    variations: listOf(a.variations).slice(0, MAKE_LIMITS.most).map((v, i) => ({ name: clean(v.name, 60) || `Variation ${i + 1}`, idea: clean(v.idea, 300), change: changeFrom(v, desk) })),
+    variations: variations.map((v, i) => ({ name: clean(v.name, 60) || `Variation ${i + 1}`, idea: clean(v.idea, 300), change: changeFrom(v, desk) })),
     concepts: Number.isInteger(count) && count > 0 ? { count: Math.min(MAKE_LIMITS.most, count), words: clean(more?.words, 600) } : null,
     keep: clean(a.keep, 240),
   };
