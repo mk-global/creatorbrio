@@ -15,6 +15,16 @@ import type { FolderListingView } from "@/lib/video/studio/types";
 import { cn } from "@/lib/utils";
 import { useStudioApi } from "../workspace";
 
+/** The same place written out, for one the list does not reach, such as /Users/Shared. */
+export function PlaceField({ value, onChange, example }: { value: string; onChange: (path: string) => void; example: string }) {
+  return (
+    <label className="mt-3 block text-[13px] text-graphite">
+      Or paste where it is
+      <input value={value} onChange={(e) => onChange(e.target.value)} placeholder={example} className="field mt-1 !h-10 !text-[14px]" />
+    </label>
+  );
+}
+
 /** `kind` is what is being chosen: opening a folder chooses it, while a video is chosen from the ones listed. */
 export function FolderChooser({ kind, chosen, onChoose }: { kind: "folder" | "file"; chosen: string; onChoose: (path: string) => void }) {
   const api = useStudioApi();
