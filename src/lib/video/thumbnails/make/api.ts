@@ -32,7 +32,7 @@ import { grant, keepResult } from "./making";
 import { paint, PaintFailure } from "./paint";
 import { keepAsset, momentAt, PictureFailure, takeFrom } from "./pictures";
 import { addVersion, after, before, currentOf, MAKE_LIMITS, type Asset, type Concept, type DesignTemplate, type Part, type Project } from "./project";
-import { changeProject, changeTemplates, listTemplates, newId, readBytes, readSmall, removeProject, type StoredProject } from "./store";
+import { changeProject, changeTemplates, listTemplates, newId, readBytes, readSmall, removeProject, sweep, sweepOnce, type StoredProject } from "./store";
 
 type Context = Awaited<ReturnType<typeof authorize>>["ctx"];
 const answers = (request: Request, work: (ctx: Context) => Promise<Response>, mediaRead = false): Promise<Response> =>
@@ -62,7 +62,10 @@ const conceptOf = (project: Project, id: string): Concept => {
 const now = (): string => new Date().toISOString();
 
 export const listMaking = (request: Request): Promise<Response> =>
-  answers(request, async () => okResponse({ projects: await theMaker().list(), templates: await listTemplates(), makes: await imageServiceRunning(), cuts: await visionReady() }));
+  answers(request, async () => {
+    await sweepOnce();
+    return okResponse({ projects: await theMaker().list(), templates: await listTemplates(), makes: await imageServiceRunning(), cuts: await visionReady() });
+  });
 
 /** What a brief may hold, each checked; what is not named stays away. */
 async function briefFrom(fields: Record<string, unknown>, ctx: Context) {
@@ -170,8 +173,8 @@ const takePicture = (request: Request, id: string): Promise<Response> =>
       return added(id, [await takeFrom(from, { ...(part ? { part: part as Part } : {}), cut: fields.cut === true }, signal)]);
     }
     if (typeof fields.moment === "number" && fields.moment >= 0) {
-      const { film } = await theMaker().sources(project);
-      if (!film) throw new PictureFailure("video_unreadable", "This project has no video that can be read just now.");
+      const { film, away } = await theMaker().sources(project);
+      if (!film) throw new PictureFailure("video_unreadable", away ?? "This project has no video that can be read just now.");
       return added(id, [await momentAt(film, Math.min(fields.moment, film.durationUs - 1), signal)]);
     }
     if (typeof fields.mediaId === "string" && /^[0-9a-f]{64}$/.test(fields.mediaId)) {
@@ -369,5 +372,6 @@ export const dropTemplate = (request: Request, id: string): Promise<Response> =>
       if (at === -1) throw new NotInLibrary();
       items.splice(at, 1);
     });
+    await sweep();
     return okResponse({ templates: await listTemplates() });
   });

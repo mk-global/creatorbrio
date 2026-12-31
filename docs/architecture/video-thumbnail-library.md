@@ -96,6 +96,7 @@ When it shows no thumbnail, that is said, and its cover or a few frames are stud
 `applies` says when it holds, so two that contradict each other can both stay.
 They are shown under **Lessons**, on the references they were explained with and on the patterns they explain, and `ask()` reads them.
 A person can correct or remove one; removed, no later question brings it back.
+The call that chooses for a later question is told what was removed, so that it is not given again in other words.
 `lessonsFor()` in `lessons.ts` gives those worth telling whoever makes a thumbnail.
 
 ### Videos on the web
@@ -155,7 +156,7 @@ Corrected words are marked and are never written over.
 
 ## Storage
 
-Under `data/thumbnail-library/`: `references.json`, `patterns.json`, `sources.json`, `lessons.json`, `pictures/` with copies of the pictures the person gave or that were cut out of their videos (at most 1280 pixels, without metadata), and `viewings/` with the record of every video that was looked inside, its cuts and the moments they are from. A record goes when no reference, lesson or collection rests on it.
+Under `data/thumbnail-library/`: `references.json`, `patterns.json`, `sources.json`, `lessons.json`, `pictures/` with copies of the pictures the person gave or that were cut out of their videos (at most 1280 pixels, without metadata), and `viewings/` with the record of every video that was looked inside, its cuts and the moments they are from. A record goes, with what was said in its video, as soon as no reference, lesson or collection rests on it, whichever of them is removed last.
 All JSON is written through `src/lib/data.ts`.
 To move or back up the library, copy the folder while nothing is being studied.
 

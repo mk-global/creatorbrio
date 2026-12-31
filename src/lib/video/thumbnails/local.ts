@@ -9,9 +9,16 @@ import sharp from "sharp";
 
 import { fileUrl, runTool } from "@/lib/video/media/tools";
 import { apart } from "./alike";
-import { lookOf } from "./look";
+import { kindOf, lookOf } from "./look";
 
 const PICTURE = /\.(jpe?g|png|webp|avif|gif|tiff?)$/i;
+/**
+ * What is opened, told by the picture itself: never SVG or anything else under
+ * such a name, since a small drawing in markup can keep the computer busy for
+ * minutes. What is uploaded is what the page offers: no TIFF.
+ */
+const UPLOADED = ["jpeg", "png", "webp", "avif", "gif"];
+const READ = [...UPLOADED, "tiff"];
 const MAX_BYTES = 40 * 1024 * 1024;
 /** How many levels of folders are read, the chosen one included. */
 const DEEP = 5;
@@ -52,11 +59,15 @@ export async function picturesIn(folder: string, limit: number): Promise<{ paths
 }
 
 /** Refuses anything that is not a picture that can be opened. */
-export async function checkPicture(bytes: Buffer): Promise<Buffer> {
+export async function checkPicture(bytes: Buffer, only: readonly string[] = READ): Promise<Buffer> {
+  if (!only.includes((await kindOf(bytes)) ?? "")) throw new LocalFailure("not_a_picture", "It is not a JPEG, PNG, WebP, AVIF or GIF picture.");
   const { width = 0, height = 0 } = await sharp(bytes, { limitInputPixels: 100_000_000 }).metadata().catch(() => ({ width: 0, height: 0 }));
   if (width < 64 || height < 36) throw new LocalFailure("not_a_picture", "It is not a picture that can be read, or it is too small.");
   return bytes;
 }
+
+/** A picture sent from the page. */
+export const checkUpload = (bytes: Buffer): Promise<Buffer> => checkPicture(bytes, UPLOADED);
 
 export async function readPicture(file: string): Promise<Buffer> {
   const { size } = await stat(/*turbopackIgnore: true*/ file).catch(() => ({ size: -1 }));

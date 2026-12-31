@@ -18,13 +18,15 @@ const FILES = [
 
 const sizeSaid = (bytes: number) => (bytes < 1e6 ? `${Math.round(bytes / 1e3)} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
-export function DownloadDialog({ calls, projectId, conceptId, name, onClose }: { calls: MakingCalls; projectId: string; conceptId: string; name: string; onClose: () => void }) {
+export function DownloadDialog({ calls, saved, projectId, conceptId, name, onClose }: { calls: MakingCalls; saved: () => Promise<boolean>; projectId: string; conceptId: string; name: string; onClose: () => void }) {
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<{ ok: boolean; text: string } | null>(null);
   const get = async ({ width, format }: (typeof FILES)[number]) => {
     setBusy(`${width}${format}`);
     setSaid(null);
     try {
+      // The file is drawn from what is stored, so what was just changed is stored first.
+      if (!(await saved())) return setSaid({ ok: false, text: "Your last change could not be saved, so the file would not show it. Download again to try once more." });
       const { blob, name: file } = await calls.picture(projectId, conceptId, width, format);
       saveBlob(blob, file);
       setSaid({ ok: true, text: `Downloaded ${file}, ${sizeSaid(blob.size)}.` });

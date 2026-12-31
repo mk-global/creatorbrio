@@ -157,12 +157,18 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
       "Cut out the subject"
     );
   };
+  /** What is taken from the stored design waits for what was just changed; where that cannot be saved, nothing is taken. */
+  const stored = async (take: () => Promise<unknown>) => {
+    if (await desk.saved()) await take();
+  };
   const copy = (from: string) =>
-    act(async (c) => {
-      const next = await c.change(id, from, { action: "copy" });
-      show(next.concepts.find((o) => !project.concepts.some((p) => p.id === o.id))?.id ?? from);
-      return next;
-    });
+    stored(() =>
+      act(async (c) => {
+        const next = await c.change(id, from, { action: "copy" });
+        show(next.concepts.find((o) => !project.concepts.some((p) => p.id === o.id))?.id ?? from);
+        return next;
+      })
+    );
   const brand = brands.find((b) => b.id === project.brandId) ?? null;
   const chosenPart = design?.layers.find((l) => l.id === part) ?? null;
   const show = (c: Concept["id"]) => {
@@ -292,7 +298,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
         </div>
       )}
       {open === "feed" && design && concept && <FeedPreview mine={project.concepts.flatMap((c) => (designOf(c) ? [{ id: c.id, design: designOf(c)!, title: c.title }] : []))} chosen={concept.id} channel={brand?.name ?? "Your channel"} references={references} onClose={() => setOpen(null)} />}
-      {open === "download" && concept && <DownloadDialog calls={desk.calls} projectId={id} conceptId={concept.id} name={concept.name} onClose={() => setOpen(null)} />}
+      {open === "download" && concept && <DownloadDialog calls={desk.calls} saved={desk.saved} projectId={id} conceptId={concept.id} name={concept.name} onClose={() => setOpen(null)} />}
       {(open === "picture" || open === "replace") && <PictureDialog project={project} makes={makes} onUpload={upload} onTake={take} onChoose={place} onClose={() => setOpen(null)} />}
       {open === "ideas" && (
         <MoreIdeas
@@ -320,7 +326,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
           onClose={() => setOpen(null)}
           onName={(name) => {
             setOpen(null);
-            void act(async (c) => (await c.keepTemplate(id, concept.id, name), c.read(id)), "Kept. You find it where thumbnails begin.");
+            void stored(() => act(async (c) => (await c.keepTemplate(id, concept.id, name), c.read(id)), "Kept. You find it where thumbnails begin."));
           }}
         />
       )}

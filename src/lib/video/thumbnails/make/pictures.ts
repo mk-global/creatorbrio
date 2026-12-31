@@ -14,7 +14,7 @@ import { momentInput, stretchInput } from "@/lib/video/render/ffmpeg-graph";
 import { displaySize } from "@/lib/video/render/placement";
 import { cutOut, see, VisionFailure } from "@/lib/vision/vision";
 import { apart } from "../alike";
-import { lookOf } from "../look";
+import { kindOf, lookOf } from "../look";
 import type { Asset, Part } from "./project";
 import { keepBytes, readBytes } from "./store";
 
@@ -32,6 +32,8 @@ export class PictureFailure extends Error {
 export async function keepAsset(bytes: Buffer, about: Pick<Asset, "kind" | "name" | "from">, signal?: AbortSignal): Promise<Asset> {
   let kept: { bytes: Buffer; type: "image/jpeg" | "image/png" };
   let size: { width: number; height: number };
+  // Told by the picture itself, before anything is decoded: a small drawing in markup (SVG) can keep the computer busy for minutes.
+  if (!["jpeg", "png", "webp"].includes((await kindOf(bytes)) ?? "")) throw new PictureFailure("not_a_picture", "This is not a JPEG, PNG or WebP picture.");
   try {
     const image = sharp(bytes, { limitInputPixels: MAX_PIXELS, failOn: "error" }).rotate().resize(LONGEST, LONGEST, { fit: "inside", withoutEnlargement: true }).toColourspace("srgb");
     const see_through = (await sharp(bytes).metadata()).hasAlpha && !(await sharp(bytes).stats()).isOpaque;

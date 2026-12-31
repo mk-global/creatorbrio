@@ -174,6 +174,86 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
     await page.setViewport({ width: 1440, height: 1000 });
   });
 
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+  /** A request made by the page itself, as the app's own page may. */
+  const send = (method: string, url: string, body?: unknown) =>
+    page.evaluate(async (url, method, body) => (await fetch(url, { method, headers: { "x-creatorbrio-request": "studio", ...(body ? { "content-type": "application/json" } : {}) }, body })).status, url, method, body === undefined ? undefined : JSON.stringify(body));
+  /** What the page's saves of a design meet on their way. */
+  let onSave: () => Promise<"through" | "refused"> = async () => "through";
+  const BALL = { id: "ball", kind: "shape", name: "The ball", shape: "ellipse", fill: "#ffffff", x: 30, y: 30, w: 40, h: 40 };
+  const ball = async () => (await design()).layers[0];
+
+  it("saves a change made by hand against what it was made from, so that one from elsewhere is not written over", { timeout: 120_000 }, async () => {
+    await page.setRequestInterception(true);
+    page.on("request", async (r) => {
+      if (r.method() !== "PUT" || !r.url().includes("/concepts/")) return void r.continue();
+      if ((await onSave()) === "through") return void r.continue();
+      await r.respond({ status: 500, contentType: "application/json", body: JSON.stringify({ error: { code: "internal", message: "It could not be written." } }) });
+    });
+    const { id, concepts } = await project();
+    const at = `/api/video/thumbnails/make/${id}/concepts`;
+    expect(await send("PUT", `${at}/${concepts[0].id}`, { design: { ground: "#101010", layers: [BALL] }, from: concepts[0].current, said: "A ball" })).toBe(200);
+    // Another concept is being changed in words by another server, so the page reads the project again and again.
+    expect(await send("POST", at, {})).toBe(201);
+    const file = path.join(app.dataDir, "thumbnail-projects", `${id}.json`);
+    const stored = JSON.parse(await readFile(file, "utf-8")) as Project;
+    await writeFile(file, JSON.stringify({ ...stored, talk: [{ id: "turn-elsewhere", conceptId: stored.concepts[1].id, words: "Larger", state: "working", said: "", touched: [], at: stored.updatedAt, pid: process.pid }] }));
+    await page.reload({ waitUntil: "networkidle2" });
+    const box = (await (await board()).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+
+    // While it is saved it is moved again: both are kept, and nothing is said to have changed meanwhile.
+    let release: (() => void) | undefined;
+    onSave = () => new Promise((resolve) => void (release = () => resolve("through")));
+    await page.keyboard.press("ArrowRight");
+    await eventually(async () => expect(release).toBeDefined());
+    onSave = async () => "through";
+    await page.keyboard.press("ArrowRight");
+    release!();
+    await eventually(async () => expect((await ball()).x).toBe(32));
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("changed in the meantime");
+
+    // Moved, and before that is saved somebody else changes it, which the page reads: the move is not written over theirs.
+    let moving = true;
+    const moves = (async () => {
+      while (moving) {
+        await page.keyboard.press("ArrowRight");
+        await sleep(150);
+      }
+    })();
+    await sleep(200);
+    const now = (await project()).concepts[0];
+    const read = page.waitForResponse(async (r) => r.request().method() === "GET" && r.url().endsWith(`/make/${id}`) && (await r.text()).includes("#aa0000"), { timeout: 30_000 });
+    expect(await send("PUT", `${at}/${now.id}`, { design: { ground: "#aa0000", layers: currentOf(now)!.design.layers }, from: now.current, said: "From elsewhere" })).toBe(200);
+    await read;
+    await sleep(100);
+    moving = false;
+    await moves;
+    await shows("changed in the meantime");
+    expect([(await design()).ground, (await ball()).x]).toEqual(["#aa0000", 32]);
+    await writeFile(file, JSON.stringify({ ...(await project()), talk: [] }));
+    expect(await send("POST", `${at}/${stored.concepts[1].id}`, { action: "remove" })).toBe(200);
+  });
+
+  it("draws its download from what was just changed, and says so when that could not be saved", { timeout: 120_000 }, async () => {
+    await page.reload({ waitUntil: "networkidle2" });
+    const box = (await (await board()).boundingBox())!;
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    const was = (await ball()).x;
+    onSave = async () => "refused";
+    await page.keyboard.press("ArrowRight");
+    await shows("Not saved.");
+    await press("Download");
+    await press("Download: Small");
+    await shows("Your last change could not be saved, so the file would not show it.");
+    expect((await ball()).x).toBe(was);
+    onSave = async () => "through";
+    await press("Download: Small");
+    await shows("Downloaded ");
+    expect((await ball()).x).toBe(was + 1);
+    await page.keyboard.press("Escape");
+  });
+
   it("is kept as a template, copied, shown among others, and removed", { timeout: 120_000 }, async () => {
     await page.goto(`${app.url}/studio?section=thumbnails&project=${(await project()).id}`, { waitUntil: "networkidle2" });
     await press("As viewers see it");

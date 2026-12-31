@@ -352,7 +352,7 @@ function readItem(v: unknown): DrawnItem | null {
   return item;
 }
 
-const newLayerId = (kind: string, taken: ReadonlySet<string>): string => {
+export const newLayerId = (kind: string, taken: ReadonlySet<string>): string => {
   for (let n = 1; ; n++) if (!taken.has(`${kind}_${n}`)) return `${kind}_${n}`;
 };
 

@@ -60,14 +60,15 @@ export class Maker {
       await changeProject(id, (p) => {
         const was = p.work;
         if (asked && p.concepts.length + asked.count > MAKE_LIMITS.concepts) throw new TooMuchAtOnce();
-        p.work = { state: "running", stage: "waiting", count: asked?.count ?? was?.count ?? MAKE_LIMITS.usual, words: asked?.words ?? was?.words ?? "", error: null, pid: process.pid, startedAt: new Date().toISOString() };
+        const thought = asked ? false : was?.thought;
+        p.work = { state: "running", stage: "waiting", count: asked?.count ?? was?.count ?? MAKE_LIMITS.usual, words: asked?.words ?? was?.words ?? "", ...(thought === undefined ? {} : { thought }), error: null, pid: process.pid, startedAt: new Date().toISOString() };
         for (const c of p.concepts) if (c.state !== "looked") delete c.problem;
       });
     } catch (error) {
       this.live.delete(id);
       throw error;
     }
-    void this.run(id, controller.signal, asked !== null);
+    void this.run(id, controller.signal);
   }
 
   /** Does one change asked for in words, in the background; answers the turn it is told in. */
@@ -76,7 +77,7 @@ export class Maker {
     if (this.live.size >= WAITING) throw new TooMuchAtOnce();
     const controller = new AbortController();
     this.live.set(id, controller);
-    const turn: Turn = { id: newId("turn"), conceptId, words: asked.words, ...(asked.layerId ? { layerId: asked.layerId } : {}), state: "working", said: "", touched: [], at: new Date().toISOString() };
+    const turn: Turn = { id: newId("turn"), conceptId, words: asked.words, ...(asked.layerId ? { layerId: asked.layerId } : {}), state: "working", said: "", touched: [], at: new Date().toISOString(), pid: process.pid };
     try {
       await changeProject(id, (p) => {
         if (!p.concepts.some((c) => c.id === conceptId && c.current)) throw new NotInLibrary();
@@ -110,18 +111,23 @@ export class Maker {
     this.live.get(id)?.abort();
   }
 
-  /** A project as it is; one whose work was left behind by a restart is told as stopped. */
+  /** A project as it is; making, and a change asked in words, that a restart left behind is told as stopped. */
   async read(id: string): Promise<StoredProject> {
     const project = await readProject(id);
-    if (!this.lost(id, project.work)) return project;
+    const left = (p: StoredProject) => p.talk.filter((t) => t.state === "working" && this.gone(id, t.pid));
+    if (!this.lost(id, project.work) && left(project).length === 0) return project;
     await changeProject(id, (p) => {
       if (this.lost(id, p.work)) Object.assign(p.work!, { state: "stopped", stage: null, error: { code: "interrupted", message: "CreatorBrio was restarted while this was being made. What was done is kept." } });
-      for (const t of p.talk) if (t.state === "working") Object.assign(t, { state: "stopped", said: "CreatorBrio was restarted before this was done. Ask for it again." });
+      for (const t of left(p)) Object.assign(t, { state: "stopped", said: "CreatorBrio was restarted before this was done. Ask for it again." });
     });
     return readProject(id);
   }
+  /** Whether what a process was working on is worked on by nobody: not here, and not by another process still alive. */
+  private gone(id: string, pid: number | undefined): boolean {
+    return !this.live.has(id) && (pid === undefined || pid === process.pid || !alive(pid));
+  }
   private lost(id: string, work: Work | null): boolean {
-    return work?.state === "running" && !this.live.has(id) && (work.pid === process.pid || !alive(work.pid));
+    return work?.state === "running" && this.gone(id, work.pid);
   }
   async list() {
     const cards = await listProjects();
@@ -133,14 +139,14 @@ export class Maker {
     while (this.live.size > 0) await new Promise((resolve) => setTimeout(resolve, 10));
   }
 
-  private async run(id: string, signal: AbortSignal, anew: boolean): Promise<void> {
+  private async run(id: string, signal: AbortSignal): Promise<void> {
     const began = Date.now();
     let error: unknown = null;
     while (this.running >= AT_ONCE && !signal.aborted) await new Promise<void>((resolve) => (this.freed.push(resolve), signal.addEventListener("abort", () => resolve(), { once: true })));
     this.running++;
     try {
       signal.throwIfAborted();
-      await new Making(id, this, signal).all(anew);
+      await new Making(id, this, signal).all();
     } catch (e) {
       error = e;
     } finally {

@@ -26,6 +26,8 @@ export interface ProjectDesk {
   designOf(concept: Concept): Design | null;
   edit(conceptId: string, design: Design, said: string): void;
   change(conceptId: string, action: ConceptAction): Promise<boolean>;
+  /** Saves what was changed by hand; false when that failed, and what is stored is not what the page shows. */
+  saved(): Promise<boolean>;
   /** Does something that answers the project, after what was changed by hand is saved. */
   act(work: (calls: MakingCalls) => Promise<Project | { project: Project }>, done?: string): Promise<boolean>;
   saving: "saved" | "saving" | "failed";
@@ -45,7 +47,9 @@ export function useProject(id: string): ProjectDesk {
   const [doing, setDoing] = useState(0);
   const latest = useRef<Project | null>(null);
   const waiting = useRef(new Map<string, { design: Design; said: string }>());
-  const last = useRef<Promise<unknown>>(Promise.resolve());
+  /** Each design shown that is not the stored one, with the version it was made from: that is what a save says it changes. */
+  const mine = useRef(new Map<string, { design: Design; from: string }>());
+  const last = useRef<Promise<boolean>>(Promise.resolve(true));
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
 
   const show = useCallback((next: Project) => {
@@ -60,21 +64,34 @@ export function useProject(id: string): ProjectDesk {
     void reload();
   }, [reload]);
 
-  /** Saves what waits, after what is being saved. */
-  const flush = useCallback((): Promise<unknown> => {
+  const forget = useCallback((conceptId: string) => {
+    mine.current.delete(conceptId);
+    setLocal((m) => new Map([...m].filter(([k]) => k !== conceptId)));
+  }, []);
+
+  /** Saves what waits, after what is being saved; false when something could not be. */
+  const flush = useCallback((): Promise<boolean> => {
     clearTimeout(timer.current);
     last.current = last.current.then(async () => {
-      for (const [conceptId, { design, said }] of [...waiting.current]) {
+      for (const conceptId of [...waiting.current.keys()]) {
+        // As it is by now: it may have been changed again while another was being saved.
+        const next = waiting.current.get(conceptId);
+        const from = mine.current.get(conceptId)?.from;
         waiting.current.delete(conceptId);
-        const from = latest.current?.concepts.find((c) => c.id === conceptId)?.current;
-        if (!from) continue;
+        if (!next || !from) continue;
+        const { design, said } = next;
         try {
-          show(await calls.save(id, conceptId, design, from, said));
-          if (!waiting.current.has(conceptId)) setLocal((m) => (m.get(conceptId) === design ? new Map([...m].filter(([k]) => k !== conceptId)) : m));
+          const stored = await calls.save(id, conceptId, design, from, said);
+          show(stored);
+          const its = mine.current.get(conceptId);
+          if (its?.design === design) forget(conceptId);
+          // What was changed while this was being saved was made on top of it.
+          else if (its) its.from = stored.concepts.find((c) => c.id === conceptId)?.current ?? its.from;
           setSaving(waiting.current.size > 0 ? "saving" : "saved");
         } catch (e) {
           if (e instanceof StudioApiError && e.code === "changed_meanwhile") {
-            setLocal((m) => new Map([...m].filter(([k]) => k !== conceptId)));
+            waiting.current.delete(conceptId);
+            forget(conceptId);
             await reload();
             setSaving("saved");
           } else {
@@ -82,15 +99,18 @@ export function useProject(id: string): ProjectDesk {
             setSaving("failed");
           }
           toast(problemOf(e));
-          return;
+          return false;
         }
       }
+      return true;
     });
     return last.current;
-  }, [calls, id, reload, show, toast]);
+  }, [calls, forget, id, reload, show, toast]);
 
   const edit = useCallback(
     (conceptId: string, design: Design, said: string) => {
+      const from = mine.current.get(conceptId)?.from ?? latest.current?.concepts.find((c) => c.id === conceptId)?.current;
+      if (from) mine.current.set(conceptId, { design, from });
       setLocal((m) => new Map(m).set(conceptId, design));
       // Words being written anew have none for a moment; what comes next is saved.
       if (design.layers.some((l) => l.kind === "text" && !l.text.trim())) return;
@@ -142,5 +162,5 @@ export function useProject(id: string): ProjectDesk {
   }, [running, calls, id, show]);
 
   const designOf = useCallback((concept: Concept) => local.get(concept.id) ?? currentOf(concept)?.design ?? null, [local]);
-  return { project, error, calls, designOf, edit, change, act, saving, busy: doing > 0 };
+  return { project, error, calls, designOf, edit, change, act, saved: flush, saving, busy: doing > 0 };
 }

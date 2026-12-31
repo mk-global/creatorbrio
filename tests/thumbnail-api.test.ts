@@ -17,10 +17,11 @@ import { answerWith } from "@/lib/video/thumbnails/api";
 import { ask, type Answer } from "@/lib/video/thumbnails/ask";
 import { begun, edited, keepInViewing, momentName, viewing, viewingId } from "@/lib/video/thumbnails/inside/viewings";
 import { Learner } from "@/lib/video/thumbnails/learn";
+import { checkPicture } from "@/lib/video/thumbnails/local";
 import { combinedWith, matching, NO_FILTER, ranked, waysOf } from "@/lib/video/thumbnails/search";
 import { all, change } from "@/lib/video/thumbnails/store";
 import type { Pattern, Source, ThumbnailLibraryView } from "@/lib/video/thumbnails/types";
-import { effortOf, outcomeOf } from "@/lib/video/studio/thumbnails";
+import { effortOf, outcomeOf, pictureOf } from "@/lib/video/studio/thumbnails";
 import { address, claudeStandIn, drawn, wordsOf, youtubeStandIn, type ClaudeStandIn, type YouTubeStandIn } from "./helpers/thumbnail-stand-ins";
 import { STUDIO_ORIGIN } from "./helpers/studio-routes";
 
@@ -149,6 +150,16 @@ describe("what to learn from", () => {
     expect((await call<{ error: { code: string } }>("pictures", "POST", { raw: Buffer.from("no"), headers: { "content-type": "image/jpeg" } })).body.error.code).toBe("not_a_picture");
   });
 
+  it("opens only the kinds of picture the page offers, whatever one calls itself, and TIFF only from a folder", async () => {
+    const markup = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#c33"/></svg>');
+    const tiff = await sharp(await drawn(4)).tiff().toBuffer();
+    const add = async (raw: Buffer) => (await call<{ error?: { code: string } }>("pictures", "POST", { raw, headers: { "content-type": "image/jpeg" } })).body.error?.code ?? "taken";
+    expect([await add(markup), await add(tiff)]).toEqual(["not_a_picture", "not_a_picture"]);
+    for (const [n, kind] of (["png", "webp", "gif", "avif"] as const).entries()) expect(await add(await sharp(await drawn(5 + n)).toFormat(kind).toBuffer())).toBe("taken");
+    await expect(checkPicture(markup)).rejects.toThrow("not a JPEG");
+    await expect(checkPicture(tiff)).resolves.toBe(tiff);
+  });
+
   it("forgets a collection and keeps what was learned from it", async () => {
     const { id } = await learn({ kind: "videos", addresses: [address(1), address(2)] });
     expect((await call("source", "DELETE", { id })).status).toBe(200);
@@ -194,6 +205,23 @@ describe("what the person makes of it", () => {
     expect((await getBrandById(brand.id))!.thumbnails).toEqual({ prefer: [{ id: b.id, name: b.name }] });
     await call("pattern", "PUT", { id: b.id, body: { brand: { brandId: brand.id, as: null } } });
     expect((await getBrandById(brand.id))!.thumbnails).toBeUndefined();
+  });
+
+  it("changes what a brand prefers and leaves the rest of its thumbnail settings", async () => {
+    const { patterns: [a, b] } = await four();
+    const rest = { direction: "Calm and plain.", kept: ["No arrows."], automatic: true as const };
+    const { id } = await createBrand({ name: "A Channel", thumbnails: rest });
+    const its = async () => (await getBrandById(id))!.thumbnails;
+    const set = (pattern: Pattern, as: string | null) => call("pattern", "PUT", { id: pattern.id, body: { brand: { brandId: id, as } } });
+    const named = (p: Pattern) => [{ id: p.id, name: p.name }];
+    await set(a, "prefer");
+    expect(await its()).toEqual({ ...rest, prefer: named(a) });
+    await set(a, "avoid");
+    expect(await its()).toEqual({ ...rest, avoid: named(a) });
+    expect((await call("pattern", "POST", { id: a.id, body: { action: "merge", into: b.id } })).status).toBe(200);
+    expect(await its()).toEqual({ ...rest, avoid: named(b) });
+    await set(b, null);
+    expect(await its()).toEqual(rest);
   });
 
   it("refuses one pattern too many for a brand, which could not be saved any more", async () => {
@@ -343,6 +371,17 @@ describe("what a video taught (#613)", () => {
     expect((await call("lesson", "DELETE", { id: lessons[0].id })).status).toBe(404);
   });
 
+  it.each([["reference", "lesson"], ["lesson", "reference"]] as const)("forgets what is kept of a video whose collection went first, with the last thing learned from it: the %s, then the %s", async (first, last) => {
+    const id = await seed();
+    const { references, lessons } = await library();
+    const ids = { reference: references[0].id, lesson: lessons[0].id };
+    expect((await call("source", "DELETE", { id })).status).toBe(200);
+    expect((await call(first, "DELETE", { id: ids[first] })).status).toBe(200);
+    expect(await viewing(VIEWED)).not.toBeNull();
+    expect((await call(last, "DELETE", { id: ids[last] })).status).toBe(200);
+    expect(await viewing(VIEWED)).toBeNull();
+  });
+
   it("shows the moment, and cuts a thumbnail anew where the person says it ends", async () => {
     await seed();
     const [before] = (await library()).references;
@@ -361,6 +400,9 @@ describe("what a video taught (#613)", () => {
     const { width, height } = await picture.metadata();
     expect(width! / height!).toBeCloseTo(16 / 9, 1);
     expect(after.look).not.toEqual(before.look);
+    // The browser holds a picture for a day: the new cut has an address of its own, and one only a mark apart does not.
+    expect(pictureOf(after)).not.toBe(pictureOf(before));
+    expect(pictureOf({ ...after, verdict: "kept" } as typeof after)).toBe(pictureOf(after));
     // Removed by the person, another question does not bring it back.
     expect((await call("reference", "DELETE", { id: after.id })).status).toBe(200);
     expect((await library()).lessons[0].examples[0].referenceId).toBeNull();

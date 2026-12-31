@@ -115,6 +115,8 @@ export interface Turn {
   keep?: string;
   kept?: true;
   at: string;
+  /** The process working on it; absent on a turn asked before it was recorded, which counts as left behind once nothing here works on it. */
+  pid?: number;
 }
 
 /** What is known of the video, worked out once and used again for every further concept. */
@@ -133,6 +135,8 @@ export interface Work {
   /** How many concepts are asked for, and anything the person said about them. */
   count: number;
   words: string;
+  /** Whether the ideas asked for are stored, which decides what going on still owes; absent on a record from before it was kept, which is judged by what is waiting. */
+  thought?: boolean;
   error: { code: string; message: string } | null;
   pid: number;
   startedAt: string;

@@ -11,7 +11,7 @@ import { apiContext } from "@/lib/video/production/api/handlers";
 import { theMaker } from "./maker";
 import { keepAsset } from "./pictures";
 import { MAKE_LIMITS, type Asset, type Brief } from "./project";
-import { createProject, listProjects, newId, type StoredProject } from "./store";
+import { createProject, firstPreparation, listProjects, newId, type StoredProject } from "./store";
 
 export interface Beginning {
   brief: Partial<Brief>;
@@ -74,7 +74,7 @@ export async function prepareFor(productionId: string): Promise<void> {
   try {
     const from = await fromProduction(productionId);
     if (!from || !(await getBrandById(from.brandId))?.thumbnails?.automatic) return;
-    if ((await listProjects()).some((p) => p.productionId === productionId)) return;
+    if ((await listProjects()).some((p) => p.productionId === productionId) || !(await firstPreparation(productionId))) return;
     const project = await beginProject({ brief: { productionId, title: from.title }, brandId: from.brandId });
     await theMaker().start(project.id, { count: MAKE_LIMITS.usual, words: "" });
     console.info("[thumbnails] prepared_for_video", { productionId, projectId: project.id });

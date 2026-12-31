@@ -55,7 +55,6 @@ async function launch(): Promise<Kept> {
       await browser.close();
       throw new PaintFailure("browser_failed", "The browser that draws thumbnails would have run without its sandbox, so it was closed.");
     }
-    browser.once("disconnected", () => (kept = null));
     return { browser, profile };
   } catch (error) {
     await rm(profile, { recursive: true, force: true });
@@ -63,10 +62,20 @@ async function launch(): Promise<Kept> {
   }
 }
 
+/** The browser that is kept, started when there is none. A launch that failed, or a browser that went, clears only itself: by then another may be kept. */
+function keep(): Promise<Kept> {
+  if (kept) return kept;
+  const its = launch();
+  const forget = () => void (kept === its && (kept = null));
+  its.then(({ browser }) => browser.once("disconnected", forget), forget);
+  return (kept = its);
+}
+
 export async function closePainter(): Promise<void> {
   clearTimeout(idle);
-  const was = await kept?.catch(() => null);
-  kept = null;
+  const its = kept;
+  const was = await its?.catch(() => null);
+  if (kept === its) kept = null;
   if (!was) return;
   await was.browser.close().catch(() => was.browser.process()?.kill("SIGKILL"));
   await rm(was.profile, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
@@ -84,9 +93,7 @@ function onPage<T>({ design, read, scale, signal }: PageOptions, work: (page: Pa
   const mine = last.then(async () => {
     if (signal?.aborted) throw new PaintFailure("stopped", "Stopped.");
     clearTimeout(idle);
-    kept ??= launch();
-    kept.catch(() => (kept = null));
-    const { browser } = await kept;
+    const { browser } = await keep();
     const pictures = new Map<string, Stored>();
     for (const id of picturesIn(design)) {
       const stored = await read(id).catch(() => null);

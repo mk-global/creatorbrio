@@ -14,6 +14,7 @@ import { speechUnready, transcribeSpeech } from "@/lib/video/library/speech";
 import { sheetOf } from "@/lib/video/motion/document";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { probeFile } from "@/lib/video/media/facts";
+import { ImportFailure } from "@/lib/video/media/registry";
 import { compileForExport, type CompiledForExport } from "@/lib/video/production/api/compiled";
 import type { RenderPlan } from "@/lib/video/render/plan";
 import { loadPictures } from "@/lib/video/render/pictures";
@@ -42,6 +43,8 @@ export interface Sources {
   lessons(patternIds: readonly string[], words: string): Promise<string[]>;
   /** What the person should know of how it was read. */
   notes: string[];
+  /** Why no new moment of the video can be had just now, in words for the person. */
+  away?: string;
 }
 
 export function alive(pid: number): boolean {
@@ -58,38 +61,52 @@ export async function sourcesOf(project: StoredProject): Promise<Sources> {
   const { brief } = project;
   const sources: Sources = { film: null, words: async () => brief.script, finds: null, find: async () => undefined, lessons: async (ids, words) => lessonsFor(await all("lessons"), ids, words).map(lessonLine), notes: [] };
   let collectionId = brief.collectionId;
+  /** A video that was moved, or whose drive or record cannot be read, costs its moments and never the work. */
+  const without = (why: string) => {
+    sources.away = why;
+    sources.notes.push(why);
+  };
   if (brief.productionId) {
-    const loaded = await ctx.store.load(brief.productionId);
-    if (loaded.status === "ok") {
+    try {
+      const loaded = await ctx.store.load(brief.productionId);
+      if (loaded.status !== "ok") throw new Error(loaded.status);
       const production = loaded.state.history.current;
       // The collection its footage is from: a moment the video does not show may say it better.
       for (const { mediaId } of production.media) collectionId ??= (await ctx.media.get(mediaId))?.collection?.id ?? null;
       sources.words = async () => brief.script || wordsOf(production);
       sources.film = await finished(production);
       if (!sources.film) sources.notes.push("The video has not been rendered yet, so none of its pictures could be used.");
-    } else sources.notes.push("The production could not be read, so it was made from what you wrote.");
+    } catch {
+      without("The production could not be read, so no new moments of its video can be used.");
+    }
   } else if (project.videoPath) {
-    const { path: file, name, facts } = await ctx.media.inspectVideo(project.videoPath);
-    sources.film = { path: file, name, durationUs: facts.durationUs!, video: facts.video! };
-    sources.words = async (signal) => {
-      if (brief.script) return brief.script;
-      if (!facts.audio) return "";
-      if (await speechUnready()) {
-        sources.notes.push("What is said in the video was not heard, because speech recognition is not set up. Paste its script to help.");
-        return "";
-      }
-      const heard = await transcribeSpeech(file, "thumbnail", facts.durationUs!, "thumbnail", signal).catch((error: unknown) => {
-        if (signal.aborted) throw error;
-        return null;
-      });
-      if (!heard) sources.notes.push("What is said in the video could not be heard. Paste its script to help.");
-      return heard?.transcript.words.map((w) => w.text).join(" ") ?? "";
-    };
+    try {
+      const { path: file, name, facts } = await ctx.media.inspectVideo(project.videoPath);
+      sources.film = { path: file, name, durationUs: facts.durationUs!, video: facts.video! };
+      sources.words = async (signal) => {
+        if (brief.script) return brief.script;
+        if (!facts.audio) return "";
+        if (await speechUnready()) {
+          sources.notes.push("What is said in the video was not heard, because speech recognition is not set up. Paste its script to help.");
+          return "";
+        }
+        const heard = await transcribeSpeech(file, "thumbnail", facts.durationUs!, "thumbnail", signal).catch((error: unknown) => {
+          if (signal.aborted) throw error;
+          return null;
+        });
+        if (!heard) sources.notes.push("What is said in the video could not be heard. Paste its script to help.");
+        return heard?.transcript.words.map((w) => w.text).join(" ") ?? "";
+      };
+    } catch (error) {
+      const moved = error instanceof ImportFailure && (error.code === "not_found" || error.code === "not_a_file");
+      without(moved ? "The video is not where it was, so no new moments of it can be used." : "The video cannot be read just now, so no new moments of it can be used.");
+    }
   }
   if (collectionId) {
     const id = collectionId;
-    const collection = await new CollectionStore(ctx.media).get(id);
-    if (collection) {
+    const collection = await new CollectionStore(ctx.media).get(id).catch(() => null);
+    if (!collection) sources.notes.push("The collection could not be read, so no moments were looked for in it.");
+    else {
       sources.finds = collection.title;
       sources.find = async (words, signal, spent) => {
         const answer = await ctx.finder.find(words, await collectionMedia(ctx, id)).catch((error: unknown) => {

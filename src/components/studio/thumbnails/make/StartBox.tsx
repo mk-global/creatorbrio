@@ -150,7 +150,7 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
         <p className={cn("mt-3 text-[13.5px]", error ? "text-alert" : "text-graphite")} role={error ? "alert" : undefined}>
           {error ?? (
             <>
-              You get different reasons to click, each with titles, ready to change. What you give goes to Claude as text and small pictures.{" "}
+              You get different reasons to click, each with titles, ready to change. What you give goes to Claude as text and small pictures, with the names of your pictures and video, and the brand&apos;s logo and audience.{" "}
               <button type="button" className="font-medium text-ink underline underline-offset-4" disabled={busy} onClick={() => void begin(false)}>
                 {has("templateId") ? "Or open the template and do it yourself" : "Or begin with an empty picture"}
               </button>
@@ -182,7 +182,7 @@ function Item({ name, onRemove }: { name: string; onRemove: () => void }) {
 function VideoDialog({ onClose, onChoose }: { onClose: () => void; onChoose: (path: string) => void }) {
   const [path, setPath] = useState("");
   return (
-    <Modal title="Choose the video" description="It stays where it is. It is looked through on this computer, and small pictures of it are shown to Claude." onClose={onClose}>
+    <Modal title="Choose the video" description="It stays where it is. It is looked through on this computer; small pictures of it, what is said in it as text, and its file name go to Claude." onClose={onClose}>
       <div className="mt-4">
         <FolderChooser kind="file" chosen={path} onChoose={setPath} />
       </div>

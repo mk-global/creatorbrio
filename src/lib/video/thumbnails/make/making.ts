@@ -12,7 +12,7 @@ import { all, NotInLibrary } from "../store";
 import type { Pattern } from "../types";
 import { brandSaid } from "./brand";
 import { changed, compose, review, Unusable, type Pictured } from "./compose";
-import type { Design, DesignChange } from "./design";
+import { DESIGN_LIMITS, newLayerId, type Design, type DesignChange } from "./design";
 import { factsOf } from "./facts";
 import { fitWords, paint, PaintFailure, type ReadPicture } from "./paint";
 import { keepAsset, momentAt, momentsOf, PictureFailure, takeFrom, type Film } from "./pictures";
@@ -70,11 +70,12 @@ export class Making {
     return changeProject(this.id, (p) => void (p.notes = [...new Set([...p.notes, ...notes.filter(Boolean)])].slice(-20)));
   }
 
-  async all(anew: boolean): Promise<void> {
+  async all(): Promise<void> {
     await this.stage("reading");
     await this.about();
-    const waiting = this.project.concepts.some((c) => c.state !== "looked");
-    if (anew || !waiting) await this.ideas();
+    // Ideas that were asked for and never stored are still owed, whatever else is waiting.
+    const thought = this.project.work?.thought ?? this.project.concepts.some((c) => c.state !== "looked");
+    if (!thought) await this.ideas();
     await this.stage("pictures");
     await this.getPictures();
     await this.stage("designing");
@@ -91,6 +92,7 @@ export class Making {
     const liked = new Set([...(brand?.thumbnails?.prefer?.map((p) => p.id) ?? []), ...this.project.brief.patternIds]);
     this.patterns = (await all("patterns")).filter((p) => p.preference !== "avoided" && !avoided.has(p.id)).map((p) => (liked.has(p.id) ? { ...p, preference: "preferred" as const } : p)).sort((a, b) => Number(b.preference === "preferred") - Number(a.preference === "preferred"));
     this.from = await this.maker.sources(this.project);
+    await this.note(...this.from.notes);
   }
 
   /* ---------------- a change asked for ---------------- */
@@ -134,13 +136,15 @@ export class Making {
     }
     const { assets } = this.project;
     const base = answer.beginFrom === null ? null : (desk.beside.find((b) => b.n === answer.beginFrom)?.design ?? null);
+    // What is locked here stays locked there, whichever design the change begins from.
+    const start = base ? withHeld(base, here.design) : { design: here.design, held: [] };
     const known = new Set((await factsOf(here.design, this.read, this.signal)).map((f) => f.key));
     const done = async (from: Design, change: DesignChange) => {
       const next = changed(from, change, assets);
       const fitted = (await fitWords(next.design, "fill", { read: this.read, only: resized(from, next.design), signal: this.signal })).design;
       return { ...next, design: fitted };
     };
-    let next = await done(base ?? here.design, answer.change);
+    let next = await done(start.design, answer.change);
     // Only what the change itself brought about is put right, once.
     const wrong = next.touched.length > 0 ? (await factsOf(next.design, this.read, this.signal)).filter((f) => !known.has(f.key)) : [];
     if (wrong.length > 0) {
@@ -153,7 +157,7 @@ export class Making {
         next = { design: better.design, touched: [...new Set([...next.touched, ...better.touched])], held: next.held };
       }
     }
-    const variations = await Promise.all(answer.variations.map(async (v) => ({ ...v, ...(await done(base ?? here.design, v.change)) })));
+    const variations = await Promise.all(answer.variations.map(async (v) => ({ ...v, ...(await done(start.design, v.change)) })));
     const at = new Date().toISOString();
     return changeProject(this.id, (p) => {
       const concept = p.concepts.find((c) => c.id === conceptId);
@@ -161,7 +165,8 @@ export class Making {
       if (!concept || !turn) return null;
       const now = currentOf(concept)!.design;
       const design = next.touched.length === 0 && !base ? null : JSON.stringify(now) === JSON.stringify(here.design) ? next.design : merged(here.design, next.design, now);
-      const heldSaid = next.held.length > 0 ? ` ${next.held.map((n) => `"${n}"`).join(" and ")} ${next.held.length === 1 ? "is" : "are"} locked and stayed as ${next.held.length === 1 ? "it was" : "they were"}.` : "";
+      const held = [...new Set([...start.held, ...next.held])];
+      const heldSaid = held.length > 0 ? ` ${held.map((n) => `"${n}"`).join(" and ")} ${held.length === 1 ? "is" : "are"} locked and stayed as ${held.length === 1 ? "it was" : "they were"}.` : "";
       if (design) {
         const id = newId("ver");
         addVersion(concept, { id, design, said: asked.words.slice(0, 160), by: "asked", at });
@@ -231,6 +236,7 @@ export class Making {
       if (thought.note) p.notes = [...new Set([...p.notes, thought.note])].slice(-20);
       if (p.name === "") p.name = (p.brief.title || thought.concepts[0].titles[0] || thought.concepts[0].name).slice(0, MAKE_LIMITS.name);
       for (const c of thought.concepts) p.concepts.push({ id: newId("con"), ...c, title: c.titles[0], versions: [], current: null, state: "planned", createdAt: at });
+      if (p.work) p.work.thought = true;
     });
   }
 
@@ -281,8 +287,11 @@ export class Making {
   }
 
   private async look(): Promise<void> {
-    // Nothing the person has changed by now is touched.
-    const todo = this.project.concepts.filter((c) => c.state === "designed" && c.versions.length === 1);
+    // Nothing the person has changed by now is touched: what they took in hand needs no second look from here.
+    const designed = this.project.concepts.filter((c) => c.state === "designed");
+    const theirs = new Set(designed.filter((c) => c.versions.length > 1).map((c) => c.id));
+    if (theirs.size > 0) await changeProject(this.id, (p) => void p.concepts.forEach((c) => theirs.has(c.id) && (c.state = "looked")));
+    const todo = designed.filter((c) => !theirs.has(c.id));
     if (todo.length === 0) return;
     const items = [];
     for (const concept of todo) {
@@ -338,6 +347,23 @@ export function merged(was: Design, made: Design, now: Design): Design {
   return { ground: same(was.ground, now.ground) ? made.ground : now.ground, layers };
 }
 
+/** A design to begin from with the locked parts of another carried into it: where they were, on top in their own order, in place of the same part there. */
+export function withHeld(base: Design, from: Design): { design: Design; held: string[] } {
+  const locked = from.layers.filter((l) => l.held);
+  if (locked.length === 0) return { design: base, held: [] };
+  const taken = new Set([...base.layers, ...from.layers].map((l) => l.id));
+  const others = base.layers.flatMap((l) => {
+    const namesake = locked.find((h) => h.id === l.id);
+    if (!namesake) return [l];
+    // Of the same kind it is the same part; of another it is its own, under a name of its own.
+    if (namesake.kind === l.kind) return [];
+    const id = newLayerId(l.kind, taken);
+    taken.add(id);
+    return [{ ...l, id }];
+  });
+  return { design: { ground: base.ground, layers: [...others.slice(0, DESIGN_LIMITS.layers - locked.length), ...locked] }, held: locked.map((l) => l.name) };
+}
+
 export type Granted = { asset: Asset; also: Asset[] } | { problem: string };
 
 /** Records what a wish became in its project. */
@@ -370,7 +396,7 @@ export async function grant(wish: Wish, project: Pick<Project, "assets" | "frame
       if (!make) return { problem: "The local image service is not running, so this picture was not made." };
       whole = await keepAsset(await make(wish, signal), { kind: "made", name: wish.words.slice(0, 120), from: { prompt: wish.words, model: "local image service" } }, signal);
     }
-    if (!whole) return { problem: wish.from === "find" ? "No moment was found that shows this." : "This picture is not there any more." };
+    if (!whole) return { problem: wish.from === "find" ? "No moment was found that shows this." : (wish.from === "film" && from.away) || "This picture is not there any more." };
     if (!wish.part && !wish.cut) return { asset: whole, also: [] };
     try {
       return { asset: await takeFrom(whole, { part: wish.part, cut: wish.cut }, signal), also: [whole] };

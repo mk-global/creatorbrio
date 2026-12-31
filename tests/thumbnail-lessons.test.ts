@@ -171,10 +171,22 @@ describe("a question about a video that was looked through", () => {
     expect(await all("lessons")).toHaveLength(1);
   });
 
+  it("never sends the name of a file of the person's, also when nothing says what its video is about", async () => {
+    await looked([example(1)], [taught(1)]);
+    await edited(VIEWED, (v) => void (v.about = ""));
+    await done(question("Everything"));
+    const told = wordsOf(claude.calls[0].call);
+    expect(told).toContain("THE VIDEO: a video");
+    for (const { call } of claude.calls) expect(wordsOf(call)).not.toContain("lesson.mp4");
+  });
+
   it("does not bring back what the person removed", async () => {
     const id = await looked([example(1), example(2, { dropped: true })], [taught(1), taught(2, { dropped: true })]);
     expect(await done(question("Everything"))).toMatchObject({ found: 1, lessons: 1 });
-    expect(wordsOf(claude.calls[0].call)).not.toContain("Lesson 2");
+    // Not among the lessons to choose from, and told as removed, so that it is not given again in other words.
+    const told = wordsOf(claude.calls[0].call);
+    expect(told).not.toContain("L2. at");
+    expect(told).toContain("never to be given again, in these words or any others:\n- Lesson 2");
     // The record goes when nothing rests on it, and not before.
     await forgetUnused(id);
     expect(await viewing(id)).not.toBeNull();

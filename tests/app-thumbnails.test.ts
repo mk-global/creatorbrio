@@ -178,6 +178,8 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     await open(`&reference=${references[2].id}`);
     await shows("Partly hidden: a hand on the left. Nothing was filled in.");
     await shows("It is not certain that this is a whole thumbnail.");
+    const address = () => page.$$eval('img[src*="/api/video/thumbnails/pictures/"]', (all) => all[0]?.getAttribute("src"));
+    const cutBefore = await address();
     await press("Its edges are wrong");
     const moment = await page.waitForSelector('[aria-label^="Its edges."]');
     await moment!.scrollIntoView();
@@ -194,6 +196,8 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
       [20, 30, 60, 30].forEach((v, i) => expect(Math.abs(s.box[i] - v)).toBeLessThan(1.5));
     });
     await page.waitForFunction(() => !document.body.innerText.includes("It is not certain that this"));
+    // The picture on the page is asked for anew, not taken from what the browser holds.
+    await eventually(async () => expect(await address()).not.toBe(cutBefore));
     await press("Before and after");
     await shows("Said of number 2");
   });

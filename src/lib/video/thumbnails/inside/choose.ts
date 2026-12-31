@@ -40,7 +40,7 @@ export const CHOOSE_PROMPT = `Someone has a video that shows or teaches YouTube 
 Choose what answers the wish:
 - examples: the numbers of the thumbnails they want. A wish for all of them, or to learn everything, means every one. A wish for an original and its improved version means both of each pair. One that is only "passing" belongs to it when they ask for every one.
 - lessons: the lessons they want, as numbers. When they ask for thumbnails and not for advice, still give the lessons that explain the thumbnails you chose. When they ask only for what is new, leave out what a known technique already says.
-- more: lessons that answer the wish, were said, and are missing among L1, L2 and so on: usually none. text: one piece of advice or one claim, never two together, at most 45 words, plain, as the presenter's; performance: true when it says how something performed, such as more clicks or views, which nobody can check; applies: when it holds, or ""; at: the second it is said; examples: the numbers of the thumbnails it is about.
+- more: lessons that answer the wish, were said, and are missing among L1, L2 and so on: usually none, and never one that says, in any words, what a lesson under REMOVED BY THE PERSON says. text: one piece of advice or one claim, never two together, at most 45 words, plain, as the presenter's; performance: true when it says how something performed, such as more clicks or views, which nobody can check; applies: when it holds, or ""; at: the second it is said; examples: the numbers of the thumbnails it is about.
 - known: for each lesson you give that explains a known technique, that technique: {"L1":["P3"]}. Only when it is the same idea.
 - note: the answer to the person in at most 45 words: what they get, and what of their wish the video does not have. Do not praise, and claim nothing about how a thumbnail performed.
 
@@ -54,12 +54,16 @@ const SPOKEN = 40_000;
 export async function chooseFrom(record: Viewing, wish: string, patterns: readonly Pattern[], call: ThumbnailCaller, signal: AbortSignal, spent: Spent): Promise<Chosen & { more: Omit<Taught, "n">[]; known: Map<number, string[]> }> {
   const examples = record.examples.filter((e) => !e.dropped);
   const lessons = record.lessons.filter((l) => !l.dropped);
+  // Told, so that one is not given again in other words.
+  const removed = record.lessons.filter((l) => l.dropped);
   const spoken = spokenOf(record.said ?? []);
   const lines = [
     `THE WISH: ${wish}`,
-    `THE VIDEO: ${record.about || record.name}`,
+    // A file is never named: the page says its name stays here. A public video's name is its title.
+    `THE VIDEO: ${record.about || (record.videoId ? record.name : "a video")}`,
     `THUMBNAILS IT SHOWS:\n${examples.map((e) => `${e.n}. at ${clockOf(e.atUs / 1e6)} [${e.as}${e.set ? `, group ${e.set}` : ""}${e.covered ? ", partly hidden" : ""}${e.known ? ", known to the library" : ""}] ${e.what}${e.says ? ` | said of it: ${e.says}` : ""}`).join("\n") || "none"}`,
     `LESSONS:\n${lessons.map((l) => `L${l.n}. at ${clockOf(l.atUs / 1e6)} [${l.basis}] ${l.text}${l.applies ? ` | holds: ${l.applies}` : ""}${l.examples.length > 0 ? ` | shown with ${l.examples.join(", ")}` : ""}`).join("\n") || "none"}`,
+    ...(removed.length > 0 ? [`REMOVED BY THE PERSON, never to be given again, in these words or any others:\n${removed.map((l) => `- ${l.text}`).join("\n")}`] : []),
     ...(spoken && spoken.length <= SPOKEN ? [`WHAT IS SAID:\n${spoken}`] : []),
     knownOf(patterns),
   ];

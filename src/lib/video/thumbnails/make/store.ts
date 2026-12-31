@@ -5,7 +5,7 @@
  * its content, so a copy of a project or a template costs nothing.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { access, mkdir, readdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rename, rm, stat, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 
@@ -17,6 +17,9 @@ import { currentOf, type DesignTemplate, type Project, type ProjectCard } from "
 
 const FOLDER = "thumbnail-projects";
 const TEMPLATES = `${FOLDER}/kept/templates.json`;
+const PREPARED = `${FOLDER}/kept/prepared.json`;
+/** The most videos remembered as prepared; the oldest are forgotten first. */
+const PREPARED_KEPT = 5_000;
 /** Where the person's own files lie: only here, never sent to the page or a model. */
 export interface StoredProject extends Project {
   videoPath: string | null;
@@ -68,8 +71,16 @@ export async function listProjects(): Promise<ProjectCard[]> {
 
 export async function removeProject(id: string): Promise<void> {
   if (!(await removeData(fileOf(id)))) throw new NotInLibrary();
-  await dropUnused();
+  await sweep();
 }
+
+/** True the first time a video is to be prepared by itself, and noted then, apart from its project, which the person may remove. */
+export const firstPreparation = (productionId: string): Promise<boolean> =>
+  mutateData<{ productions: string[] }, boolean>(PREPARED, () => ({ productions: [] }), (data) => {
+    if (data.productions.includes(productionId)) return false;
+    data.productions = [...data.productions, productionId].slice(-PREPARED_KEPT);
+    return true;
+  });
 
 export const listTemplates = async (): Promise<DesignTemplate[]> => (await readDataSafe<{ items: DesignTemplate[] }>(TEMPLATES, { items: [] })).items;
 export const changeTemplates = <R>(edit: (items: DesignTemplate[]) => R): Promise<R> => mutateData<{ items: DesignTemplate[] }, R>(TEMPLATES, () => ({ items: [] }), ({ items }) => edit(items));
@@ -85,7 +96,10 @@ const at = (name: string): string => path.join(/*turbopackIgnore: true*/ folder(
 export async function keepBytes({ bytes, type }: Stored): Promise<string> {
   const id = `a${createHash("sha256").update(bytes).digest("hex").slice(0, 20)}`;
   const file = at(`${id}.${type === "image/png" ? "png" : "jpg"}`);
-  if (await access(file).then(() => true, () => false)) return id;
+  // One that is there and wanted again counts as just added, so that no sweep takes it before its project holds it.
+  const now = new Date();
+  const touch = (name: string) => utimes(name, now, now).then(() => true, () => false);
+  if (await touch(file)) return (await touch(at(`${id}.small.webp`)), id);
   await mkdir(folder(), { recursive: true });
   // A small one beside it, for cards and lists.
   const small = await sharp(bytes).resize(SMALL, SMALL, { fit: "inside", withoutEnlargement: true }).webp({ quality: 82, alphaQuality: 90 }).toBuffer();
@@ -111,6 +125,28 @@ export async function readSmall(id: string): Promise<Buffer> {
   });
 }
 
+/** A picture just added may not be in its project yet, so one younger than this stays. */
+const FRESH_MS = 3_600_000;
+let later: ReturnType<typeof setTimeout> | undefined;
+
+/** Removes what nothing holds, and once more when what is still too young no longer is. One timer at most, set anew by each removal. */
+export async function sweep(again = true): Promise<void> {
+  // What was asked for is done whether or not the sweep can be.
+  await dropUnused().catch((error: unknown) => console.warn("[thumbnails] sweep_failed", { name: (error as Error)?.name }));
+  if (!again) return;
+  clearTimeout(later);
+  later = setTimeout(() => void sweep(false), FRESH_MS + 60_000);
+  later.unref?.();
+}
+
+/** Once in a server's life: what one before it left to a timer it did not live to see. */
+export async function sweepOnce(): Promise<void> {
+  const server = globalThis as { __creatorbrioThumbnailsSwept?: true };
+  if (server.__creatorbrioThumbnailsSwept) return;
+  server.__creatorbrioThumbnailsSwept = true;
+  await sweep();
+}
+
 /** Removes the pictures that no project and no template holds any more. */
 async function dropUnused(): Promise<void> {
   const used = new Set<string>();
@@ -129,7 +165,6 @@ async function dropUnused(): Promise<void> {
     const [id] = name.split(".");
     if (used.has(id)) continue;
     const { mtimeMs } = await stat(at(name)).catch(() => ({ mtimeMs: now }));
-    // One that was just added may not be in its project yet.
-    if (now - mtimeMs > 3_600_000) await rm(at(name), { force: true });
+    if (now - mtimeMs > FRESH_MS) await rm(at(name), { force: true });
   }
 }

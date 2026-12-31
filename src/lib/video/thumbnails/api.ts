@@ -33,7 +33,7 @@ import { keepLocal, learner, place, TooManySources, type LearnRequest } from "./
 import { cut } from "./inside/pictures";
 import { boxFrom } from "./inside/understand";
 import { dropExample, dropLesson, forgetUnused, inViewing, momentName, viewing } from "./inside/viewings";
-import { checkPicture, LocalFailure, picturesIn } from "./local";
+import { checkUpload, LocalFailure, picturesIn } from "./local";
 import { forKeeping, lookOf } from "./look";
 import { all, change, changeOne, dropPicture, keepPicture, keptPicture, NotInLibrary, removeReference, resolved, type Candidate } from "./store";
 import { patternWords } from "./study";
@@ -171,7 +171,7 @@ export const forgetSource = (request: Request, id: string): Promise<Response> =>
 export const addPicture = (request: Request): Promise<Response> =>
   answers(request, async () => {
     const name = (new URL(request.url).searchParams.get("name") ?? "").replace(/[\p{C}/\\]/gu, " ").trim().slice(0, 200) || "Picture";
-    const reference = await keepLocal(await checkPicture(await bounded(request, MAX_UPLOAD)), "picture", name);
+    const reference = await keepLocal(await checkUpload(await bounded(request, MAX_UPLOAD)), "picture", name);
     const { id } = await change("references", (items) => ({ id: place(items, reference).id }));
     if (id !== reference.id) await dropPicture(reference.id);
     return okResponse({ referenceId: id }, 201);
@@ -273,6 +273,8 @@ export const forgetReference = (request: Request, id: string): Promise<Response>
     // The copies kept with the video go too, and another question about it does not bring them back.
     if (gone?.kind === "shown") for (const s of gone.shown ?? []) await dropExample(s.viewing, s.n);
     await change("lessons", (items) => items.forEach((l) => l.examples.forEach((e) => e.referenceId === id && (e.referenceId = null))));
+    // What is kept of a video, with what was said in it, goes with the last thing that rested on it.
+    if (gone?.kind === "shown") for (const video of new Set(gone.shown?.map((s) => s.viewing))) await forgetUnused(video);
     return okResponse({ removed: true });
   });
 
@@ -300,6 +302,7 @@ export const forgetLesson = (request: Request, id: string): Promise<Response> =>
       return items.splice(at, 1);
     });
     await dropLesson(gone.from.viewing, gone.from.n);
+    await forgetUnused(gone.from.viewing);
     return okResponse({ removed: true });
   });
 
@@ -325,10 +328,10 @@ export const changePattern = (request: Request, id: string): Promise<Response> =
     return okResponse({ pattern });
   });
 
-/** Preferences without empty parts; null when nothing is set. */
+/** A brand's settings without their empty parts, everything else as it was; null when nothing is set. */
 function tidy(t: ReturnType<typeof withPattern>): ReturnType<typeof withPattern> | null {
-  const kept = { ...(t.direction ? { direction: t.direction } : {}), ...(t.prefer?.length ? { prefer: t.prefer } : {}), ...(t.avoid?.length ? { avoid: t.avoid } : {}) };
-  return Object.keys(kept).length > 0 ? kept : null;
+  const left = Object.entries(t).filter(([, value]) => (Array.isArray(value) ? value.length > 0 : Boolean(value)));
+  return left.length > 0 ? Object.fromEntries(left) : null;
 }
 
 /** `{ action: "write" }`, or `{ action: "merge", into }`: its references, and what brands think of it, go to the other one. */

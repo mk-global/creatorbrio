@@ -50,11 +50,14 @@ So the download is what was seen, and anything new a design can hold goes into `
 5. **Look.** One call sees all of them large and as a phone shows them, with what was measured (words over the edge, under the length, over a face, too small), and improves what is weak. A concept the person has changed by then is left alone.
 
 Going on after a stop, a failure or a restart does only what is missing.
+Ideas that were asked for and never stored are asked for then, and stored ones are not thought of again.
+A video that was moved, whose drive is away, or whose production or collection cannot be read costs its moments only: a note says so, and the work goes on with what there is.
 
 ## Changing one in words
 
 `change.ts` asks one call for a change to the layers that are there: which settings of which parts, what is added or removed, other titles, variations, wholly new concepts, or a layer copied from another concept.
 The server applies it (`applyChange()`); everything the answer does not name stays exactly as it was, and a locked layer is refused and named.
+When it begins from another thumbnail's design, the locked layers of this one go with it, in their places and on top, in variations too.
 What the person changed by hand while it worked is kept (`merged()`).
 When the change itself brings about something measurable, such as words over a face, it is put right once.
 
@@ -72,13 +75,16 @@ Nothing redraws a face, a body or an expression, and the image service is never 
 
 - **Moments and cut-outs** are found by macOS' own Vision through a small helper compiled on first use (`src/lib/vision/`). Without it, or on another system, nothing is cut out and the rest works.
 - **New pictures** come from the local image service ([README](../../README.md#requirements)), only while it runs. No online image service is used, and none is needed: a concept without one is made of film, photographs and drawings.
-- Pictures nobody shows any more are removed an hour after they were last wanted.
+- Pictures that no project and no template holds are removed once they were not wanted for an hour.
+  It is looked for when a project or a template is removed, again a little over an hour later, and when the server first lists the projects.
+  While a project or the templates cannot be read, none is removed.
 
 ## Finished videos
 
 A finished video offers **Thumbnail and title** on its progress page and beside its exports.
 It opens the project of that production, or begins one from its script and its film.
 A brand can ask for it by itself (`thumbnails.automatic`, off unless switched on): then the first finished export of a production prepares three concepts, once for each production (`prepareFor()` in `begin.ts`).
+That it was begun is noted apart from the project (`kept/prepared.json`), so removing the project does not make it happen again; a production that has a project already is left alone.
 A draft never does.
 Nothing here changes a production, its narration or its renders.
 
@@ -98,13 +104,21 @@ Nothing here changes a production, its narration or its renders.
 ## Claude
 
 Every call runs on the person's Claude subscription or not at all, with no tools, through the library's caller (`../claude.ts`).
-It is sent the brief, the script, what is known of the brand, sheets of the video's moments, the pictures of the project and the drawn designs, but never a file's place.
-The library's techniques go along in words, never another person's picture.
+It is sent:
+
+- what the person wrote and asks, the title, the script or what is said in the video as text (a production's name, what it was made to do and its lines), and what was understood of the story;
+- sheets of the video's moments, the pictures of the project and the drawn designs with their layers;
+- the names of those pictures and of the video, which for a file are its file names and often say who or what is shown;
+- of the brand, its name, audience, style words, colours, fonts and thumbnail preferences, and its logo as a small picture;
+- of the library, its techniques and lessons in words, never another person's picture;
+- with a collection of footage, its title, and the notes of the moments that may answer a moment looked for.
+
+Never sent: the folder a file is in, the video itself, its sound, or another person's thumbnail.
 Every call has a time and a cost limit.
 
 ## Storage
 
-`data/thumbnail-projects/`: a JSON file for each project, `kept/templates.json`, and `pictures/`.
+`data/thumbnail-projects/`: a JSON file for each project, `kept/templates.json`, `kept/prepared.json` (the productions prepared by themselves), and `pictures/`.
 Everything is written through `src/lib/data.ts`.
 Removing the folder removes all of it and nothing else.
 

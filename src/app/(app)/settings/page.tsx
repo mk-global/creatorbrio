@@ -292,8 +292,9 @@ export default function SettingsPage() {
             question, what it knows in words, and the name, audience, style words and thumbnail preferences of the brand you chose go to Claude. YouTube&apos;s thumbnails are shown from YouTube and never kept.
           </p>
           <p>
-            Making a thumbnail sends Claude what you wrote, the title, the script or what is said in the video as text, small pictures of its moments, the pictures you gave, the designs made so far and what you ask of them, what the library knows in words, and the
-            brand&apos;s name, colours, fonts, style words and thumbnail preferences. A file&apos;s place, the video itself, its sound and other people&apos;s thumbnails are never sent. When a brand prepares thumbnails for finished videos, that happens by itself for each of them.
+            Making a thumbnail sends Claude what you wrote, the title, the script or what is said in the video as text and what was understood of it, small pictures of its moments, the pictures you gave, the names of your pictures and video (a file&apos;s name often says who
+            or what is in it), the designs made so far and what you ask of them, what the library knows in words, and the brand&apos;s name, audience, colours, fonts, style words, thumbnail preferences and logo as a small picture. With footage of your media library, the
+            notes of the moments that may fit go too. The folder a file is in, the video itself, its sound and other people&apos;s thumbnails are never sent. When a brand prepares thumbnails for finished videos, that happens by itself for each of them.
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about

@@ -30,8 +30,12 @@ export const thumbnailCalls = (api: StudioApi) => ({
 });
 export type ThumbnailCalls = ReturnType<typeof thumbnailCalls>;
 
-/** Where a reference's picture is shown from: YouTube's own address, or the copy of what the person gave. */
-export const pictureOf = (r: Pick<ThumbnailReference, "id" | "videoId">, large = false): string => (r.videoId ? youtubePicture(r.videoId, large ? "large" : "usual") : `${AT}/pictures/${encodeURIComponent(r.id)}`);
+/** Where a reference's picture is shown from: YouTube's own address, or the copy of what the person gave. A browser holds a picture for a day, so one that can be cut anew carries its edges in its address. */
+export const pictureOf = (r: Pick<ThumbnailReference, "id" | "videoId" | "shown">, large = false): string => {
+  if (r.videoId) return youtubePicture(r.videoId, large ? "large" : "usual");
+  const cut = r.shown?.[0]?.box;
+  return `${AT}/pictures/${encodeURIComponent(r.id)}${cut ? `?cut=${cut.join(",")}` : ""}`;
+};
 /** The whole picture of a video at the moment a thumbnail was cut out of it. */
 export const momentOf = (s: Pick<Showing, "viewing" | "atUs">): string => `${one("moments", s.viewing)}?at=${Math.round(s.atUs / 1000)}`;
 /** A time in a video, as a player shows it. */
