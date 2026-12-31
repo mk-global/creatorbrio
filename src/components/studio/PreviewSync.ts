@@ -63,7 +63,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         const active = neededAt(element, frame);
         // A held frame never plays: it waits on its frame while the playhead moves on (#513); so does film that has no more to show (#615).
         const still = element.held === true || standsAt(element, frame);
-        const target = elementTarget(element, frame, seconds, fps, Number.isFinite(el.duration) ? el.duration : Infinity);
+        const target = elementTarget(element, frame, seconds, fps, Number.isFinite(el.duration) ? el.duration : Infinity, playing);
         const startedAt = starting.get(el);
         const settling = startedAt !== undefined && performance.now() - startedAt < START_SETTLE_MS;
         if (startedAt !== undefined && (!playing || el.paused)) starting.delete(el);

@@ -18,6 +18,7 @@
  * one element to where the playhead says it should be, using the shared
  * `slaveCorrection` while playing and exact times otherwise.
  */
+import { filmFrame, stretchOf, type Stretch } from "@/lib/video/picture/drawing";
 import { gainAt } from "@/lib/video/render/audio-envelope";
 import type { AudioSource, GainPoint, RenderPlan, VideoLayer } from "@/lib/video/render/plan";
 import { slaveCorrection } from "./playhead";
@@ -41,7 +42,7 @@ export interface PreviewElement {
    * The timeline frames its picture is needed at when a transition shows it beyond its own cut (#615), and the first and
    * last frame of its film that may be shown, counted from the clip's start. Its sound keeps to the clip: its envelope is 0 outside.
    */
-  seen?: { from: number; to: number; since: number; until: number };
+  seen?: { from: number; to: number; since: number; until: number; /** The transitions on it whose film runs slower to reach (`filmFrame`). */ slow: Stretch[] };
   /** The sound this element plays, if any; a `<video>` without one is muted. */
   sound: AudioSource | null;
 }
@@ -52,10 +53,10 @@ export const HELD_TOLERANCE_US = 100;
 /** What a plan's transitions show of a clip beyond its own frames. */
 function seenBy(plan: Pick<RenderPlan, "picture">, layer: VideoLayer): PreviewElement["seen"] {
   const end = layer.startFrame + layer.durationFrames;
-  const seen = { from: layer.startFrame, to: end, since: 0, until: layer.durationFrames - 1 };
+  const seen = { from: layer.startFrame, to: end, since: 0, until: layer.durationFrames - 1, slow: [] as Stretch[] };
   for (const t of plan.picture?.transitions ?? []) {
-    if (t.from?.clipId === layer.clipId) Object.assign(seen, { to: Math.max(seen.to, t.startFrame + t.durationFrames), until: t.from.until });
-    if (t.to.clipId === layer.clipId) Object.assign(seen, { from: Math.min(seen.from, t.startFrame), since: t.to.since });
+    if (t.from?.clipId === layer.clipId) Object.assign(seen, { to: Math.max(seen.to, t.startFrame + t.durationFrames), until: t.from.until, slow: [...seen.slow, stretchOf(t, layer, "out")] });
+    if (t.to.clipId === layer.clipId) Object.assign(seen, { from: Math.min(seen.from, t.startFrame), since: t.to.since, slow: [...seen.slow, stretchOf(t, layer, "in")] });
   }
   return seen.from < layer.startFrame || seen.to > end ? seen : undefined;
 }
@@ -153,12 +154,15 @@ export function targetMediaSeconds(element: Pick<PreviewElement, "sourceInUs" | 
  * never asked for past `mediaSeconds`, the length of the element's file: the
  * player would stop at the file's end and be seeked again on every tick.
  */
-export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number, mediaSeconds = Infinity): number {
+export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number, mediaSeconds = Infinity, playing = false): number {
   if (element.held) return Math.min(targetMediaSeconds(element, seconds, fps), mediaSeconds);
   const { seen, startFrame } = element;
   if (!seen) return activeAt(element, frame) ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
   // Waiting, it stands on the first frame it will show; film a transition may not show is never gone into.
   const at = neededAt(element, frame) ? seconds : seen.from / fps;
+  // Film that is to run slower does so where it can be looked at; while it plays it keeps its pace and waits at its end, because every change of pace makes a player stall.
+  const slow = playing ? undefined : seen.slow.find((s) => frame - startFrame >= s.first && frame - startFrame <= s.last);
+  if (slow && neededAt(element, frame)) return targetMediaSeconds(element, (startFrame + filmFrame(frame - startFrame, slow)) / fps, fps);
   return targetMediaSeconds(element, Math.max((startFrame + seen.since) / fps, Math.min((startFrame + seen.until) / fps, at)), fps);
 }
 

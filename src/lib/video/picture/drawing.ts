@@ -146,6 +146,30 @@ function mixOf(t: PlanTransition, recipe: TransitionRecipe, at: number, seed: nu
   };
 }
 
+/** The frames of a clip a transition lies on, counted from the clip's start, and the last or first of its film that may be shown there. */
+export interface Stretch {
+  first: number;
+  last: number;
+  until?: number;
+  since?: number;
+}
+
+export function stretchOf(t: Pick<PlanTransition, "startFrame" | "durationFrames" | "from" | "to">, layer: { startFrame: number }, which: "out" | "in"): Stretch {
+  const first = t.startFrame - layer.startFrame;
+  return { first, last: first + t.durationFrames - 1, ...(which === "out" ? { until: t.from!.until } : { since: t.to.since }) };
+}
+
+/**
+ * The frame of its film a clip shows in a transition. Where the film has no more beyond the cut, what there is runs
+ * slower under the transition and just reaches: a picture that stopped while the other moves would read as a fault.
+ */
+export function filmFrame(own: number, { first, last, until, since }: Stretch): number {
+  if (own < first || own > last) return own;
+  if (until !== undefined && until < last) return until <= first ? until : Math.round(first + ((own - first) * (until - first)) / (last - first));
+  if (since !== undefined && since > first) return since >= last ? since : Math.round(last - ((last - own) * (last - since)) / (last - first));
+  return own;
+}
+
 /** What is drawn on a track at a frame, or null where its picture is shown as it is. */
 export function drawingAt(plan: Pictured, trackIndex: number, frame: number): Drawing | null {
   const picture = plan.picture;
@@ -168,8 +192,7 @@ export function drawingAt(plan: Pictured, trackIndex: number, frame: number): Dr
     const own = frame - layer.startFrame;
     return {
       clipId: id,
-      // Film beyond what can be shown stands still.
-      frame: which === "out" ? Math.min(own, t.from!.until) : Math.max(own, t.to.since),
+      frame: filmFrame(own, stretchOf(t, layer, which)),
       passes: [...effectsOn(plan, layer, frame), passOf(t.recipe[which], when, 1, t.strength, t.recipe.motionBlur === true, t.point, undefined, fps)],
     };
   };

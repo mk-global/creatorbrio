@@ -2,7 +2,7 @@
  * The frames a transition takes (#615). It lies over the cut and moves
  * nothing: the pictures it needs beyond the cut are more of the same film,
  * and where the film changes there, or ends, the transition leans to the side
- * that has more, and only then does a picture stand still under it.
+ * that has more, and only then does film run slower under it (`filmFrame`).
  */
 import type { TransitionRecipe } from "@/types/picture";
 import { channelAt } from "./recipe";
@@ -41,7 +41,8 @@ export function placeTransition(recipe: TransitionRecipe, frames: number, shots:
     const half = whole / 2;
     const [least, highest] = [whole - room.out, room.in];
     const wanted = least <= highest ? Math.min(highest, Math.max(least, half)) : room.in + room.out > 0 ? (whole * room.in) / (room.in + room.out) : half;
-    before = Math.round(Math.min(most.before, Math.max(whole - most.after, wanted)));
+    // The new shot's first frame is always part of it, so that the cut itself is never seen.
+    before = Math.round(Math.min(most.before, whole - 1, Math.max(whole - most.after, wanted)));
   }
   const after = Math.min(most.after, whole - before);
   return before + after < Math.min(LEAST_FRAMES, frames) || after < 1 ? null : { before, after };
