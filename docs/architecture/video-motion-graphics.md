@@ -52,6 +52,7 @@ Text is measured on the server with the bundled fonts' own metrics, wrapped, mad
 
 **A brand needs nothing new.**
 `brandStyle()` works a style out from the colours and fonts a brand already stores, so brand files ([brand-file.md](brand-file.md)) are unchanged and stay compatible.
+A primary or secondary colour that cannot be told from the background becomes a tone between the background and the text there (#615), because a bar or a card drawn in it would not be seen.
 The style is copied into the graphic or the clip: changing a brand changes nothing already made.
 Two of a brand's colours can meet in a design and not read on each other; `readable()` moves the one that is not the brand's ground or text until its words have a contrast of 3, in the style only, never in the design.
 

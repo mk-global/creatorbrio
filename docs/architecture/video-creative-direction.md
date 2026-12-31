@@ -79,6 +79,7 @@ On 2027-01-01, of 116 graphics in a library 100 were neither transitions nor eff
 
 **In a video without film the graphics are the pictures.**
 Wherever none is chosen the viewer sees a plain background with the chapter's title, and the chooser and the director are told so.
+That background is the ground the graphics are drawn on in the brand's look (`groundOf` in `materialize.ts`), unless captions could not be read on it, so the video keeps one design from end to end.
 A scene may then have several graphics, one after another, and one that fills the picture stays until the next line begins (`stay` in `graphics-layout.ts`).
 The app finds no photographs for such a video; a creator can add their own.
 
