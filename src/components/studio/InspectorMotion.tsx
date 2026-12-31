@@ -13,7 +13,7 @@ import { Button } from "@/components/ui/button";
 import type { GraphicView, MotionPreviewView } from "@/lib/video/motion/library-types";
 import { MOTION_LIMITS, type MotionGraphic } from "@/lib/video/motion/types";
 import { layoutFor } from "@/lib/video/motion/layout";
-import { lengthRange, motionOf, refreshed, setGraphicOps } from "@/lib/video/studio/motion-library";
+import { isNewer, lengthRange, motionOf, refreshed, setGraphicOps } from "@/lib/video/studio/motion-library";
 import type { ProductionOp } from "@/lib/video/studio/types";
 import type { GraphicsClip } from "@/types/production";
 import { ReadOnlyParams } from "./InspectorClip";
@@ -59,7 +59,7 @@ export function InspectorMotion({ clip, draft, onDraft }: Props) {
   const frames = duration ?? clip.duration;
   const range = lengthRange(production, clip);
   const change = (next: MotionDraft) => onDraft((next.duration ?? clip.duration) === clip.duration && JSON.stringify(next.graphic) === JSON.stringify(stored) ? null : next);
-  const newer = latest !== null && JSON.stringify(latest.content.design) !== JSON.stringify(graphic.design);
+  const newer = latest !== null && isNewer(graphic, latest.content);
 
   const save = async () => {
     if (!draft || state.busy) return;

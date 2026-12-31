@@ -7,6 +7,7 @@
  * words than the library's.
  */
 import type { PictureRecipe } from "@/types/picture";
+import { shortlisted } from "@/lib/video/shortlist";
 import { STARTERS } from "./starters";
 
 export interface Look {
@@ -42,38 +43,14 @@ export function looksOf(learned: readonly LearnedLook[] = []): Looks {
 /** The most looks one request reads. */
 export const LOOKS_READ = 56;
 
-const COMMON = new Set("a an and are as at be but by for from has have in into is it its of on or so that the their then this to up was what when where which while with you your".split(" "));
-const wordsOf = (text: string): string[] => (text.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []).filter((w) => !COMMON.has(w)).map((w) => w.replace(/(ing|ed|es|s)$/, ""));
-
 /** The looks to read for some words, at most `most`; `keep` are read whatever they are. */
 export function shortlist(looks: Looks, words: string, { most = LOOKS_READ, keep = new Set<string>() }: { most?: number; keep?: ReadonlySet<string> } = {}): Look[] {
-  const all = [...looks.values()];
-  if (all.length <= most) return all;
-  const asked = new Set(wordsOf(words));
-  const scored = all.map((look, at) => {
-    const own = new Set(wordsOf([look.name, look.summary, look.useWhen, look.mood.join(" ")].join(" ")));
-    let score = keep.has(look.id) ? 1_000 : look.favourite ? 2 : 0;
-    for (const w of own) if (asked.has(w)) score++;
-    return { look, at, score };
+  return shortlisted([...looks.values()], words, {
+    most,
+    says: (l) => [l.name, l.summary, l.useWhen, l.mood.join(" ")].join(" "),
+    kind: ({ recipe, energy }) => [recipe.kind, recipe.kind === "transition" ? recipe.mix.shape : recipe.region ? "region" : "whole", energy].join(" "),
+    worth: (l) => (keep.has(l.id) ? Infinity : l.favourite ? 2 : 0),
   });
-  const best = scored.filter((s) => s.score > 0).sort((a, b) => b.score - a.score || a.at - b.at).slice(0, Math.ceil(most * 0.6));
-  const chosen = new Set(best.map((s) => s.look));
-  // Of the rest, one of each kind in turn, so none is out of reach for the words it was described in.
-  const kinds = new Map<string, Look[]>();
-  for (const { look } of scored) {
-    if (chosen.has(look)) continue;
-    const { recipe } = look;
-    const kind = [recipe.kind, recipe.kind === "transition" ? recipe.mix.shape : recipe.region ? "region" : "whole", look.energy].join(" ");
-    kinds.set(kind, [...(kinds.get(kind) ?? []), look]);
-  }
-  while (chosen.size < most && kinds.size > 0) {
-    for (const [kind, rest] of kinds) {
-      chosen.add(rest.shift()!);
-      if (rest.length === 0) kinds.delete(kind);
-      if (chosen.size >= most) break;
-    }
-  }
-  return all.filter((l) => chosen.has(l));
 }
 
 const line = (text: string) => text.replace(/\s+/g, " ").trim();

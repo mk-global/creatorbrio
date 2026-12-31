@@ -4567,7 +4567,7 @@ export class Pass {
     }
     let offered: OfferedGraphic[];
     try {
-      offered = asOfferedAll(offeredGraphics(this.asGraphicsHere((await this.deps.graphics?.()) ?? []), { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, pictures: pictures.length, format }), format, look ?? undefined);
+      offered = asOfferedAll(offeredGraphics(this.asGraphicsHere((await this.deps.graphics?.()) ?? []), { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, pictures: pictures.length, format, ...(this.run.directs ? { suits: true, about: `${brief.objective?.value ?? ""} ${about.map((l) => l.text).join(" ")}` } : {}) }), format, look ?? undefined);
     } catch (error) {
       this.deps.log("graphics_unreadable", { productionId: this.productionId, name: (error as Error)?.name });
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
@@ -4766,7 +4766,7 @@ export class Pass {
       for (const p of own.sort((a, b) => from(b.lines[0].id) - from(a.lines[0].id))) {
         const at = from(p.lines[0].id);
         const seconds = (Math.min(frames, ...begins.filter((b) => b > at)) - at) / format.fps;
-        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, pictures: new Map(pictures.filter((o) => !o.lineIds || p.lines.some((l) => o.lineIds!.includes(l.id))).map((o) => [o.label, o.value])), format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
+        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, pictures: new Map(pictures.filter((o) => !o.lineIds || p.lines.some((l) => o.lineIds!.includes(l.id))).map((o) => [o.label, o.value])), format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds, ...(this.run.directs ? { suits: true } : {}) });
         if (!verdict.ok) {
           refused.push(verdict.rule);
           this.deps.log("graphic_refused", { productionId: this.productionId, graphic: p.offered.graphic.id, rule: verdict.rule });

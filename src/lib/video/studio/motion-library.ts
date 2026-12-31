@@ -8,7 +8,7 @@ import type { LayoutWarning } from "@/lib/video/motion/layout";
 import { contentOf, keepValues, imagesOf, NO_PLACEMENT } from "@/lib/video/motion/design";
 import type { GraphicSummary, JobStage, LibraryTechnique, MonthUsage, MotionCategory, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import { clock, REFERENCE_LIMITS, type Area } from "@/lib/video/motion/reference-types";
-import { MOTION_LIMITS, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
+import { MOTION_LIMITS, OWN_GROUND, type MotionGraphic, type MotionValues } from "@/lib/video/motion/types";
 import { TimeMap } from "@/lib/video/motion/timing";
 import { LIMITS } from "@/lib/video/production/limits";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
@@ -213,6 +213,12 @@ export const setGraphicOps = (production: Production, clipId: string, graphic: M
   ...pictureOps(production, graphic, media),
   { op: "setGraphicParams", clipId, params: graphic as unknown as JsonValue },
 ];
+
+/** Whether the library's design is another than the one in the video, which may stand on a ground of its own there. */
+export function isNewer({ design }: MotionGraphic, latest: MotionContent): boolean {
+  const layers = design.layers[0]?.name === OWN_GROUND ? design.layers.slice(1) : design.layers;
+  return JSON.stringify(latest.design) !== JSON.stringify({ ...design, layers });
+}
 
 /** The library's current design in the place of a clip's, with what the video says and shows kept wherever the design still has a place for it. */
 export function refreshed(graphic: MotionGraphic, latest: MotionContent): MotionGraphic {
