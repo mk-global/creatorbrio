@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from "node:util";
 import type { AspectRatio, Carousel, Slide } from "@/types/carousel";
 import type { BrandPlaybook, LessonNote } from "@/types/playbook";
-import type { BrandColors, BrandConfig, BrandFonts, BrandNarration } from "@/types/brand";
+import type { BrandColors, BrandConfig, BrandFonts, BrandNarration, BrandThumbnails } from "@/types/brand";
 import { readBrandNarration } from "@/lib/brand-narration";
 
 /**
@@ -93,12 +93,14 @@ export function pickSlideUpdate(body: unknown): SlideUpdate {
 
 /** Fields `PUT /api/brand` may change. Timestamps stay server-owned. */
 export type BrandUpdate = Partial<
-  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook">
+  Omit<BrandConfig, "createdAt" | "updatedAt" | "narration" | "playbook" | "thumbnails">
 > & {
   /** Set only through `pickBrandNarration`: a new narration default, or null to remove it. */
   narration?: BrandNarration | null;
   /** Set only through `pickBrandPlaybook`: a new playbook, or null to remove it. */
   playbook?: BrandPlaybook | null;
+  /** Set only through `pickBrandThumbnails`: what the brand wants of its thumbnails, or null to remove it. */
+  thumbnails?: BrandThumbnails | null;
   /** Set only through `pickBrandLessons`: every lesson the brand keeps from now on (#522). */
   lessons?: LessonNote[];
 };

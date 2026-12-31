@@ -8,7 +8,9 @@
  *   (`StudioNav.tsx`): the Overview without one, with its three ways to make a
  *   video and the recent productions; `videos`, every production; `library`,
  *   the Media Library, on one collection with `&collection=<id>`; `motion`,
- *   Motion Graphics (#528), on one graphic with `&graphic=<id>`;
+ *   Motion Graphics (#528), on one graphic with `&graphic=<id>`; `thumbnails`,
+ *   the Thumbnail Library (#609), on one of its views with `&view=` or on one
+ *   thing with `&pattern=`, `&reference=`, `&compare=` or `&template=`;
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
@@ -37,6 +39,7 @@ import { MyVideos } from "./create/MyVideos";
 import { StudioHome } from "./create/StudioHome";
 import { MediaLibrary } from "./library/MediaLibrary";
 import { MotionLibrary } from "./motion/MotionLibrary";
+import { ThumbnailLibrary, VIEWS, type ThumbnailPlace } from "./thumbnails/ThumbnailLibrary";
 import { sectionOf, StudioNav, type StudioSection } from "./StudioNav";
 import { StudioWorkspace } from "./StudioWorkspace";
 import { useStudioApi } from "./workspace";
@@ -134,8 +137,18 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
           onOpenVideo={(id, on) => go({ production: id, view: "edit", ...on })}
         />
       )}
+      {section === "thumbnails" && <ThumbnailLibrary place={thumbnailPlace(params)} onOpen={(place) => go({ section: "thumbnails", ...("view" in place && place.view === "patterns" ? {} : place) })} />}
     </>
   );
+}
+
+/** What of the Thumbnails section an address opens; its patterns unless it names something. */
+function thumbnailPlace(params: { get(name: string): string | null }): ThumbnailPlace {
+  for (const kind of ["pattern", "reference", "compare", "template"] as const) {
+    const id = params.get(kind);
+    if (id) return { [kind]: id } as ThumbnailPlace;
+  }
+  return { view: VIEWS.find((v) => v === params.get("view")) ?? "patterns" };
 }
 
 /** Making a video from footage or a topic: the draft kept for the tab, and its screens in order. */

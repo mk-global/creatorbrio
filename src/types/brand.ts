@@ -53,6 +53,20 @@ export interface BrandNarrationDirection {
   pitchShift?: number;
 }
 
+/** A pattern of the Thumbnail Library, by its id there and its name. */
+export interface BrandPattern {
+  id: string;
+  name: string;
+}
+
+/** What the brand wants of its thumbnails (#609), beside its colours, fonts and style words. */
+export interface BrandThumbnails {
+  /** What makes a thumbnail recognisably this channel's, in the person's words. */
+  direction?: string;
+  prefer?: BrandPattern[];
+  avoid?: BrandPattern[];
+}
+
 export interface BrandConfig {
   name: string;
   colors: BrandColors;
@@ -63,6 +77,7 @@ export interface BrandConfig {
   narration?: BrandNarration;
   /** How the channel's videos tell their stories (#512), copied into each video when it is made. */
   playbook?: BrandPlaybook;
+  thumbnails?: BrandThumbnails;
   createdAt: string;
   updatedAt: string;
 }

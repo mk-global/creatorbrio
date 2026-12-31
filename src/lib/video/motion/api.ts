@@ -257,7 +257,7 @@ const notPicture = (status: number) => errorResponse(status, { code: "not_a_pict
 
 const tooLarge = (max: number) => new HttpFailure(errorResponse(413, { code: "body_too_large", message: `A picture may be at most ${max / 1024 / 1024} MB.` }));
 
-async function bounded(request: Request, max: number): Promise<Buffer> {
+export async function bounded(request: Request, max: number): Promise<Buffer> {
   if (Number(request.headers.get("content-length") ?? 0) > max) {
     await request.body?.cancel().catch(() => undefined);
     throw tooLarge(max);

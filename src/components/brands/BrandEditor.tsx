@@ -19,6 +19,7 @@ import { BrandFileActions } from "./BrandFileActions";
 import { ColorFields, FontField, LogoField, StyleWords } from "./BrandFields";
 import { BrandVoiceFields } from "./BrandVoiceFields";
 import { PlaybookFields } from "./PlaybookFields";
+import { ThumbnailFields } from "./ThumbnailFields";
 import { VoiceAuditions } from "./VoiceAuditions";
 
 /**
@@ -50,8 +51,8 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
   const canSave = draft.name.trim().length > 0 && badColors.length === 0 && narration.ok && playbook.ok && !saving;
 
   const fill = (brand: BrandSettings) => {
-    const { name, colors, fonts, customFonts, logoPath, styleKeywords } = brand;
-    setDraft((d) => ({ ...d, name, colors, fonts, customFonts, logoPath, styleKeywords }));
+    const { name, colors, fonts, customFonts, logoPath, styleKeywords, thumbnails } = brand;
+    setDraft((d) => ({ ...d, name, colors, fonts, customFonts, logoPath, styleKeywords, thumbnails }));
     setVoice(voiceFormOf(brand.narration));
     setPlaybookForm(playbookFormOf(brand.playbook));
     setBadColors([]);
@@ -72,7 +73,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
         headers: { "Content-Type": "application/json" },
         // No narration key at all when nothing is stored and none is set; null removes the stored one.
         // Lessons are sent only after an import, which replaces them: any other save leaves them alone.
-        body: JSON.stringify({ ...draft, narration: narration.narration ?? (existing?.narration ? null : undefined), playbook: playbook.playbook, ...(imported ? { lessons: lessons.map(({ text, example }) => ({ text, example })) } : {}) }),
+        body: JSON.stringify({ ...draft, thumbnails: draft.thumbnails ?? null, narration: narration.narration ?? (existing?.narration ? null : undefined), playbook: playbook.playbook, ...(imported ? { lessons: lessons.map(({ text, example }) => ({ text, example })) } : {}) }),
       });
       const body = (await res.json().catch(() => ({}))) as Brand & { error?: string };
       if (!res.ok) throw new Error(body.error || `Saving failed with status ${res.status}.`);
@@ -152,6 +153,14 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
             </h2>
             <p className="mt-1 text-[14px] text-graphite">A few words Claude reads before every design.</p>
             <StyleWords words={draft.styleKeywords} onChange={(styleKeywords) => setDraft((d) => ({ ...d, styleKeywords }))} />
+          </section>
+
+          <section aria-labelledby="thumbnails">
+            <h2 id="thumbnails" className="type-section">
+              Thumbnails
+            </h2>
+            <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">What this brand wants of its thumbnails, beside the colours, fonts and style words above.</p>
+            <ThumbnailFields value={draft.thumbnails} onChange={(thumbnails) => setDraft((d) => ({ ...d, thumbnails }))} />
           </section>
 
           <section aria-labelledby="voice">

@@ -10,6 +10,7 @@ import { braveKeyConfigured } from "@/lib/research/search";
 import { serverRestartRequired } from "@/lib/server-runtime";
 import { providerCredentialsConfigured } from "@/lib/provider-credentials";
 import { watchConfigured } from "@/lib/video/motion/gemini";
+import { youtubeKey } from "@/lib/video/thumbnails/youtube";
 import { localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 
 /**
@@ -47,6 +48,9 @@ import { localVoiceList, narrationInstallation } from "@/lib/video/narration/con
  * `webVideos.configured` says whether a Gemini key is set (#530), with which
  * public videos can be studied for motion graphics; never the key.
  *
+ * `channelLists.configured` says whether a YouTube key is set (#609), with
+ * which the Thumbnail Library reads a channel's whole list of videos.
+ *
  * `narration.engines` says which narration engines are set up (#347):
  * ElevenLabs when its key is set, the local engine when its loopback address
  * is valid and whisper.cpp, its model and FFmpeg are here to time its words
@@ -72,6 +76,7 @@ export async function GET() {
       },
     },
     webVideos: { configured: watchConfigured() },
+    channelLists: { configured: youtubeKey() !== null },
     narration: { engines: await narration },
   });
 }
