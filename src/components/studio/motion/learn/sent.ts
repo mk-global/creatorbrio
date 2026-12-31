@@ -32,7 +32,7 @@ export function learnSends(web: boolean, seconds: number | null, making: number 
     : seconds === null
       ? "The video is not looked through again. Small pictures of the seconds that show each technique are sent to Claude on your subscription, several techniques in one call."
       : "Small pictures of the whole video are sent to Claude on your subscription. That is done once for each video; what is asked of it later starts from there.";
-  const calls = web ? "" : making === null ? ` That takes about ${about} calls, and what is then made about two for every three techniques.` : ` About ${about} ${about === 1 ? "call" : "calls"} in all.`;
+  const calls = web ? "" : making === null ? (about === 0 ? " What is made takes about two calls for every three techniques." : ` That takes about ${about} calls, and what is then made about two for every three techniques.`) : ` About ${about} ${about === 1 ? "call" : "calls"} in all.`;
   return `${look}${calls} ${TOLD}${making === null ? ` ${LONG}` : ""}`;
 }
 

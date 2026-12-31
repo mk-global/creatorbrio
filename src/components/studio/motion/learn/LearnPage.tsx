@@ -200,7 +200,7 @@ function Studied({ id, atUs, animationId, library, onLibrary, onLearn, onOpen }:
                 </button>
               ))}
             {rest.length > 0 && !searching && !stopped && (
-              <button type="button" className="btn btn-quiet btn-sm ml-auto" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", count: "all", brandId: search?.brandId ?? null })}>
+              <button type="button" className="btn btn-quiet btn-sm ml-auto" disabled={sending !== null} onClick={() => void request("resume", { kind: "search", instruction: "", count: "all", ...(kind && kind !== "asked" ? { areas: [kind] } : {}), brandId: search?.brandId ?? null })}>
                 {rest.length === 1 ? "Make the one that is left" : `Make all ${rest.length} that are left`}
               </button>
             )}

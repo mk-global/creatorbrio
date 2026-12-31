@@ -76,6 +76,7 @@ it("says beside every request that can be asked again what it sends of a video",
 
 it("says what learning sends, and that a video already looked through is not looked through again (#608)", () => {
   expect(learnSends(false, 1_200, null)).toMatch(/^Small pictures of the whole video.*done once for each video.*about 6 calls.*names and descriptions of what your library has.*no total/);
+  expect(learnSends(false, null, null)).toMatch(/^The video is not looked through again\..*in one call\. What is made takes about two calls for every three techniques\..*no total/);
   expect(learnSends(false, null, 3)).toMatch(/^The video is not looked through again\..*About 2 calls in all/);
   expect(learnSends(true, null, 3)).toMatch(/Gemini watches the seconds of each technique.*in one request for each/);
   expect([20, 60, 3_600, 10_800].map((s) => lookEveryForAll(s * S))).toEqual([0.5, 0.5, 1, 1]);

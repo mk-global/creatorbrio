@@ -303,6 +303,14 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     expect(await page.$eval("form select", (s) => (s as HTMLSelectElement).value)).toBe("5");
     expect(await page.$eval("form select", (s) => [...(s as HTMLSelectElement).options].map((o) => o.value))).toEqual(["1", "2", "3", "4", "5", "6", "7", "8", "all"]);
     expect(await page.evaluate(() => document.body.innerText)).not.toContain("There is no total");
+    // Words written and taken back leave the first suggestion with its small number, not the "all" of another.
+    await press("All transitions");
+    await shows("There is no total");
+    await page.focus("form textarea");
+    await page.keyboard.type("x");
+    await page.keyboard.press("Backspace");
+    expect(await page.$eval("form select", (s) => (s as HTMLSelectElement).value)).toBe("5");
+    expect(await page.$$eval('form [aria-pressed="true"]', (all) => all.map((b) => b.textContent))).toEqual(["The most useful"]);
     await press("Every useful technique");
     await shows("There is no total");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/all-choose.png`, fullPage: true });
@@ -323,7 +331,14 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
     // What else it holds is there to be made, and the video is not looked through again.
     await shows("The video is not looked through again.");
-    await press("Make all 2 that are left");
+    await shows("Make all 2 that are left");
+    // With one kind shown, it makes what is left of that kind and nothing else.
+    await press("Transitions 1");
+    await press("Make the one that is left");
+    await shows("One technique: 1 is described in your library", 120_000);
+    await press("All 5");
+    expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(1);
+    await press("Make the one that is left");
     await shows("5 techniques: 3 are ready to use and 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).", 120_000);
     expect(await looks()).toBe(before);
     expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(2);
