@@ -183,7 +183,7 @@ describe.skipIf(MISSING)(`Motion Graphics in the built app${MISSING ? ` (skipped
     await fill("Name", "Iris Vale");
     await drawn("Iris");
     await press("Creative Library");
-    await shows("Your graphics");
+    await shows("Your library");
     await page.goBack();
     await drawn("Iris");
     expect(await page.$$eval("input, textarea", (all) => all.map((e) => (e as HTMLInputElement).value))).toContain("Iris Vale");

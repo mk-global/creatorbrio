@@ -394,7 +394,7 @@ function Back({ onLibrary }: { onLibrary: () => void }) {
   return (
     <button type="button" className="btn btn-ghost btn-sm -ml-3" onClick={onLibrary}>
       <ArrowLeft className="size-4" aria-hidden />
-      Motion Graphics
+      Creative Library
     </button>
   );
 }

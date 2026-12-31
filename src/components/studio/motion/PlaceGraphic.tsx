@@ -80,7 +80,7 @@ export function PlaceGraphic() {
         </span>
         <span className="min-w-0 flex-1">
           <span className="block text-xs font-medium text-foreground">Motion graphic</span>
-          <span className="block text-[11px] leading-4 text-muted-foreground">Choose one from your Motion Graphics library</span>
+          <span className="block text-[11px] leading-4 text-muted-foreground">Choose one from your Creative Library</span>
         </span>
       </button>
       {problem && !choosing && (
