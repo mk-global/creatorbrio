@@ -13,7 +13,9 @@ import { heldLineIds } from "@/lib/video/production/claims";
 import { defaultParams } from "@/lib/video/studio/capability-forms";
 import { runningTime } from "@/lib/video/studio/media-labels";
 import { sceneAt, sceneRanges } from "@/lib/video/studio/story";
-import type { Clip, GraphicsClip, Production, Scene, SourceRange, VideoClip } from "@/types/production";
+import { anchorOf, backgroundClips, findEdits, shotsOf, shownAt, type PictureClip } from "@/lib/video/picture/resolve";
+import type { PictureEdit } from "@/types/picture";
+import type { Clip, GraphicsClip, Production, Scene, SourceRange, StillClip, VideoClip } from "@/types/production";
 import type { MediaUnderstanding } from "@/types/understanding";
 import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
 import type { MusicFile, Refs } from "./changes";
@@ -60,7 +62,29 @@ export function refsOf(doc: Production, context: AssistantContext, music: readon
     clips: new Map([...placedByHand(doc).map((c, i): [string, string] => [`C${i + 1}`, c.id]), ...(clipsOf(doc).some((c) => c.id === context.clipId && !c.sceneId) ? [["selected", context.clipId!] as [string, string]] : [])]),
     music: new Map(music.map((m, i) => [`M${i + 1}`, m])),
     graphics: new Map(graphicsOnScreen(doc).map((id, i) => [`G${i + 1}`, id])),
+    shots: new Map(shotsSeen(doc).map((c, i) => [`P${i + 1}`, anchorOf(c)])),
+    treatments: new Map((doc.timeline.picture ?? []).map((e, i) => [`T${i + 1}`, e.id])),
   };
+}
+
+/** The pictures a viewer sees, in the order they come: each clip that is on top at some time, without the plain background. */
+function shotsSeen(doc: Production): PictureClip[] {
+  const shots = shotsOf(doc);
+  const plain = backgroundClips(doc);
+  return shots.filter((s) => !plain.has(s.clip.id) && [s.clip.start, s.clip.start + (s.clip.duration >> 1), s.clip.start + s.clip.duration - 1].some((f) => shownAt(shots, f) === s)).map((s) => s.clip);
+}
+
+/** The transitions and effects the video has, with where each lies now. */
+function treatmentsInWords(doc: Production, refs: Refs): string[] {
+  const { transitions, effects, idle } = findEdits(doc);
+  const shotLabel = (clipId: string | undefined) => [...(refs.shots ?? [])].find(([, a]) => a.clipId === clipId)?.[0];
+  const about = (e: PictureEdit) => `${nameOf(refs.treatments ?? new Map(), e.id)} ${flat(e.from?.name ?? e.recipe.name)}`;
+  const by = (e: PictureEdit) => `${{ user: "the creator's own", agent: "yours", system: "chosen by automatic production" }[e.by]}${e.why ? `, because ${flat(e.why).replace(/[.]$/, "")}` : ""}`;
+  return [
+    ...transitions.map((t) => `${about(t.edit)}: transition into ${"scene" in t.edit.into ? nameOf(refs.scenes, t.edit.into.scene) : (shotLabel(t.into.clip.id) ?? "a shot")} at ${clock(t.into.clip.start, doc)}, ${t.edit.seconds ?? t.edit.recipe.seconds} s (${by(t.edit)})`),
+    ...effects.map((e) => `${about(e.edit)}: over ${"video" in e.edit.over ? "the whole video" : e.shot ? (shotLabel(e.shot.clip.id) ?? "a shot") : "scenes"} ${clock(e.startFrame, doc)}-${clock(e.startFrame + e.durationFrames, doc)}${e.edit.strength ? `, strength ${e.edit.strength}` : ""} (${by(e.edit)})`),
+    ...idle.map(({ edit, why }) => `${about(edit)}: on nothing now, because ${why}`),
+  ];
 }
 
 /** The motion graphics of the plan that are on the timeline, in the order they come. */
@@ -150,6 +174,8 @@ export interface DigestInput {
   delivered?: Delivered;
   /** Earlier changes of the assistant's that are not in the video any more, and why (#603). */
   gone?: readonly string[];
+  /** The transitions, effects and editing techniques that can be used (#615), as they are read. */
+  library?: string;
   /** Whether the video is made from source footage that can be searched. */
   footage: boolean;
   /** Whether the video's voice says a line in a tone. */
@@ -167,7 +193,7 @@ export function aboutOf(doc: Production, context: AssistantContext): string | nu
   return `${runningTime(Math.floor(context.frame / doc.format.fps) * 1_000_000)}${scene ? `, ${scene.title}` : ""}`;
 }
 
-export function digest({ doc, askedMs, context, refs, watched, turns, findings, asked, footage, tones, typed, last, measured, delivered, gone }: DigestInput): string {
+export function digest({ doc, askedMs, context, refs, watched, turns, findings, asked, footage, tones, typed, last, measured, delivered, gone, library }: DigestInput): string {
   const scenes = doc.storyboard?.scenes ?? [];
   const ranges = sceneRanges(doc);
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines.map((x) => [x.id, x])));
@@ -230,10 +256,16 @@ export function digest({ doc, askedMs, context, refs, watched, turns, findings, 
       const when = begins !== undefined ? ` ${clock(begins, doc)}` : at === undefined ? "" : ` ~${clock(Math.round(at), doc)}`;
       script.push(`  ${nameOf(refs.lines, line.id)}${when}${marks.length > 0 ? ` {${marks.join("; ")}}` : ""}: ${flat(line.text)}${pause ? ` [then ${seconds(pause.ms)} of silence]` : ""}`);
     }
+    const labels = refs.shots;
+    const seen = new Map(labels ? shotsSeen(doc).map((c, i) => [c.id, `P${i + 1}`]) : []);
     const shown = clipsOf(doc)
-      .filter((c): c is VideoClip => c.kind === "video" && c.sceneId === scene.id)
+      .filter((c): c is VideoClip | StillClip => c.sceneId === scene.id && (c.kind === "video" || (labels !== undefined && c.kind === "still" && seen.has(c.id))))
       .sort((a, b) => a.start - b.start)
-      .map((c) => ({ at: clock(c.start, doc), seen: seenIn(notes, c.source) }))
+      .map((c) => {
+        const what = c.kind === "video" ? seenIn(notes, c.source) : c.frameUs === undefined ? "a picture" : `held: ${seenIn(notes, { mediaId: c.mediaId, inUs: c.frameUs, outUs: c.frameUs + 1 }) || "a frame of film"}`;
+        const label = seen.get(c.id);
+        return { at: label ? `${label} ${clock(c.start, doc)} (${secondsAt(c.duration, doc)} s)` : clock(c.start, doc), seen: what || (label ? "not described" : "") };
+      })
       .filter((s) => s.seen !== "");
     const written = clipsOf(doc).filter((c) => c.sceneId === scene.id && c.kind === "graphics").sort((a, b) => a.start - b.start).flatMap((c) => {
       const text = c.kind === "graphics" ? wordsShown(c, doc) : "";
@@ -244,7 +276,13 @@ export function digest({ doc, askedMs, context, refs, watched, turns, findings, 
     const said = delivered?.said.get(scene.id);
     if (said) script.push(`  the film's people say there, or right beside it: ${said}`);
   }
-  out.push(`THE VIDEO AS IT PLAYS (S = scene, L = line${refs.graphics?.size ? ", G = motion graphic" : ""}; ~ times inside a scene are estimates):\n${script.join("\n")}`);
+  out.push(`THE VIDEO AS IT PLAYS (S = scene, L = line${refs.graphics?.size ? ", G = motion graphic" : ""}${refs.shots?.size ? ", P = shot" : ""}; ~ times inside a scene are estimates):\n${script.join("\n")}`);
+
+  const treated = refs.treatments ? treatmentsInWords(doc, refs) : [];
+  if (treated.length > 0) out.push(`TRANSITIONS AND EFFECTS THE VIDEO HAS (T = treatment):\n${treated.join("\n")}`);
+  const wishes = doc.storyboard?.structure?.wishes ?? [];
+  if (refs.shots && wishes.length > 0) out.push(`MOTION GRAPHICS ASKED FOR IN WORDS, which automatic production makes where it can:\n${wishes.map((w) => `- under ${nameOf(refs.lines, w.fromLineId) ?? "a line that is gone"}: ${flat(w.what)}`).join("\n")}`);
+  if (library) out.push(`WHAT YOU CAN PUT ON THE PICTURE:\n${library}`);
 
   const byHand = placedByHand(doc);
   if (byHand.length > 0) out.push(`PLACED BY HAND, OUTSIDE THE SCENES (C = clip):\n${byHand.map((c) => `${nameOf(refs.clips, c.id)} ${clock(c.start, doc)}-${clock(c.start + c.duration, doc)} ${clipInWords(c)}`).join("\n")}`);

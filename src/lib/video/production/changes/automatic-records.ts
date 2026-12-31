@@ -34,6 +34,12 @@ export function automaticRecordIssues(input: unknown): ChangeIssue[] {
 
   const structure = isPlainObject(input.storyboard) ? input.storyboard.structure : undefined;
   if (isPlainObject(structure) && has(structure, "graphics")) refuse("storyboard.structure.graphics", "a motion graphic in the plan");
+  const picture = isPlainObject(input.timeline) ? input.timeline.picture : undefined;
+  if (Array.isArray(picture)) {
+    picture.forEach((edit, i) => {
+      if (isPlainObject(edit) && edit.by === "system") refuse(at(at(at("timeline", "picture"), i), "by"), "a transition or effect automatic production chose");
+    });
+  }
   const tracks = isPlainObject(input.timeline) ? input.timeline.tracks : undefined;
   if (Array.isArray(tracks)) {
     tracks.forEach((track, i) => {

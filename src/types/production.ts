@@ -420,6 +420,16 @@ export interface StoryStructure {
   music?: VideoMusic;
   /** The motion graphics automatic production chose (#531). Only it chooses them; the engine keeps what a person then changed (`syncPlannedGraphics`). */
   graphics?: PlannedGraphic[];
+  /** The motion graphics the creator asked for in words (#615). Automatic production answers each as it chooses any other, by the same rules of evidence, or says why it could not. */
+  wishes?: GraphicWish[];
+}
+
+/** A motion graphic asked for in words, for some lines of one narrated scene. */
+export interface GraphicWish {
+  id: string;
+  fromLineId: string;
+  toLineId: string;
+  what: string;
 }
 
 /**

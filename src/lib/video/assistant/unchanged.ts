@@ -6,6 +6,7 @@
 import type { Clip, Production, Scene } from "@/types/production";
 import type { Change, Refs } from "./changes";
 import { handMusic } from "@/lib/video/studio/media-placement";
+import { findShot, shotsOf } from "@/lib/video/picture/resolve";
 import { linesOf } from "./draft";
 
 const of = <T extends { lineId?: string }>(list: readonly T[] | undefined, lineId: string): T[] => (list ?? []).filter((x) => x.lineId === lineId);
@@ -41,6 +42,17 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     const entry = doc.storyboard?.structure?.graphics?.find((g) => g.id === refs.graphics?.get(change.graphic) && !g.removed);
     return entry ? JSON.stringify(entry) : null;
   }
+  if (change.do === "adjust" || change.do === "remove_treatment") {
+    const edit = doc.timeline.picture?.find((e) => e.id === refs.treatments?.get(change.treatment));
+    return edit ? JSON.stringify(edit) : null;
+  }
+  if (change.do === "transition" || change.do === "effect") {
+    const [label, edits] = [change.do === "transition" ? change.into : change.over, doc.timeline.picture ?? []];
+    const anchor = refs.shots?.get(label);
+    const scene = refs.scenes.get(label);
+    if (anchor ? !findShot(shotsOf(doc), anchor) : label !== "all" && !scenes.some((s) => s.id === scene)) return null;
+    return JSON.stringify(edits.filter((e) => (e.kind === "transition" ? change.do === "transition" && ("scene" in e.into ? e.into.scene === scene : e.into.clip.clipId === anchor?.clipId) : change.do === "effect" && "clip" in e.over && e.over.clip.clipId === anchor?.clipId)));
+  }
   if (change.do === "ending") return JSON.stringify(direction?.ending ?? null);
   if (change.do === "episode_labels") return JSON.stringify(direction?.episodes ?? false);
   if (change.do === "music") return JSON.stringify([doc.storyboard?.structure?.music ?? null, handMusic(doc).map((c) => ({ ...c, start: undefined, provenance: undefined }))]);
@@ -50,7 +62,7 @@ export function replacedBy(doc: Production, change: Change, refs: Refs): string 
     if (!line || !scene) return null;
     const picture = [of(scene.cut?.footage, line.id), of(scene.visual.pictures, line.id)];
     const pause = of(scene.cut?.pauses, line.id);
-    const own = { pause, tone: line.delivery ?? null, rewrite: line.delivery ?? null, footage: picture, card: picture, plain_picture: picture, remove_line: [picture, pause, line.delivery ?? null], add_line: null, caption_words: line.spoken ?? null }[change.do];
+    const own = { pause, tone: line.delivery ?? null, rewrite: line.delivery ?? null, footage: picture, card: picture, plain_picture: picture, remove_line: [picture, pause, line.delivery ?? null], add_line: null, caption_words: line.spoken ?? null, add_graphic: [doc.storyboard?.structure?.graphics?.filter((g) => g.fromLineId === line.id && !g.removed) ?? [], doc.storyboard?.structure?.wishes?.filter((w) => w.fromLineId === line.id) ?? []] }[change.do];
     return JSON.stringify([line.text, own]);
   }
   const scene = scenes.find((s) => s.id === (change.scene === null ? null : refs.scenes.get(change.scene)));

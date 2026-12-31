@@ -56,6 +56,8 @@ export interface GraphicsLine {
   claims: readonly CitedClaim[];
   /** Whether this call may put a graphic on it; otherwise it is there to be read. */
   asked: boolean;
+  /** What the creator asked to have shown there (#615). */
+  wish?: string;
 }
 
 const SEEN_CHARS = 160;
@@ -258,6 +260,9 @@ export const GRAPHICS_EDITOR_SYSTEM_PROMPT = editorPrompt(EDITOR_BY_MOMENT);
 /** What the editor is told in a run that goes by what each shot shows (#602). */
 export const GRAPHICS_EDITOR_BY_SHOT_PROMPT = editorPrompt(EDITOR_BY_SHOT);
 
+/** Added where the creator asked for a graphic in words (#615). */
+export const WISHED_GRAPHICS_ADDENDUM = `Under some lines it says "the creator asks for a graphic here", with what they want to see. They decided that these lines get one, so put it there when a design can show it truthfully: on those lines, or a run that holds them. Whether it is needed is not yours to ask, only which design serves it best and what it may say. What they ask for is a wish and no source: every rule on what a graphic says still holds, so take the words, names and figures from the lines, the claims and the quotes alone. When no design can show it with those, leave it out.`;
+
 export const GRAPHICS_EDITOR_SCHEMA = {
   type: "object",
   additionalProperties: false,
@@ -323,6 +328,7 @@ function scriptPart({ instruction, scenes, taken, fromFootage }: Pick<GraphicsRe
       const cited = line.claims.map((c) => claims.get(c.id)!.label);
       const notes = [...(taken.has(line.id) ? ["taken"] : line.asked ? ["choose"] : []), ...(cited.length > 0 ? [`cites ${cited.join(", ")}`] : []), ...(line.asked && !taken.has(line.id) ? [`${Math.floor(left)} s to the end of the scene`] : [])];
       out.push(`  ${labels.get(line)}${notes.length > 0 ? ` [${notes.join("; ")}]` : ""} narrator, ${line.seconds.toFixed(0)} s: ${oneLine(line.text)}`);
+      if (line.wish) out.push(`    the creator asks for a graphic here: ${oneLine(line.wish)}`);
       if (line.shows) out.push(`    on screen: ${oneLine(line.shows)}`);
     }
   }

@@ -23,6 +23,7 @@
  *   clips change there is not outside anything.
  */
 
+import type { PictureEdit } from "@/types/picture";
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
 import { captionIsTheirs } from "../caption-source";
 import type { ScopeTarget } from "./targets";
@@ -106,6 +107,11 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
   const cues = new Set(of("music-cue").map((t) => t.sceneId));
   const fields = new Set(of("package-field").map((t) => `${t.deliverableId}\n${t.field}`));
 
+  /** A transition into a scene of the scope, or an effect on nothing but such scenes, is part of it (#615). */
+  const touches = (e: PictureEdit) => {
+    const about = e.kind === "transition" ? ("scene" in e.into ? e.into.scene : e.into.clip.sceneId) : "clip" in e.over ? e.over.clip.sceneId : "scenes" in e.over && e.over.scenes.from === e.over.scenes.to ? e.over.scenes.from : undefined;
+    return about !== undefined && scenes.has(about);
+  };
   const inScope = (s: { sceneId?: string }) => s.sceneId !== undefined && scenes.has(s.sceneId);
   const scopeScenes = doc.storyboard?.scenes.filter((s) => scenes.has(s.id)) ?? [];
   const otherScenes = doc.storyboard?.scenes.filter((s) => !scenes.has(s.id)) ?? [];
@@ -141,6 +147,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
     },
     timeline: {
       ...doc.timeline,
+      picture: doc.timeline.picture?.filter((e) => !touches(e)),
       tracks: doc.timeline.tracks.map((t) => ({
         ...t,
         clips: (t.clips as Clip[])

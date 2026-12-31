@@ -8,6 +8,7 @@
  */
 import { heldBy, type HistoryStep, type ProductionOp, type ScenePatch } from "@/lib/video/production/changes";
 import { layoutOps, shownLabel, type Layout } from "../autopilot/materialize";
+import type { PictureEdit } from "@/types/picture";
 import type { Clip, Production, Scene, Script, ScriptLine, StoryStructure } from "@/types/production";
 
 export interface Draft {
@@ -18,6 +19,8 @@ export interface Draft {
   structure: StoryStructure | null;
   /** Clips the person made that they asked to take away. */
   clips: Set<string>;
+  /** The transitions and effects on the picture (#615). */
+  picture: PictureEdit[];
   /** Media the plan now needs in the production, with its label (#559). */
   media: Map<string, string>;
 }
@@ -30,6 +33,7 @@ export function draftOf(doc: Production): Draft {
     scenes: structuredClone(doc.storyboard?.scenes ?? []),
     structure: structuredClone(doc.storyboard?.structure ?? null),
     clips: new Set(),
+    picture: structuredClone(doc.timeline.picture ?? []),
     media: new Map(),
   };
 }
@@ -223,5 +227,6 @@ export function draftOps(draft: Draft, replace: ReadonlySet<string> = new Set())
   if (!same(doc.script?.chapters ?? [], draft.chapters)) ops.push({ op: "setScriptChapters", chapters: draft.chapters });
   for (const [mediaId, label] of draft.media) if (!doc.media.some((m) => m.mediaId === mediaId)) ops.push({ op: "addMedia", media: { mediaId, role: "music", label } });
   if (!same(doc.storyboard?.structure ?? null, draft.structure)) ops.push({ op: "setStoryStructure", structure: draft.structure });
+  if (!same(doc.timeline.picture ?? [], draft.picture)) ops.push({ op: "setPictureEdits", edits: draft.picture });
   return ops;
 }

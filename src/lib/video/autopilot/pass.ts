@@ -43,8 +43,8 @@ import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import { eventsOffered, picturesIn, picturesOffered, type AloneIn, type OfferedPicture } from "./graphics-pictures";
 import { aloneAmong, shotsOnScreen, shotsSeen, timesAlone } from "./people-on-screen";
 import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type PeopleSeen, type SaidLine } from "./graphics-layout";
-import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
-import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withTheirChanges, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, WISHED_GRAPHICS_ADDENDUM, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withTheirChanges, wishesOn, wishesRefused, wishRefusedFinding, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
 import { imagesOf } from "@/lib/video/motion/design";
 import { besideFilm, filmStyle, type FilmStyle, lookBesideFilm } from "@/lib/video/motion/film-look";
@@ -4433,6 +4433,18 @@ export class Pass {
       if (chosen) [graphics, bought] = [chosen, true];
     }
     graphics = await this.checkedOverFilm(graphics, buy);
+    if ((structure.wishes ?? []).length > 0) {
+      const answered = new Map(records);
+      if (bought) {
+        for (const { sceneId } of plan.asks) {
+          const kept = await this.deps.ledger.readStep(this.graphicsFingerprint(sceneId).fingerprint);
+          if (kept?.status === "succeeded" && isGraphicsRecord(kept.proposal)) answered.set(sceneId, kept.proposal);
+        }
+      }
+      const { doc } = this;
+      const then = { ...doc, storyboard: { ...doc.storyboard!, structure: { ...structure, graphics } } };
+      this.findings.push(...wishesRefused(then, answered).map((w) => wishRefusedFinding(doc, w)));
+    }
     if (canonicalJson(graphics) === canonicalJson(structure.graphics ?? [])) {
       if (!bought && plan.asks.length === 0 && records.size > 0) this.report("choose-graphics", this.productionId, "reused", "unchanged", started);
       return;
@@ -4530,7 +4542,7 @@ export class Pass {
     const paid = kept?.status === "succeeded" ? { output: kept.proposal, costUsd: 0, model: kept.model ?? "" } : null;
     this.covered((paid ? 0 : this.deps.runtime.route("footage.editor").capUsd) + this.deps.runtime.route("verifier").capUsd);
     const call = { fingerprint: tries, step: { kind: "choose-graphics" as const, unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd: this.cost } };
-    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
+    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}${scenes.some((s) => s.kind === "narrator" && s.lines.some((l) => l.wish)) ? `\n\n${WISHED_GRAPHICS_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
     const answer = parseGraphicsChoice(editor.output, inReach);
     if (!answer) {
       this.report("choose-graphics", this.productionId, "skipped", "the answer was not in the requested shape", started, editor.costUsd, editor.model);
@@ -4793,6 +4805,7 @@ export class Pass {
     const text = new Map(this.scriptLines().map((l) => [l.id, l]));
     const asked = new Set(plan.asks.flatMap((a) => a.lines.map((l) => l.lineId)));
     const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
+    const wishes = wishesOn(this.doc);
     return (this.doc.storyboard?.scenes ?? []).map((scene): GraphicsScene => {
       const { id: sceneId, title } = scene;
       if (hasQuotedLine(this.doc, scene) || momentOf(scene)) return { kind: "dialogue", sceneId, title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id)?.text ?? "" })) };
@@ -4801,7 +4814,7 @@ export class Pass {
         kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
         lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
           const shows = film.get(sceneId)?.over(from, to);
-          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
+          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(asked.has(lineId) && wishes.has(lineId) ? { wish: wishes.get(lineId)!.what } : {}), ...(shows ? { shows } : {}) };
         }),
         has: [
           ...(this.run.source ? [] : [`a card with the title "${title}" on a plain ground, no film`]),

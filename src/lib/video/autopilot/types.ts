@@ -95,6 +95,12 @@ export interface RunRecord {
   /** Whether motion graphics are chosen for what the narrator says (#531). Set when the run starts: one started before has none. */
   choosesGraphics?: true;
   /**
+   * Whether the finished cut is directed before it is rendered (#615): one look at the whole of it decides where a
+   * transition, an effect, a graphic, a pause or nothing serves the viewer. Set when the run starts and never added
+   * later, so an earlier video keeps the pictures it has.
+   */
+  directs?: true;
+  /**
    * The source collection a narrated run researches (#407): its transcripts,
    * read through the source library, instead of the web. Set when the run
    * starts and kept for its life, like the pipeline; the production document

@@ -1,0 +1,194 @@
+/**
+ * What the assistant can put on a video's picture (#615): transitions,
+ * effects and motion graphics asked for in words. The plan and the timeline
+ * are synthetic; nothing is drawn here.
+ */
+import { describe, expect, it } from "vitest";
+
+import { readChange, work, type Change, type Finder, type Refs } from "@/lib/video/assistant/changes";
+import { digest, refsOf } from "@/lib/video/assistant/digest";
+import { changedScenes, draftOf, draftOps } from "@/lib/video/assistant/draft";
+import { creativeLibraryOf, libraryInWords } from "@/lib/video/assistant/looks";
+import { placed, placesShown, placesWanted } from "@/lib/video/assistant/places";
+import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
+import { looksOf, shortlist, type Look } from "@/lib/video/picture/catalogue";
+import { applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import type { Production } from "@/types/production";
+
+const AT = "2027-01-01T10:00:00.000Z";
+const FILM = "a".repeat(64);
+const LINES: Array<[string, string]> = [["line-1", "The bakery opens at four."], ["line-2", "Then the oven fails."], ["line-3", "Nobody hears of it until noon."]];
+
+function apply(history: ProductionHistory, ops: ProductionOp[], by: "user" | "system" = "user", id = `cs-${history.current.revision}`): ProductionHistory {
+  const out = applyToHistory(history, { id, baseRevision: history.current.revision, at: AT, by, summary: "Synthetic", ops });
+  if (out.result.status !== "applied") throw new Error(JSON.stringify(out.result));
+  return out.history;
+}
+const scene = (id: string, lineIds: string[]) => ({
+  id, title: `Title of ${id}`, purpose: "point" as const, scriptLineIds: lineIds, durationTargetMs: { min: 4_000, max: 4_000 },
+  visual: { mode: "title-card" as const, description: "Synthetic", layers: [] }, audio: { sfx: [] }, captions: { emphasisWordIds: [] }, slots: [], frames: [],
+});
+
+/** Three scenes, a line each; the first shows two shots, the others one. */
+function video(): ProductionHistory {
+  const created = createHistory(newAutopilotProduction({ id: "prod-bakery", name: "The bakery", instruction: "A bakery's worst morning.", brandId: "default", format: "youtube", at: AT, fromCollection: true }));
+  if (!created.ok) throw new Error(JSON.stringify(created.result));
+  const history = apply(created.history, [
+    { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } },
+    { op: "initScript", origin: "generated" },
+    { op: "addScriptSection", section: { id: "sec-1", role: "hook", lines: [] }, afterSectionId: null },
+    ...LINES.map(([id, text], i): ProductionOp => ({ op: "insertScriptLine", sectionId: "sec-1", afterLineId: i === 0 ? null : LINES[i - 1][0], line: { id, speaker: "narrator", text, claimIds: [], estimatedMs: 3_000 } })),
+    { op: "initStoryboard", storyboardId: "board-1" },
+    ...LINES.map(([id], i): ProductionOp => ({ op: "addScene", scene: scene(`scene-${i + 1}`, [id]), afterSceneId: i === 0 ? null : `scene-${i}` })),
+    { op: "setStoryStructure", structure: { pattern: "story", hookSceneId: "scene-1", targetDurationMs: 60_000, rationale: "Synthetic", direction: { filmSound: "quiet", dialogueCaptions: true, ending: null } } },
+  ]);
+  const doc = structuredClone(history.current);
+  const { fps } = doc.format;
+  const track = doc.timeline.tracks.find((t) => t.kind === "video")!;
+  const shots: Array<[string, string, number, number]> = [["clip-a", "scene-1", 0, 2], ["clip-b", "scene-1", 2, 2], ["clip-c", "scene-2", 4, 4], ["clip-d", "scene-3", 8, 4]];
+  track.clips = shots.map(([id, sceneId, at, s], i) => ({ kind: "video", id, start: at * fps, duration: s * fps, sceneId, source: { mediaId: FILM, inUs: (100 + i * 50) * 1_000_000, outUs: (100 + i * 50 + s) * 1_000_000 }, provenance: { by: "user", changeSetId: "cs-0" } })) as never;
+  return { ...history, current: doc };
+}
+
+const NONE = {} as Finder;
+const LOOKS = looksOf();
+let n = 0;
+async function make(doc: Production, changes: Change[], refs: Refs = refsOf(doc, {}), graphics = true) {
+  const draft = draftOf(doc);
+  const worked = await work(draft, changes, refs, new Map(), NONE, { newId: (prefix) => `${prefix}-${++n}`, usedFilm: [], speechMs: () => 3_000, tones: false, looks: LOOKS, graphics });
+  return { draft, ...worked, ops: draftOps(draft) };
+}
+const read = (value: unknown): Change => {
+  const r = readChange(value);
+  if (!r.ok) throw new Error(r.message);
+  return r.change;
+};
+const dissolve = (into: string, more: object = {}) => read({ do: "transition", into, look: "starter-dissolve", seconds: null, why: "Hours have passed.", ...more });
+
+describe("transitions and effects asked for in words (#615)", () => {
+  it("puts one on the picture as one step, moves nothing, and is taken back whole", async () => {
+    const history = video();
+    const made = await make(history.current, [dissolve("S2"), read({ do: "effect", over: "P1", look: "starter-old-film", strength: 0.6, why: "It was years ago." })]);
+    expect(made.problems).toEqual([]);
+    expect(made.changes).toEqual(["Dissolve into “Then the oven fails.”", "Old film over the shot at “The bakery opens at four.”"]);
+    expect(changedScenes(made.draft).size).toBe(0);
+    expect(made.ops.map((o) => o.op)).toEqual(["setPictureEdits"]);
+    const after = apply(history, made.ops, "user", "cs-look");
+    expect(after.current.timeline.picture).toMatchObject([
+      { kind: "transition", into: { scene: "scene-2" }, by: "user", why: "Hours have passed.", from: { id: "starter-dissolve", name: "Dissolve" } },
+      { kind: "effect", over: { clip: { clipId: "clip-a", sceneId: "scene-1", film: { mediaId: FILM, us: 101_000_000 } } }, strength: 0.6 },
+    ]);
+    expect(after.current.timeline.tracks).toEqual(history.current.timeline.tracks);
+    const back = undo(after, { changeSetId: "cs-undo", at: AT });
+    expect(back.history.current.timeline.picture).toBeUndefined();
+  });
+
+  it("puts another in place of the one on the same cut, by its scene or by its shot, and changes or removes the one that is named", async () => {
+    let history = video();
+    history = apply(history, (await make(history.current, [dissolve("S2"), dissolve("P2")])).ops);
+    const again = await make(history.current, [read({ do: "transition", into: "P3", look: "starter-soft-wipe", seconds: 0.6 })]);
+    expect(again.draft.picture.map((e) => [e.from?.name, "seconds" in e ? e.seconds : undefined])).toEqual([["Dissolve", undefined], ["Soft wipe", 0.6]]);
+    history = apply(history, again.ops);
+    const refs = refsOf(history.current, {});
+    const changed = await make(history.current, [read({ do: "adjust", treatment: "T2", look: "starter-dip-to-black" }), read({ do: "remove_treatment", treatment: "T1" })], refs);
+    expect(changed.changes).toEqual(["Dip to black in place of Soft wipe at “Then the oven fails.”", "Dissolve at “The bakery opens at four.” is gone"]);
+    // What it was shortened to belonged to the look that is gone.
+    expect(changed.draft.picture).toHaveLength(1);
+    expect(changed.draft.picture[0]).not.toHaveProperty("seconds");
+    const same = await make(history.current, [read({ do: "adjust", treatment: "T1" })], refs);
+    expect(same).toMatchObject({ changes: [], idle: [{ at: 0 }], ops: [] });
+  });
+
+  it("refuses what is not there, what cannot lie there, and an effect that has lost its thing", async () => {
+    const { current } = video();
+    const wrong = await make(current, [
+      dissolve("S9"),
+      dissolve("S2", { look: "starter-spotlight" }),
+      dissolve("S2", { look: "technique-of-nobody" }),
+      read({ do: "effect", over: "P1", look: "starter-spotlight", at: "the ring", why: "" }),
+      read({ do: "effect", over: "S1", look: "starter-spotlight", at: "the ring", why: "" }),
+      read({ do: "adjust", treatment: "T1", strength: 0.5 }),
+    ]);
+    expect(wrong.failed).toEqual([0, 1, 2, 3, 4, 5]);
+    expect(wrong.problems[3]).toContain("could not be found in that shot");
+    expect(wrong.ops).toEqual([]);
+    for (const bad of [{ do: "transition", into: "S2", look: "x", seconds: 9 }, { do: "effect", over: "P1", look: "x", strength: 4 }, { do: "transition", look: "x" }, { do: "add_graphic", line: "L1", what: "" }]) expect(readChange(bad).ok).toBe(false);
+  });
+
+  it("finds in the picture what an effect is about, and has no place for what is not there", async () => {
+    const { current } = video();
+    const refs = refsOf(current, {});
+    const changes = [read({ do: "effect", over: "P1", look: "starter-spotlight", at: "the oven door", why: "" }), read({ do: "effect", over: "P3", look: "starter-magnifier", at: "a coin", why: "" }), read({ do: "effect", over: "S1", look: "starter-old-film", at: null, why: "" })];
+    const wanted = placesWanted(current, changes, refs);
+    const asked: number[] = [];
+    const shown = await placesShown(current, wanted, async ({ us }) => (asked.push(us), Buffer.from("jpeg")), new AbortController().signal);
+    expect(shown.filter((b) => b.type === "image")).toHaveLength(6);
+    expect(Math.min(...asked)).toBeGreaterThan(100_000_000);
+    placed(wanted, { places: { "1": { x: 0.31, y: 0.62 }, "2": null } });
+    const made = await make(current, changes, refs);
+    expect(made.failed).toEqual([1]);
+    expect(made.draft.picture[0]).toMatchObject({ point: { x: 0.31, y: 0.62 }, from: { id: "starter-spotlight" } });
+    placed(wanted, { places: { "1": { x: 4, y: 0.62 } } });
+    expect((changes[0] as { point?: unknown }).point).toBeNull();
+  });
+
+  it("is not put over what the person did to the same picture since it was thought of", async () => {
+    let history = video();
+    const refs = refsOf(history.current, {});
+    const change = dissolve("S2");
+    const was = replacedBy(history.current, change, refs);
+    expect(unchanged(history.current, change, refs, was)).toBe(true);
+    history = apply(history, (await make(history.current, [dissolve("S2", { look: "starter-iris" })])).ops);
+    expect(unchanged(history.current, change, refs, was)).toBe(false);
+    expect(replacedBy(history.current, read({ do: "remove_treatment", treatment: "T4" }), refs)).toBeNull();
+  });
+
+  it("asks for a motion graphic without making one, and never on the film's own words or in a scene edited by hand", async () => {
+    const history = video();
+    // A scene is the creator's until automatic production has made it.
+    const theirs = await make(history.current, [read({ do: "add_graphic", line: "L1", what: "The hour" })]);
+    expect(theirs.problems[0]).toContain("by hand");
+    const doc = structuredClone(history.current);
+    for (const t of doc.timeline.tracks) t.clips = [];
+    for (const s of doc.storyboard!.scenes) s.provenance = { by: "system", changeSetId: "cs-0" } as never;
+    const made = await make(doc, [read({ do: "add_graphic", line: "L1", to: null, what: "The hour the bakery opens" })]);
+    expect(made.problems).toEqual([]);
+    expect(made.draft.structure!.wishes).toMatchObject([{ fromLineId: "line-1", toLineId: "line-1", what: "The hour the bakery opens" }]);
+    expect(made.draft.structure!.graphics).toBeUndefined();
+    expect((await make(doc, [read({ do: "add_graphic", line: "L1", to: "L3", what: "All" })])).problems[0]).toContain("same scene");
+    expect((await make(doc, [read({ do: "add_graphic", line: "L1", what: "All" })], undefined, false)).problems[0]).toContain("before motion graphics");
+  });
+
+  it("tells the model what each shot is, what lies on the picture and what can be put there", async () => {
+    let history = video();
+    history = apply(history, (await make(history.current, [dissolve("S2")])).ops);
+    const { current: doc } = history;
+    const refs = refsOf(doc, {});
+    const base = { doc, askedMs: doc.brief.targetDurationMs, context: {}, watched: [], turns: [], findings: [], asked: "Look", footage: true, tones: false, typed: new Set<string>(), last: null } as const;
+    const text = digest({ ...base, refs, library: libraryInWords(creativeLibraryOf([]), "a memory") });
+    expect(text).toContain("P3 0:04.0 (4 s)");
+    expect(text).toContain("T1 Dissolve: transition into S2 at 0:04.0, 1 s (the creator's own, because Hours have passed)");
+    expect(text).toContain("- starter-dissolve: Dissolve (1 s, calm).");
+    // As it was for a look at a video from before.
+    const before = digest({ ...base, refs: { ...refs, shots: undefined, treatments: undefined } });
+    expect(before).not.toMatch(/P1 |TRANSITIONS|WHAT YOU CAN/);
+  });
+});
+
+describe("a library of any size is read in bounds (#615)", () => {
+  const many = new Map<string, Look>([...LOOKS].concat(Array.from({ length: 900 }, (_, i) => {
+    const base = [...LOOKS.values()][i % LOOKS.size];
+    return [`technique-${i}`, { ...base, id: `technique-${i}`, name: i === 700 ? "Ledger page turns" : `Look ${i}`, summary: i === 700 ? "The page of an account book turns." : "A look." }];
+  })));
+
+  it("reads those that answer the words, those already used and some of every kind", () => {
+    const read = shortlist(many, "open the accounts book at the page", { keep: new Set(["technique-333"]) });
+    const ids = read.map((l) => l.id);
+    expect(read.length).toBeLessThanOrEqual(56);
+    expect(ids).toEqual(expect.arrayContaining(["technique-700", "technique-333"]));
+    const kinds = (looks: Iterable<Look>) => new Set([...looks].map((l) => (l.recipe.kind === "transition" ? l.recipe.mix.shape : "effect")));
+    expect(kinds(read)).toEqual(kinds(many.values()));
+    expect(shortlist(LOOKS, "anything")).toHaveLength(LOOKS.size);
+  });
+});

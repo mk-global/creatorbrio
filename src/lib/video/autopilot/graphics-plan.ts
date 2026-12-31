@@ -19,7 +19,7 @@ import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { LIMITS } from "@/lib/video/production/limits";
 import { graphicBasis, sameWords } from "@/lib/video/production/planned-graphics";
 import { isPlanned } from "@/lib/video/production/scene-span";
-import type { Clip, PlannedGraphic, Production } from "@/types/production";
+import type { Clip, GraphicWish, PlannedGraphic, Production } from "@/types/production";
 import { sameSubject } from "./earlier-work";
 import type { Finding } from "./types";
 
@@ -28,6 +28,32 @@ export interface AskedLine {
   lineId: string;
   text: string;
   basis: string;
+}
+
+/** What a line is known by with a creator's wish on it (#615): one asked about before is asked about again for the wish, once. */
+const wished = (basis: string, wish: GraphicWish | undefined): string => (wish ? createHash("sha256").update(canonicalJson([basis, wish.id, wish.what])).digest("hex") : basis);
+
+/** The wish for a motion graphic each line has, the latest one. */
+export const wishesOn = (doc: Production): Map<string, GraphicWish> =>
+  new Map(
+    (doc.storyboard?.structure?.wishes ?? []).flatMap((wish) => {
+      const ids = doc.storyboard!.scenes.find((s) => s.scriptLineIds.includes(wish.fromLineId))?.scriptLineIds ?? [];
+      const [from, to] = [ids.indexOf(wish.fromLineId), ids.indexOf(wish.toLineId)];
+      return from >= 0 && to >= from ? ids.slice(from, to + 1).map((id) => [id, wish] as const) : [];
+    })
+  );
+
+/** The wishes that were answered without a graphic, while their lines say what they said then. */
+export function wishesRefused(doc: Production, records: ReadonlyMap<string, GraphicsRecord>): GraphicWish[] {
+  const on = wishesOn(doc);
+  const shown = new Set((doc.storyboard?.structure?.graphics ?? []).map((g) => g.id));
+  return [...new Set(on.values())].filter((wish) => {
+    const scene = doc.storyboard!.scenes.find((s) => s.scriptLineIds.includes(wish.fromLineId))!;
+    const record = records.get(scene.id);
+    const lines = scene.scriptLineIds.filter((id) => on.get(id) === wish);
+    const entries = lines.map((id) => record?.asked.findLast((a) => a.lineId === id && a.basis === wished(graphicBasis(doc, id, id) ?? "", wish)));
+    return entries.every((e) => e !== undefined) && !(record?.graphics ?? []).some((g) => shown.has(g.id) && entries.some((e) => e!.chosen.includes(g.id)) && (lines.includes(g.fromLineId) || lines.includes(g.toLineId)));
+  });
 }
 
 /** What the ledger keeps for a scene. What was asked and chosen before stays, so going back to earlier words buys nothing. */
@@ -88,7 +114,9 @@ export function planGraphics(doc: Production, scenes: readonly OpenScene[], reco
     return ids.slice(ids.indexOf(fromLineId), ids.indexOf(toLineId) + 1);
   };
   const current = (g: PlannedGraphic) => graphicBasis(doc, g.fromLineId, g.toLineId) === g.basis;
-  const asked = (lineId: string): AskedLine => ({ lineId, text: text.get(lineId)!, basis: graphicBasis(doc, lineId, lineId)! });
+  const wishes = wishesOn(doc);
+  const asked = (lineId: string): AskedLine => ({ lineId, text: text.get(lineId)!, basis: wished(graphicBasis(doc, lineId, lineId)!, wishes.get(lineId)) });
+  const isAnswered = (sceneId: string, lineId: string) => records.get(sceneId)?.asked.some((a) => a.lineId === lineId && a.basis === asked(lineId).basis) ?? false;
 
   const taken = new Set<string>();
   const take = (g: PlannedGraphic) => linesOf(g).forEach((id) => taken.add(id));
@@ -96,7 +124,9 @@ export function planGraphics(doc: Production, scenes: readonly OpenScene[], reco
   const lapsed: PlannedGraphic[] = [];
   const kept = planned.filter((entry) => {
     if (entry.removed) {
-      if (current(entry)) take(entry);
+      // Asked for there since: the no was to the one that was taken away.
+      const scene = sceneOf.get(entry.fromLineId);
+      if (current(entry) && !(scene && linesOf(entry).some((id) => wishes.has(id)))) take(entry);
       return true;
     }
     const scene = sceneOf.get(entry.fromLineId);
@@ -144,7 +174,7 @@ export function planGraphics(doc: Production, scenes: readonly OpenScene[], reco
       const own = linesOf(g);
       return own.every((id) => lineIds.includes(id)) && own.some((id) => unasked.has(id) && record!.asked.findLast((a) => a.lineId === id)?.chosen.includes(g.id));
     });
-    const about = new Set([...open, ...lost].flatMap(linesOf));
+    const about = new Set([...[...open, ...lost].flatMap(linesOf), ...free.filter((id) => wishes.has(id) && !isAnswered(sceneId, id))]);
     const lines = record && !anew ? free.filter((id) => about.has(id)) : free;
     if (lines.length > 0) asks.push({ sceneId, lines: lines.map(asked), lapsed: open, anew, record });
   }
@@ -220,6 +250,15 @@ export const wordsKeptFinding = (doc: Production, { fromLineId, toLineId, graphi
   sceneId: doc.storyboard?.scenes.find((s) => s.scriptLineIds.includes(fromLineId))?.id,
   lineIds: [...new Set([fromLineId, toLineId])],
   message: `the motion graphic "${graphic.from?.name ?? "without a name"}" keeps the words you gave it, and what the narrator says there has changed since: check that it still fits`,
+});
+
+/** What is said of a graphic the creator asked for and did not get. */
+export const wishRefusedFinding = (doc: Production, { fromLineId, toLineId, what }: GraphicWish): Finding => ({
+  code: "graphic_wish_refused",
+  severity: "info",
+  sceneId: doc.storyboard?.scenes.find((s) => s.scriptLineIds.includes(fromLineId))?.id,
+  lineIds: [...new Set([fromLineId, toLineId])],
+  message: `the motion graphic you asked for (${what.length > 120 ? `${what.slice(0, 120)}...` : what}) was not made: no graphic of the library could show it with only what the lines and their sources say; ask for something else there, or add one from Motion Graphics`,
 });
 
 /** Why a graphic read again over other film is left out: what the reader said was wrong, which need not be the film. A verdict kept before reasons were has none. */

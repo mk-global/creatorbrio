@@ -57,7 +57,7 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
   array(issues, o.scenes, at(path, "scenes"), C.scenes)?.forEach((s, i) => checkScene(issues, s, at(at(path, "scenes"), i)));
   if (o.structure !== null) {
     const sp = at(path, "structure");
-    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction", "music", "graphics"]);
+    const st = shape(issues, o.structure, sp, ["pattern", "hookSceneId", "targetDurationMs", "rationale"], ["plan", "direction", "music", "graphics", "wishes"]);
     if (st) {
       oneOf(issues, st.pattern, at(sp, "pattern"), STORY_PATTERNS);
       id(issues, st.hookSceneId, at(sp, "hookSceneId"));
@@ -69,6 +69,15 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
       }
       if (has(st, "direction")) checkDirection(issues, st.direction, at(sp, "direction"));
       if (has(st, "music")) checkMusic(issues, st.music, at(sp, "music"));
+      if (has(st, "wishes")) {
+        array(issues, st.wishes, at(sp, "wishes"), C.graphics)?.forEach((v, i) => {
+          const p = at(at(sp, "wishes"), i);
+          const w = shape(issues, v, p, ["id", "fromLineId", "toLineId", "what"]);
+          if (!w) return;
+          for (const key of ["id", "fromLineId", "toLineId"] as const) id(issues, w[key], at(p, key));
+          text(issues, w.what, at(p, "what"), 400);
+        });
+      }
       if (has(st, "graphics")) array(issues, st.graphics, at(sp, "graphics"), C.graphics)?.forEach((g, i) => checkPlannedGraphic(issues, g, at(at(sp, "graphics"), i)));
     }
   }
