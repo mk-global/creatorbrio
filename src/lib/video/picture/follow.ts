@@ -51,7 +51,7 @@ export function followTrim(doc: Doc, on: ReadonlySet<string>, clip: PictureClip,
 function partOf(track: number | PictureKey[], a: number, b: number): number | PictureKey[] {
   if (typeof track === "number") return track;
   if (b <= a) return channelAt(track, 0, a);
-  const key = (t: number, ease?: PictureKey["ease"]): PictureKey => ({ t: (t - a) / (b - a), v: channelAt(track, 0, t), ...(ease ? { ease } : {}) });
+  const key = (t: number, ease?: PictureKey["ease"]): PictureKey => ({ t: t >= b ? 1 : Math.min(1, (t - a) / (b - a)), v: channelAt(track, 0, t), ...(ease ? { ease } : {}) });
   const stops = [a, ...track.map((k) => k.t).filter((t) => t > a && t < b), b];
   const part = (steps: number) =>
     stops.flatMap((to, i): PictureKey[] => {
@@ -66,12 +66,25 @@ function partOf(track: number | PictureKey[], a: number, b: number): number | Pi
   const close = part(4);
   return close.length <= RECIPE_LIMITS.keys ? close : part(1).slice(0, RECIPE_LIMITS.keys);
 }
-const recipePart = (recipe: EffectRecipe, a: number, b: number): EffectRecipe => ({
+/** What an effect does from `a` to `b` of its time, as an effect of its own that neither comes nor leaves where it was cut. */
+export const recipePart = (recipe: EffectRecipe, a: number, b: number): EffectRecipe => ({
   ...recipe,
   ...(a > 0 ? { comes: 0 } : {}),
   ...(b < 1 ? { leaves: 0 } : {}),
   layer: { ...recipe.layer, channels: Object.fromEntries(Object.entries(recipe.layer.channels).map(([name, track]) => [name, partOf(track, a, b)])) as PictureChannels },
 });
+
+/** Two parts of one effect as one again, the first of them `share` of the time. */
+export function recipeJoined(first: EffectRecipe, second: EffectRecipe, share: number): EffectRecipe {
+  const channel = (a: number | PictureKey[], b: number | PictureKey[] | undefined): number | PictureKey[] => {
+    if (b === undefined || (typeof a === "number" && a === b)) return a;
+    const keys = (track: number | PictureKey[]): PictureKey[] => (typeof track === "number" ? [{ t: 0, v: track }, { t: 1, v: track }] : track);
+    const [left, right] = [keys(a).map((k) => ({ ...k, t: k.t * share })), keys(b).map((k) => ({ ...k, t: Math.min(1, share + k.t * (1 - share)) }))];
+    const joined = [...left, ...right.filter((k) => k.t > left[left.length - 1].t)];
+    return joined.length <= RECIPE_LIMITS.keys ? joined : a;
+  };
+  return { ...first, leaves: second.leaves, layer: { ...first.layer, channels: Object.fromEntries(Object.entries(first.layer.channels).map(([name, track]) => [name, channel(track, second.layer.channels[name])])) as PictureChannels } };
+}
 
 /** After a clip became two that show the same film: a transition stays on the cut it was put on, and an effect goes on across the new one as if it were not there. */
 export function followSplit(doc: Doc, on: ReadonlySet<string>, left: PictureClip, right: PictureClip): void {
@@ -91,6 +104,6 @@ export function followSplit(doc: Doc, on: ReadonlySet<string>, left: PictureClip
     if (was.from >= left.duration) return [second];
     if (made >= room) return [first];
     const [frames, n] = [Math.max(1, to - was.from - 1), left.duration - was.from];
-    return [{ ...first, recipe: recipePart(e.recipe, 0, (n - 1) / frames) }, { ...second, id: `${right.id}-look${made++}`, recipe: recipePart(e.recipe, n / frames, 1) }];
+    return [{ ...first, recipe: recipePart(e.recipe, 0, (n - 1) / frames) }, { ...second, id: `look-${right.id.slice(-50)}-${++made}`, recipe: recipePart(e.recipe, n / frames, 1) }];
   });
 }

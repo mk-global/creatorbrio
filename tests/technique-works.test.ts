@@ -45,6 +45,13 @@ beforeEach(async () => {
 });
 
 describe("making described techniques usable (#615)", () => {
+  it("asks about each once when two ask at the same time", async () => {
+    for (const name of ["Melt", "Beat"]) await make(name);
+    answer = byName({ Melt: { is: "how", how: "Let it go slowly." }, Beat: { is: "how", how: "Leave silence." } });
+    expect((await Promise.all([go(), go()])).sort()).toEqual([0, 2]);
+    expect(calls).toHaveLength(1);
+  });
+
   it("keeps what can be drawn, what is done by cutting and what cannot be, and asks about each once", async () => {
     for (const [name, area] of [["Melt", "transition"], ["Beat", "editing"], ["Fold", "transition"]] as const) await make(name, area);
     answer = byName({ Melt: { is: "recipe", recipe: RECIPE, misses: "The grain is not there." }, Beat: { is: "how", how: "Leave silence after the line." }, Fold: { is: "cannot", cannot: "It needs people cut out of the film." } });

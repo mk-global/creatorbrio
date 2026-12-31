@@ -128,8 +128,19 @@ export async function worksOf(techniques: readonly LibraryTechnique[], caller: M
 /** Whether a technique is still to be read, or could not be made when the editor could do less. */
 export const unread = (t: LibraryTechnique): boolean => !t.works || (t.works.version < WORKS_VERSION && Boolean(t.works.cannot || t.works.misses));
 
+let reading: Promise<unknown> = Promise.resolve();
+/** One reading at a time, for all that ask: one that waited finds only what the other left, so nothing is asked about twice. */
+export function makeUsable(caller: MotionCaller, signal: AbortSignal, onDone?: (read: number, of: number) => void): Promise<number> {
+  const mine = reading.then(() => {
+    signal.throwIfAborted();
+    return readOpen(caller, signal, onDone);
+  });
+  reading = mine.catch(() => undefined);
+  return mine;
+}
+
 /** Reads every technique that was not, a few calls at a time, each kept as it comes. Answers how many were read; the first failure is thrown once the others have ended. */
-export async function makeUsable(caller: MotionCaller, signal: AbortSignal, onDone: (read: number, of: number) => void = () => undefined): Promise<number> {
+async function readOpen(caller: MotionCaller, signal: AbortSignal, onDone: (read: number, of: number) => void = () => undefined): Promise<number> {
   const open = (await listTechniques()).filter(unread);
   const calls = Array.from({ length: Math.ceil(open.length / TOGETHER) }, (_, i) => open.slice(i * TOGETHER, (i + 1) * TOGETHER));
   let read = 0;

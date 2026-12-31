@@ -670,7 +670,8 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         const spanOf = (id: string) => draft.structure!.graphics?.filter((g) => g.id === id).map((g) => [ids.indexOf(g.fromLineId), ids.indexOf(g.toLineId)])[0];
         for (const id of before.flatMap((w) => w.instead ?? [])) {
           const span = spanOf(id);
-          if (span && !instead.some((other) => spanOf(other)![0] <= span[1] && spanOf(other)![1] >= span[0])) instead.push(id);
+          const meets = (other: string) => spanOf(other)![0] <= span![1] && spanOf(other)![1] >= span![0];
+          if (span && !instead.some(meets) && !draft.structure.graphics?.some((g) => !g.removed && meets(g.id))) instead.push(id);
         }
         draft.structure.wishes = [...others, { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what, ...(instead.length > 0 ? { instead } : {}) }];
         done.push(`A motion graphic is asked for under ${quoted(line!.text)}: ${short(change.what, 120)}`);

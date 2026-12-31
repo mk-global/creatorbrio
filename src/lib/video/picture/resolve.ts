@@ -75,6 +75,9 @@ export interface FoundEdits {
 }
 
 export const GONE = "the shot it was made for is not in the video any more";
+const DOUBLE = "the same effect is already on this shot";
+/** Whether two effects are the same technique, whatever was set on each. */
+export const sameLook = (a: EffectEdit, b: EffectEdit): boolean => (a.from?.id ?? a.recipe.name) === (b.from?.id ?? b.recipe.name);
 const NO_SCENE = "the scene it was made for is not in the video any more";
 
 export function findEdits(doc: Pick<Production, "timeline" | "storyboard" | "format">, edits: readonly PictureEdit[] = doc.timeline.picture ?? []): FoundEdits {
@@ -122,6 +125,19 @@ export function findEdits(doc: Pick<Production, "timeline" | "storyboard" | "for
         continue;
       }
       const frames = Math.min(shot.clip.duration - from, edit.over.seconds === undefined ? Infinity : Math.max(1, Math.round(edit.over.seconds * fps)));
+      // The parts of a shot that was split have one each: where one part is left alone, only its own is drawn.
+      const start = shot.clip.start + from;
+      const twin = out.effects.findIndex((e) => e.shot?.clip.id === shot.clip.id && sameLook(e.edit, edit) && e.startFrame < start + frames && start < e.startFrame + e.durationFrames);
+      if (twin >= 0) {
+        const other = out.effects[twin].edit;
+        const own = (e: EffectEdit) => "clip" in e.over && e.over.clip.clipId === shot.clip.id;
+        if (own(other) || !own(edit)) {
+          idle(DOUBLE);
+          continue;
+        }
+        out.effects.splice(twin, 1);
+        out.idle.push({ edit: other, why: DOUBLE });
+      }
       out.effects.push({ edit, shot, startFrame: shot.clip.start + from, durationFrames: frames });
     } else {
       const ids = (doc.storyboard?.scenes ?? []).map((s) => s.id);

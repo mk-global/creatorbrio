@@ -131,6 +131,24 @@ describe("a transition or effect set by hand (#615)", () => {
     }
   });
 
+  it("is drawn once on what is left of a shot that was split, whichever part goes", () => {
+    const doc = film();
+    const now = stored(doc, planLook(doc, clipOf(doc, "b"), look("starter-push-in"), "look-1"));
+    const split = (at: number) => cut(now, { op: "splitClip", clipId: "b", atFrame: at, newClipId: "b2" });
+    const without = (id: string, at: number) => placedIn(cut(split(at), { op: "removeClip", clipId: id, ripple: false }));
+    expect(without("b2", 110)).toEqual({ transitions: [], effects: [["b", 60, 50]], idle: 1 });
+    expect(without("b", 70)).toEqual({ transitions: [], effects: [["b2", 70, 50]], idle: 1 });
+  });
+
+  it("can be split anywhere, with every effect the library begins with", () => {
+    const doc = film();
+    for (const [id, l] of looks) {
+      if (l.recipe.kind !== "effect") continue;
+      const now = stored(doc, planLook(doc, clipOf(doc, "b"), l, "look-1"));
+      for (let at = 61; at < 120; at++) expect(placedIn(cut(now, { op: "splitClip", clipId: "b", atFrame: at, newClipId: "b2" })).effects, `${id} ${at}`).toHaveLength(2);
+    }
+  });
+
   it("leaves out an effect whose part of the shot is cut away, and keeps the time of one that stays", () => {
     const doc = film();
     const now = stored(doc, planLook(doc, clipOf(doc, "b"), look("starter-old-film"), "look-1"));

@@ -29,6 +29,7 @@ It names its shot by the clip and by the film it shows, or a scene, or the whole
 So it follows its shot when the cut moves or automatic production makes the scene's clips again.
 A trim or a split changes what film a clip shows, so the operation itself tells its transitions and effects anew (`picture/follow.ts`): a transition stays on its own cut, and an effect goes on across a split as if it were not there.
 An effect whose part of the shot is cut away goes with it, and Undo brings both back.
+A frame held in a treated shot keeps the look its moment had (`studio/hold-looks.ts`), and returning to motion puts the whole look back.
 When its film has left the video it lies on nothing, is never drawn on what came in its place, and the editor says why.
 
 **A transition moves nothing.**
