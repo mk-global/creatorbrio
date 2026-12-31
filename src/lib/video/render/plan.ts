@@ -11,6 +11,7 @@
  */
 import type { MediaPicture } from "@/lib/video/capabilities/types";
 import type { CapabilityCall, FrameRate } from "@/types/production";
+import type { EffectRecipe, TransitionRecipe } from "@/types/picture";
 import type { ExportProfileId } from "./profile";
 
 export const PLAN_VERSION = 1;
@@ -25,6 +26,8 @@ export interface RenderPlan {
   durationFrames: number;
   /** Picture layers, bottom to top. Where none covers a frame the output is black. */
   video: VideoLayer[];
+  /** How some of those pictures are treated (#615); absent when all are shown as they are. `drawingAt` (`picture/drawing.ts`) says what is drawn at a frame. */
+  picture?: PlanPicture;
   /** Every sound in the mix, in no particular order. */
   audio: AudioSource[];
   /** Front graphics in drawing order, bottom to top. */
@@ -104,6 +107,41 @@ export interface VideoLayer {
   framing?: FrameWindow[];
 }
 
+export interface PlanPicture {
+  transitions: PlanTransition[];
+  /** In the order they are laid over one another. */
+  effects: PlanEffect[];
+}
+
+/** A transition over a cut (#615). It moves no clip: the frames it needs beyond the cut are more of the same film. */
+export interface PlanTransition {
+  id: string;
+  /** The track it is drawn on: the upper of the two pictures'. */
+  trackIndex: number;
+  startFrame: number;
+  durationFrames: number;
+  recipe: TransitionRecipe;
+  strength: number;
+  point?: { x: number; y: number };
+  /** The outgoing clip and the last frame of its film that may be shown, counted from the clip's start; null when there is nothing before the cut. */
+  from: { clipId: string; until: number } | null;
+  /** The incoming clip and the first frame of its film that may be shown: 0 or before. */
+  to: { clipId: string; since: number };
+}
+
+/** An effect over some frames of a track: of one clip, or of every clip there but those named. */
+export interface PlanEffect {
+  id: string;
+  trackIndex: number;
+  clipId?: string;
+  not?: string[];
+  startFrame: number;
+  durationFrames: number;
+  recipe: EffectRecipe;
+  strength: number;
+  point?: { x: number; y: number };
+}
+
 /** One point of a piecewise-linear gain envelope; gain is linear amplitude (1 = unchanged). */
 export interface GainPoint {
   atUs: number;
@@ -175,11 +213,11 @@ export interface CompileIssue {
 /**
  * Something the plan leaves out that a person would otherwise wonder about,
  * which does not stop the export: a narration take that is not heard (#348),
- * or a graphic whose lines no longer bear it out (#531), with why, naming its
- * clip.
+ * a graphic whose lines no longer bear it out (#531), or a transition or
+ * effect that is on nothing now (#615), with why, naming its clip or itself.
  */
 export interface CompileNotice {
-  code: "narration_not_heard" | "graphic_withheld";
+  code: "narration_not_heard" | "graphic_withheld" | "picture_edit_idle";
   path: string;
   message: string;
   clipId: string;

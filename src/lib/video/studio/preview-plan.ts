@@ -37,6 +37,11 @@ export interface PreviewElement {
   held?: true;
   /** The picture this element draws, if any. */
   layer: VideoLayer | null;
+  /**
+   * The timeline frames its picture is needed at when a transition shows it beyond its own cut (#615), and the first and
+   * last frame of its film that may be shown, counted from the clip's start. Its sound keeps to the clip: its envelope is 0 outside.
+   */
+  seen?: { from: number; to: number; since: number; until: number };
   /** The sound this element plays, if any; a `<video>` without one is muted. */
   sound: AudioSource | null;
 }
@@ -44,8 +49,19 @@ export interface PreviewElement {
 /** The export's `SELECT_TOLERANCE_US`, stated here so the page does not load the export's code. */
 export const HELD_TOLERANCE_US = 100;
 
+/** What a plan's transitions show of a clip beyond its own frames. */
+function seenBy(plan: Pick<RenderPlan, "picture">, layer: VideoLayer): PreviewElement["seen"] {
+  const end = layer.startFrame + layer.durationFrames;
+  const seen = { from: layer.startFrame, to: end, since: 0, until: layer.durationFrames - 1 };
+  for (const t of plan.picture?.transitions ?? []) {
+    if (t.from?.clipId === layer.clipId) Object.assign(seen, { to: Math.max(seen.to, t.startFrame + t.durationFrames), until: t.from.until });
+    if (t.to.clipId === layer.clipId) Object.assign(seen, { from: Math.min(seen.from, t.startFrame), since: t.to.since });
+  }
+  return seen.from < layer.startFrame || seen.to > end ? seen : undefined;
+}
+
 /** One element per clip: picture layers bottom to top, then sound-only clips. */
-export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inputs">): PreviewElement[] {
+export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inputs" | "picture">): PreviewElement[] {
   const sounds = new Map(plan.audio.map((s) => [s.clipId, s]));
   const kinds = new Map(plan.inputs.map((i) => [i.mediaId, i.kind]));
   const pictures = [...plan.video].sort((a, b) => a.trackIndex - b.trackIndex);
@@ -53,6 +69,7 @@ export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inpu
     const still = layer.kind === "still";
     const held = still && layer.sourceInUs !== undefined;
     const image = still && !held;
+    const seen = seenBy(plan, layer);
     return {
       clipId: layer.clipId,
       mediaId: layer.mediaId,
@@ -62,6 +79,7 @@ export function previewElements(plan: Pick<RenderPlan, "video" | "audio" | "inpu
       durationFrames: layer.durationFrames,
       ...(image ? {} : { sourceInUs: layer.sourceInUs ?? 0 }),
       ...(held ? { held } : {}),
+      ...(seen ? { seen } : {}),
       layer,
       sound: still ? null : (sounds.get(layer.clipId) ?? null),
     };
@@ -89,6 +107,19 @@ export function activeAt(clip: { startFrame: number; durationFrames: number }, f
   return frame >= clip.startFrame && frame < clip.startFrame + clip.durationFrames;
 }
 
+/** True when an element's picture is needed at `frame`: for its own cut, or for a transition beside it. */
+export function neededAt(element: Pick<PreviewElement, "startFrame" | "durationFrames" | "seen">, frame: number): boolean {
+  return element.seen ? frame >= element.seen.from && frame < element.seen.to : activeAt(element, frame);
+}
+
+/** True while a transition shows an element's picture standing still, its film having no more to show there. */
+export function standsAt(element: Pick<PreviewElement, "startFrame" | "seen">, frame: number): boolean {
+  const own = frame - element.startFrame;
+  return element.seen !== undefined && (own < element.seen.since || own > element.seen.until);
+}
+
+const firstFrame = (element: Pick<PreviewElement, "startFrame" | "seen">) => element.seen?.from ?? element.startFrame;
+
 /** Seconds of preload before a clip starts, so its element has data when the cut arrives. */
 export const PRELOAD_SECONDS = 2;
 
@@ -99,7 +130,7 @@ export const PRELOAD_SECONDS = 2;
  */
 export function mountedAt(elements: readonly PreviewElement[], frame: number, fps: number): PreviewElement[] {
   const ahead = Math.ceil(PRELOAD_SECONDS * fps);
-  return elements.filter((e) => activeAt(e, frame) || (e.startFrame > frame && e.startFrame <= frame + ahead));
+  return elements.filter((e) => neededAt(e, frame) || (firstFrame(e) > frame && firstFrame(e) <= frame + ahead));
 }
 
 /**
@@ -124,12 +155,16 @@ export function targetMediaSeconds(element: Pick<PreviewElement, "sourceInUs" | 
  */
 export function elementTarget(element: PreviewElement, frame: number, seconds: number, fps: number, mediaSeconds = Infinity): number {
   if (element.held) return Math.min(targetMediaSeconds(element, seconds, fps), mediaSeconds);
-  return activeAt(element, frame) ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
+  const { seen, startFrame } = element;
+  if (!seen) return activeAt(element, frame) ? targetMediaSeconds(element, seconds, fps) : (element.sourceInUs ?? 0) / 1e6;
+  // Waiting, it stands on the first frame it will show; film a transition may not show is never gone into.
+  const at = neededAt(element, frame) ? seconds : seen.from / fps;
+  return targetMediaSeconds(element, Math.max((startFrame + seen.since) / fps, Math.min((startFrame + seen.until) / fps, at)), fps);
 }
 
 /** True when the clip is not on the playhead yet but its first frame comes within `leadSeconds` of `seconds`. */
-export function startsWithin(element: Pick<PreviewElement, "startFrame">, seconds: number, fps: number, leadSeconds: number): boolean {
-  const until = element.startFrame / fps - seconds;
+export function startsWithin(element: Pick<PreviewElement, "startFrame" | "seen">, seconds: number, fps: number, leadSeconds: number): boolean {
+  const until = firstFrame(element) / fps - seconds;
   return until > 0 && until <= leadSeconds;
 }
 

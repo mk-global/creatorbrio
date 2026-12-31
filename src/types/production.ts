@@ -15,6 +15,7 @@
 import type { AssetRelationship, BriefItem, BriefValue } from "./creative-brief";
 import type { MotionCategory } from "@/lib/video/motion/library-types";
 import type { MotionGraphic } from "@/lib/video/motion/types";
+import type { PictureEdit } from "./picture";
 import type { VideoPlaybook } from "./playbook";
 import type { ResearchDossier } from "./research";
 
@@ -40,10 +41,11 @@ import type { ResearchDossier } from "./research";
  * (#531) adds the motion graphics chosen for it (`StoryStructure.graphics`,
  * `GraphicsClip.plannedAt`) and how its brand likes them
  * (`brief.playbook.graphics`); version 16 (#587) adds the episode labels to a
- * video's direction (`VideoDirection.episodes`).
+ * video's direction (`VideoDirection.episodes`); version 17 (#615) adds the
+ * video's transitions and effects (`Timeline.picture`).
  * Older documents migrate unchanged.
  */
-export const PRODUCTION_SCHEMA_VERSION = 16 as const;
+export const PRODUCTION_SCHEMA_VERSION = 17 as const;
 
 export const WORKFLOWS = ["footage", "script", "hybrid"] as const;
 export type Workflow = (typeof WORKFLOWS)[number];
@@ -645,6 +647,8 @@ export interface Timeline {
   captions: { presetId: string | null; hidden: boolean } | null;
   audio: { masterLufs: number; ducking: DuckingPolicy };
   markers: Marker[];
+  /** The video's transitions and effects (#615), each kept with what it is about and found again in the timeline when it is drawn (`picture/resolve.ts`). */
+  picture?: PictureEdit[];
 }
 
 export interface DuckingPolicy {

@@ -6,7 +6,7 @@
  * computes a box any other way.
  */
 import { windowAt } from "@/lib/video/render/placement";
-import { layerBox, type CoverPlacement, type FrameWindow, type LayerBox } from "@/lib/video/render/plan";
+import { layerBox, type CoverPlacement, type FrameWindow, type LayerBox, type VideoLayer } from "@/lib/video/render/plan";
 
 export interface Size {
   width: number;
@@ -39,6 +39,12 @@ export function fitCanvas(panel: Size, canvas: Size): CanvasFit {
 export function scaledLayerBox(placement: CoverPlacement, scale: number): LayerBox {
   const box = layerBox(placement);
   return { left: box.left * scale, top: box.top * scale, width: box.width * scale, height: box.height * scale };
+}
+
+/** The part of a layer's whole picture that fills the canvas at `frame` of its clip, in shares of the picture (#615): what the element's box and transform show. */
+export function sourceWindow({ placement, framing }: Pick<VideoLayer, "placement" | "framing">, canvas: Size, frame: number): [number, number, number, number] {
+  const w = framing ? windowAt(framing, frame) : { x: placement.offsetX, y: placement.offsetY, width: canvas.width, height: canvas.height };
+  return [w.x / placement.scaledWidth, w.y / placement.scaledHeight, w.width / placement.scaledWidth, w.height / placement.scaledHeight];
 }
 
 /**

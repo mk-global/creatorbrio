@@ -19,7 +19,7 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import type { Writable } from "node:stream";
+import type { Readable, Writable } from "node:stream";
 import crossSpawn from "cross-spawn";
 import { withoutProviderSecrets } from "@/lib/provider-secrets";
 
@@ -148,6 +148,8 @@ export interface RunOptions {
   signal?: AbortSignal;
   /** Receives stdout as it arrives instead of keeping it; `maxStdout` still bounds the total. */
   onStdout?: (chunk: Buffer) => void;
+  /** Hands stdout over as a stream instead of keeping it, for output that must be read no faster than it is used; `maxStdout` does not bound it. */
+  stdout?: (output: Readable) => void;
   /**
    * Gives the tool a stdin pipe and hands it over as soon as the tool starts,
    * for streaming input (e.g. `-i pipe:0`). Write errors on it (the tool has
@@ -199,7 +201,8 @@ export function runTool(tool: Tool, args: string[], options: RunOptions): Promis
     const onAbort = () => finish(new ToolError("aborted", `${tool} was cancelled`));
     if (options.signal?.aborted) return finish(new ToolError("aborted", `${tool} was cancelled`));
     options.signal?.addEventListener("abort", onAbort);
-    child.stdout?.on("data", (chunk: Buffer) => {
+    if (options.stdout && child.stdout) options.stdout(child.stdout);
+    else child.stdout?.on("data", (chunk: Buffer) => {
       outBytes += chunk.length;
       if (outBytes > maxStdout) return finish(new ToolError("failed", `${tool} produced more output than expected`));
       if (options.onStdout) options.onStdout(chunk);

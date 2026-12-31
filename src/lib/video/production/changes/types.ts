@@ -42,6 +42,7 @@ import type {
   HookOption,
   Production,
 } from "@/types/production";
+import type { PictureEdit } from "@/types/picture";
 import type { BriefItem, BriefValue } from "@/types/creative-brief";
 import type { AdmissionIssue } from "../primitives";
 import type { ScopeTarget } from "./targets";
@@ -165,6 +166,11 @@ export type ProductionOp =
    * automatic production made shows the script's lines; once it is the person's it shows its own words.
    */
   | { op: "keepCaptionWords"; clipId: string }
+  /**
+   * The video's whole list of transitions and effects (#615). Who made each is the engine's to say: one that is new or
+   * different is whoever's the change set is, and automatic production cannot change or take away a person's.
+   */
+  | { op: "setPictureEdits"; edits: PictureEdit[] }
   | { op: "addMarker"; marker: Omit<Marker, "by"> }
   | { op: "removeMarker"; markerId: string }
   // review

@@ -16,6 +16,7 @@ import { activeAt, mountedAt, previewElements } from "@/lib/video/studio/preview
 import { mediaReadiness } from "@/lib/video/studio/preview-status";
 import type { MediaView } from "@/lib/video/studio/types";
 import { PreviewMedia } from "./PreviewMedia";
+import { PreviewPictures } from "./PreviewPictures";
 import { PreviewOverlay } from "./PreviewOverlay";
 import { usePreviewSync } from "./PreviewSync";
 
@@ -77,6 +78,7 @@ export function PreviewStage({ plan, overlay, playhead, playheadState, media }: 
               register={register}
             />
           ))}
+          <PreviewPictures plan={plan} playhead={playhead} />
           <PreviewOverlay overlay={overlay} fps={canvas.fps} canvas={canvas} scale={fit.scale} playhead={playhead} frame={frame} playing={playheadState.playing} />
         </div>
       )}

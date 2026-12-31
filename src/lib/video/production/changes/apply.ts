@@ -25,6 +25,8 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
+import { isPlainObject } from "../primitives";
+import { canonicalJson } from "./realization";
 import { splitFraming, stretchFraming } from "../framing";
 import { framesToSourceSpanUs } from "../time";
 import { captionTexts } from "../caption-source";
@@ -483,6 +485,18 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       // What a locked scene's caption shows never changes, and keeping its words would show them instead of the script.
       if (doc.storyboard?.scenes.find((s) => s.id === clip.sceneId)?.status === "locked") fail("forbidden", `${path}.clipId`, "a locked scene's caption cannot change");
       clip.provenance = stamp(state);
+      return;
+    }
+    case "setPictureEdits": {
+      const stored = new Map((doc.timeline.picture ?? []).map((e) => [e.id, e]));
+      const { by } = state.changeSet;
+      const edits = op.edits.map((edit) => {
+        const was = isPlainObject(edit) ? stored.get(edit.id) : undefined;
+        return was && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was) ? was : { ...copy(edit), by };
+      });
+      if (by === "system" && [...stored.values()].some((e) => e.by !== "system" && !edits.includes(e))) fail("forbidden", `${path}.edits`, "automatic production does not change a transition or effect that is a person's");
+      if (edits.length > 0) doc.timeline.picture = edits;
+      else delete doc.timeline.picture;
       return;
     }
     case "addMarker":

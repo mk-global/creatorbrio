@@ -61,7 +61,7 @@ export interface RenderManifest {
   internalOnly: boolean;
   /** The video, caption sidecars and `credits.txt` when there is one; the manifest cannot carry its own hash. */
   outputs: RenderOutput[];
-  timings: { overlayMs: number; videoMs: number; audioMs: number; executeMs: number; verifyMs: number };
+  timings: { /** Drawing transitions and effects (#615). */ picturesMs?: number; overlayMs: number; videoMs: number; audioMs: number; executeMs: number; verifyMs: number };
   createdAt: string;
 }
 
@@ -113,6 +113,7 @@ export function buildManifest(input: ManifestInput): RenderManifest {
     internalOnly: input.credits.internalOnly,
     outputs: input.outputs.map((o) => ({ name: o.name, sha256: o.sha256, bytes: o.bytes })),
     timings: {
+      ...(execution.timings.picturesMs === undefined ? {} : { picturesMs: execution.timings.picturesMs }),
       overlayMs: execution.timings.overlayMs,
       videoMs: execution.timings.videoMs,
       audioMs: execution.timings.audioMs,

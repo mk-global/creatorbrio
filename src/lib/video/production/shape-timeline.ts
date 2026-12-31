@@ -36,6 +36,7 @@ import {
   type Rec,
 } from "./primitives";
 import { MAX_SOURCE_US, MAX_SPEED, MIN_SPEED } from "./time";
+import { checkRecipe, RECIPE_LIMITS } from "@/lib/video/picture/recipe";
 
 const T = LIMITS.text;
 const C = LIMITS.count;
@@ -239,10 +240,81 @@ function checkTrack(issues: Issues, value: unknown, path: string): void {
   );
 }
 
+function checkAnchor(issues: Issues, value: unknown, path: string): void {
+  const o = shape(issues, value, path, ["clipId"], ["sceneId", "film"]);
+  if (!o) return;
+  id(issues, o.clipId, at(path, "clipId"));
+  if (has(o, "sceneId")) id(issues, o.sceneId, at(path, "sceneId"));
+  if (!has(o, "film")) return;
+  const film = shape(issues, o.film, at(path, "film"), ["mediaId", "us"]);
+  if (!film) return;
+  sha256(issues, film.mediaId, at(at(path, "film"), "mediaId"));
+  int(issues, film.us, at(at(path, "film"), "us"), 0, MAX_SOURCE_US);
+}
+
+/** A video's transitions and effects (#615): each a whole treatment with what it is about. */
+export function checkPictureEdits(issues: Issues, value: unknown, path: string): void {
+  const seen = new Set<unknown>();
+  array(issues, value, path, C.pictureEdits)?.forEach((e, i) => {
+    const p = at(path, i);
+    if (!isPlainObject(e)) return issues.add(p, "not_object", "expected a transition or an effect");
+    if (!oneOf(issues, e.kind, at(p, "kind"), ["transition", "effect"])) return;
+    const own = e.kind === "transition" ? (["into", "seconds"] as const) : (["over"] as const);
+    const o = shape(issues, e, p, ["id", "kind", "by", "recipe", own[0]], ["strength", "point", "why", "from", ...own.slice(1)]);
+    if (!o) return;
+    if (id(issues, o.id, at(p, "id"))) {
+      if (seen.has(o.id)) issues.add(at(p, "id"), "duplicate_id", "another transition or effect has this id");
+      seen.add(o.id);
+    }
+    oneOf(issues, o.by, at(p, "by"), ["user", "agent", "system"]);
+    if (has(o, "strength")) num(issues, o.strength, at(p, "strength"), 0.1, 2);
+    if (has(o, "why")) text(issues, o.why, at(p, "why"), T.reason);
+    if (has(o, "point")) {
+      const point = shape(issues, o.point, at(p, "point"), ["x", "y"]);
+      if (point) for (const k of ["x", "y"]) num(issues, point[k], at(at(p, "point"), k), 0, 1);
+    }
+    if (has(o, "from")) {
+      const from = shape(issues, o.from, at(p, "from"), ["id", "name"]);
+      if (from) {
+        id(issues, from.id, at(at(p, "from"), "id"));
+        text(issues, from.name, at(at(p, "from"), "name"), T.name);
+      }
+    }
+    checkRecipe(issues, o.recipe, at(p, "recipe"));
+    if (isPlainObject(o.recipe) && o.recipe.kind !== e.kind) issues.add(at(p, "recipe"), "inconsistent", "the treatment is of the other kind");
+    if (e.kind === "transition") {
+      if (has(o, "seconds")) num(issues, o.seconds, at(p, "seconds"), RECIPE_LIMITS.seconds.min, RECIPE_LIMITS.seconds.max);
+      const into = at(p, "into");
+      const s = isPlainObject(o.into) && has(o.into, "scene") ? shape(issues, o.into, into, ["scene"]) : shape(issues, o.into, into, ["clip"]);
+      if (s && has(s, "scene")) id(issues, s.scene, at(into, "scene"));
+      if (s && has(s, "clip")) checkAnchor(issues, s.clip, at(into, "clip"));
+      return;
+    }
+    const over = at(p, "over");
+    const which = isPlainObject(o.over) ? (["scenes", "video"] as const).find((k) => has(o.over as Rec, k)) : undefined;
+    if (which === "video") {
+      const s = shape(issues, o.over, over, ["video"]);
+      if (s) oneOf(issues, String(s.video), at(over, "video"), ["true"]);
+    } else if (which === "scenes") {
+      const s = shape(issues, o.over, over, ["scenes"]);
+      const range = s && shape(issues, s.scenes, at(over, "scenes"), ["from", "to"]);
+      if (range) for (const k of ["from", "to"]) id(issues, range[k], at(at(over, "scenes"), k));
+    } else {
+      const s = shape(issues, o.over, over, ["clip"], ["from", "seconds"]);
+      if (!s) return;
+      checkAnchor(issues, s.clip, at(over, "clip"));
+      if (has(s, "from")) num(issues, s.from, at(over, "from"), 0, 14_400);
+      if (has(s, "seconds")) num(issues, s.seconds, at(over, "seconds"), 0.1, 14_400);
+    }
+  });
+}
+
 export function checkTimeline(issues: Issues, value: unknown, path: string): void {
-  const o = shape(issues, value, path, ["tracks", "captions", "audio", "markers"]);
+  const o = shape(issues, value, path, ["tracks", "captions", "audio", "markers"], ["picture"]);
   if (!o) return;
   array(issues, o.tracks, at(path, "tracks"), C.tracks)?.forEach((t, i) => checkTrack(issues, t, at(at(path, "tracks"), i)));
+
+  if (has(o, "picture")) checkPictureEdits(issues, o.picture, at(path, "picture"));
 
   if (o.captions !== null) {
     const cp = at(path, "captions");

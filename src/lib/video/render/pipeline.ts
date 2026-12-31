@@ -41,6 +41,7 @@ import { CollectionStore } from "../media/collections";
 import { hashFile, SourceUnavailable, type MediaRecord, type MediaRegistry } from "../media/registry";
 import { takeWordsOf } from "../narration/transcripts";
 import { admitProduction } from "../production/admit";
+import { filmHandles } from "../picture/handles";
 import { compile, COMPILER_VERSION } from "./compile";
 import { creditsFor, creditsText } from "./credits";
 import { executeRender } from "./execute";
@@ -110,7 +111,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
       const production = currentSnapshot(request.production);
       const records = await registeredMedia(options.media);
       const narration = options.storeRoot ? await takeWordsOf(options.storeRoot, production) : undefined;
-      const compiled = compile(production, records, { profile: exported, catalog, ...(narration ? { narration } : {}) });
+      const compiled = compile(production, records, { profile: exported, catalog, handles: await filmHandles(production, records, options.media), ...(narration ? { narration } : {}) });
       if (!compiled.ok) {
         const codes = [...new Set(compiled.issues.map((issue) => issue.code))];
         const message = codes.includes("media_not_registered")

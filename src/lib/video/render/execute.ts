@@ -36,6 +36,7 @@ import type { AudioSourceFile } from "./ffmpeg-audio";
 import { graphOptions, GraphError, runArgs, videoRun, type FfmpegRun, type VideoSourceFile } from "./ffmpeg-graph";
 import { DEFAULT_FRAME_DEADLINE_MS, DEFAULT_LOAD_DEADLINE_MS } from "./overlay-browser";
 import { OverlayRenderer } from "./overlay-renderer";
+import { drawTreated } from "./treated";
 
 /** Per-render limits; the defaults suit production and tests may tighten them. */
 export interface RenderLimits {
@@ -247,18 +248,21 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
 
     // Failures are latched as they happen, so the first in time is the one reported, and both
     // branches are awaited so neither leaves a process running.
+    // Treated pictures (#615) are drawn first, into files the final run reads as it reads the footage.
+    const treating = drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal });
+    treating.catch((error) => latch.fail(error));
     opening.catch((error) => latch.fail(error));
     sound.catch((error) => latch.fail(error));
-    const [opened, sounded] = await Promise.allSettled([opening, sound]);
+    const [opened, sounded, drawn] = await Promise.allSettled([opening, sound, treating]);
     latch.check();
-    if (opened.status !== "fulfilled" || sounded.status !== "fulfilled") throw new RenderFailure("permanent", "internal_error", "a render stage failed without a reason");
+    if (opened.status !== "fulfilled" || sounded.status !== "fulfilled" || drawn.status !== "fulfilled") throw new RenderFailure("permanent", "internal_error", "a render stage failed without a reason");
     const renderer = opened.value;
     const audio = sounded.value;
 
     const videoStarted = performance.now();
     const output = at(VIDEO_FILE);
     const total = plan.durationFrames;
-    const encoding = videoRun(plan, profile, files.video, audio.file, output);
+    const encoding = videoRun(plan, profile, files.video, audio.file, output, drawn.value.files);
     const graph = await graphFor("video", encoding);
     let stdin: Writable | null = null;
     let reachedEnd = false;
@@ -323,7 +327,7 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
       chromeArgsSha256: createHash("sha256").update(OVERLAY_CHROME_ARGS.join("\n")).digest("hex"),
       // The configured count: fewer browsers start when there are fewer chunks to draw, and the frames do not depend on either.
       workers: options.workers,
-      timings: { overlayMs: Math.round(overlayMs), videoMs: Math.round(videoMs), audioMs: Math.round(audioMs), totalMs: Math.round(performance.now() - startedAt) },
+      timings: { ...(drawn.value.files.length > 0 ? { picturesMs: Math.round(drawn.value.ms) } : {}), overlayMs: Math.round(overlayMs), videoMs: Math.round(videoMs), audioMs: Math.round(audioMs), totalMs: Math.round(performance.now() - startedAt) },
     };
   } catch (error) {
     latch.fail(error);

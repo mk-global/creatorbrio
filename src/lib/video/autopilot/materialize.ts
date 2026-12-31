@@ -39,7 +39,7 @@ import { writeFile, mkdir, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import sharp from "sharp";
 
-import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { STUDIO_TRACKS, BACKGROUND_LABEL } from "@/lib/video/production/new-production";
 import { isPlanned, sceneSpan } from "@/lib/video/production/scene-span";
 import { isLaidMusic, musicByHand } from "@/lib/video/studio/media-placement";
 import type { ProductionOp } from "@/lib/video/production/changes";
@@ -69,7 +69,7 @@ export const CAPTIONS = { id: "captions.timed", version: "1.0.0" } as const;
 export const FADE = { id: "graphics.fade", version: "1.0.0" } as const;
 export const EPISODE_LABEL = { id: "graphics.episode-label", version: "1.0.0" } as const;
 const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
-export const BACKGROUND_LABEL = "Brand background";
+export { BACKGROUND_LABEL };
 
 const HEX = /^#[0-9a-fA-F]{6}$/;
 const FALLBACK = { primary: "#1a1a2e", secondary: "#16213e" };

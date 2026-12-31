@@ -17,11 +17,12 @@ import { useCallback, useEffect, useRef } from "react";
 
 import type { Playhead } from "@/lib/video/studio/playhead";
 import {
-  activeAt,
+  neededAt,
   elementTarget,
   INITIAL_START_LEAD_S,
   nextStartLead,
   START_SETTLE_MS,
+  standsAt,
   startsWithin,
   syncAction,
   volumeAt,
@@ -59,7 +60,9 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         if (!element) continue;
         // A seek in flight reports the time it is going to; correcting again would only queue more seeks.
         if (el.seeking) continue;
-        const active = activeAt(element, frame);
+        const active = neededAt(element, frame);
+        // A held frame never plays: it waits on its frame while the playhead moves on (#513); so does film that has no more to show (#615).
+        const still = element.held === true || standsAt(element, frame);
         const target = elementTarget(element, frame, seconds, fps, Number.isFinite(el.duration) ? el.duration : Infinity);
         const startedAt = starting.get(el);
         const settling = startedAt !== undefined && performance.now() - startedAt < START_SETTLE_MS;
@@ -72,8 +75,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
           elementSeconds: el.currentTime,
           targetSeconds: target,
           active,
-          // A held frame never plays: it waits on its frame while the playhead moves on (#513).
-          playing: playing && !element.held,
+          playing: playing && !still,
           elementPaused: el.paused,
           elementRate: el.playbackRate,
           startsSoon: startsWithin(element, seconds, fps, lead),
@@ -94,7 +96,7 @@ export function usePreviewSync(playhead: Playhead, elements: readonly PreviewEle
         } else if (!el.muted) {
           el.muted = true;
         }
-        if (playing && active && !element.held) el.dataset.driftMs = ((el.currentTime - target) * 1000).toFixed(1);
+        if (playing && active && !still) el.dataset.driftMs = ((el.currentTime - target) * 1000).toFixed(1);
       }
       handle = requestAnimationFrame(tick);
     };
