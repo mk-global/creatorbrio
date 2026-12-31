@@ -15,6 +15,9 @@ export function addLayer(design: Design, layer: Omit<Layer, "id"> & { id?: strin
   return { design: { ...design, layers: [...design.layers, { ...layer, id } as Layer] }, id };
 }
 
+/** Moves parts together, but none that is locked. */
+export const shift = (design: Design, ids: ReadonlySet<string>, dx: number, dy: number): Design => ({ ...design, layers: design.layers.map((l) => (ids.has(l.id) && !l.held ? { ...l, x: l.x + dx, y: l.y + dy } : l)) });
+
 /** One step towards the front (1) or the back (-1). */
 export function moveLayer(design: Design, id: string, by: 1 | -1): Design {
   const layers = [...design.layers];
@@ -54,14 +57,14 @@ export function layerAt(design: Design, x: number, y: number): string | null {
 }
 
 const paints = (p: Paint | null | undefined): Colour[] => (!p ? [] : typeof p === "string" ? [p] : "from" in p ? [p.from, p.to] : [p.centre, p.edge]);
-/** The colours of a drawing, the most used first. */
+/** The colours of a drawing, the most used first, however see-through they are where they are used. */
 export function coloursOf(items: readonly DrawnItem[]): Colour[] {
   const counts = new Map<Colour, number>();
-  for (const i of items) for (const c of [...paints(i.fill), ...(i.stroke ? [i.stroke] : [])]) counts.set(c, (counts.get(c) ?? 0) + 1);
+  for (const i of items) for (const c of [...paints(i.fill), ...(i.stroke ? [i.stroke] : [])].map(solid)) counts.set(c, (counts.get(c) ?? 0) + 1);
   return [...counts].sort((a, b) => b[1] - a[1]).map(([c]) => c);
 }
 export function recoloured(items: readonly DrawnItem[], from: Colour, to: Colour): DrawnItem[] {
-  const one = (c: Colour) => (c === from ? to : c);
+  const one = (c: Colour) => (solid(c) === from ? withSolid(c, to) : c);
   const paint = (p: Paint): Paint => (typeof p === "string" ? one(p) : "from" in p ? { ...p, from: one(p.from), to: one(p.to) } : { ...p, centre: one(p.centre), edge: one(p.edge) });
   return items.map((i) => ({ ...i, ...(i.fill ? { fill: paint(i.fill) } : {}), ...(i.stroke ? { stroke: one(i.stroke) } : {}) }));
 }

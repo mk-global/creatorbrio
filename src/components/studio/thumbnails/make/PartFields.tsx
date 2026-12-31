@@ -13,6 +13,8 @@ import { coloursOf, recoloured } from "./edit";
 export interface PartActions {
   /** Makes the words as large as their place takes. */
   onFill: () => void;
+  /** Its words were changed: they are made smaller where they no longer fit. */
+  onWords: () => void;
   onReplacePicture: () => void;
   onCut: () => Promise<void>;
   /** This computer can cut subjects out. */
@@ -24,7 +26,7 @@ export function PartFields({ layer, assets, onChange, actions }: { layer: Layer;
   return (
     <fieldset disabled={layer.held} className="disabled:opacity-60">
       {layer.held && <p className="mb-2 text-[13px] text-graphite">Locked: nothing changes it until you unlock it in the list.</p>}
-      {layer.kind === "text" && <TextFields layer={layer} change={onChange as Change<TextLayer>} onFill={actions.onFill} />}
+      {layer.kind === "text" && <TextFields layer={layer} change={onChange as Change<TextLayer>} actions={actions} />}
       {layer.kind === "picture" && <PictureFields layer={layer} asset={assets.find((a) => a.id === layer.picture)} change={onChange as Change<PictureLayer>} actions={actions} />}
       {layer.kind === "shape" && <ShapeFields layer={layer} change={onChange as Change<ShapeLayer>} />}
       {layer.kind === "light" && <LightFields layer={layer} change={onChange as Change<LightLayer>} />}
@@ -45,7 +47,7 @@ export function PartFields({ layer, assets, onChange, actions }: { layer: Layer;
   );
 }
 
-function TextFields({ layer, change, onFill }: { layer: TextLayer; change: Change<TextLayer>; onFill: () => void }) {
+function TextFields({ layer, change, actions }: { layer: TextLayer; change: Change<TextLayer>; actions: PartActions }) {
   const [face, setFace] = useState<string | null>(null);
   const known = FACES.some(([f]) => f === layer.font);
   const mark = layer.marks?.[0];
@@ -53,7 +55,7 @@ function TextFields({ layer, change, onFill }: { layer: TextLayer; change: Chang
     <div className="space-y-1">
       <label className="block text-[13px] text-graphite">
         <span className="sr-only">Its words</span>
-        <textarea rows={2} maxLength={200} value={layer.text} onChange={(e) => change({ text: e.target.value })} className="field !min-h-[72px] !text-[15px] !font-semibold" />
+        <textarea rows={2} maxLength={200} value={layer.text} onChange={(e) => (change({ text: e.target.value }), actions.onWords())} className="field !min-h-[72px] !text-[15px] !font-semibold" />
       </label>
       <div className="flex flex-wrap items-center gap-2 py-1">
         <Choice label="Font" value={known ? layer.font : "other"} onChange={(v) => (v === "other" ? setFace(layer.font) : (setFace(null), change({ font: v })))} options={[...FACES.map(([f]) => [f, f] as const), ["other", known ? "Another font…" : layer.font]]} />
@@ -74,7 +76,7 @@ function TextFields({ layer, change, onFill }: { layer: TextLayer; change: Chang
             ["right", <AlignRight key="r" className="size-4" aria-hidden />, "To the right"],
           ]}
         />
-        <button type="button" className="btn btn-quiet btn-sm" onClick={onFill}>
+        <button type="button" className="btn btn-quiet btn-sm" onClick={actions.onFill}>
           Fill its space
         </button>
       </div>

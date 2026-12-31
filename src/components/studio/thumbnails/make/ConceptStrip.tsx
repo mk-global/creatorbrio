@@ -8,14 +8,20 @@ import type { Design } from "@/lib/video/thumbnails/make/design";
 import type { Concept } from "@/lib/video/thumbnails/make/project";
 import { DesignView } from "./DesignView";
 
+/** The chosen one is in sight, without moving the page. */
+const bring = (li: HTMLLIElement | null) => {
+  const [strip, at] = [li?.parentElement, li?.offsetLeft ?? 0];
+  if (strip && li && (at < strip.scrollLeft || at + li.offsetWidth > strip.scrollLeft + strip.clientWidth)) strip.scrollTo({ left: at - 40, behavior: "smooth" });
+};
+
 export function ConceptStrip({ concepts, designOf, chosen, onChoose, onMore, working }: { concepts: readonly Concept[]; designOf: (c: Concept) => Design | null; chosen: string | null; onChoose: (id: string) => void; onMore: () => void; working: boolean }) {
   return (
-    <ul className="flex gap-3 overflow-x-auto px-1 py-2" aria-label="Concepts">
+    <ul className="relative flex gap-3 overflow-x-auto px-1 py-2" aria-label="Concepts">
       {concepts.map((c, i) => {
         const design = designOf(c);
         const on = c.id === chosen;
         return (
-          <li key={c.id} className="w-[184px] shrink-0">
+          <li key={c.id} ref={on ? bring : undefined} className="w-[184px] shrink-0">
             <button type="button" aria-pressed={on} onClick={() => onChoose(c.id)} className="block w-full text-left focus-visible:outline-2 focus-visible:outline-offset-4">
               <span className={cn("paper block bg-hover", on && "outline-3 outline-offset-2 outline-create")}>{design ? <DesignView design={design} small /> : <Unmade concept={c} working={working} />}</span>
               <span className={cn("mt-2 block truncate text-[13px]", on ? "font-semibold text-ink" : "text-graphite")}>
