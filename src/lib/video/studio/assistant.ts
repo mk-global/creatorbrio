@@ -30,7 +30,7 @@ export const SUGGESTIONS = [
 ] as const;
 
 export const workingLabel = (turn: Pick<AssistantTurn, "stage">): string =>
-  turn.stage === "watching" ? "Watching the finished draft…" : turn.stage === "reviewing" ? "Going through the whole video. This takes a minute or two…" : turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
+  turn.stage === "directing" ? "Directing the finished cut…" : turn.stage === "watching" ? "Watching the finished draft…" : turn.stage === "reviewing" ? "Going through the whole video. This takes a minute or two…" : turn.stage === "finding" ? "Looking through the footage…" : turn.stage === "changing" ? "Making the change…" : "Thinking about your video…";
 
 /** What a change costs in narration, said before or after it. */
 export function narrationLabel(narration: NonNullable<AssistantTurn["narration"]>, made: boolean): string {

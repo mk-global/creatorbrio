@@ -154,7 +154,7 @@ export function answerAssistant(request: Request, productionId: string, turnId: 
     const { action, ideas } = selectFields(await readJsonObject(request), ["action"], ["ideas"]);
     const assistant = assistantFor(ctx);
     if (action === "apply") {
-      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.watched || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
+      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.directed || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
       await assistant.apply(productionId, turnId, ideas);
       return okResponse({ assistant: await assistant.view(productionId) }, 202);
     }

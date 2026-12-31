@@ -161,7 +161,7 @@ const of = (id: string) => ({ params: { id } });
 const controller = () => autopilot.autopilotFor(handlers.apiContext());
 /** A narrated run's model calls the first time: research, a verification for each of its two grounded claims, the script. Nothing later calls again. */
 // Research, two verifications, the script, one editorial review per chapter (two) and the choice of motion graphics (#531).
-const FIRST_RUN_CALLS = 7;
+const FIRST_RUN_CALLS = 8;
 const calls = async () => Number(await readFile(path.join(fakeDir, "calls"), "utf-8").catch(() => "0"));
 
 async function start(body: Record<string, unknown> = { instruction: "Explain three habits\nfor better   sleep", format: "youtube" }) {
@@ -813,7 +813,8 @@ describe("edits through the changes route", () => {
     expect(after.report.steps).toContainEqual(expect.objectContaining({ kind: "render", outcome: "skipped", why: "the finished video is made once you stop editing" }));
     expect(ran).not.toContain("realize:scene-1");
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    // This controller has no assistant, so nobody directs the cut.
+    expect(await calls()).toBe(FIRST_RUN_CALLS - 1);
   });
 
   it("make the run see a person's undo at once and pause on it, with nothing else to trigger it", { timeout: 60_000 }, async () => {
@@ -869,7 +870,8 @@ describe("edits through the changes route", () => {
     const after = await passes();
     expect(after.passes).toBeGreaterThan(waiting.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    // This controller has no assistant, so nobody directs the cut.
+    expect(await calls()).toBe(FIRST_RUN_CALLS - 1);
   });
 
   it("tell the run at once after each history command, and nothing after a refused one", { timeout: 120_000 }, async () => {
@@ -921,7 +923,8 @@ describe("edits through the changes route", () => {
     expect(kept.status, kept.text).toBe(200);
     const after = await passAfter(resumed.passes);
     expect(after.state).toBe("idle");
-    expect(await calls()).toBe(FIRST_RUN_CALLS);
+    // This controller has no assistant, so nobody directs the cut.
+    expect(await calls()).toBe(FIRST_RUN_CALLS - 1);
   });
 
   it("tell the run at once after a damaged production is recovered, as a history change", { timeout: 120_000 }, async () => {
@@ -1234,7 +1237,7 @@ describe("the assistant beside the editor (#556)", () => {
     expect(after.undo).toHaveLength(before.undo.length + 1);
     expect((await human("assistant", of(id))).body.assistant.undoable).toBe(turn.id);
     const undone = await human("turn", { params: { id, turnId: turn.id }, body: { action: "undo" } });
-    expect(undone.body.assistant).toMatchObject({ undoable: null, turns: [{ undone: true }] });
+    expect(undone.body.assistant).toMatchObject({ undoable: null, turns: [{ automatic: true }, { undone: true }] });
     expect((await history()).current.storyboard!.scenes[0].title).toBe(title);
     expect(JSON.stringify(undone.body)).not.toMatch(/costUsd|proposal|"pid"/);
 

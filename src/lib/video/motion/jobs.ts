@@ -383,7 +383,7 @@ export class MotionJobs {
     await compare(referenceId, chosen, job.brandId, learner);
     await learnAll(referenceId, chosen, job.brandId, learner);
     // What was learned is in the library whatever comes of this; it is taken up again with the next search, or when asked for.
-    await this.usable(job, signal).catch((error: unknown) => {
+    await makeUsable(this.looking(job.id), signal).catch((error: unknown) => {
       if (signal.aborted) throw error;
       console.warn("[video motion] techniques_unread", { jobId: job.id, code: (error as { code?: string })?.code ?? (error as Error)?.name });
     });

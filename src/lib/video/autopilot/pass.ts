@@ -24,7 +24,7 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import type { DraftLook } from "@/lib/video/assistant/editor";
-import { ASSISTANT_MODEL, lookLimits, WATCH_CAP_USD, type DraftReview, type LookLimits } from "@/lib/video/assistant/types";
+import { ASSISTANT_MODEL, lookLimits, DIRECT_CAP_USD, WATCH_CAP_USD, type DraftReview, type LookLimits } from "@/lib/video/assistant/types";
 import { loudnessOf, picturesShown } from "@/lib/video/assistant/watch";
 import { DRAFT_VERSION } from "@/lib/video/render/draft";
 import { LAST_FILE, lastFacts, MEASURED_BY, takenBack, type LastFact, type Unmeasured } from "./last-file";
@@ -506,6 +506,7 @@ export class Pass {
       await this.enter("realize", () => this.realize());
       await this.enter("check-scene", () => this.verifyScenes());
       await this.enter("check-narration", () => this.checkNarration());
+      if (this.run.directs && !this.run.directed) await this.enter("direct", () => this.direct());
       await this.enter("render", () => this.renderAndCheck());
       if (this.run.watches) await this.enter("watch-draft", () => this.watchDraft());
       if (!this.run.renderDue) delete this.run.editOpen;
@@ -3552,6 +3553,46 @@ export class Pass {
     // A draft is a finished video only for the pass after it, which checks and advances it as one.
     if (changed || !final || this.craft) throw new Again();
     this.tellOpen({ told: review.open });
+  }
+
+  /**
+   * Has the finished cut directed once (#615), before it is rendered for anyone to look at: one reading of the whole of it
+   * decides where a transition, an effect, a graphic, a silence or nothing serves the viewer. What it decides is stored as
+   * automatic production's own, each decision with its reason in the conversation, and is laid out by the pass after it;
+   * a look at the draft then judges it like everything else. It never holds a video up: one that could not be directed is
+   * made as it is cut.
+   */
+  private async direct(): Promise<void> {
+    if (!this.deps.watchDraft || this.sceneIds().length === 0) return;
+    const started = Date.now();
+    const unit = this.productionId;
+    // An edit is waiting: the cut it leaves is the one to direct.
+    if (this.deps.superseded?.() || (await this.differsFrom(this.doc))) return this.report("direct", unit, "skipped", "the video was edited meanwhile", started);
+    const over = async (directed: NonNullable<RunRecord["directed"]>, outcome: "ran" | "skipped" | "failed", why: string) => {
+      this.run.directed = directed;
+      await this.save();
+      this.report("direct", unit, outcome, why, started);
+      if (directed.failed) this.findings.push({ code: "not_directed", severity: "info", message: `No transitions or effects were chosen for the whole video: ${directed.failed}. Ask the assistant for them when you like` });
+    };
+    if (!this.affords(DIRECT_CAP_USD)) return over({ changed: 0, failed: "too little of this video's budget is left" }, "skipped", "too little budget is left");
+    const fp = fingerprint({ kind: "direct", unit, inputs: { cut: String(this.doc.revision) } });
+    const attempt = await this.reserve({ fingerprint: fp.fingerprint, role: "director", model: ASSISTANT_MODEL, effort: "high", capUsd: DIRECT_CAP_USD, exhausted: "the cut could not be directed" });
+    const keep = new Set((await Promise.all((await this.editorialState()).views.map((v) => this.broughtBack(v)))).flatMap((ids) => [...ids]));
+    this.lookRefused = false;
+    const review = await this.deps.watchDraft({ file: null, revision: this.doc.revision, free: false, seriousOnly: false, keep, commit: (change) => this.commitImprovements(change) }, this.deps.signal);
+    const uncounted = this.deps.signal.aborted || this.lookHeld !== null || review.uncounted !== undefined;
+    await this.settle(attempt, { status: uncounted ? "cancelled" : review.failed ? "failed" : "succeeded", costUsd: review.costUsd, model: ASSISTANT_MODEL });
+    this.checkAbort();
+    if (this.lookHeld) throw this.lookHeld;
+    // What a look at the draft did last is told from its own change.
+    this.lookChange = null;
+    // The next pass directs what the edit left.
+    if (review.uncounted === "outdated") return this.report("direct", unit, "skipped", "the video was edited meanwhile", started);
+    if (review.stopped) return over({ changed: 0 }, "skipped", "you stopped it");
+    if (review.failed) return over({ changed: 0, failed: review.failed.replace(/[.\s]+$/, "") }, "failed", review.failed);
+    await over({ changed: review.changed.length }, "ran", review.changed.length > 0 ? `${review.changed.length} ${review.changed.length === 1 ? "change" : "changes"} made` : "the cut stands as it is");
+    // Its scenes are laid out, and the graphics it asked for chosen, before anything is rendered.
+    if (review.changed.length > 0) throw new Again();
   }
 
   private tellOpen({ told, unwatched }: { told: readonly string[]; unwatched?: string }): void {

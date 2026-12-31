@@ -20,6 +20,8 @@ export const ASSISTANT_LIMITS = { text: 2_000, words: 400, turns: 60 } as const;
 export const ASSISTANT_MODEL = "claude-opus-5-6";
 /** The most one watching of a draft may cost, with the pictures it chooses and one repair (#584). */
 export const WATCH_CAP_USD = 4;
+/** The most the direction of a finished cut may cost (#615): one reading of it, one repair and one look for the places effects lie on. */
+export const DIRECT_CAP_USD = 3;
 /** The most the reading of a whole video may cost (#557), which a look begins with, and how long it may take. */
 export const REVIEW_CAP_USD = 2;
 export const REVIEW_TIMEOUT_MS = 600_000;
@@ -58,7 +60,7 @@ export interface DraftReview {
   uncounted?: "refused" | "outdated";
 }
 
-export const REVIEW_LIMITS = { ideas: 7, changes: 10, watched: 14 } as const;
+export const REVIEW_LIMITS = { ideas: 7, changes: 10, watched: 14, directed: 16 } as const;
 
 /** One improvement a review proposes, ready to be made. */
 export interface ReviewIdea {
@@ -100,7 +102,7 @@ export type TurnState =
   | "declined"
   | "failed";
 
-export type WorkStage = "reading" | "watching" | "reviewing" | "finding" | "changing";
+export type WorkStage = "reading" | "directing" | "watching" | "reviewing" | "finding" | "changing";
 
 export interface AssistantTurn {
   id: string;

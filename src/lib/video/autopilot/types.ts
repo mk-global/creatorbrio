@@ -100,6 +100,8 @@ export interface RunRecord {
    * later, so an earlier video keeps the pictures it has.
    */
   directs?: true;
+  /** What came of directing it (#615): that it is over, and whether it changed anything. Absent while it is still to come. */
+  directed?: { changed: number; failed?: string };
   /**
    * The source collection a narrated run researches (#407): its transcripts,
    * read through the source library, instead of the web. Set when the run
@@ -200,7 +202,7 @@ export interface RunRecord {
  * `line-seen` (#345) is never reported as a step: it records what a script line said, and what the claims it cites said, when
  * automatic production last looked at a line it did not write (a person's own, or one nothing recorded).
  */
-export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "find-footage" | "narrate" | "search-footage" | "choose-footage" | "choose-graphics" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render" | "watch-draft";
+export type StepKind = "research" | "verify-claim" | "script" | "revise-line" | "line-seen" | "review-story" | "rewrite-story" | "review-chapter" | "repair-chapter" | "outline" | "find-footage" | "narrate" | "search-footage" | "choose-footage" | "choose-graphics" | "background" | "realize" | "layout" | "check-scene" | "check-narration" | "render" | "check-render" | "direct" | "watch-draft";
 
 /** Regeneration steps produce content; verification steps produce findings and never change the production. */
 export const VERIFICATION_STEPS: ReadonlySet<StepKind> = new Set(["check-scene", "check-narration", "check-render"]);

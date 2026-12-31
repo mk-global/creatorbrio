@@ -60,6 +60,7 @@ let beforeUndo: (() => unknown) | null;
 let warning: { accepted: boolean } | undefined;
 let shorter: RunRecord["shorter"];
 let craft: boolean;
+let directs: boolean;
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -113,6 +114,7 @@ beforeEach(async () => {
   warning = undefined;
   shorter = undefined;
   craft = false;
+  directs = false;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
     { op: "initScript", origin: "generated" },
@@ -165,7 +167,7 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(directs ? { directs: true } : {}), ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
@@ -1352,7 +1354,7 @@ describe("watching a finished draft for automatic production (#584)", () => {
     generation++;
     return "applied" as const;
   };
-  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string>; limits?: LookLimits }, ...said: unknown[]) => {
+  const watch = async (look: { file?: null; free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string>; limits?: LookLimits }, ...said: unknown[]) => {
     answers = said;
     const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit, ...look }, new AbortController().signal);
     return { review, turn: (await assistant.view(ID)).turns.at(-1)! };
@@ -1397,6 +1399,21 @@ describe("watching a finished draft for automatic production (#584)", () => {
     // Its instructions are what was asked of it before: a word of them changed would ask an older video something new.
     expect(createHash("sha256").update(WATCHED_REVIEW_PROMPT_BEFORE + REVIEW_PROMPT_BEFORE).digest("hex")).toBe("b1b51aba99966c35f7517af7948db1b909a6303e64c5ea1599b40abc7d05de4b");
     for (const rule of ["measured in this cut: believe it", "corrected twice already", '"do":"caption_words"', '"do":"graphic"']) expect(WATCHED_REVIEW_PROMPT).toContain(rule);
+  });
+
+  it("directs a cut nobody has seen yet, from what is written of it, without touching a word (#615)", async () => {
+    followsRunning();
+    directs = true;
+    const LOOK = { title: "Let it land", scene: "S1", problem: "It is over before it is felt.", fix: "Leave silence after it.", changes: [{ do: "pause", line: "L2", seconds: 2 }] };
+    const { review, turn } = await watch({ file: null, free: false }, { works: "It is left alone where it is strong.", ideas: [LOOK, SAY] }, { works: "", ideas: [] });
+    expect(heard[0]).not.toContain("SHEETS OF");
+    expect(heard[1]).toContain("rewrite is not for a direction");
+    expect(review).toMatchObject({ failed: null, open: [] });
+    expect(doc().storyboard!.scenes[0].cut?.pauses).toEqual([{ lineId: "line-2", ms: 2_000 }]);
+    expect(line("line-3")!.text).not.toContain("Anna");
+    // Each decision is told with its reason, as any review is.
+    expect(turn).toMatchObject({ automatic: true, state: "changed", review: { ideas: [{ title: "Let it land", problem: "It is over before it is felt.", made: true }] } });
+    expect(turn.review!.watched).toBeUndefined();
   });
 
   it("leaves a motion graphic in a scene the creator holds, and still makes its other ideas (#603)", async () => {

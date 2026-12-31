@@ -123,6 +123,7 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
     "dialogue": "Let a line play when the performance says more than we could.",
     "pacing": "Quick through setup, slow at the turn.",
     "visuals": "Faces before places.",
+    "editing": "Plain cuts inside a scene, a soft dissolve when years pass. Never a glitch.",
     "captions": "Short lines, no more than seven words.",
     "avoid": "Rhetorical questions in a row. The words iconic and masterpiece.",
     "examples": "He says he is fine. Watch his hands.",

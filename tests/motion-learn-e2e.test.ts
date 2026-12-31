@@ -357,7 +357,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     await press("All 5");
     expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(1);
     await press("Make the one that is left");
-    await shows("5 techniques: 3 are ready to use and 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).", 120_000);
+    await shows("5 techniques: 3 are ready to use and 2 are techniques for your footage and your cut.", 120_000);
     expect(await looks()).toBe(before);
     expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(2);
 
