@@ -35,7 +35,7 @@ export function ResearchPage(props: Props) {
   if (props.id !== "new") return <Researched {...props} />;
   return (
     <SectionPage>
-      <Back onClick={props.onLibrary}>Motion Graphics</Back>
+      <Back onClick={props.onLibrary}>Creative Library</Back>
       <h1 className="type-title mt-3">Research a subject</h1>
       <p className="mt-2 max-w-[70ch] text-[15px] text-graphite">CreatorBrio finds successful channels on your subject, sees which motion graphics their videos use, and makes original ones for you that work the same way.</p>
       <SubjectForm library={props.library} onResearch={props.onResearch} />

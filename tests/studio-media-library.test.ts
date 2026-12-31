@@ -19,7 +19,7 @@ import type { CollectionScenesView, FindView, FolderIndexView, MediaView, Source
 
 describe("the Studio's sections", () => {
   it("are Overview, My Videos, Media Library and Motion Graphics, each a link that says which one is open", () => {
-    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library", "Motion Graphics"]);
+    expect(SECTIONS.map((s) => s.label)).toEqual(["Overview", "My Videos", "Media Library", "Creative Library"]);
     expect(["videos", "library", "motion", null, "nowhere"].map(sectionOf)).toEqual(["videos", "library", "motion", "overview", "overview"]);
     const markup = renderToStaticMarkup(createElement(StudioNav, { current: "library", onSection: () => {}, onCreate: () => {} }));
     expect(markup.match(/<a [^>]*aria-current="page"/g)).toHaveLength(1);

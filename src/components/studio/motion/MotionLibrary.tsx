@@ -1,7 +1,8 @@
 "use client";
 
 /**
- * Motion Graphics (#528): describe an animation and have it made; the ones
+ * The Creative Library (#528, #608): describe an animation and have it made, or
+ * learn from a video; the graphics, transitions, effects and ways of editing
  * there are, to search, organise, open and use. A request is worked on in the
  * server, so leaving the page does not stop it, and one that fails says why
  * and holds nothing else back.
@@ -11,7 +12,8 @@ import { ChevronRight, Clapperboard, Loader2, RefreshCw, Search, Star, Telescope
 
 import { useApp } from "@/components/app/AppContext";
 import { CATEGORIES } from "@/lib/video/motion/library-types";
-import { CATEGORY_LABELS, collectionsOf, matching, NO_FILTER, usageSaid } from "@/lib/video/studio/motion-library";
+import { AREAS } from "@/lib/video/motion/reference-types";
+import { AREA_LABELS, areaOf, CATEGORY_LABELS, collectionsOf, matching, matchingTechniques, NO_FILTER, usageSaid } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
 import { SectionPage } from "../StudioNav";
 import { AskBox } from "./AskBox";
@@ -19,6 +21,7 @@ import { GraphicCard } from "./GraphicCard";
 import { GraphicPage } from "./GraphicPage";
 import { JobList } from "./JobList";
 import { LearnPage } from "./learn/LearnPage";
+import { TechniqueCard, TechniqueDialog } from "./TechniqueCard";
 import { ResearchPage } from "./research/ResearchPage";
 import type { OpenVideo } from "./UseInVideo";
 import { problemOf, useMotionLibrary, useMotionRequests, type OnLearn } from "./useMotion";
@@ -75,11 +78,16 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
   const { ask, again, cancel, dismiss } = useMotionRequests(library);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const { graphics, jobs } = library;
+  const { graphics, techniques, jobs } = library;
+  const [opened, setOpened] = useState<string | null>(null);
+  const described = useMemo(() => matchingTechniques(techniques, filter), [techniques, filter]);
+  const shownTechnique = techniques.find((t) => t.id === opened) ?? null;
+  const total = (graphics?.length ?? 0) + techniques.length;
   const used = library.usage && usageSaid(library.usage);
   const found = useMemo(() => matching(graphics ?? [], filter), [graphics, filter]);
   const collections = useMemo(() => collectionsOf(graphics ?? []), [graphics]);
-  const kinds = CATEGORIES.filter((c) => graphics?.some((g) => g.category === c));
+  // The kinds are those of motion graphics; a transition and an effect have a part of the library of their own.
+  const kinds = CATEGORIES.filter((c) => c !== "transition" && c !== "effect" && graphics?.some((g) => g.category === c));
   const brandNames = new Map(brands.map((b) => [b.id, b.name]));
 
   const create = async () => {
@@ -97,8 +105,8 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
 
   return (
     <SectionPage>
-      <h1 className="type-title">Motion Graphics</h1>
-      <p className="mt-2 text-[15px] text-graphite">Animated graphics for your videos. Describe one, change it in your own words, and use it again with other content.</p>
+      <h1 className="type-title">Creative Library</h1>
+      <p className="mt-2 text-[15px] text-graphite">Motion graphics, transitions, visual effects and editing techniques for your videos. Describe a graphic, or learn from a video you admire, and use it again with other content.</p>
 
       <div className="panel mt-7 p-5 sm:p-6">
         <AskBox big label="What should it show, and how should it feel?" placeholder="A cinematic introduction of a character, with an animated photograph, a name and a short description." value={words} onChange={setWords} onSend={() => void create()} sending={sending} error={error} action="Create it">
@@ -127,7 +135,7 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
         <Clapperboard className="size-5 shrink-0 text-create" aria-hidden />
         <span className="min-w-0 flex-1">
           <span className="block text-[15px] font-semibold text-ink">Learn from a video</span>
-          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video, here or on YouTube, whose graphics you like. CreatorBrio finds the best ones, or studies the one you point at, and makes original graphics that move the same way.</span>
+          <span className="mt-0.5 block text-[14px] text-graphite">Choose a video, here or on YouTube, whose craft you like. CreatorBrio learns everything useful in it, or just what you ask for, and turns it into original templates and techniques.</span>
         </span>
         <ChevronRight className="size-5 shrink-0 text-graphite" aria-hidden />
       </button>
@@ -153,10 +161,10 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
       </div>
 
       <div className="mt-9 flex flex-wrap items-center gap-2">
-        <h2 className="type-section mr-auto">Your graphics</h2>
+        <h2 className="type-section mr-auto">Your library</h2>
         <div className="relative w-full sm:w-[240px]">
           <label htmlFor="motion-search" className="sr-only">
-            Search your graphics
+            Search your library
           </label>
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-graphite" aria-hidden />
           <input id="motion-search" value={filter.query} onChange={(e) => setFilter({ ...filter, query: e.target.value })} placeholder="Search" className="field !h-9 !pl-9 !text-[14px]" />
@@ -166,22 +174,31 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
         )}
         {collections.length > 0 && <Choice label="Collection" value={filter.collection ?? ""} onChange={(v) => setFilter({ ...filter, collection: v || null })} options={collections.map((c) => [c, c])} all="All collections" />}
       </div>
-      <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Kind">
-        <Chip on={!filter.category && !filter.favourites} onClick={() => setFilter({ ...filter, category: null, favourites: false })}>
-          All
+      <div className="mt-4 flex flex-wrap gap-2" role="group" aria-label="Part of the library">
+        <Chip on={!filter.area && !filter.favourites} onClick={() => setFilter({ ...filter, area: null, category: null, favourites: false })}>
+          Everything
         </Chip>
-        {graphics?.some((g) => g.favourite) && (
+        {AREAS.map((a) => (
+          <Chip key={a} on={filter.area === a} onClick={() => setFilter({ ...filter, area: filter.area === a ? null : a, category: null })}>
+            {AREA_LABELS[a]} {(graphics ?? []).filter((g) => areaOf(g) === a).length + techniques.filter((t) => t.area === a).length}
+          </Chip>
+        ))}
+        {(graphics?.some((g) => g.favourite) || techniques.some((t) => t.favourite)) && (
           <Chip on={filter.favourites} onClick={() => setFilter({ ...filter, favourites: !filter.favourites })}>
             <Star className="size-3.5" aria-hidden />
             Favourites
           </Chip>
         )}
-        {kinds.map((c) => (
-          <Chip key={c} on={filter.category === c} onClick={() => setFilter({ ...filter, category: filter.category === c ? null : c })}>
-            {CATEGORY_LABELS[c]}
-          </Chip>
-        ))}
       </div>
+      {(filter.area === null || filter.area === "graphic") && kinds.length > 0 && (
+        <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1" role="group" aria-label="Kind of motion graphic">
+          {kinds.map((c) => (
+            <button key={c} type="button" aria-pressed={filter.category === c} onClick={() => setFilter({ ...filter, category: filter.category === c ? null : c })} className={cn("h-7 text-[13px]", filter.category === c ? "font-semibold text-ink underline underline-offset-4" : "text-graphite hover:text-ink")}>
+              {CATEGORY_LABELS[c]}
+            </button>
+          ))}
+        </div>
+      )}
 
       {library.error && (
         <div role="alert" className="mt-6 flex flex-wrap items-center gap-3 rounded-[12px] bg-alert-bg px-4 py-3 text-[14px] text-ink">
@@ -199,23 +216,40 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           Reading your graphics…
         </p>
       )}
-      {graphics && found.length === 0 && (
+      {graphics && found.length + described.length === 0 && (
         <p className="mt-8 text-[15px] text-graphite">
-          {graphics.length === 0 ? "Nothing here yet. Describe your first graphic above." : "None of your graphics match."}{" "}
-          {graphics.length > 0 && (
+          {total === 0 ? "Nothing here yet. Describe your first graphic above." : filter.query || filter.category || filter.favourites || filter.brandId || filter.collection ? "Nothing in your library matches." : "Nothing of this kind yet. Learn from a video to add some."}{" "}
+          {total > 0 && (
             <button type="button" className="font-medium text-ink underline underline-offset-4" onClick={() => setFilter(NO_FILTER)}>
               Show all
             </button>
           )}
         </p>
       )}
-      <ul className="mt-7 grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4" aria-label="Graphics">
+      {found.length > 0 && described.length > 0 && <h3 className="mt-7 text-[15px] font-semibold text-ink">Templates, ready to use</h3>}
+      <ul className={cn("grid gap-x-6 gap-y-8 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4", found.length > 0 && described.length > 0 ? "mt-4" : "mt-7")} aria-label="Graphics">
         {found.map((g) => (
           <li key={g.id} className="min-w-0">
             <GraphicCard graphic={g} brandName={g.brandId ? brandNames.get(g.brandId) : null} action="Open" onOpen={() => onOpen(g.id)} />
           </li>
         ))}
       </ul>
+      {described.length > 0 && (
+        <section aria-labelledby="described" className={found.length > 0 ? "mt-12" : "mt-7"}>
+          <h3 id="described" className="text-[15px] font-semibold text-ink">
+            Described techniques
+          </h3>
+          <p className="mt-1 max-w-[80ch] text-[14px] text-graphite">How they work, when to use them and what can be set. They change the footage itself or the edit, so there is no template to place in a video yet.</p>
+          <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {described.map((t) => (
+              <li key={t.id} className="min-w-0">
+                <TechniqueCard technique={t} onOpen={() => setOpened(t.id)} />
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
+      {shownTechnique && <TechniqueDialog technique={shownTechnique} onClose={() => setOpened(null)} onChanged={library.reload} onLearn={onLearn} />}
       {used && <p className="mt-10 text-[13px] text-graphite">{used}</p>}
     </SectionPage>
   );

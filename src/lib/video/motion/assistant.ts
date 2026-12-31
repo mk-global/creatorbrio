@@ -36,6 +36,8 @@ import { DESIGN_SCHEMA, DESIGNER_PROMPT, REVIEW_PROMPT, REVIEW_SCHEMA } from "./
 import { type CanvasLayout, type ImageValue, type MotionDesign, type MotionGraphic, type MotionValues } from "./types";
 
 export const MOTION_MODEL = "opus";
+/** What writes a design from a whole description (#608): as good at it in the drawings compared, in half the time and for a third of the use. */
+export const LIGHTER_MODEL = "sonnet";
 /** How long one call may take: several times what one normally does. An ambitious graphic has been seen to need more than six minutes. */
 const TIMEOUT_MS = 600_000;
 /**
@@ -57,6 +59,8 @@ export interface MotionCall {
   /** Pictures it can read, by file name. */
   files: ReadonlyMap<string, Buffer>;
   effort: "low" | "medium";
+  /** A lighter model than the usual one, for work a stronger one looks at afterwards. */
+  model?: typeof LIGHTER_MODEL;
   /** It searches the web and reads nothing else (#530). */
   web?: true;
   signal: AbortSignal;
@@ -87,13 +91,13 @@ const REFUSED = {
 } as const;
 
 /** The Claude CLI as the designer's caller: the chosen model and effort, the person's subscription, nothing from their settings. */
-export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, web, signal, used }) => {
+export const claudeMotionCaller = (model = MOTION_MODEL): MotionCaller => async ({ system, schema, input, files, effort, model: lighter, web, signal, used }) => {
   // Resolved, because the CLI compares the pictures' real place with the folder it may read.
   const workDir = await realpath(await mkdtemp(path.join(/*turbopackIgnore: true*/ os.tmpdir(), "creatorbrio-motion-")));
   try {
     for (const [name, bytes] of files) await writeFile(path.join(/*turbopackIgnore: true*/ workDir, name), bytes);
     const listed = [...files.keys()].map((name) => `- ${path.join(/*turbopackIgnore: true*/ workDir, name)}`);
-    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD, stream: true, ...(web ? { tools: "web-search" as const } : {}) }), "--model", model, "--effort", effort];
+    const args = [...structuredClaudeArgs(workDir, { systemPrompt: system, schema, budgetUsd: CAP_USD, stream: true, ...(web ? { tools: "web-search" as const } : {}) }), "--model", lighter ?? model, "--effort", effort];
     const env = { ...process.env };
     for (const name of OVERRIDE_VARIABLES) delete env[name];
     env.CLAUDE_CODE_MAX_OUTPUT_TOKENS = String(ANSWER_TOKENS);
@@ -151,7 +155,7 @@ export interface MotionResult {
   unseen?: string;
 }
 
-type Made = Pick<MotionResult, "design" | "values">;
+export type Made = Pick<MotionResult, "design" | "values">;
 
 export interface MakerHooks {
   signal: AbortSignal;
@@ -276,7 +280,7 @@ async function corrected({ design, values }: Made, asked: string, pictures: read
 const COMPARED = `ONE PICTURE FILE IS NOT YOUR WORK: "reference.jpg" is the video the technique was read from, in grey and blurred, at the moments of your own sheets and under your own times. Compare only the movement and the arrangement: does each thing arrive in the same order, with the same overlap and the same weight, and is the hold as calm? The description of the technique wins where the two differ. Never move closer to it in words, marks, faces, artwork or colour, and do not correct what is only different because your content is.`;
 
 /** What an answer took from the reference that is not its to use, as problems to put right. */
-function copiedBy(answer: Record<string, unknown>, { reference, instruction, from, brand }: MotionRequest): string[] {
+export function copiedBy(answer: Record<string, unknown>, { reference, instruction, from, brand }: Pick<MotionRequest, "instruction" | "from" | "brand"> & { reference?: Pick<MotionReferenceRequest, "technique" | "leftOut"> }): string[] {
   if (!reference) return [];
   // Of the description only what the person wrote is theirs: a name in small letters may have stayed in the rest.
   const own = [instruction, brand?.name ?? "", ...(reference.technique.corrected ?? []), ...(from ? [from.name, ...wordsOf({ design: from.content.design }), JSON.stringify(from.content.values)] : [])].join("\n");
@@ -290,7 +294,7 @@ export function momentsOf({ duration, intro, outro, poster }: Pick<MotionDesign,
   return [...new Set(at.map((t) => Math.min(1, Math.max(0, t / duration))))].sort((a, b) => a - b);
 }
 
-const graphicOf = (design: MotionDesign): MotionGraphic => ({ design, values: {}, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 } });
+export const graphicOf = (design: MotionDesign): MotionGraphic => ({ design, values: {}, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 } });
 
 /** Whether a design can be read, laid out and drawn on both canvases, and what is wrong when it cannot. `pictures` are those whose labels the designer was shown. */
 export function drawable(value: unknown, pictures: readonly ImageValue[] = []): ({ ok: true } & Made) | { ok: false; problems: string[] } {
@@ -314,7 +318,7 @@ const SAID: Record<LayoutWarning["problem"], string> = {
   crowded: "what it holds does not fit in its box",
 };
 /** `existing`: its words are the person's, and not to be shortened to fit. */
-function warningsOf(graphic: MotionGraphic, existing: boolean): string[] {
+export function warningsOf(graphic: MotionGraphic, existing: boolean): string[] {
   return (["wide", "tall"] as CanvasLayout[]).flatMap((layout) => layOut(graphic, layout).warnings.map((w) => `- ${layout}, "${w.layer}": ${SAID[w.problem]}${w.problem === "cut" ? (existing ? "; the words stay as they are" : ", or a shorter default") : ""}`));
 }
 
@@ -327,7 +331,7 @@ function plain(value: unknown, max: number, otherwise: string): string {
 }
 const words = (value: unknown, count: number, max: number): string[] => (Array.isArray(value) ? [...new Set(value.map((v) => plain(v, max, "")).filter(Boolean))].slice(0, count) : []);
 
-function resultOf(answer: Record<string, unknown>, { design, values }: Made, request: MotionRequest): MotionResult {
+export function resultOf(answer: Record<string, unknown>, { design, values }: Made, request: Pick<MotionRequest, "from" | "instruction">): MotionResult {
   const e = asObject(answer.editorial);
   return {
     name: plain(answer.name, 80, request.from?.name ?? "New graphic"),

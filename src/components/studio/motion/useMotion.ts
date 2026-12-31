@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 
 import { useApp } from "@/components/app/AppContext";
-import type { GraphicSummary, MotionByHand, MonthUsage, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
+import type { GraphicSummary, LibraryTechnique, MotionByHand, MonthUsage, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
 import { StudioApiError, type MotionAsk, type StudioApi } from "@/lib/video/studio/api";
 import { againOf } from "@/lib/video/studio/motion-library";
@@ -17,6 +17,8 @@ export const problemOf = (error: unknown): string => (error instanceof StudioApi
 
 export interface MotionLibraryState {
   graphics: GraphicSummary[] | null;
+  /** The techniques the library describes and has no template of (#608). */
+  techniques: LibraryTechnique[];
   jobs: MotionJob[];
   /** What this month's requests used of the person's Claude plan. */
   usage: MonthUsage | null;
@@ -32,7 +34,7 @@ export interface MotionLibraryState {
 export function useMotionLibrary(): MotionLibraryState {
   const api = useStudioApi();
   const { toast } = useApp();
-  const [state, setState] = useState<{ graphics: GraphicSummary[] | null; unreadable: number; error: string | null; usage: MonthUsage | null }>({ graphics: null, unreadable: 0, error: null, usage: null });
+  const [state, setState] = useState<{ graphics: GraphicSummary[] | null; techniques: LibraryTechnique[]; unreadable: number; error: string | null; usage: MonthUsage | null }>({ graphics: null, techniques: [], unreadable: 0, error: null, usage: null });
   const [jobs, setJobs] = useState<MotionJob[]>([]);
 
   const working = useRef(new Set<string>());
@@ -51,7 +53,7 @@ export function useMotionLibrary(): MotionLibraryState {
           if (name) toast(`${name} is ready.`);
         }
       }
-      setState({ graphics: read.graphics, unreadable: read.unreadable, error: null, usage: read.usage });
+      setState({ graphics: read.graphics, techniques: read.techniques, unreadable: read.unreadable, error: null, usage: read.usage });
       setJobs(read.jobs);
     };
     const reading: Promise<void> = api.motionLibrary().then(

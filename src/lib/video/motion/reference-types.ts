@@ -8,8 +8,10 @@ export const REFERENCE_LIMITS = {
   /** The longest stretch one examination looks at. It limits an examination, never the video. */
   stretchUs: 8_000_000,
   shortestUs: 300_000,
-  /** The most graphics a search for a number of them makes. One for all of them has no total (#606). */
+  /** The most graphics looked for in one video of a research. */
   finds: 8,
+  /** The highest number of techniques a person can ask for; asking for all of them has no total (#606). */
+  asked: 100,
   steps: 16,
   step: 300,
   summary: 700,
@@ -41,6 +43,18 @@ export interface Technique {
   corrected?: string[];
 }
 
+/** How a technique is used, beside how it works (#608). */
+export interface TechniqueUse {
+  /** All of it is laid over or cut between the footage; false when the footage itself has to be changed. */
+  drawn: boolean;
+  /** What an editor sets when using it. */
+  settings: { name: string; value: string; range: string }[];
+  useWhen: string;
+  avoidWhen: string;
+  mood: string[];
+  energy: "calm" | "medium" | "high";
+}
+
 /** What belongs to the reference and must not appear in a graphic: phrases read in it, and names, titles and marks. */
 export interface LeftOut {
   words: string[];
@@ -64,25 +78,62 @@ export interface ReferenceAnimation {
   graphicId: string | null;
   /** Other moments of the video where a search for all graphics saw the same animation (#606). */
   alsoUs?: number[];
-  /** The graphic of the library that already moves this way, so that none was made (#606). */
-  covered?: { graphicId: string; name: string };
-  /** Its graphic could not be looked at after it was made (#606). */
+  /** What the library already has that works this way, so that nothing was made (#606): a graphic, or a technique that is described (#608). */
+  covered?: { graphicId?: string; techniqueId?: string; name: string };
+  /** Its graphic was not looked at after it was made (#606). */
   unseen?: true;
+  /** What a look through the whole video found it to be (#608); absent for a moment the person pointed at. */
+  found?: Discovery;
+  /** How it is used, read with how it works (#608). */
+  use?: TechniqueUse;
+  /** The technique it is kept as in the library, because it changes the footage itself and is no graphic (#608). */
+  techniqueId?: string;
+}
+
+/** One distinct technique of a video, before it is studied. */
+export interface Discovery {
+  area: Area;
+  name: string;
+  purpose: string;
+  /** 1 to 5: how useful it is in other videos. */
+  worth: number;
+  /** The other designed moments that were taken for the same technique, so that a person can check it. */
+  same: { atUs: number; what: string }[];
 }
 
 export interface ReferenceSearch {
-  /** How many graphics to make at most; null for every different one there is (#606). */
+  /** How many techniques to make at most; null for every one that fits (#606). */
   count: number | null;
   /** What the person asked to look for; empty for the best ones. */
   ask: string;
+  /** Only techniques of these kinds (#608); absent for every kind. */
+  areas?: Area[];
   /** The brand its graphics are for; null for every brand. */
   brandId: string | null;
-  /** The video was looked through, and what was found is among the animations. */
+  /** What was asked for has been chosen from what the video holds. */
   looked: boolean;
-  /** The animations it found, the best first. */
+  /** The animations that were chosen, the best first. */
   found?: string[];
   /** Stretches of the video that could not be looked through, though it was tried twice. */
   missed?: Stretch[];
+}
+/**
+ * What a creative technique is (#608): something designed that is drawn, how
+ * one shot becomes the next, a treatment of a shot, or a decision of the
+ * editor that nothing is drawn for.
+ */
+export const AREAS = ["graphic", "transition", "effect", "editing"] as const;
+export type Area = (typeof AREAS)[number];
+
+/** How a video is cut, measured on this computer (#608); lengths in seconds. A tenth of its shots is shorter than `shortShot` and a tenth longer than `longShot`. */
+export interface FilmRhythm {
+  seconds: number;
+  shots: number;
+  medianShot: number;
+  shortShot: number;
+  longShot: number;
+  /** Changes from one picture to the next that are more than a bare cut. */
+  changes: number;
 }
 export interface Stretch {
   startUs: number;
@@ -90,7 +141,7 @@ export interface Stretch {
 }
 
 /** Whether a search has still to come to an animation it found. */
-export const isLeft = (a: Pick<ReferenceAnimation, "graphicId" | "problem" | "covered">): boolean => !a.graphicId && !a.problem && !a.covered;
+export const isLeft = (a: Pick<ReferenceAnimation, "graphicId" | "problem" | "covered" | "techniqueId">): boolean => !a.graphicId && !a.problem && !a.covered && !a.techniqueId;
 
 /** A reference as the page sees it. */
 export interface ReferenceView {
@@ -104,6 +155,8 @@ export interface ReferenceView {
   width: number;
   height: number;
   search: ReferenceSearch | null;
+  /** What is known of the whole video, once it was looked through (#608): it is never looked through again. */
+  film: { rhythm: FilmRhythm | null } | null;
   animations: ReferenceAnimation[];
   createdAt: string;
   updatedAt: string;
@@ -122,13 +175,13 @@ export interface LearnedFrom {
   technique: string;
 }
 
-/** The most calls to Claude one search can make, what it makes included: two to look, and one study and five for each graphic. */
-export const SEARCH_CALLS = 2;
-export const mostCalls = (count: number): number => SEARCH_CALLS + count * 6;
-/** The most a search for a number of graphics that stopped can still make, with `left` of what it found not made yet. */
-export const callsLeft = (search: { count: number; looked: boolean }, left: number): number => mostCalls(search.looked ? left : search.count) - (search.looked ? SEARCH_CALLS : 0);
-/** The most calls for each graphic when all are wanted: a study, a comparison with the library, and five to make it. */
-export const CALLS_FOR_EACH = 7;
+/**
+ * About how many calls to Claude learning from a video takes (#608): one for
+ * every four minutes of it and one to sort what was seen, unless that is known
+ * already, and then two for every three techniques, which are made several
+ * together. An estimate for the person; what bounds a run is in `learning.ts`.
+ */
+export const learnCalls = (techniques: number, lookSeconds: number | null = null): number => (lookSeconds === null ? 0 : Math.ceil(lookSeconds / 252) + 1) + Math.ceil((techniques * 2) / 3);
 
 /** The most requests to Gemini: one to look through a public video, and one for each graphic found. An overloaded Gemini may be asked each of them again. */
 export const watchCalls = (count: number, looked = false): number => count + (looked ? 0 : 1);
@@ -142,27 +195,29 @@ export function clock(us: number): string {
   return `${h > 0 ? `${h}:${String(m).padStart(2, "0")}` : m}:${s.toFixed(1).padStart(4, "0")}`;
 }
 
-/** What came of a search for every graphic of a video (#606), in words for the person. */
-export function foundReport({ ask, found = [], missed = [] }: Pick<ReferenceSearch, "ask" | "found" | "missed">, animations: readonly Pick<ReferenceAnimation, "id" | "graphicId" | "problem" | "covered" | "alsoUs" | "unseen">[]): string {
+type Reported = Pick<ReferenceAnimation, "id" | "graphicId" | "problem" | "covered" | "techniqueId" | "unseen">;
+/** What came of what was asked of a video, in words for the person. */
+export function foundReport({ ask, count, found = [], missed = [] }: Pick<ReferenceSearch, "ask" | "found" | "missed"> & { count?: number | null }, animations: readonly Reported[]): string {
   const all = animations.filter((a) => found.includes(a.id));
   const n = (count: number, one: string, many: string) => (count === 0 ? [] : [`${count} ${count === 1 ? one : many}`]);
-  const count = (is: (a: (typeof all)[number]) => boolean) => all.filter(is).length;
-  const problem = (a: (typeof all)[number]) => (a.graphicId || a.covered ? null : (a.problem?.code ?? null));
+  const sum = (is: (a: Reported) => boolean) => all.filter(is).length;
+  const problem = (a: Reported) => (a.graphicId || a.covered || a.techniqueId ? null : (a.problem?.code ?? null));
   const parts = [
-    ...n(count((a) => a.graphicId !== null), "is ready", "are ready"),
-    ...n(count((a) => !a.graphicId && a.covered !== undefined), "moves like a graphic you already have", "move like graphics you already have"),
-    ...n(count((a) => problem(a) === "no_graphic"), "was only footage on a closer look", "were only footage on a closer look"),
-    ...n(count((a) => problem(a) !== null && problem(a) !== "no_graphic"), "could not be made and says why", "could not be made and say why"),
-    ...n(count(isLeft), "is still to be made", "are still to be made"),
+    ...n(sum((a) => a.graphicId !== null), "is ready to use", "are ready to use"),
+    ...n(sum((a) => !a.graphicId && a.techniqueId !== undefined), "is described in your library (a change to the footage or the edit, which cannot be a template yet)", "are described in your library (changes to the footage or the edit, which cannot be templates yet)"),
+    ...n(sum((a) => !a.graphicId && !a.techniqueId && a.covered !== undefined), "is something you already have", "are something you already have"),
+    ...n(sum((a) => problem(a) === "no_graphic"), "was not there on a closer look", "were not there on a closer look"),
+    ...n(sum((a) => problem(a) !== null && problem(a) !== "no_graphic"), "could not be made and says why", "could not be made and say why"),
+    ...n(sum(isLeft), "is still to be made", "are still to be made"),
   ];
-  const unseen = count((a) => a.graphicId !== null && a.unseen === true);
-  const again = all.reduce((sum, a) => sum + (a.alsoUs?.length ?? 0), 0);
+  const unseen = sum((a) => a.graphicId !== null && a.unseen === true);
   const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0];
   return [
     all.length === 0
-      ? ask ? "I looked through the video and did not find what you described. Go to its moment and study that instead." : "I looked through the video and found no motion graphic."
-      : `I found ${all.length === 1 ? "one graphic" : `${all.length} different graphics`}${ask ? " that fit what you described" : ""}${again > 0 ? `, used ${all.length + again} times in all` : ""}: ${listed}.`,
+      ? ask ? "Nothing in this video answers what you asked for. You can ask for something else, or go to a moment and study that." : "There is nothing new of this kind to learn from this video."
+      : `${all.length === 1 ? "One technique" : `${all.length} techniques`}${ask ? " that fit what you asked for" : ""}: ${listed}.`,
+    ...(count && all.length > 0 && all.length < count ? ["The video holds no more of that."] : []),
     ...(unseen > 0 ? [`${unseen === 1 ? "One" : unseen} could not be looked at after being made, so check ${unseen === 1 ? "it" : "them"} yourself.`] : []),
-    ...(missed.length > 0 ? [`I could not look through ${missed.map((m) => `${clock(m.startUs)} to ${clock(m.endUs)}`).join(", ")}, so graphics there may be missing.`] : []),
+    ...(missed.length > 0 ? [`I could not look through ${missed.map((m) => `${clock(m.startUs)} to ${clock(m.endUs)}`).join(", ")}, so something there may be missing.`] : []),
   ].join(" ");
 }
