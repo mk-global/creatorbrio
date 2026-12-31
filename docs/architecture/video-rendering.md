@@ -40,7 +40,9 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 | `media_kind_mismatch` | A video clip on media without a picture, a still on media that is not an image, a held frame on media that is not a video, or picture facts missing |
 | `no_audio_stream` | An audio clip on media without sound |
 
-**Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
+**Transitions and effects (#615)** are not on clips but in `timeline.picture`, compiled into the plan's `picture` and drawn as [Creative direction](video-creative-direction.md) says; one that lies on nothing is a notice (`picture_edit_idle`) and never stops a render.
+
+**Not drawn yet, and refused rather than ignored:** a clip's own `transitionIn`, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
 A still's `framing` is drawn ([Held frames and still motion](#held-frames-and-still-motion)), and refused with the same code when a crop leaves the picture by more than half a source pixel or is closer than 8 times (`MAX_FRAMING_ZOOM`).
 `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId`, for a captions clip `provenance`, and for an audio clip whether its media is a narration take, do only as the next paragraph says.
@@ -352,6 +354,6 @@ The preview compiles with it, and a render request without a `profile` uses it; 
 ## Not built yet
 
 - Deleting renders, a bound on their disk use, and sweeping `.staging/` after a crash: [#147](https://github.com/mk-global/creatorbrio/issues/147).
-- Transitions, reframing of moving clips, speed changes, effects, overlay tracks and behind-subject graphics.
+- Reframing of moving clips, speed changes, overlay tracks and behind-subject graphics.
 - Export profiles other than Instagram and YouTube 16:9.
 - FFmpeg 6.x paths are written but tested only on 9.0.2.

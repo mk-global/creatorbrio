@@ -654,15 +654,17 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           bad("the film's own words lie between those lines, and nothing is drawn over them");
           break;
         }
-        // What was there gives way: two graphics never share a line.
+        // What was there gives way: two graphics never share a line. It is remembered, for when no design can show what is asked.
+        const instead: string[] = [];
         draft.structure.graphics = draft.structure.graphics?.map((g) => {
           const at = [ids.indexOf(g.fromLineId), ids.indexOf(g.toLineId)];
           if (g.removed || at[0] < 0 || at[1] < from || at[0] > to) return g;
           draft.clips.add(g.id);
+          instead.push(g.id);
           return { ...g, removed: true as const };
         });
         if (!draft.structure.graphics) delete draft.structure.graphics;
-        draft.structure.wishes = [...(draft.structure.wishes ?? []).filter((w) => !over.has(w.fromLineId) && !over.has(w.toLineId)), { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what }];
+        draft.structure.wishes = [...(draft.structure.wishes ?? []).filter((w) => !over.has(w.fromLineId) && !over.has(w.toLineId)), { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what, ...(instead.length > 0 ? { instead } : {}) }];
         done.push(`A motion graphic is asked for under ${quoted(line!.text)}: ${short(change.what, 120)}`);
         break;
       }

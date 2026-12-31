@@ -30,6 +30,7 @@ What cannot be read is left out, and never stops an answer.
 ## What it can change
 
 Pauses, the room around a quotation, film that plays by itself, quotations from the film, the words of a line and how it is said, lines and scenes added, removed or moved, footage and cards under a line, titles, captions, the level of the narrator and of the film's sound, the creator's own music (#559), a motion graphic automatic production chose taken away, and how the video ends.
+Transitions and effects on the picture, and a motion graphic asked for where one would help (#615, [Creative direction](video-creative-direction.md)).
 The caption of the film's own words can be put right when the transcript misheard them (`caption_words`, #603).
 A quotation (`quote`) is taken from the place nearest the film its scene, or the one after it, shows, because common words are said in many scenes (#603).
 A review may take it from nowhere else, and a refusal tells what is said there, so its second answer can use the words themselves; a person may still ask for words from anywhere in the source.
@@ -56,6 +57,7 @@ The list is the boundary: no operation, id or path from the model reaches the st
 **Review my video** has the whole cut looked at as a creative director would, and **Improve it for me** makes what that finds at once (#557).
 Both are asked for by a person.
 The one review that runs by itself is of a new video's own draft, before it is finished: it is given the rendered file as well, makes what it finds as automatic production and is marked so in the conversation ([Watching the draft](video-autopilot.md#watching-the-draft), #584).
+The direction of a new cut, before its first render, is the same request without a file (#615).
 A finished video nobody asks about is never reviewed or changed.
 
 A review is one more message of the conversation.

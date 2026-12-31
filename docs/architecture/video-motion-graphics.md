@@ -218,7 +218,8 @@ Asking for all has no total, by the owner's decision for #606; the page says so 
 
 A **template** is an ordinary graphic of the library: it can be drawn, previewed, edited and placed in a video today.
 A **described technique** (`LibraryTechnique`, `technique-store.ts`) is knowledge and not a template: how it works step by step, what it does for a viewer, when to use it and when not, and what can be set with the value it had and a sensible range.
-It changes the footage or the edit itself, which the editor cannot draw yet, and every card, dialog and report says so.
+It changes the footage or the edit itself, so it is no template.
+What the editor can do with it is read once after it is learned, and every card says which: put on footage, done by cutting, or not possible yet and why (#615, [Creative direction](video-creative-direction.md#what-a-described-technique-can-be-used-for)).
 It is watched on the source video, at its moments.
 Which of the two a transition or an effect is, is read while it is studied (`drawn`).
 
@@ -381,23 +382,15 @@ What dims the film is tinted with that dark, and a design with a light half has 
 Only the video's copies are made this way: the library, the brand and every video made before stay as they are.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 
+### Fitted to where it is shown (#615)
+
+In a run that directs its cut, a graphic that cannot be read as it was designed may be smaller or on a ground of its own in the video, and of a library too large to be read whole those are offered that answer the script: [Creative direction](video-creative-direction.md#the-direction-of-a-new-video).
+
 ## In the usage report
 
 A graphic whose ground hides the film counts as original work, and as still frames of the film when it shows a frame of it ([video-usage-report.md](video-usage-report.md)).
 A label over footage changes nothing: the film under it is still what is seen.
 The media a graphic shows are inputs of the render plan like any clip's, so their collection's credits and internal-only marking reach the export.
-
-## What the next assignment starts from
-
-#608 is the first of two: it learns and keeps techniques.
-Applying them by itself in a production is the second, and nothing of it is built.
-
-- **What there is to read.** `listLibrary()` gives templates and described techniques together. A template says what it is for in `editorial`; a described technique in `purpose`, `use.useWhen`, `use.avoidWhen`, `use.mood` and `use.energy`. Both are sentences and not a closed list, on purpose: match them by meaning.
-- **What can be set** of a described technique is `use.settings`: a name, the value it had and a range, in words. They are what a renderer's parameters are to be made from, once for each kind of technique the editor learns to draw, and not a format to be run as it is.
-- **How often and where** a technique was used is in `seenIn`, and a video's own pace in `film.rhythm`: the evidence for how sparingly to use it.
-- **Not chosen automatically yet.** Graphics of the kinds `transition` and `effect` are kept out of the automatic choice (`graphics-rules.ts`), because placing them needs the cut they belong to.
-- **What drawing them takes.** A transition needs two clips to overlap in the timeline and in the render plan; an effect needs a clip to carry a treatment of its own over time. Both belong in one rule that preview and export share, as a still's framing does ([video-rendering.md](video-rendering.md)).
-- **When the editor can draw one**, a described technique can become a template by the way it was learned: its description and settings are kept, and its source moment is there to compare with.
 
 ## Known limits
 

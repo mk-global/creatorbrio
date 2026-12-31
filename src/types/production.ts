@@ -430,6 +430,8 @@ export interface GraphicWish {
   fromLineId: string;
   toLineId: string;
   what: string;
+  /** The plan's graphics it is to take the place of. They come back, once, when nothing in the library can show it. */
+  instead?: string[];
 }
 
 /**

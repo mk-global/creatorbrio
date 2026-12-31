@@ -244,6 +244,9 @@ Automatic production's own words are known after the journal is collected too, f
 When the server cannot say (the journal collected and the words not ones automatic production kept, or words that came with the production when it was made), the offer says so, says "if you typed these words", quotes what the preview shows instead, and Undo takes it back.
 Nothing is offered in a locked scene, on a hidden track, with captions hidden, or while the preview is of another revision.
 
+A shot's transitions and effects are listed with why each was chosen, to play, adjust, replace or remove (`PictureTreatments.tsx`, #615, [Creative direction](video-creative-direction.md#by-hand)).
+The preview draws them on a canvas over the track's own elements, with the export's engine (`PreviewPictures.tsx`).
+
 A motion graphic's form is made from the graphic's own inputs, with its look, length, pace, place and size (`InspectorMotion.tsx`).
 Its draft is drawn beside the form while it is edited, by the same renderer.
 Opening the editor at `&clip=<id>` selects that clip and shows a graphic at its fullest.

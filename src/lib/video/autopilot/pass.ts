@@ -44,7 +44,7 @@ import { eventsOffered, picturesIn, picturesOffered, type AloneIn, type OfferedP
 import { aloneAmong, shotsOnScreen, shotsSeen, timesAlone } from "./people-on-screen";
 import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type PeopleSeen, type SaidLine } from "./graphics-layout";
 import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, WISHED_GRAPHICS_ADDENDUM, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
-import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withTheirChanges, wishesOn, wishesRefused, wishRefusedFinding, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
+import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withGivenBack, withTheirChanges, wishesOn, wishesRefused, wishRefusedFinding, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
 import { imagesOf } from "@/lib/video/motion/design";
 import { besideFilm, filmStyle, type FilmStyle, lookBesideFilm } from "@/lib/video/motion/film-look";
@@ -4474,7 +4474,8 @@ export class Pass {
       if (chosen) [graphics, bought] = [chosen, true];
     }
     graphics = await this.checkedOverFilm(graphics, buy);
-    if ((structure.wishes ?? []).length > 0) {
+    let wishes = structure.wishes ?? [];
+    if (wishes.length > 0) {
       const answered = new Map(records);
       if (bought) {
         for (const { sceneId } of plan.asks) {
@@ -4484,15 +4485,17 @@ export class Pass {
       }
       const { doc } = this;
       const then = { ...doc, storyboard: { ...doc.storyboard!, structure: { ...structure, graphics } } };
-      this.findings.push(...wishesRefused(then, answered).map((w) => wishRefusedFinding(doc, w)));
+      const refused = wishesRefused(then, answered);
+      this.findings.push(...refused.map((w) => wishRefusedFinding(doc, w)));
+      ({ graphics, wishes } = withGivenBack(graphics, wishes, refused));
     }
-    if (canonicalJson(graphics) === canonicalJson(structure.graphics ?? [])) {
+    if (canonicalJson([graphics, wishes]) === canonicalJson([structure.graphics ?? [], structure.wishes ?? []])) {
       if (!bought && plan.asks.length === 0 && records.size > 0) this.report("choose-graphics", this.productionId, "reused", "unchanged", started);
       return;
     }
     const { graphics: before = [], ...rest } = structure;
     try {
-      await this.commit("Motion graphics", [{ id: `cs-graphics-${digest([this.doc.revision, graphics]).slice(0, 16)}`, ops: [{ op: "setStoryStructure", structure: { ...rest, ...(graphics.length > 0 ? { graphics } : {}) } }] }]);
+      await this.commit("Motion graphics", [{ id: `cs-graphics-${digest([this.doc.revision, graphics, ...(structure.wishes ? [wishes] : [])]).slice(0, 16)}`, ops: [{ op: "setStoryStructure", structure: { ...rest, ...(structure.wishes ? { wishes } : {}), ...(graphics.length > 0 ? { graphics } : {}) } }] }]);
     } catch (error) {
       if (!(error instanceof Stop) || error.state !== "failed") throw error;
       this.findings.push({ code: "graphics_not_chosen", severity: "info", message: "the motion graphics chosen for this video could not be put in its plan, so it is made without them" });

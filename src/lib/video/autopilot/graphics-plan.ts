@@ -56,6 +56,27 @@ export function wishesRefused(doc: Production, records: ReadonlyMap<string, Grap
   });
 }
 
+/**
+ * The plan's graphics and wishes once some wishes got no graphic: what a wish was to take the place of comes back, for a
+ * request that finds nothing never costs the viewer what was there. Once, so one a person takes away after that stays away.
+ */
+export function withGivenBack(graphics: readonly PlannedGraphic[], wishes: readonly GraphicWish[], refused: readonly GraphicWish[]): { graphics: PlannedGraphic[]; wishes: GraphicWish[] } {
+  const none = new Set(refused.map((w) => w.id));
+  const back = new Set(wishes.filter((w) => none.has(w.id)).flatMap((w) => w.instead ?? []));
+  return {
+    graphics: graphics.map((g) => {
+      if (!back.has(g.id) || !g.removed) return g;
+      const { removed: _, ...shown } = g;
+      return shown;
+    }),
+    wishes: wishes.map((w) => {
+      if (!none.has(w.id) || !w.instead) return w;
+      const { instead: _, ...rest } = w;
+      return rest;
+    }),
+  };
+}
+
 /** What the ledger keeps for a scene. What was asked and chosen before stays, so going back to earlier words buys nothing. */
 export interface GraphicsRecord {
   /** The latest last; `chosen` are the graphics its scene was given by the same answer. */

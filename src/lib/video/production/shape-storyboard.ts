@@ -72,10 +72,11 @@ export function checkStoryboard(issues: Issues, value: unknown, path: string): v
       if (has(st, "wishes")) {
         array(issues, st.wishes, at(sp, "wishes"), C.graphics)?.forEach((v, i) => {
           const p = at(at(sp, "wishes"), i);
-          const w = shape(issues, v, p, ["id", "fromLineId", "toLineId", "what"]);
+          const w = shape(issues, v, p, ["id", "fromLineId", "toLineId", "what"], ["instead"]);
           if (!w) return;
           for (const key of ["id", "fromLineId", "toLineId"] as const) id(issues, w[key], at(p, key));
           text(issues, w.what, at(p, "what"), 400);
+          if (has(w, "instead")) array(issues, w.instead, at(p, "instead"), C.graphics)?.forEach((g, n) => id(issues, g, at(at(p, "instead"), n)));
         });
       }
       if (has(st, "graphics")) array(issues, st.graphics, at(sp, "graphics"), C.graphics)?.forEach((g, i) => checkPlannedGraphic(issues, g, at(at(sp, "graphics"), i)));

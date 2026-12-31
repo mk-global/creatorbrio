@@ -1,0 +1,108 @@
+# Creative direction: transitions, effects and the eye that sees a cut whole
+
+A video is directed when its pictures do something for the viewer where that helps, and nothing where it does not (#615).
+This is how the Creative Library's transitions, effects, editing techniques and graphics reach a video: by automatic production, by a request in ordinary words, and by hand.
+
+## The parts
+
+| Part | Where |
+|---|---|
+| Transitions and effects as data, and the ones every library begins with | `src/types/picture.ts`, `src/lib/video/picture/recipe.ts`, `channels.ts`, `starters.ts` |
+| Where one lies in a timeline that changes | `picture/resolve.ts`, `picture/lay.ts`, `picture/place.ts`, `picture/handles.ts` |
+| What is drawn at a frame, and the one rule that draws it | `picture/drawing.ts`, `picture/shader.ts`, `picture/engine.ts` |
+| In the export and in the preview | `src/lib/video/render/treated.ts`, `src/components/studio/PreviewPictures.tsx` |
+| What a described technique can be used for | `src/lib/video/motion/technique-works.ts` |
+| The direction of a new video | `direct()` in `src/lib/video/autopilot/pass.ts`, `DIRECT_PROMPT` in `src/lib/video/assistant/prompt.ts` |
+| Changing them at their shot | `src/components/studio/PictureTreatments.tsx`, `LookPicker.tsx`, `src/lib/video/studio/picture-edits.ts` |
+
+## A treatment is data
+
+A transition or an effect is a **recipe**: a few named channels (how far it is zoomed, moved, blurred, darkened, tinted) that move between keys over its length, how one picture takes the place of the next, and for an effect the part of the picture it is about.
+It is read strictly, as a motion graphic's design is: it holds no code, no markup and no address.
+One shader draws every recipe, so a new look needs no new code, in the preview or in the export.
+
+A video keeps its treatments in `timeline.picture` (schema 17), changed as one list by `setPictureEdits`, each with who chose it and why.
+Each holds a whole copy of its recipe, so changing the library never changes a video.
+
+**A treatment belongs to a shot, not to a time.**
+It names its shot by the clip and by the film it shows, or a scene, or the whole video, and is found again every time the video is drawn.
+So it follows its shot when the cut moves or automatic production makes the scene's clips again.
+When its film has left the video it lies on nothing, is never drawn on what came in its place, and the editor says why.
+
+**A transition moves nothing.**
+It lies over the cut, and what it shows beyond the cut is more of the same film.
+How much more there is before the film changes to another shot, goes black or ends is measured from the preview file (`filmHandles`), once for each place.
+The transition leans to the side that has more.
+Where neither side has any, the film runs a little slower under the transition, because a picture that stops while the other moves reads as a fault.
+Words, narration, captions, sound and every length stay as they were.
+
+Only the frames that are treated are drawn by the export's own Chromium; the rest of the video is made as before, and a video without treatments exactly as before.
+
+## What a described technique can be used for
+
+A library search leaves techniques that are no graphics as descriptions ([Four areas](video-motion-graphics.md#four-areas-and-what-a-described-technique-is)).
+After every search each new one is read once, from its description alone, and becomes one of three (`TechniqueWorks`):
+
+- **a recipe**, which is then a look like any other, with what is lost of the original in `misses`;
+- **how** it is done with the editor's ordinary changes, for a way of cutting, timing or combining;
+- **cannot**, with what would be needed, in plain words.
+
+The server reads a recipe as strictly as any other, and sends one back once.
+So what is learned later becomes usable without anybody writing code, and what cannot be made is never offered as if it could.
+`WORKS_VERSION` is raised when the drawing learns more: only what could not be made, or lost something, is then asked about again.
+**Make them usable** in the Creative Library runs the same for techniques learned before.
+
+Measured on 2026-12-31 with the 33 techniques learned from one film: 15 recipes, 8 done by cutting, 10 that cannot be made, in 67 seconds and 7 calls.
+The ten need people or things cut out of their picture, a second film inside another, film at another speed, or light and objects placed on the picture.
+
+## The direction of a new video
+
+A video is chosen for line by line: its footage, then its graphics.
+Direction is the one look at the whole, in runs started since #615 (`RunRecord.directs`, set at the start and never after).
+It comes when every scene is made, narrated and checked, and before the first render, so it costs no render of its own.
+
+It is one request to the assistant's own review, with the same closed list of changes, without words and narration (`DIRECTS_WITH`).
+It reads what the assistant reads: every line with its timing, what is seen and felt under it, how long each picture stands, what lies on it already, the treatment, the creator's instruction and the brand's Video Playbook, and the library's looks and techniques.
+It decides at most 16 things and is told that none is a good answer; there is no number to reach.
+Each decision is stored with its reason, told in the conversation beside the editor, and can be taken back alone.
+A decision about one thing in a picture is put where one look at that shot's frames finds it, or not at all.
+A request that fails leaves the cut as it was and says so (`not_directed`); it is never tried without end.
+
+**The library is read in bounds.**
+At most 56 looks, 16 techniques and 40 graphics are read, however many there are.
+They are chosen in memory (`shortlisted`): those whose words answer the script and what the brand says, those the creator starred, and some of every kind, because what is wanted is often said in other words than the library's.
+
+**A graphic is fitted to where it is shown.**
+One that cannot be read as it was designed, because its words have nothing under them over film or stand too near the edge, may be a little smaller or stand on a ground of its own in this video, as a card (`suited` in `graphics-rules.ts`).
+What it says is not touched, and every rule about its sources holds.
+On 2027-01-01, of 116 graphics in a library 100 were neither transitions nor effects: 37 of them could be chosen as designed, and 63 so.
+
+## In the conversation
+
+`transition`, `effect`, `adjust`, `remove_treatment` and a wish for a motion graphic are changes of the assistant like any other ([video-assistant.md](video-assistant.md)).
+A wish is kept in the plan and answered by the next pass with the same rules as any chosen graphic, so asking for one never puts an unsupported figure on screen.
+
+## By hand
+
+With a shot selected, the editor's properties show the transition into it and the effects on it, each with why it was chosen.
+Each can be played, made stronger or longer, moved, replaced or removed, and one can be added from the looks of the library; those already in the video and the starred ones come first.
+Each is one step in the history.
+A treated clip has a mark on the timeline.
+
+## Brands
+
+How a creator likes pictures to change is a written part of the Video Playbook, **Transitions and effects** (`editing`), and direction reads it before its own taste.
+It is copied into a video with the rest, and is part of a brand's file.
+
+## Limits
+
+- No layer of film inside another, nothing cut out of its picture, no change of speed, and nothing that follows a thing that moves.
+- The part of a picture an effect is about stands still.
+- A graphic of the kinds `transition` and `effect` is placed by hand or asked for, never chosen by itself.
+- A transition needs shots of a few frames at least on both sides; between shorter ones it lies idle and says so.
+- While it plays, the preview waits at the end of film that is to run slower; paused, and in the export, it runs slower.
+- Direction reads the cut in writing and does not watch it; a source-driven video's draft is watched after it ([Watching the draft](video-autopilot.md#watching-the-draft)).
+
+## Tests
+
+`tests/picture-treatments.test.ts` (recipes, anchors, places, frames), `tests/picture-export.test.ts` (preview and export from real files), `tests/assistant-picture.test.ts` (in words), `tests/studio-picture-edits.test.ts` (by hand), `tests/technique-works.test.ts`, `tests/autopilot-last-file.test.ts` and `tests/video-assistant.test.ts` (direction), `tests/graphics-rules.test.ts` (what is offered).
