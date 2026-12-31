@@ -353,7 +353,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
     // With one kind shown, it makes what is left of that kind and nothing else.
     await press("Transitions 1");
     await press("Make the one that is left");
-    await shows("One technique: 1 is described in your library", 120_000);
+    await shows("One technique: 1 is a technique for your footage or your cut", 120_000);
     await press("All 5");
     expect(await readdir(path.join(app.dataDir, "creative-techniques"))).toHaveLength(1);
     await press("Make the one that is left");
@@ -363,7 +363,7 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
     // What came of it is still told when the request itself is long forgotten.
     await page.reload({ waitUntil: "networkidle0" });
-    await shows("2 are described in your library");
+    await shows("2 are techniques for your footage and your cut");
     await press("Transitions 1");
     expect(await page.$$("li[data-animation]")).toHaveLength(1);
     expect(problems).toEqual([]);
@@ -371,8 +371,8 @@ describe.skipIf(MISSING)(`Learn from a video in the built app${MISSING ? ` (skip
 
   it("shows described techniques apart from templates in the library, and lets a person name, star and delete one", { timeout: 120_000 }, async () => {
     await page.goto(`${app.url}/studio?section=motion`, { waitUntil: "load" });
-    await shows("Described techniques");
-    await shows("there is no template to place in a video yet");
+    await shows("Techniques for your footage and your cut");
+    await shows("each says what the editor can do with it");
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/library.png`, fullPage: true });
     await press("Editing techniques 1");
     expect(await page.evaluate(() => document.body.innerText)).not.toContain("Burst zoom");
