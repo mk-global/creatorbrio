@@ -218,7 +218,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
                   <Eye className="size-4" aria-hidden />
                   As viewers see it
                 </button>
-                <button type="button" className="btn btn-create btn-sm" disabled={!design} onClick={() => setOpen("download")}>
+                <button type="button" className="btn btn-primary btn-sm" disabled={!design} onClick={() => setOpen("download")}>
                   <Download className="size-4" aria-hidden />
                   Download
                 </button>

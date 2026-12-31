@@ -142,7 +142,7 @@ export function StartBox({ calls, templates, pattern, template, onBegun }: Start
           />
           <Choice label="Brand" value={brand} onChange={setBrandId} options={brands.map((b) => [b.id, b.name || "Your brand"])} all="No brand" />
           <Choice label="How many concepts" value={count} onChange={setCount} options={Array.from({ length: MAKE_LIMITS.most }, (_, i) => [String(i + 1), i === 0 ? "1 concept" : `${i + 1} concepts`])} />
-          <button type="submit" className="btn btn-create ml-auto" disabled={!ready || busy}>
+          <button type="submit" className="btn btn-primary ml-auto" disabled={!ready || busy}>
             {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
             {busy ? "Starting" : "Make thumbnails"}
           </button>

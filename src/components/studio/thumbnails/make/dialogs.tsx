@@ -25,7 +25,7 @@ export function MoreIdeas({ onClose, onMake, onEmpty }: { onClose: () => void; o
         Or make one yourself, from an empty picture
       </button>
       <ModalFooter error={null} onCancel={onClose}>
-        <button type="button" className="btn btn-create" onClick={() => onMake(Number(count), words.trim())}>
+        <button type="button" className="btn btn-primary" onClick={() => onMake(Number(count), words.trim())}>
           Make them
         </button>
       </ModalFooter>
