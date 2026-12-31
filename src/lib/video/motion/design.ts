@@ -290,6 +290,8 @@ class DesignParser {
         };
       case "number": {
         const count = has(o, "count") ? r.object(o.count, at("count"), ["at", "duration"], ["from", "ease"]) : null;
+        // Drawn as they are written, so a binding would be on screen as one. A design made before this was asked is left as it is.
+        for (const key of ["prefix", "suffix"] as const) if (r.lenient && typeof o[key] === "string" && o[key].includes("{{")) r.add(at(key), "is fixed text and cannot hold {{...}}: for words that change, use a text input for the whole figure as it is to be read, in a text layer");
         return {
           type, ...base, ...this.textStyle(o, path), input: this.binding(o.input, at("input"), scope, ["number"]),
           ...(has(o, "prefix") ? { prefix: r.words(o.prefix, at("prefix"), 0, 12) } : {}),
