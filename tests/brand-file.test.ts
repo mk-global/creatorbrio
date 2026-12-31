@@ -40,7 +40,7 @@ const FULL: BrandSettings = {
     music: { mediaId: "0123456789abcdef".repeat(4), name: "Slow morning.wav", level: "present" },
     graphics: { energy: "medium", pace: "faster", size: "as-designed", kinds: Object.fromEntries(GRAPHIC_KINDS.map((kind, i) => [kind, i % 2 ? "never" : "allowed"])) },
     lessons: [{ text: "Name the person before the clip.", example: "This is Mara." }, { text: "End on an image." }],
-  },  thumbnails: { direction: "One face.\nThree words at most.", prefer: [{ id: "pat-1", name: "Two rivals" }], avoid: [{ id: "pat-2", name: "A red arrow" }] },
+  },  thumbnails: { direction: "One face.\nThree words at most.", prefer: [{ id: "pat-1", name: "Two rivals" }], avoid: [{ id: "pat-2", name: "A red arrow" }], kept: ["Words stay on the left."], automatic: true },
 };
 
 const read = (value: unknown, before?: BrandSettings) => readBrandFile(typeof value === "string" ? value : JSON.stringify(value), before);
