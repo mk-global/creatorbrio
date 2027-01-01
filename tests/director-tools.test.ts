@@ -11,6 +11,10 @@ import { createRenderPipeline } from "@/lib/video/render/pipeline";
 import type { Clip } from "@/types/production";
 import { directorWorkspace, PAID_VOICE, type DirectorWorkspace } from "./helpers/director-fixtures";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
+import { chromiumPath } from "./helpers/native-pdf";
+
+/** What is drawn over the film is drawn by Chromium, so a test that renders needs it too. */
+const NO_RENDER = FFMPEG_MISSING ?? (chromiumPath() ? null : "Chromium is not installed for Puppeteer");
 
 let ws: DirectorWorkspace;
 let asked: string[];
@@ -32,7 +36,7 @@ const clips = async () => (await ws.doc()).timeline.tracks.flatMap((t) => (t.cli
 const idOf = (text: string, about: string) => new RegExp(`\\[(\\w+)\\] MUST ${about}`).exec(text)?.[1];
 
 describe.skipIf(FFMPEG_MISSING)("Claude's tools on a real film", () => {
-  it("makes a video its own way, watches the file and mends what it finds", { timeout: 240_000 }, async () => {
+  it.skipIf(NO_RENDER)("makes a video its own way, watches the file and mends what it finds", { timeout: 240_000 }, async () => {
     await ws.create();
     await ws.begin();
     const { call, answer } = ws.tools();
@@ -138,7 +142,7 @@ describe.skipIf(FFMPEG_MISSING)("Claude's tools on a real film", () => {
     expect(found).not.toContain('nobody is heard saying "The signal');
   });
 
-  it("listens to the footage, watches only what changed, and has the whole file looked at by somebody else", { timeout: 240_000 }, async () => {
+  it.skipIf(NO_RENDER)("listens to the footage, watches only what changed, and has the whole file looked at by somebody else", { timeout: 240_000 }, async () => {
     await ws.create();
     await ws.begin();
     const { call } = ws.tools();
