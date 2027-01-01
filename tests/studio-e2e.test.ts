@@ -456,6 +456,19 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     expect(picture(view)).toEqual([]);
     await page.waitForSelector(`${section} ::-p-text(A plain cut to the film as it is.)`);
     expect(track(view, "t-footage")).toEqual(plain);
+
+    // One left on nothing, when no shot shows its film any more, is named, and taken out from where it is named (#626).
+    await choose("Effect", "Effects", "Black and white");
+    view = await stored(id);
+    await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: view.revision, summary: "Take the second shot out", ops: [{ op: "trimClip", clipId: "first-shot", edge: "out", toFrame: 6 }, { op: "removeClip", clipId: "second-shot", ripple: false }] });
+    await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+    await page.waitForSelector(`[aria-label="Left out of the preview"] ::-p-text("Black and white" is not drawn)`, { timeout: 30_000 });
+    view = await stored(id);
+    await clickName("Remove it");
+    view = await revisionAfter(id, view.revision);
+    expect(picture(view)).toEqual([]);
+    expect(track(view, "t-footage").map((c) => [c.id, c.duration])).toEqual([["first-shot", 6]]);
+    await page.waitForFunction(() => !document.querySelector('[aria-label="Left out of the preview"]'), { timeout: 30_000 });
   });
 
   it("draws a graphic only from its first frame, though it is loaded before (#499)", { timeout: 120_000 }, async () => {

@@ -104,12 +104,12 @@ What Claude says on the way is a line among its steps; when it is longer than a 
 
 `/claude` begins a conversation and lists them, and Home leads with the same box.
 `/claude/[id]` has the conversation on one side and the work on the other; on a phone the two are behind a switch.
-Code: `src/components/claude/`.
+Code: `src/components/claude/`, with the item itself from `src/components/workspace/`.
 
 - What Claude saves appears beside the conversation at once, drawn as it will look. It can be opened in its editor, and its versions looked at and gone back to.
 - A document is edited right there. What the person writes is never replaced: the document stays open when something else is saved, the words are kept in the tab until they are saved or undone, and when somebody else changed the same text meanwhile, the person chooses.
 - The person can write while Claude works, add files by dropping or pasting them, and bring in anything CreatorBrio keeps.
-- **Work on it with Claude**, in the menus of a project, a thumbnail and a graphic, begins a conversation about it.
+- **Work on it with Claude**, with a project, a thumbnail, a graphic, a document and a picture, begins a conversation about it.
 
 The page asks for the conversation every 0.6 seconds while Claude works and every 6 while it rests.
 It holds no state the server does not have, so leaving it changes nothing.
@@ -127,7 +127,7 @@ All under `/api/workspace/`, for a person only, except the tool server.
 | `GET /projects/[id]/items` | The work, as it is now |
 | `GET`, `POST /projects/[id]/files`, `GET .../files/[name]` | The folder. An upload is streamed to disk and does not pass through `src/proxy.ts`, which would keep only its first 10 MB; the route makes the same checks itself |
 | `POST /projects/mcp` | Claude's tools, with a token that ends with the stretch it was made for |
-| `GET`, `PUT /item`, `GET /item/picture`, `GET /item/versions`, `POST /item/restore`, `GET /find` | One thing of any kind, for the page |
+| `/item` and `/find` | One thing of any kind, and finding it, shared with the other pages ([workspace.md](workspace.md#where-a-person-finds-it)) |
 
 ## What it does not do yet
 

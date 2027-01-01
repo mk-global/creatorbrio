@@ -7,6 +7,7 @@
 import { picture, text, type Answer } from "@/lib/claude-session/tool";
 import { readPublic, type RetrievalOptions, type SourceUnavailableReason } from "@/lib/source-retrieval";
 import { extractPlainText, extractText, linksOf, pageCard, untrustedPageContent } from "@/lib/source-text";
+import { imageTypeOf } from "@/lib/upload-files";
 import sharp from "sharp";
 
 const PAGES = ["text/html", "application/xhtml+xml", "text/plain", "text/markdown", "application/json", "application/xml", "text/xml"];
@@ -18,6 +19,8 @@ const SHORT = 600;
 const LINKS = 60;
 
 const WHY: Partial<Record<SourceUnavailableReason, string>> = {
+  non_default_port: "it names a port of its own, and only the usual ones of the web are read",
+  credentials_in_url: "it holds a name or password",
   unresolvable_host: "there is no such site, or this computer is offline",
   non_public_address: "it is an address inside a private network",
   too_many_redirects: "it kept sending on to other addresses",
@@ -29,6 +32,8 @@ const WHY: Partial<Record<SourceUnavailableReason, string>> = {
 const STATUS: Record<number, string> = { 401: "it is for signed-in people", 403: "the site does not let programs read it", 404: "there is nothing at this address", 410: "it was taken away", 429: "the site is limiting requests just now" };
 
 async function seen(bytes: Buffer) {
+  // By what it is and not by what the site calls it: a drawing in markup can keep the computer busy for minutes.
+  if (!imageTypeOf(bytes) && !/^GIF8[79]a/.test(bytes.toString("latin1", 0, 6))) throw new Error("not_a_picture");
   return picture(await sharp(bytes).rotate().resize(1_200, 1_200, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer());
 }
 
@@ -37,10 +42,11 @@ export async function readPage(address: string, { links = false }: { links?: boo
   if (!read.ok) return `${address} could not be read: ${WHY[read.reason] ?? "it is not a public http or https address"}.`;
   const { file } = read;
   const status = file.status === 200 ? "" : `${file.url} answered ${file.status}${STATUS[file.status] ? `: ${STATUS[file.status]}` : ""}.`;
+  if (file.body.length === 0 && [...PAGES, ...PICTURES].includes(file.contentType)) return status || `${file.url} answered with nothing in it.`;
   if (file.body.length === 0) return status || `${file.url} is ${file.contentType ? `of the type ${file.contentType}` : "of no named type"}, which this tool does not read.`;
   if (PICTURES.includes(file.contentType)) {
     const shown = await seen(file.body).catch(() => null);
-    return shown ? [text(status || `The picture at ${file.url}. Save it as a picture with this address to use it.`), shown] : `The picture at ${file.url} is damaged.`;
+    return shown ? [text(status || `The picture at ${file.url}. Save it as a picture with this address to use it.`), shown] : `What is at ${file.url} is called a picture and cannot be read as one.`;
   }
   const html = file.text();
   const marked = file.contentType.includes("html");

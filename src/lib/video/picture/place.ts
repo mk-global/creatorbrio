@@ -24,9 +24,9 @@ function switchAt(recipe: TransitionRecipe): number {
   return 0.5;
 }
 
-/** `room` is how many frames more each picture can be shown beyond the cut; `shots` how long they are. Null when a shot is too short for it. */
-export function placeTransition(recipe: TransitionRecipe, frames: number, shots: { out: number | null; in: number }, room: { out: number; in: number }): Placed | null {
-  const most = { before: shots.out === null ? 0 : Math.floor(shots.out * SHARE), after: Math.floor(shots.in * SHARE) };
+/** `room` is how many frames more each picture can be shown beyond the cut; `shots` how long they are, and `beside` what its track leaves free on each side of the cut. Null when there is too little for it. */
+export function placeTransition(recipe: TransitionRecipe, frames: number, shots: { out: number | null; in: number }, room: { out: number; in: number }, beside: Placed = { before: Infinity, after: Infinity }): Placed | null {
+  const most = { before: shots.out === null ? 0 : Math.min(beside.before, Math.floor(shots.out * SHARE)), after: Math.min(beside.after, Math.floor(shots.in * SHARE)) };
   let before: number;
   let whole = frames;
   if (shots.out === null) {

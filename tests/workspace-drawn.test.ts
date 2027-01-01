@@ -36,7 +36,7 @@ beforeAll(async () => {
   await symlink(path.join(originalCwd, "node_modules"), path.join(workdir, "node_modules"));
   process.chdir(workdir);
   const { POST } = (await import("@/app/api/workspace/mcp/route")) as { POST: (request: Request) => Promise<Response> };
-  claude = mcpClient(POST, "http://127.0.0.1:3000/api/workspace/mcp", await connect());
+  claude = mcpClient(POST, "http://127.0.0.1:3000/api/workspace/mcp", (await connect()).key);
 });
 
 afterAll(async () => {
@@ -99,6 +99,10 @@ describe("thumbnails", () => {
     const now = saved(long).version;
     const gone = await claude.call("save", { id, base: now, content: { edits: [{ at: "design/layers/0/picture", to: "picture:nope" }] }, reason: "x" });
     expect(gone).toMatchObject({ refused: true });
+    // A value the editor would quietly replace is named, and nothing is saved.
+    const replaced = await claude.call("save", { id, base: now, content: { edits: [{ at: "design/layers/1/colour", to: "tomato" }, { at: "design/layers/1/glimmer", to: 3 }, { at: "design/layers/0/x", to: 900 }] }, reason: "x" });
+    for (const place of ["layers/1/colour", "layers/1/glimmer", "layers/0/x"]) expect(replaced.text).toContain(place);
+    expect(replaced.refused).toBe(true);
     expect((await claude.call("open", { id })).text).toContain(`version ${now}`);
   });
 
@@ -119,6 +123,10 @@ describe("thumbnails", () => {
     const concept = (await readProject(projectId)).concepts.find((c) => c.id === conceptId)!;
     expect(concept.title).toBe("The person's title");
     expect(concept.versions.find((v) => v.id === concept.current)).toMatchObject({ said: "Warmer", design: { ground: "#334455" } });
+    // Each state once: the design's own versions are those the history has.
+    const states = [...(await claude.call("history", { id })).text.matchAll(/^- (\S+)/gm)].map((m) => m[1]);
+    expect(states.length).toBeGreaterThan(3);
+    expect(states.filter((s) => concept.versions.some((v) => v.id === s))).toEqual([]);
     saved(await claude.call("restore", { id, version: now }));
     expect((await claude.call("open", { id })).text).toContain("#102030");
     // The first state had other words in the locked layer.

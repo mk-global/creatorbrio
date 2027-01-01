@@ -2,14 +2,15 @@
 
 /** The work of a conversation beside it (#634): the piece that is open, everything made or brought in, the files, and Claude's own notes. */
 import { useCallback, useEffect, useState } from "react";
-import { Paperclip } from "lucide-react";
+import { MessageSquarePlus, Paperclip } from "lucide-react";
 
 import { editedPhrase } from "@/lib/relative-time";
-import { claudeApi, fileUrl, pictureUrl } from "@/lib/workspace/projects/client";
-import { KIND_WORDS } from "@/lib/workspace/projects/talk";
+import { pictureUrl } from "@/lib/workspace/client";
+import { claudeApi, fileUrl } from "@/lib/workspace/projects/client";
+import { KIND_WORDS } from "@/lib/workspace/words";
 import type { ProjectFile, ProjectView, ProjectWork } from "@/lib/workspace/projects/types";
 import { cn } from "@/lib/utils";
-import { ItemPane } from "./ItemPane";
+import { ItemPane } from "@/components/workspace/ItemPane";
 
 const size = (bytes: number) => (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
 
@@ -56,7 +57,7 @@ export function WorkPanel({ view, chosen, onChoose, onAsk, onLeaveOut }: { view:
           <p className="mt-2 text-graphite">What Claude makes is saved in CreatorBrio and shown here as it grows. You can open it, change it yourself and go back to any version.</p>
         </div>
       )}
-      {open && (known === undefined || known.version !== null ? <ItemPane key={open} id={open} version={known?.version ?? null} onAsk={onAsk} onChanged={again} onWriting={() => onChoose(open)} /> : <p className="text-graphite">“{known.name}” is not in CreatorBrio any more.</p>)}
+      {open && (known === undefined || known.version !== null ? <ItemPane key={open} id={open} version={known?.version ?? null} actions={(item) => <AskAbout onClick={() => onAsk({ id: item.id, name: item.name })} />} onChanged={again} onWriting={() => onChoose(open)} /> : <p className="text-graphite">“{known.name}” is not in CreatorBrio any more.</p>)}
       {(work.length > 1 || (work.length === 1 && open !== work[0].id)) && (
         <section aria-labelledby="all-work">
           <h3 id="all-work" className="text-[14px] font-semibold">In this conversation</h3>
@@ -100,3 +101,9 @@ export function WorkPanel({ view, chosen, onChoose, onAsk, onLeaveOut }: { view:
     </div>
   );
 }
+
+const AskAbout = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" className="btn btn-ghost btn-sm" onClick={onClick}>
+    <MessageSquarePlus className="size-4" aria-hidden="true" /> Ask about this
+  </button>
+);

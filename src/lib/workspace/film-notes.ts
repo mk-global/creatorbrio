@@ -2,7 +2,8 @@
  * What the library understands of its films, also of those whose drive is away
  * (#630). A film's notes lie beside its footage, often on a drive of its own,
  * so a copy is kept under `data/workspace/films/`: only ever a copy, written
- * from the notes and gone back to when they cannot be read.
+ * from the notes and gone back to when they cannot be read. It is written when
+ * a film was watched, and when its notes are read and the copy is not theirs.
  */
 import { createHash } from "node:crypto";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -50,19 +51,34 @@ async function recall(dir: string, name: string): Promise<MediaUnderstanding | n
   }
 }
 
-/** Every film a person keeps in a collection, with what is understood of it, if it was watched. */
-export async function filmsOf(ctx: ApiContext): Promise<Array<{ record: MediaRecord; understanding: MediaUnderstanding | null }>> {
+/** Copies the notes of a film that was just watched, while its drive is there. */
+export async function keepNotes(ctx: ApiContext, mediaId: string): Promise<void> {
+  const [read] = await ctx.finder.understood([mediaId]);
+  const dir = folderOf(ctx);
+  if (read) await copy(dir, await readdir(dir).catch(() => []), read);
+}
+
+export interface Film {
+  record: MediaRecord;
+  /** Null when it was not watched, or when its notes cannot be read: then `away`. */
+  understanding: MediaUnderstanding | null;
+  away: boolean;
+}
+
+/** Every film a person keeps in a collection, with what is understood of it, as far as that can be read. */
+export async function filmsOf(ctx: ApiContext): Promise<Film[]> {
   const records = (await ctx.media.list()).filter((r) => r.kind === "video" && r.collection);
   const watched = new Map((await ctx.finder.understood(records.map((r) => r.mediaId))).map((u) => [u.mediaId, u]));
   const dir = folderOf(ctx);
   const had = await readdir(dir).catch(() => [] as string[]);
-  const films: Array<{ record: MediaRecord; understanding: MediaUnderstanding | null }> = [];
+  const films: Film[] = [];
   for (const record of records) {
     const read = watched.get(record.mediaId);
     // The copy is a convenience: a disk that is full never stands in the way of finding something.
     if (read && copied.get(record.mediaId) !== read) await copy(dir, had, read).catch(() => undefined);
     const name = read ? undefined : had.find((n) => n.startsWith(`${record.mediaId}.`) && n.endsWith(".json.gz"));
-    films.push({ record, understanding: read ?? (name ? await recall(dir, name) : null) });
+    const understanding = read ?? (name ? await recall(dir, name) : null);
+    films.push({ record, understanding, away: !understanding && (await ctx.media.unreachable([record.mediaId])).has(record.mediaId) });
   }
   return films;
 }

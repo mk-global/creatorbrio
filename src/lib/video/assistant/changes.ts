@@ -440,12 +440,14 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
 
   /** The timeline as it is, with some treatments on it. */
   const found = (edits: readonly PictureEdit[]): FoundEdits => findEdits(draft.doc, edits);
-  /** Puts a transition or an effect in the video; why it cannot lie there, or null. */
-  const lays = (edit: PictureEdit): string | null => {
+  /** Puts a transition or an effect in the video, with what it took the place of in words; or why it cannot lie there. */
+  const lays = (edit: PictureEdit, at: number): { why: string } | { instead: string } => {
     const laid = layEdit(draft.doc, draft.picture, edit);
-    if (!laid.ok) return laid.why;
+    if (!laid.ok) return laid;
+    const gone = draft.picture.filter((e) => !laid.edits.some((x) => x.id === e.id)).map((e) => e.from?.name ?? e.recipe.name);
     draft.picture = laid.edits;
-    return null;
+    madeOn.push({ at, id: edit.id });
+    return { instead: gone.length === 0 ? "" : `, in place of ${gone.join(" and ")} there before` };
   };
   /** The words said where a treatment lies, to tell a person which one is meant. */
   const nearLine = (edit: PictureEdit): string | null => {
@@ -457,7 +459,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
 
   /** Notes what the change before took away of what those before it were made on. */
   const tookAway = (by: number) => {
-    const there = new Set([...linesOf(draft.sections).keys(), ...draft.scenes.map((s) => s.id)]);
+    const there = new Set([...linesOf(draft.sections).keys(), ...draft.scenes.map((s) => s.id), ...draft.picture.map((e) => e.id)]);
     undone.push(...madeOn.filter((m) => !there.has(m.id) && m.at !== by).map((m) => ({ by, of: m.at })));
     madeOn = madeOn.filter((m) => there.has(m.id));
   };
@@ -693,12 +695,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         const edit: TransitionEdit = { id: newId("look"), kind: "transition", into: target ? { scene: target.id } : { clip: shot! }, recipe: structuredClone(look.recipe), ...(change.seconds !== null && change.seconds !== look.recipe.seconds ? { seconds: change.seconds } : {}), by: "agent", ...(change.why ? { why: change.why } : {}), from: { id: look.id, name: look.name } };
-        const why = lays(edit);
-        if (why) {
-          bad(`${why}, so there is no transition there`);
+        const laid = lays(edit, at);
+        if ("why" in laid) {
+          bad(`${laid.why}, so there is no transition there`);
           break;
         }
-        done.push(`${look.name} into ${quoted(target ? (lines.get(target.scriptLineIds[0])?.text ?? target.title) : (nearLine(edit) ?? "that shot"))}`);
+        done.push(`${look.name} into ${quoted(target ? (lines.get(target.scriptLineIds[0])?.text ?? target.title) : (nearLine(edit) ?? "that shot"))}${laid.instead}`);
         break;
       }
       case "effect": {
@@ -719,12 +721,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         const over: EffectOver = change.over === "all" ? { video: true } : shot ? { clip: shot } : { scenes: { from: first!.id, to: (last ?? first!).id } };
         const edit: EffectEdit = { id: newId("look"), kind: "effect", over, recipe: structuredClone(look.recipe), ...(change.strength !== null && change.strength !== 1 ? { strength: change.strength } : {}), ...(shot && change.point ? { point: change.point } : {}), by: "agent", ...(change.why ? { why: change.why } : {}), from: { id: look.id, name: look.name } };
-        const why = lays(edit);
-        if (why) {
-          bad(`${why}, so there is nothing to put it on`);
+        const laid = lays(edit, at);
+        if ("why" in laid) {
+          bad(`${laid.why}, so there is nothing to put it on`);
           break;
         }
-        done.push(`${look.name} over ${change.over === "all" ? "the whole video" : shot ? `the shot at ${quoted(nearLine(edit) ?? "that moment")}` : last && last !== first ? `${draft.scenes.indexOf(last) - draft.scenes.indexOf(first!) + 1} scenes from ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}` : `the scene that begins ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}`}`);
+        done.push(`${look.name} over ${change.over === "all" ? "the whole video" : shot ? `the shot at ${quoted(nearLine(edit) ?? "that moment")}` : last && last !== first ? `${draft.scenes.indexOf(last) - draft.scenes.indexOf(first!) + 1} scenes from ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}` : `the scene that begins ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}`}${laid.instead}`);
         break;
       }
       case "adjust":

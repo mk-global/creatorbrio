@@ -62,6 +62,28 @@ describe("a page", () => {
   });
 });
 
+describe("a page that means harm", () => {
+  it("is read in the time any page takes, whatever its markup", async () => {
+    const big = (piece: string) => piece.repeat(Math.ceil(1_000_000 / piece.length));
+    const pages = [big("<"), big("<p"), big("<p>x"), big("<!--"), big("<script>"), big("<meta "), big('<meta content="'), big('<a href="/'), `<script>${big("</script ")}`, big("<title>"), `<p>${big(" ")}`, `<meta ${big("a = ")}`];
+    for (const [i, body] of pages.entries()) routes[`slow.example/${i}`] = { body: `<html><body>${body}</body></html>` };
+    const began = performance.now();
+    for (const i of pages.keys()) expect(words(await read(`http://slow.example/${i}`, true))).toContain("slow.example");
+    // Each took from 8 seconds to minutes when patterns went back over the page; all of them together take well under one.
+    expect(performance.now() - began).toBeLessThan(6_000);
+  });
+
+  it("never has a drawing in markup drawn as the picture it says it is", async () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="300" height="300"><rect width="300" height="300"/></svg>';
+    routes["cdn.example/x.png"] = { type: "image/png", body: svg };
+    routes["plain.example/"] = { body: `<head><meta property="og:image" content="http://cdn.example/x.png"></head>` };
+    const direct = await read("http://cdn.example/x.png");
+    expect(pictures(direct)).toBe(0);
+    expect(words(direct)).toContain("cannot be read as one");
+    expect(pictures(await read("http://plain.example/"))).toBe(0);
+  });
+});
+
 describe("what stands in the way", () => {
   it("is said, with what the site still shows", async () => {
     routes["closed.example/"] = { status: 403, body: "<body><p>Please sign in to see this.</p></body>" };
@@ -75,7 +97,10 @@ describe("what stands in the way", () => {
     expect(words(await read("http://nowhere.example/"))).toContain("no such site");
     expect(words(await read("http://inside.example/"))).toContain("private network");
     expect(words(await read("http://hop.example/"))).toContain("private network");
-    expect(words(await read("http://127.0.0.1:3000/api/status"))).toContain("could not be read");
+    expect(words(await read("http://127.0.0.1:3000/api/status"))).toContain("a port of its own");
+    expect(words(await read("http://someone:secret@news.example/"))).toContain("a name or password");
+    routes["empty.example/"] = { body: "" };
+    expect(words(await read("http://empty.example/"))).toContain("answered with nothing in it");
     expect(words(await read("file:///etc/passwd"))).toContain("could not be read");
   });
 });

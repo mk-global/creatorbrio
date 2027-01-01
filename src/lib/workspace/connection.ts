@@ -24,6 +24,8 @@ interface Connection {
   key: string | null;
   madeAt: string | null;
   usedAt: string | null;
+  /** There was a connection before, so the person's Claude Code may still have its name. */
+  before?: true;
 }
 const NONE: Connection = { key: null, madeAt: null, usedAt: null };
 const hash = (key: string): string => createHash("sha256").update(key).digest("hex");
@@ -38,11 +40,15 @@ export async function connectionView(): Promise<ConnectionView> {
   return { connected: key !== null, madeAt, usedAt };
 }
 
-/** Makes a key in place of any there was, and answers it this one time. */
-export async function connect(): Promise<string> {
+/** Makes a key in place of any there was, and answers it this one time, with whether there was one before. */
+export async function connect(): Promise<{ key: string; again: boolean }> {
   const key = `cbws_${randomBytes(32).toString("hex")}`;
-  await mutateData<Connection, void>(FILE, () => ({ ...NONE }), (c) => void Object.assign(c, { key: hash(key), madeAt: new Date().toISOString(), usedAt: null }));
-  return key;
+  const again = await mutateData<Connection, boolean>(FILE, () => ({ ...NONE }), (c) => {
+    const had = c.before === true;
+    Object.assign(c, { key: hash(key), madeAt: new Date().toISOString(), usedAt: null, before: true });
+    return had;
+  });
+  return { key, again };
 }
 
 export const disconnect = (): Promise<void> => mutateData<Connection, void>(FILE, () => ({ ...NONE }), (c) => void Object.assign(c, NONE));

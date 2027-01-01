@@ -1,11 +1,12 @@
 /** Carousels with their slides, the templates made from them, and style presets. Their stores are `carousels.ts`, `templates.ts` and `style-presets.ts`. */
-import { brandIdOf, getBrandById, getDefaultBrandId } from "@/lib/brand";
+import { brandIdOf, getDefaultBrandId } from "@/lib/brand";
 import { changeCarousel, createCarousel, getCarousel, listCarousels, replaceSlideHtml } from "@/lib/carousels";
 import { Reading, ToolRefusal, isRecord, type Fields } from "@/lib/claude-session/read";
 import { exportAllSlides } from "@/lib/export-slides";
 import { FORMATS, formatAllowsSize, formatOf, PROJECT_FORMATS, sizePixels, sizeRefusal, slideLimitOf, type ProjectFormat } from "@/lib/formats";
 import { isGenerating } from "@/lib/generation-status";
 import { listPresets } from "@/lib/style-presets";
+import { isUpload } from "@/lib/upload-files";
 import { getTemplate, listTemplates } from "@/lib/templates";
 import { generateId } from "@/lib/utils";
 import { DIMENSIONS, type AspectRatio, type Carousel, type Slide } from "@/types/carousel";
@@ -39,13 +40,11 @@ function slideHtml(r: Reading, v: unknown, where: string): string {
 }
 
 const save: Savable<Content> = {
-  async guide(desk) {
-    const brand = desk.brandId ? await getBrandById(desk.brandId) : null;
-    return `{ "name": "...", "format": ${PROJECT_FORMATS.map((f) => `"${f}"`).join(" | ")}, "size": "4:5" | "1:1" | "9:16", "slides": [ { "html": "...", "notes": "what this slide is for" } ], "caption": "...", "hashtags": ["..."] }
+  guide: async () => `{ "name": "...", "format": ${PROJECT_FORMATS.map((f) => `"${f}"`).join(" | ")}, "size": "4:5" | "1:1" | "9:16", "slides": [ { "html": "...", "notes": "what this slide is for" } ], "caption": "...", "hashtags": ["..."] }
 - format and size are chosen when it is made; ${PROJECT_FORMATS.map((f) => `${FORMATS[f].name}: ${FORMATS[f].sizes.join(", ")}, at most ${FORMATS[f].maxSlides}`).join("; ")}. ${SIZES.map((s) => `${s} is ${sizePixels(s)} pixels`).join(", ")}.
 - A slide's html is what goes inside the page's body, drawn at exactly the size above: inline styles or a <style>, no script, nothing loaded from elsewhere. Any Google Font is loaded by naming it in font-family. Pictures are "/uploads/....png" addresses: open a picture to get its address, and save a picture first when it is not one yet.
-- To change one, give only what changes. "slides" is then the whole order: { "id": "..." } keeps a slide as it is, { "id": "...", "html": "..." } changes it, { "html": "..." } is a new one, and one that is not named is taken out.${brand ? `\n- ${brand.name || "The brand"}: headings in ${brand.fonts.heading}, text in ${brand.fonts.body}; colours ${Object.entries(brand.colors).map(([k, v]) => `${k} ${v}`).join(", ")}${brand.logoPath ? `; logo ${brand.logoPath}` : ""}.` : ""}`;
-  },
+- To change one, give only what changes. "slides" is then the whole order: { "id": "..." } keeps a slide as it is, { "id": "...", "html": "..." } changes it, { "html": "..." } is a new one, and one that is not named is taken out.
+- A carousel always belongs to a brand: the one that is named, or the person's default one.`,
   async state(_desk, id) {
     const c = await getCarousel(id);
     return c && !c.isTemplate ? { version: versionOf(contentOf(c)), name: c.name, brandId: brandIdOf(c, await getDefaultBrandId()), content: contentOf(c) } : null;
@@ -74,6 +73,9 @@ const save: Savable<Content> = {
       return { id: kept?.id ?? generateId(), html: s.html === undefined && kept ? kept.html : slideHtml(r, s.html, `${where}.html`), notes: typeof s.notes === "string" ? s.notes.slice(0, 2_000) : (kept?.notes ?? "") };
     });
     if (slides.length === 0) r.problem("content.slides", "must have at least one slide");
+    // Of what is written now; a picture that an older slide lost is no reason to refuse another one.
+    const written = slides.filter((s) => was?.slides.find((w) => w.id === s.id)?.html !== s.html);
+    for (const address of new Set(written.flatMap((s) => s.html.match(/\/uploads\/[\w./-]+/g) ?? []))) if (!(await isUpload(address))) r.problem(address, "is not there; open or save a picture to get its address");
     r.done();
     return { name, format, size, caption, hashtags, slides };
   },

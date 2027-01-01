@@ -98,7 +98,10 @@ export interface VideoSourceFile {
   /** Absolute path of the original. */
   path: string;
   input: PlanInput;
+  /** The last of its pictures that a clip may reach (#627), there may be later ones no clip reaches: when it begins, and the keyframe it is read from, null where that was not found. */
+  lastPicture?: { us: number; keyUs: number | null };
 }
+
 
 const BT709 = "out_color_matrix=bt709:out_range=tv";
 const SCALE_FLAGS = "flags=lanczos+accurate_rnd+full_chroma_int";
@@ -172,9 +175,14 @@ function motion(layer: VideoLayer, windows: readonly FrameWindow[], display: { w
 /** One frame repeated for the clip's whole length. */
 const held = (frames: number) => [`tpad=stop_mode=clone:stop=${frames}`, `trim=end_frame=${frames}`, "setpts=PTS-STARTPTS"];
 
-/** The input options and first filters that open a video at a source time as SDR: its frames from there, or, `held`, the one frame on screen then. */
-function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, sourceInUs: number, fps: number, held: boolean): { options: string[]; steps: string[] } {
-  const openAt = Math.max(0, sourceInUs - PREROLL_US);
+/**
+ * The input options and first filters that open a video at a source time as SDR: its frames from there, or, `held`, the
+ * one frame on screen then. With `late` there may be no frame from there on, only sound (#627): the last one before is
+ * then shown, as it is where a clip runs into that part, because a layer of no frames cannot be joined to the others.
+ * It is opened at that picture's own keyframe, because a file without an index does not find the one before a time.
+ */
+function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, sourceInUs: number, fps: number, held: boolean, late?: { keyUs: number | null }): { options: string[]; steps: string[] } {
+  const openAt = Math.max(0, Math.min(sourceInUs, late?.keyUs ?? Infinity) - PREROLL_US);
   const shiftUs = sourceInUs - openAt + SELECT_TOLERANCE_US;
   const options: string[] = [];
   const steps: string[] = [];
@@ -185,14 +193,15 @@ function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotati
     steps.push(hdr.filter);
   }
   // A held frame is opened from the keyframe before, so the frame on screen is found however long ago it began (#513).
-  if (openAt > 0) options.push(...(held ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
+  if (openAt > 0) options.push(...(held || late ? ["-noaccurate_seek"] : []), "-ss", seconds(openAt));
   // Shifted so the tolerance-adjusted source time is 0; rounding timestamps up then keeps, for each
   // output frame, the latest source frame that starts at or before its time.
   steps.push(`setpts=PTS-${seconds(shiftUs)}/TB`);
   // A held moment can be after the picture's last frame, where only the sound goes on: the last frame is then repeated up to it,
   // because a layer of no frames would move everything after it on its track.
-  if (held) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
-  else steps.push(`fps=fps=${fps}:start_time=0:round=up`);
+  if (held || late) steps.push(`fps=fps=${fps}:round=up`, "tpad=stop_mode=clone:stop=-1", "trim=start=0");
+  // A picture that only begins later is filled from its first frame.
+  if (!held) steps.push(`fps=fps=${fps}:start_time=0:round=up`);
   return { options, steps };
 }
 
@@ -203,7 +212,7 @@ export const momentInput = (input: Pick<PlanInput, "dynamicRange" | "display" | 
 export const stretchInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, fromUs: number, fps: number) => sourceInput(input, fromUs, fps, false);
 
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
-function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: PlanInput): { options: string[]; chain: string } {
+function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input, lastPicture }: VideoSourceFile): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;
   const { placement } = layer;
   const ints = [layer.durationFrames, placement.scaledWidth, placement.scaledHeight, placement.offsetX, placement.offsetY];
@@ -230,7 +239,8 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
   }
   const sourceInUs = layer.sourceInUs;
   if (sourceInUs === undefined || !Number.isSafeInteger(sourceInUs) || sourceInUs < 0) throw new GraphError("a video layer has no valid source time");
-  const { options, steps } = sourceInput(input, sourceInUs, fps, heldFrame);
+  const late = !heldFrame && lastPicture && sourceInUs > lastPicture.us ? lastPicture : undefined;
+  const { options, steps } = sourceInput(input, sourceInUs, fps, heldFrame, late);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }
 
@@ -252,7 +262,7 @@ export function sliceLayer(layer: VideoLayer, from: number, to: number, fps: num
 
 /** The run that decodes a layer to plain RGBA frames at the canvas size on stdout (#615). */
 export function framesRun(plan: RenderPlan, layer: VideoLayer, file: VideoSourceFile): FfmpegRun {
-  const { options, chain } = layerChain(plan, layer, 0, file.input);
+  const { options, chain } = layerChain(plan, layer, 0, file);
   return {
     inputs: [...options, "-i", fileUrl(file.path)],
     graph: `${chain},scale=in_color_matrix=bt709:in_range=tv:out_range=pc:${SCALE_FLAGS},format=rgba[out]`,
@@ -321,7 +331,7 @@ export function videoRun(plan: RenderPlan, profile: ExportProfile, files: Readon
   layers.forEach((layer, i) => {
     const file = files.get(layer.mediaId);
     if (!file) throw new GraphError("a picture layer's media is not available");
-    const { options, chain } = layerChain(plan, layer, FIRST_LAYER_INPUT + i, file.input);
+    const { options, chain } = layerChain(plan, layer, FIRST_LAYER_INPUT + i, file);
     inputs.push(...options, "-i", fileUrl(file.path));
     chains.push(`${chain}[l${i}]`);
     const track = tracks.get(layer.trackIndex) ?? [];

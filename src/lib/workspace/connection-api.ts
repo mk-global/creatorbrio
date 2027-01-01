@@ -13,8 +13,9 @@ export const readConnection = (request: Request): Promise<Response> =>
 export const makeConnection = (request: Request): Promise<Response> =>
   run(async () => {
     await authorize(request, null, { human: true });
-    const key = await connect();
-    const command = `claude mcp add --transport http --scope user ${WORKSPACE_SERVER} ${resolveAppOrigin(request)}/api/workspace/mcp --header "Authorization: Bearer ${key}"`;
+    const { key, again } = await connect();
+    // Claude Code refuses a name it has; taking one away that is not there only says so, and the rest of the line goes on.
+    const command = `${again ? `claude mcp remove --scope user ${WORKSPACE_SERVER}; ` : ""}claude mcp add --transport http --scope user ${WORKSPACE_SERVER} ${resolveAppOrigin(request)}/api/workspace/mcp --header "Authorization: Bearer ${key}"`;
     return okResponse({ ...(await connectionView()), command });
   });
 

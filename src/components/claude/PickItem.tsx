@@ -5,8 +5,8 @@ import * as Dialog from "@radix-ui/react-dialog";
 import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
-import { claudeApi, type FoundItem } from "@/lib/workspace/projects/client";
-import { KIND_WORDS } from "@/lib/workspace/projects/talk";
+import { workspaceApi, type FoundItem } from "@/lib/workspace/client";
+import { KIND_WORDS } from "@/lib/workspace/words";
 
 export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (item: { id: string; name: string }) => void }) {
   return (
@@ -38,8 +38,8 @@ function Search({ onPick }: { onPick: (item: FoundItem) => void }) {
   useEffect(() => {
     const ended = new AbortController();
     const timer = setTimeout(() => {
-      claudeApi.find(words, ended.signal).then(
-        (items) => setFound({ words, items }),
+      workspaceApi.find(words, { signal: ended.signal }).then(
+        ({ items }) => setFound({ words, items }),
         (error: unknown) => ended.signal.aborted || setFound({ words, problem: error instanceof Error ? error.message : "That did not work." })
       );
     }, words === "" ? 0 : 200);

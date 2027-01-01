@@ -9,11 +9,11 @@ import { useEffect, useRef, useState, type ClipboardEvent, type Dispatch, type D
 import { ArrowUp, Library, Loader2, Paperclip, X } from "lucide-react";
 
 import { SESSION_LIMITS } from "@/lib/claude-session/types";
-import { kindWords } from "@/lib/workspace/projects/talk";
+import { kindWords } from "@/lib/workspace/words";
 import { PROJECT_LIMITS } from "@/lib/workspace/projects/types";
 import { cn } from "@/lib/utils";
 import { PickItem } from "./PickItem";
-import { readDraft, writeDraft } from "./withClaude";
+import { readDraft, writeDraft } from "@/components/workspace/drafts";
 
 export interface Along {
   id: string;

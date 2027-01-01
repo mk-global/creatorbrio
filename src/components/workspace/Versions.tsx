@@ -1,11 +1,11 @@
 "use client";
 
-/** Every state something had in CreatorBrio (#634), who made it and why, and going back to one. Going back is a new state, so nothing is lost by it. */
+/** Every state something had in CreatorBrio (#630), who made it and why, and going back to one. Going back is a new state, so nothing is lost by it. */
 import { useEffect, useState } from "react";
 
 import { editedPhrase } from "@/lib/relative-time";
 import type { Entry } from "@/lib/workspace/history";
-import { claudeApi } from "@/lib/workspace/projects/client";
+import { workspaceApi } from "@/lib/workspace/client";
 
 export function Versions({ id, version, onRestored }: { id: string; version: string; onRestored: () => void }) {
   const [read, setRead] = useState<{ versions: Entry[]; of: string } | null>(null);
@@ -13,7 +13,7 @@ export function Versions({ id, version, onRestored }: { id: string; version: str
   const [busy, setBusy] = useState<string | null>(null);
   useEffect(() => {
     const ended = new AbortController();
-    claudeApi.versions(id, ended.signal).then(
+    workspaceApi.versions(id, ended.signal).then(
       (v) => setRead({ versions: v.versions, of: v.version }),
       (error: unknown) => ended.signal.aborted || setProblem(error instanceof Error ? error.message : "The versions could not be read.")
     );
@@ -23,7 +23,7 @@ export function Versions({ id, version, onRestored }: { id: string; version: str
     setBusy(to);
     setProblem(null);
     try {
-      await claudeApi.restore(id, to);
+      await workspaceApi.restore(id, to);
       onRestored();
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That did not work. Try again.");

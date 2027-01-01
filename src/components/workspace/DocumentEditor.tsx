@@ -1,10 +1,10 @@
 "use client";
 
-/** A document, read and written in place (#634). What the person is writing is never replaced: when Claude saved the same one meanwhile, they choose. What they did not save is kept for the tab, also while they look at something else. */
+/** A document, read and written in place (#630). What the person is writing is never replaced: when Claude saved the same one meanwhile, they choose. What they did not save is kept for the tab, also while they look at something else. */
 import { useEffect, useState } from "react";
 
-import { claudeApi } from "@/lib/workspace/projects/client";
-import { readDraft, writeDraft } from "./withClaude";
+import { workspaceApi } from "@/lib/workspace/client";
+import { readDraft, writeDraft } from "./drafts";
 
 interface Unsaved {
   base: { version: string; text: string };
@@ -18,7 +18,7 @@ const unsaved = (id: string): Unsaved | null => {
   }
 };
 
-export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }: { id: string; version: string; text: string; onSaved: () => void; /** The person writes in it: it is to stay open. */ onWriting: () => void }) {
+export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }: { id: string; version: string; text: string; onSaved: () => void; /** The person writes in it: it is to stay open. */ onWriting?: () => void }) {
   const [kept] = useState(() => unsaved(id));
   const [base, setBase] = useState(kept?.base ?? { version, text: saved });
   const [text, setText] = useState(kept?.text ?? saved);
@@ -46,7 +46,7 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
     setBusy(true);
     setProblem(null);
     try {
-      const now = await claudeApi.write(id, { base: over, text });
+      const now = await workspaceApi.write(id, { base: over, text });
       setReplaced(version);
       setBase({ version: now.version, text });
       onSaved();
@@ -75,7 +75,7 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
         spellCheck
         onChange={(e) => {
           setText(e.target.value);
-          onWriting();
+          onWriting?.();
         }}
         onKeyDown={(e) => {
           if (e.key !== "s" || !(e.metaKey || e.ctrlKey)) return;

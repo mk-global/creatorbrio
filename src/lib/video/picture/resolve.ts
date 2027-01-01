@@ -74,6 +74,18 @@ export interface FoundEdits {
   idle: Array<{ edit: PictureEdit; why: string }>;
 }
 
+/** The track a transition is drawn on, and how many frames it may have there on each side of its cut before it would lie over another shot of that track (#627). */
+export function besideCut(shots: readonly Shot[], { into, after }: Pick<FoundTransition, "into" | "after">): { trackIndex: number; before: number; after: number } {
+  const trackIndex = Math.max(into.trackIndex, after?.trackIndex ?? 0);
+  const cut = into.clip.start;
+  const others = shots.filter((s) => s.trackIndex === trackIndex && s.clip.id !== into.clip.id && s.clip.id !== after?.clip.id).map((s) => s.clip);
+  return {
+    trackIndex,
+    before: Math.min(Infinity, ...others.filter((c) => c.start < cut).map((c) => Math.max(0, cut - c.start - c.duration))),
+    after: Math.min(Infinity, ...others.filter((c) => c.start >= cut).map((c) => c.start - cut)),
+  };
+}
+
 export const GONE = "the shot it was made for is not in the video any more";
 const DOUBLE = "the same effect is already on this shot";
 /** Whether two effects are the same technique, whatever was set on each. */

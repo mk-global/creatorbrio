@@ -10,7 +10,8 @@ import { useRef, useState, type ReactNode } from "react";
 import { Clapperboard, FolderOpen, Images, Loader2, MessagesSquare, Sparkles } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
-import { NEW_DRAFT, writeDraft } from "@/components/claude/withClaude";
+import { NEW_DRAFT } from "@/components/claude/withClaude";
+import { writeDraft } from "@/components/workspace/drafts";
 import { cn } from "@/lib/utils";
 import { StudioApiError } from "@/lib/video/studio/api";
 import type { SourceAsk } from "@/lib/video/studio/thumbnails";

@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 
 import { useApp } from "@/components/app/AppContext";
-import { claudeApi, send } from "@/lib/workspace/projects/client";
+import { workspaceApi } from "@/lib/workspace/client";
+import { send } from "@/lib/workspace/projects/client";
 import { Composer, type Along } from "./Composer";
 import { NEW_DRAFT } from "./withClaude";
 
@@ -17,7 +18,7 @@ export function StartConversation({ item, disabled = false }: { item?: string | 
   useEffect(() => {
     if (!item) return;
     const ended = new AbortController();
-    claudeApi.item(item, ended.signal).then((v) => setAlong([{ id: v.item.id, name: v.item.name }]), () => undefined);
+    workspaceApi.item(item, ended.signal).then((v) => setAlong([{ id: v.item.id, name: v.item.name }]), () => undefined);
     return () => ended.abort();
   }, [item]);
   return (

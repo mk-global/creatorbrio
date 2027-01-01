@@ -1,7 +1,8 @@
 /**
- * One thing of the workspace for the person's page (#634), whatever kind it
- * is: what it is, how it looks, its versions, going back, and writing in a
- * document. `/api/workspace/item` and below it, each with the thing's `?id=`.
+ * One thing of the workspace for the person's page (#630), whatever kind it
+ * is: what it is, how it looks, its versions, going back, writing in a
+ * document, and deleting what has no other screen that does.
+ * `/api/workspace/item` and below it, each with the thing's `?id=`.
  */
 import { ToolRefusal } from "@/lib/claude-session/read";
 import { authorize, run, type ApiContext } from "@/lib/video/production/api/handlers";
@@ -9,14 +10,14 @@ import { errorResponse, HttpFailure, okResponse, readJsonObject, selectFields } 
 import { workspaceIndex } from "./index-of";
 import { WORKSPACE } from "./kinds";
 import { editorOf } from "./places";
-import { history, named, restore, save } from "./saving";
-import { idOf, type Desk, type KindOf } from "./types";
+import { history, named, remove, restore, save } from "./saving";
+import { idOf, type Desk, type Kind, type KindOf } from "./types";
 
 const answering = (request: Request, work: (desk: Desk, kind: KindOf, own: string) => Promise<Response>, allowed: { mediaRead?: true } = {}): Promise<Response> =>
   run(async () => {
     const { ctx } = await authorize(request, null, { human: true, ...allowed });
     const nothing = () => {
-      throw new ToolRefusal("This is done in the conversation.");
+      throw new ToolRefusal("This is done by Claude.");
     };
     const desk: Desk = { ctx, by: "you", brandId: null, signal: request.signal, file: async () => nothing(), address: nothing };
     try {
@@ -36,7 +37,7 @@ export const readItem = (request: Request): Promise<Response> =>
     const listed = await workspaceIndex().item(desk.ctx, id, kind.kind);
     if (!state && !listed) throw gone();
     return okResponse({
-      item: { id, kind: kind.kind, name: state?.name ?? listed!.name, note: listed?.note ?? "", version: state?.version ?? "1", brandId: state?.brandId ?? listed?.brandId ?? null, drawn: kind.look !== undefined, kept: kind.save !== undefined, editor: editorOf(id) },
+      item: { id, kind: kind.kind, name: state?.name ?? listed!.name, note: listed?.note ?? "", version: state?.version ?? "1", brandId: state?.brandId ?? listed?.brandId ?? null, drawn: kind.look !== undefined, kept: kind.save !== undefined, deletable: kind.remove !== undefined, editor: editorOf(id) },
       // A document is read and written on the page itself; everything else has a drawing or an editor.
       ...(kind.kind === "document" && state ? { document: state.content } : {}),
     });
@@ -86,11 +87,21 @@ export const writeItem = (request: Request): Promise<Response> =>
     return okResponse({ version: saved.version });
   });
 
-/** `?q=`: the person's own work and the library, to bring into a conversation; without words, what was worked on last. */
+/** The person deletes it, with its versions. */
+export const removeItem = (request: Request): Promise<Response> =>
+  answering(request, async (desk, kind, own) => {
+    await remove(desk, kind, own);
+    return okResponse({ removed: true });
+  });
+
+const MOST_FOUND = 500;
+/** `?q=`, and of `kinds=` only, at most `limit=`: what CreatorBrio keeps, the best first; without words, what was worked on last. */
 export const findItems = (request: Request): Promise<Response> =>
   run(async () => {
     const { ctx }: { ctx: ApiContext } = await authorize(request, null, { human: true });
-    const query = (new URL(request.url).searchParams.get("q") ?? "").slice(0, 200);
-    const found = await workspaceIndex().find(ctx, query, { kinds: [], brandId: null, limit: 12 });
-    return okResponse({ items: found.flatMap(({ group, items }) => items.map(({ id, kind, name, note }) => ({ id, kind, name, note, group }))) });
+    const asked = new URL(request.url).searchParams;
+    const kinds = (asked.get("kinds") ?? "").split(",").filter((k): k is Kind => WORKSPACE.has(k));
+    const limit = Math.min(MOST_FOUND, Math.max(1, Math.round(Number(asked.get("limit"))) || 12));
+    const found = await workspaceIndex().find(ctx, (asked.get("q") ?? "").slice(0, 200), { kinds, brandId: null, limit });
+    return okResponse({ items: found.flatMap(({ group, items }) => items.map(({ id, kind, name, note, brandId, at }) => ({ id, kind, name, note, brandId, at, group }))), of: found.reduce((n, { of }) => n + of, 0) });
   });

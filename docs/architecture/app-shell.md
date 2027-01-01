@@ -13,6 +13,7 @@ The visual language they follow is in [../design/design-c.md](../design/design-c
 | `/claude/[id]` | One conversation, with the work beside it | What is shown; the conversation lives on the server |
 | `/create` | New project: format, brand, size, a description, research or a template, and an optional name | The choices until **Create and open editor** or **Create and research** |
 | `/projects` | Every project, with search, this brand or all brands, a format filter, sorting, and sheet or list view | Its filters and view |
+| `/projects/documents` | Documents and pictures, searched by name and content, and with `?item=` one of them, to read, write in, go back and delete ([workspace.md](workspace.md#where-a-person-finds-it)) | Words not saved yet, for the tab |
 | `/templates` | Every template, with **Use template** and delete | Nothing |
 | `/brands`, `/brands/new`, `/brands/[id]` | Brand cards, and the brand editor, with the brand's narration voice (#366), voice comparison and [Video Playbook](video-playbook.md) (#512) | The draft being edited |
 | `/settings` | Whether Claude Code, image generation and web search for research are set up, whether the Video Studio answers, where your data is and what leaves this computer | The key your own Claude connects with ([workspace.md](workspace.md#the-persons-own-claude)) |

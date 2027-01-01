@@ -18,7 +18,7 @@ import { REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT, WATCHED_REV
 import { filmFinder } from "@/lib/video/assistant/film";
 import { FIND_MOST_USD, FindFailed } from "@/lib/video/library/understanding/find";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
-import { applyToHistory, beginRun, createHistory, endRun, heldBy, labelRevision, redo, restoreLabel, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { applyToHistory, beginRun, createHistory, endRun, heldBy, labelRevision, realizationDigest, redo, restoreLabel, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { narratedWords } from "@/lib/video/autopilot/narration";
 import type { RunRecord } from "@/lib/video/autopilot/types";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
@@ -63,6 +63,7 @@ let warning: { accepted: boolean } | undefined;
 let shorter: RunRecord["shorter"];
 let craft: boolean;
 let directs: boolean;
+let graphics: boolean;
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -116,6 +117,7 @@ beforeEach(async () => {
   warning = undefined;
   shorter = undefined;
   craft = false;
+  graphics = false;
   directs = false;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
@@ -169,7 +171,7 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, ...(directs ? { directs: true } : {}), ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(directs ? { directs: true } : {}), ...(graphics ? { choosesGraphics: true } : {}), ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
@@ -1423,6 +1425,9 @@ describe("watching a finished draft for automatic production (#584)", () => {
     const shown = structuredClone(doc());
     const { fps } = shown.format;
     shown.timeline.tracks.find((t) => t.kind === "video")!.clips = [0, 1].map((i) => ({ kind: "video", id: `shot-${i}`, start: i * 3 * fps, duration: 3 * fps, sceneId: "scene-1", source: { mediaId: FILM, inUs: i * 60_000_000, outUs: i * 60_000_000 + 3_000_000 }, provenance: { by: "system", changeSetId: "cs-laid" } })) as never;
+    // The record it leaves of what it laid, by which a scene is known to be its own still.
+    const scene = shown.storyboard!.scenes[0];
+    Object.assign(scene, { status: "realized", realization: { clipIds: shown.timeline.tracks.flatMap((t): Array<{ id: string; sceneId?: string }> => t.clips).filter((c) => c.sceneId === scene.id).map((c) => c.id), materializedAtRevision: shown.revision, fingerprint: realizationDigest(shown, scene.id), diverged: false } });
     history = { ...history, current: shown };
   };
 
@@ -1445,6 +1450,49 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(turn.review!.ideas).toHaveLength(1);
     expect(doc().timeline.picture).toMatchObject([...mine!, { kind: "effect", by: "system" }]);
     expect(doc().timeline.picture![0]).toEqual(mine![0]);
+  });
+
+  it("leaves the picture of a scene the creator holds, keeps the rest of the direction and tells them of what was left (#626)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    const { fps } = doc().format;
+    const film = doc().timeline.tracks.find((t) => t.kind === "video")!;
+    (film.clips as unknown[]).push({ ...structuredClone(film.clips[1]), id: "shot-theirs", start: 6 * fps, sceneId: "scene-2", source: { mediaId: FILM, inUs: 200_000_000, outUs: 203_000_000 }, provenance: { by: "user", changeSetId: "cs-hand" } });
+    const idea = (title: string, over: string) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [{ do: "effect", over, look: "starter-old-film", strength: null, why: "It was long ago." }] });
+    const { review, turn } = await watch({ file: null, free: false }, { works: "", ideas: [idea("Their own shot", "P3"), idea("An older picture", "P1")] }, { works: "", ideas: [] });
+    expect(heard[1]).toContain('"Their own shot": S2 was made by hand, so the transitions and effects on it stay as they are');
+    expect(review.failed).toBeNull();
+    expect(turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["An older picture", true]]);
+    expect(turn.missed).toEqual([`“Their own shot”, because “${scenes()[1].title}” was made by hand`]);
+    expect(doc().timeline.picture).toMatchObject([{ kind: "effect", by: "system", over: { clip: { sceneId: "scene-1" } } }]);
+    // With nothing else to do, it is told all the same.
+    const alone = await watch({ file: null, free: false }, { works: "", ideas: [idea("Their own shot", "P3")] }, { works: "", ideas: [] });
+    expect([alone.review.failed, alone.turn.state, alone.turn.missed.length]).toEqual([null, "answered", 1]);
+    // Asked for by the creator, it is made.
+    state = "idle";
+    const asked = await ask("Make my shot look old", reply({ do: "effect", over: "P3", look: "starter-old-film", strength: null, at: null, why: "" }));
+    expect(asked.state).toBe("changed");
+    expect(doc().timeline.picture).toHaveLength(2);
+  });
+
+  it.each([
+    ["taken off", { do: "graphic", graphic: "G1" }],
+    ["put in the place of by another", { do: "add_graphic", line: "L1", to: null, what: "a clock that shows four in the morning" }],
+  ])("never has a motion graphic the creator changed %s by its own look (#627)", async (_, change) => {
+    followsRunning();
+    directs = true;
+    craft = true;
+    graphics = true;
+    withGraphic();
+    const planned = doc().storyboard!.structure!.graphics![0];
+    planned.changed = { placed: true, graphic: { ...planned.graphic, place: { x: 0.1, y: 0, scale: 1 } } };
+    twoShots();
+    const { turn } = await watch({}, { works: "", ideas: [{ ...LAND, title: "Another graphic", changes: [change] }, NAME], open: [] }, { works: "", ideas: [] });
+    expect(heard[1]).toContain('"Another graphic": it would take away G1, which the creator changed, so it stays');
+    expect(turn.review!.ideas.map((i) => i.title)).toEqual(["A better title"]);
+    expect(doc().storyboard!.structure!.graphics).toMatchObject([{ id: "graphic-1", changed: { placed: true } }]);
+    expect(doc().storyboard!.structure!.graphics![0].removed).toBeUndefined();
   });
 
   it("makes what it decides about one shot, and changes or takes away what lies there already (#615)", async () => {

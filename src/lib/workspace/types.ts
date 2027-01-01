@@ -98,6 +98,8 @@ export interface KindOf {
   // Each kind's content is its own; what is stored and given back goes through the kind itself.
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   save?: Savable<any>;
+  /** Deletes it, for the person only; false when it was not there. Only what has no screen of its own that does. */
+  remove?(id: string): Promise<boolean>;
 }
 
 /** It was changed since it was opened. */

@@ -1,6 +1,5 @@
 /** A conversation in the order it happened: what was said, and between it what Claude did. */
 import type { SessionActivity, SessionMessage } from "@/lib/claude-session/types";
-import type { Kind } from "../types";
 import type { ProjectContext } from "./types";
 
 export type TalkEntry = { kind: "message"; id: string; message: SessionMessage<ProjectContext> } | { kind: "work"; id: string; items: SessionActivity[] };
@@ -27,14 +26,3 @@ export function workWords(items: readonly SessionActivity[]): string {
   const steps = `${items.length} ${items.length === 1 ? "step" : "steps"}`;
   return saves === 0 ? steps : `${steps}, ${saves} ${saves === 1 ? "save" : "saves"}`;
 }
-
-/** What a kind of thing is called on the page. */
-export const KIND_WORDS: Record<Kind, string> = {
-  document: "Document", carousel: "Carousel", slide_template: "Slide template", style: "Style", picture: "Picture",
-  graphic: "Motion graphic", technique: "Technique", studied_video: "Studied video",
-  thumbnail: "Thumbnail", thumbnail_template: "Thumbnail layout", thumbnail_example: "Thumbnail example", thumbnail_pattern: "Thumbnail pattern", thumbnail_lesson: "Thumbnail lesson",
-  brand: "Brand", lesson: "Lesson", video: "Video", film: "Footage", moment: "Moment of footage", story: "Story",
-};
-
-/** The same, from an id. */
-export const kindWords = (id: string): string => KIND_WORDS[id.split(":")[0] as Kind] ?? "Item";

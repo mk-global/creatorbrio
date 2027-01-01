@@ -5,7 +5,7 @@
  * so a state is written once and nothing of it is ever replaced.
  */
 import { createHash } from "node:crypto";
-import { mutateData, readDataSafe } from "@/lib/data";
+import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { stampOf } from "./stamps";
 
 export interface Entry {
@@ -37,6 +37,11 @@ export async function note(id: string, entry: Omit<Entry, "at"> & { at?: string 
 /** A state's content, or null when it was not kept. */
 export async function stateOf(id: string, version: string): Promise<unknown | null> {
   return (await readDataSafe<{ content?: unknown }>(stateFile(id, version), {})).content ?? null;
+}
+
+/** Removes every state of something the person deleted. */
+export async function forget(id: string): Promise<void> {
+  for (const file of await listData(folder(id))) await removeData(file);
 }
 
 /** Changes when something was noted about this thing. */

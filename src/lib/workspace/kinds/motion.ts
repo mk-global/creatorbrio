@@ -7,7 +7,7 @@ import { CATEGORIES, type LibraryGraphic, type LibraryTechnique, type MotionCont
 import { CRAFT, FORMAT } from "@/lib/video/motion/prompt";
 import { AREAS, clock, type Area } from "@/lib/video/motion/reference-types";
 import { listReferences } from "@/lib/video/motion/reference-store";
-import { createGraphic, getGraphic, GraphicConflict, GraphicNotFound, InvalidGraphic, libraryGraphics, saveContent, updateDetails } from "@/lib/video/motion/store";
+import { createGraphic, getGraphic, GraphicConflict, GraphicNotFound, InvalidGraphic, libraryGraphics, saveContent } from "@/lib/video/motion/store";
 import { changeTechnique, createTechnique, listTechniques, TechniqueNotFound } from "@/lib/video/motion/technique-store";
 import type { MotionGraphic } from "@/lib/video/motion/types";
 import { applyEdits } from "@/lib/video/motion/workshop";
@@ -50,6 +50,8 @@ const valueAt = (whole: unknown, at: string): unknown => at.split("/").filter(Bo
 
 type GraphicContent = Pick<LibraryGraphic, "name" | "description" | "category" | "tags" | "editorial"> & MotionContent;
 const graphicContent = ({ name, description, category, tags, editorial: e, content }: Pick<LibraryGraphic, "name" | "description" | "category" | "tags" | "editorial" | "content">): GraphicContent => ({ name, description, category, tags, editorial: e, ...content });
+/** Its revision, how often that revision was put right, and what is said of it, which the library changes without a revision: each is another state. */
+const versionOfGraphic = (g: LibraryGraphic): string => `${g.revision}${g.polished ? `.${g.polished}` : ""}-${versionOf([g.name, g.description, g.category, g.tags, g.editorial]).slice(0, 8)}`;
 const motionOf = ({ design, values, style, speed }: MotionContent): MotionContent => ({ design, values, style, speed });
 const placed = (content: MotionContent): MotionGraphic => ({ ...motionOf(content), place: { x: 0, y: 0, scale: 1 } });
 
@@ -64,8 +66,7 @@ ${CRAFT}`,
   async state(_desk, id) {
     try {
       const g = await getGraphic(id);
-      // Its revision, and how often that revision was put right: both are another state to see.
-      return { version: g.polished ? `${g.revision}.${g.polished}` : String(g.revision), name: g.name, brandId: g.brandId, content: graphicContent(g) };
+      return { version: versionOfGraphic(g), name: g.name, brandId: g.brandId, content: graphicContent(g) };
     } catch (error) {
       if (error instanceof GraphicNotFound) return null;
       throw error;
@@ -95,10 +96,8 @@ ${CRAFT}`,
         const made = await createGraphic({ name: content.name, description: content.description, category: content.category, tags: content.tags, editorial: content.editorial, brandId, parentId: null, origin: "created", content: motionOf(content) });
         return made.id;
       }
-      const now = await getGraphic(id);
-      if (expected !== (now.polished ? `${now.revision}.${now.polished}` : String(now.revision))) throw new Stale();
-      await saveContent(id, motionOf(content), { note: reason.slice(0, 400), by: "assistant" }, now.revision, { name: content.name, description: content.description, editorial: content.editorial });
-      await updateDetails(id, { category: content.category, tags: content.tags });
+      const { name, description, category, tags, editorial } = content;
+      await saveContent(id, motionOf(content), { note: reason.slice(0, 400), by: "assistant" }, (now) => versionOfGraphic(now) === expected, { name, description, category, tags, editorial });
       return id;
     } catch (error) {
       if (error instanceof GraphicConflict || error instanceof GraphicNotFound) throw new Stale();

@@ -16,6 +16,7 @@ import { filmsOf } from "../film-notes";
 import { item, type Desk, type KindOf } from "../types";
 
 const AWAY = "Its drive is away just now, so its pictures, sound and words cannot be had; what is written here is from its notes.";
+const AWAY_UNREAD = "Its drive is away, and there is no copy of its notes here yet, so what is known of it cannot be read until the drive is back. That says nothing of whether it was watched.";
 export const titleOf = (record: Pick<MediaRecord, "originalName">): string => {
   const { series, episode, title } = mediaLabel(record.originalName);
   return [...new Set([series, episode, title])].filter(Boolean).join(" ");
@@ -27,7 +28,7 @@ const isAway = async (ctx: ApiContext, mediaId: string): Promise<boolean> => (aw
 /** What changes when a film is added, watched or put in another collection. */
 async function stamp(ctx: ApiContext): Promise<string> {
   const films = await filmsOf(ctx);
-  return films.map(({ record, understanding }) => `${record.mediaId} ${record.originalName} ${record.collection?.id} ${understanding?.by.version ?? "-"} ${understanding?.moments.length ?? 0}`).join("\n");
+  return films.map(({ record, understanding, away }) => `${record.mediaId} ${record.originalName} ${record.collection?.id} ${away ? "away" : ""} ${understanding?.by.version ?? "-"} ${understanding?.moments.length ?? 0}`).join("\n");
 }
 
 /** What is said between two times, each speaker's words together, as far as the transcript can be read. */
@@ -58,15 +59,16 @@ export const films: KindOf = {
   what: "Footage the person keeps: whole films and episodes, watched and understood.",
   stamp,
   items: async (ctx) =>
-    (await filmsOf(ctx)).map(({ record, understanding }) =>
-      item("film", record.mediaId, { name: titleOf(record), note: `${runningTime(record.facts.durationUs ?? 0)}. ${understanding?.story.synopsis ?? "Not watched yet."}`, text: [record.originalName, ...(understanding?.story.people.map((p) => `${p.name}, ${p.role}`) ?? []), ...(understanding?.story.threads.map((t) => `${t.title} ${t.story}`) ?? [])].join(" "), at: record.collection?.at ?? record.importedAt })
+    (await filmsOf(ctx)).map(({ record, understanding, away }) =>
+      item("film", record.mediaId, { name: titleOf(record), note: `${runningTime(record.facts.durationUs ?? 0)}. ${understanding?.story.synopsis ?? (away ? "Its drive is away, so its notes cannot be read." : "Not watched yet.")}`, text: [record.originalName, ...(understanding?.story.people.map((p) => `${p.name}, ${p.role}`) ?? []), ...(understanding?.story.threads.map((t) => `${t.title} ${t.story}`) ?? [])].join(" "), at: record.collection?.at ?? record.importedAt })
     ),
   async open(desk, id) {
     const film = await filmOf(desk.ctx, id);
     if (!film) return null;
     const { record, understanding: u } = film;
-    const head = [`${record.originalName}, ${runningTime(record.facts.durationUs ?? 0)}, in the collection "${record.collection!.id}"`, ...((await isAway(desk.ctx, id)) ? [AWAY] : [])];
-    if (!u) return { name: titleOf(record), text: [...head, "Nobody has watched it yet, so its moments are not known."].join("\n") };
+    const about = `${record.originalName}, ${runningTime(record.facts.durationUs ?? 0)}, in the collection "${record.collection!.id}"`;
+    if (!u) return { name: titleOf(record), text: [about, film.away ? AWAY_UNREAD : "Nobody has watched it yet, so its moments are not known."].join("\n") };
+    const head = [about, ...((await isAway(desk.ctx, id)) ? [AWAY] : [])];
     return {
       name: titleOf(record),
       text: [
@@ -152,7 +154,9 @@ export const moments: KindOf = {
     const found = await momentOf(desk.ctx, own);
     if (!found) return null;
     const { record, m } = found;
-    const chosen = at === null ? m.pictures[0] : /^[1-6]$/.test(at) ? m.pictures[Number(at) - 1] : undefined;
+    const numbered = at !== null && /^\d{1,3}$/.test(at);
+    const chosen = at === null ? m.pictures[0] : numbered ? m.pictures[Number(at) - 1] : undefined;
+    if (numbered && !chosen) throw new ToolRefusal(`This moment has ${m.pictures.length === 0 ? "no pictures" : m.pictures.length === 1 ? "one picture" : `pictures 1 to ${m.pictures.length}`}, so there is no ${at}. For another time of the film write "12:34.5".`);
     const us = chosen?.atUs ?? (at === null ? m.startUs : time(at, record));
     const [{ bytes }] = await frames(desk, record, [us]);
     return { bytes, name: `${titleOf(record)}, ${runningTime(us)}` };

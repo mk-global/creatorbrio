@@ -2,7 +2,8 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import { AskFailed, claudeApi } from "@/lib/workspace/projects/client";
+import { AskFailed } from "@/lib/workspace/client";
+import { claudeApi } from "@/lib/workspace/projects/client";
 import type { ProjectView } from "@/lib/workspace/projects/types";
 
 const WORKING_MS = 600;

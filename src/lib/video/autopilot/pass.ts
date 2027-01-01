@@ -28,7 +28,7 @@ import { ASSISTANT_MODEL, lookLimits, DIRECT_CAP_USD, WATCH_CAP_USD, type DraftR
 import { loudnessOf, picturesShown } from "@/lib/video/assistant/watch";
 import { DRAFT_VERSION } from "@/lib/video/render/draft";
 import { LAST_FILE, lastFacts, MEASURED_BY, takenBack, type LastFact, type Unmeasured } from "./last-file";
-import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
+import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, picturesKept, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
 import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, groundOf, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
@@ -3616,6 +3616,11 @@ export class Pass {
     try {
       await this.reload();
       if (this.doc.revision !== change.baseRevision) return "conflict";
+      // Seen here with every shot still in its place: the clips a change lays anew are taken out first, and a cut beside them would not be found then (#626).
+      if (change.ops.some((op) => op.op === "setPictureEdits" && picturesKept(this.doc, this.doc, op.edits, "system").length > 0)) {
+        this.lookRefused = true;
+        return "refused";
+      }
       const again = (this.doc.storyboard?.scenes ?? []).filter((s) => s.status === "realized" && change.scenes.includes(s.id));
       const reopened = { id: `${change.id}-scenes`, ops: again.map((s): ProductionOp => ({ op: "editScene", sceneId: s.id, patch: { title: s.title } })), scope: { sceneIds: again.map((s) => s.id) } };
       const { taken, planned } = clipsTakenFirst(this.doc, change.ops);

@@ -6,7 +6,8 @@ import { Check, Loader2, Paperclip } from "lucide-react";
 
 import type { SessionActivity, SessionMessage } from "@/lib/claude-session/types";
 import { fileUrl } from "@/lib/workspace/projects/client";
-import { kindWords, talkOf, workWords } from "@/lib/workspace/projects/talk";
+import { talkOf, workWords } from "@/lib/workspace/projects/talk";
+import { kindWords } from "@/lib/workspace/words";
 import type { ProjectContext, ProjectView } from "@/lib/workspace/projects/types";
 import { cn } from "@/lib/utils";
 import { Said } from "./Said";
