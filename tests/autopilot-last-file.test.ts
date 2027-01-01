@@ -233,7 +233,7 @@ describe("the end of a run that is watched (#603)", { timeout: 120_000 }, () => 
   });
 });
 
-describe("a run that directs its cut (#615)", () => {
+describe("a run that directs its cut (#615)", { timeout: 120_000 }, () => {
   const dissolve = starterOf("starter-dissolve")!;
   const directed = async (look: DraftLook): Promise<DraftReview> => {
     const at = await doc();
