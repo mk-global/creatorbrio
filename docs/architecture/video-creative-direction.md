@@ -72,7 +72,8 @@ The functions in `picture/` are pure and run in the page and on the server; only
 Without `works` it has not been read yet.
 
 **Who may change what** is the change engine's to say, whoever asks (`production/changes/treatments.ts`, #626).
-What lies on each scene is compared before and after the list is set, so an edit that stays as it was is in nobody's way, and a list sent whole refuses nothing by itself.
+What lies on each scene is compared in the video before a change set and after the whole of it, so an edit that stays as it was is in nobody's way, and a list sent whole refuses nothing by itself.
+An edit nobody touched may come to a scene or leave it with a cut that moved, as it always could, and so may one that lay on nothing when it was stored and finds its shot in a later change.
 A transition lies on both of its shots, and an effect on every scene it goes over.
 
 | Who | May not change what lies on |

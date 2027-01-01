@@ -324,6 +324,30 @@ describe("transitions and effects on a scene that is not the actor's to change (
     expect(outcome(made, [over("clip-c", "scene-2")], "agent", { sceneIds: ["scene-2"] })).toBe("scope:forbidden");
   });
 
+  it("is not got round by an edit that only comes to lie there later in the same change", () => {
+    const doc = produced();
+    sceneOf(doc, "scene-2").status = "locked";
+    const run = (ops: ProductionOp[], by: "user" | "agent" | "system") => {
+      const r = applyChangeSet(doc, { id: "cs-round", baseRevision: doc.revision, at: AT, by, summary: "Round", ops, ...(by === "user" ? {} : { runId: "run-1" }) }, by === "user" ? {} : { run: { runId: "run-1", scope: null } });
+      return r.status === "rejected" ? [r.stage, r.issues.find((i) => i.message.includes("is locked"))?.code] : r.status;
+    };
+    // The scenes stand the other way round while the range is set, so it is on nothing then.
+    const order = (ids: string[]): ProductionOp => ({ op: "reorderScenes", sceneIds: ids.map((n) => `scene-${n}`) });
+    const ops: ProductionOp[] = [order(["3", "2", "1"]), { op: "setPictureEdits", edits: [range("scene-1", "scene-3")] }, order(["1", "2", "3"])];
+    for (const by of ["user", "agent"] as const) expect(run(ops, by), by).toEqual(["scope", "forbidden"]);
+  });
+
+  it("is refused, and not fallen over, when the clip a change set takes out again was never well formed", () => {
+    const doc = produced();
+    const track = doc.timeline.tracks.find((t) => t.kind === "video")!.id;
+    const ops = [
+      { op: "insertClip", trackId: track, clip: { kind: "video", id: "clip-bad", start: 9_000, duration: 30 } },
+      { op: "setPictureEdits", edits: [{ ...over("clip-gone", "scene-1"), over: { clip: { clipId: "clip-gone", film: { mediaId: FILM, us: 1 } } } }] },
+      { op: "removeClip", clipId: "clip-bad", ripple: false },
+    ];
+    expect(() => applyChangeSet(doc, { id: "cs-bad", baseRevision: doc.revision, at: AT, by: "user", summary: "Bad", ops })).not.toThrow();
+  });
+
   it("leaves the person free in every scene they have not locked", () => {
     const doc = produced();
     sceneOf(doc, "scene-2").status = "approved";

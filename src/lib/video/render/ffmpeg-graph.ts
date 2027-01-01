@@ -98,12 +98,10 @@ export interface VideoSourceFile {
   /** Absolute path of the original. */
   path: string;
   input: PlanInput;
-  /** Where its picture ends, for a film whose sound may go on after it (#627). */
-  pictureEndUs?: number;
+  /** When the last of its pictures that a clip may reach begins (#627); there may be later ones no clip reaches. */
+  lastPictureUs?: number;
 }
 
-/** How near a picture's end a clip begins to be opened for having none of it: an end is as exact as its container tells it. */
-const NEAR_END_US = 1_000_000;
 
 const BT709 = "out_color_matrix=bt709:out_range=tv";
 const SCALE_FLAGS = "flags=lanczos+accurate_rnd+full_chroma_int";
@@ -213,7 +211,7 @@ export const momentInput = (input: Pick<PlanInput, "dynamicRange" | "display" | 
 export const stretchInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, fromUs: number, fps: number) => sourceInput(input, fromUs, fps, false);
 
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
-function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input, pictureEndUs = Infinity }: VideoSourceFile): { options: string[]; chain: string } {
+function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input, lastPictureUs = Infinity }: VideoSourceFile): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;
   const { placement } = layer;
   const ints = [layer.durationFrames, placement.scaledWidth, placement.scaledHeight, placement.offsetX, placement.offsetY];
@@ -240,7 +238,7 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input,
   }
   const sourceInUs = layer.sourceInUs;
   if (sourceInUs === undefined || !Number.isSafeInteger(sourceInUs) || sourceInUs < 0) throw new GraphError("a video layer has no valid source time");
-  const late = !heldFrame && sourceInUs > pictureEndUs - NEAR_END_US;
+  const late = !heldFrame && sourceInUs > lastPictureUs;
   const { options, steps } = sourceInput(input, sourceInUs, fps, heldFrame, late);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }

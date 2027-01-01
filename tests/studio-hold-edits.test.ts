@@ -689,3 +689,18 @@ describe("a held frame in a shot that is treated (#615)", () => {
     expect(looks(held)).toEqual({ into: ["shot"], effects: [[30, 295], [325, 5]], idle: 0 });
   });
 });
+
+it("freezes and plays on a shot whose transition comes out of a locked scene, which it leaves as it was (#626)", () => {
+  const p = production({ footage: [muted("theirs", 0, 60, 300, { sceneId: "scene-1" }), muted("shot", 60, 120, 900)] }, ["theirs"]);
+  p.storyboard!.scenes[0].status = "locked";
+  p.timeline.picture = [{ id: "look-1", kind: "transition", by: "user", into: { clip: { clipId: "shot" } }, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe }];
+  const cut = (doc: Production) => findEdits(doc).transitions.map((t) => [t.after?.clip.id, t.into.clip.start]);
+  expect(cut(p)).toEqual([["theirs", 60]]);
+  // `apply` throws where the engine refuses.
+  const frozen = apply(p, planFreeze(p, "shot", 60, LIBRARY));
+  expect(cut(frozen)).toEqual([["theirs", 60]]);
+  const hold = lane(frozen, "footage").find((c) => c.kind === "still")!;
+  expect(cut(apply(frozen, planReturnToMotion(frozen, hold.id, LIBRARY).plan))).toEqual([["theirs", 60]]);
+  // The transition itself is part of the locked scene's picture, and stays.
+  expect(() => apply(p, { summary: "Remove", ops: [{ op: "setPictureEdits", edits: [] }] } as unknown as Edit)).toThrow("is locked");
+});

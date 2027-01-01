@@ -26,7 +26,7 @@ import { starterOf } from "@/lib/video/picture/starters";
 import { admitProduction } from "@/lib/video/production";
 import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome";
 import { compile } from "@/lib/video/render/compile";
-import { executeRender, pictureEnd } from "@/lib/video/render/execute";
+import { executeRender, lastPicture } from "@/lib/video/render/execute";
 import { bundledFonts } from "@/lib/video/render/fonts";
 import { buildOverlay } from "@/lib/video/render/overlay";
 import type { RenderPlan } from "@/lib/video/render/plan";
@@ -302,6 +302,25 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
     expect(spotsOf(await pixels(video, at(range.startFrame + 1))).red).toBeDefined();
   });
 
+  it("holds the last picture a recording itself holds for long, whatever length the file tells (#627)", { timeout: 240_000 }, async () => {
+    // As a screen recording ends: nothing moves any more, so there is no later picture, but the file counts its time as picture.
+    const file = path.join(root, "recording.mp4");
+    await ffmpeg(["-i", registry.originalPath(tail), "-an", "-c", "copy", "-bsf:v", "setts=duration=if(eq(N\\,89)\\,7/TB\\,DURATION)", file]);
+    const held = (await registry.importPath(file)).record;
+    await jobs.enqueue(held.mediaId);
+    await jobs.idle();
+    const doc = soundGoesOn([]);
+    doc.media = [{ mediaId: held.mediaId, role: "b-roll", label: "Recording" }];
+    const clips = doc.timeline.tracks[0].clips as VideoClip[];
+    for (const c of clips) c.source = { mediaId: held.mediaId, inUs: 5_000_000, outUs: 5_000_000 + Math.round((c.duration * 1e6) / FPS) };
+    const others = tail;
+    tail = held;
+    const video = await planOf(doc).then((plan) => exported(plan, "recording")).finally(() => (tail = others));
+    expect(await frames(video)).toBe(160);
+    // What was on screen at five seconds: the last picture, from just before three, give or take two of its 90.
+    expect(far(spotsOf(await pixels(video, at(10))).red, { x: RED.x + (STEP * 88) / 3 + SIZE / 2, y: RED.y + SIZE / 2 })).toBeLessThanOrEqual((2 * STEP) / 3);
+  });
+
   it.each([
     ["as filmed", []],
     ["with an effect", [{ id: "look-warm", kind: "effect", over: { clip: { clipId: "second" } }, recipe: starterOf("starter-warm-memory")!.recipe as EffectRecipe, by: "user" }]],
@@ -315,10 +334,10 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
   });
 });
 
-it("reads where a film's picture ends as each container says it, and takes what is not said as anywhere (#627)", () => {
-  const said = (stream: object, start = "0.000000") => pictureEnd(JSON.stringify({ streams: [stream], format: { start_time: start } }));
-  expect(said({ start_time: "0.000000", duration: "3.000000" })).toBe(3_000_000);
-  expect(said({ start_time: "0.021000", tags: { DURATION: "00:44:01.500000000" } })).toBe(2_641_521_000);
-  expect(said({ start_time: "10.500000", duration: "3.000000" }, "10.000000")).toBe(3_500_000);
-  expect([said({}), pictureEnd("{}")]).toEqual([0, 0]);
+it("reads when a film's last picture begins from its pictures, and takes what it is not told as anywhere (#627)", () => {
+  const said = (times: string[], start = "0.000000") => lastPicture(JSON.stringify({ packets: times.map((pts_time) => ({ pts_time })), format: { start_time: start } }));
+  // In the order they are stored, which is not the order they are shown in.
+  expect(said(["2.000000", "2.933333", "2.900000"])).toBe(2_933_333);
+  expect(said(["11.000000"], "10.000000")).toBe(1_000_000);
+  expect([said([]), lastPicture("{}"), lastPicture(JSON.stringify({ packets: [{}] }))]).toEqual([0, 0, 0]);
 });

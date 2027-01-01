@@ -149,28 +149,30 @@ function sourceFiles(options: ExecuteOptions): { audio: Map<string, AudioSourceF
 }
 
 /**
- * Notes where the picture of each film with sound ends (#627): the length a media is known by is its longest stream's,
- * and a clip that begins where only sound is left gives FFmpeg no picture to hold. Zero where the file does not say.
+ * Notes where the last picture of each film begins (#627): a film's sound may go on after it, or a recording hold it for
+ * long, and a clip that begins well after it gives FFmpeg no picture to hold. Read from the pictures themselves, from the
+ * keyframe before its latest clip ends to just after, because the length a container tells may be its longest stream's. Zero where it cannot be read, and
+ * every clip of that film is then opened as if there were none.
  */
-async function notePictureEnds(plan: RenderPlan, files: ReadonlyMap<string, VideoSourceFile>, signal: AbortSignal): Promise<void> {
-  const films = new Set(plan.video.flatMap((l) => (l.kind === "video" ? [l.mediaId] : [])));
-  for (const [mediaId, file] of files) {
-    if (!films.has(mediaId) || !file.input.hasAudio) continue;
-    const { stdout } = await runTool("ffprobe", ["-v", "error", "-print_format", "json", "-select_streams", "V:0", "-show_entries", "stream=start_time,duration:stream_tags=DURATION:format=start_time", fileUrl(file.path)], { timeoutMs: 60_000, signal });
-    file.pictureEndUs = pictureEnd(stdout);
+async function noteLastPictures(plan: RenderPlan, files: ReadonlyMap<string, VideoSourceFile>, signal: AbortSignal): Promise<void> {
+  const from = new Map<string, number>();
+  for (const l of plan.video) if (l.kind === "video") from.set(l.mediaId, Math.max(from.get(l.mediaId) ?? 0, (l.sourceInUs ?? 0) + Math.ceil((l.durationFrames * 1_000_000) / plan.canvas.fps)));
+  for (const [mediaId, until] of from) {
+    const file = files.get(mediaId);
+    if (!file) continue;
+    const args = ["-v", "error", "-print_format", "json", "-select_streams", "V:0", "-read_intervals", `${(until / 1_000_000).toFixed(6)}%${(until / 1_000_000 + 1).toFixed(6)}`, "-show_entries", "packet=pts_time:format=start_time", fileUrl(file.path)];
+    const said = await runTool("ffprobe", args, { timeoutMs: 60_000, maxStdout: 64 * 1024 * 1024, signal }).catch(() => null);
+    signal.throwIfAborted();
+    file.lastPictureUs = said ? lastPicture(said.stdout) : 0;
   }
 }
 
-/** Where the picture ends by ffprobe's word, in microseconds from the file's start; zero when it does not say. Exported for tests. */
-export function pictureEnd(stdout: string): number {
-  type Said = { start_time?: string; duration?: string; tags?: { DURATION?: string } };
-  const { streams, format } = JSON.parse(stdout) as { streams?: Said[]; format?: Said };
-  const stream = streams?.[0];
-  // Matroska says it in a tag, as a clock time.
-  const tagged = (stream?.tags?.DURATION ?? "").split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
-  const seconds = Number(stream?.duration ?? tagged);
-  const from = Number(stream?.start_time ?? 0) - Number(format?.start_time ?? 0);
-  return seconds > 0 ? Math.max(0, Math.round((seconds + (Number.isFinite(from) ? from : 0)) * 1_000_000)) : 0;
+/** When the last of the pictures ffprobe names begins, in microseconds from the file's start; zero when it names none. Exported for tests. */
+export function lastPicture(stdout: string): number {
+  const { packets, format } = JSON.parse(stdout) as { packets?: Array<{ pts_time?: string }>; format?: { start_time?: string } };
+  const start = Number(format?.start_time ?? 0) || 0;
+  const last = (packets ?? []).reduce((most, p) => Math.max(most, Number(p.pts_time ?? NaN) || 0), 0);
+  return last > 0 ? Math.max(0, Math.round((last - start) * 1_000_000)) : 0;
 }
 
 /** Parses FFmpeg's `-progress` key=value stream. */
@@ -275,7 +277,7 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
     // Failures are latched as they happen, so the first in time is the one reported, and both
     // branches are awaited so neither leaves a process running.
     // Treated pictures (#615) are drawn first, into files the final run reads as it reads the footage.
-    const treating = notePictureEnds(plan, files.video, latch.signal).then(() => drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal }));
+    const treating = noteLastPictures(plan, files.video, latch.signal).then(() => drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal }));
     treating.catch((error) => latch.fail(error));
     opening.catch((error) => latch.fail(error));
     sound.catch((error) => latch.fail(error));
