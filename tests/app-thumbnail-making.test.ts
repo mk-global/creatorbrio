@@ -525,7 +525,7 @@ describe.skipIf(MISSING !== null && !inCi)(`making a thumbnail in the built app$
 
   it("leaves what was made where the answer was lost, and asks nothing twice", { timeout: 120_000 }, async () => {
     const folder = path.join(app.dataDir, "thumbnail-projects");
-    const ids = async () => (await readdir(folder)).filter((f) => f.startsWith("thm-")).map((f) => f.slice(0, -5));
+    const ids = async () => (await readdir(folder)).filter((f) => f.startsWith("thm-") && f.endsWith(".json")).map((f) => f.slice(0, -5));
     const one = async (id: string) => JSON.parse(await readFile(path.join(folder, `${id}.json`), "utf-8")) as Project;
     const title = 'input[aria-label="Title, if you have one"]';
     const asked: string[] = [];
