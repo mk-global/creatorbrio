@@ -75,10 +75,13 @@ export function combinedWith(id: string, seen: readonly ThumbnailReference[]): {
   return [...counts].map(([patternId, count]) => ({ patternId, count })).filter(({ count }) => count > 1).sort((a, b) => b.count - a.count);
 }
 
-/** The examples of each pattern: every picture once, none that was discarded, and no frame of a video, because nobody made it as a thumbnail; the kept ones first. */
+/** Whether a picture says something about how thumbnails are made: no frame of a video, because nobody made it as one, and nothing of which that is still uncertain. */
+export const isEvidence = (r: Pick<ThumbnailReference, "kind" | "shown">): boolean => r.kind !== "frame" && !(r.kind === "shown" && r.shown?.every((s) => !s.sure));
+
+/** The examples of each pattern: every picture once, none that was discarded, and only what is evidence; the kept ones first. */
 export function membersOf(references: readonly ThumbnailReference[]): Map<string, ThumbnailReference[]> {
   const members = new Map<string, ThumbnailReference[]>();
-  const examples = references.filter((r) => !r.sameAs && r.verdict !== "discarded" && r.kind !== "frame").sort((a, b) => Number(b.verdict === "kept") - Number(a.verdict === "kept"));
+  const examples = references.filter((r) => !r.sameAs && r.verdict !== "discarded" && isEvidence(r)).sort((a, b) => Number(b.verdict === "kept") - Number(a.verdict === "kept"));
   for (const r of examples) for (const p of r.patterns) members.set(p, [...(members.get(p) ?? []), r]);
   return members;
 }

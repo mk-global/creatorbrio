@@ -21,7 +21,7 @@ export interface Thumbnails {
 }
 
 /** What of a source changes what the library holds. */
-const progressOf = (s: Source) => `${s.status} ${s.stage === "patterns"} ${s.found} ${s.studied} ${s.newPatterns} ${s.metPatterns}`;
+const progressOf = (s: Source) => `${s.status} ${s.stage === "patterns"} ${s.found} ${s.studied} ${s.newPatterns} ${s.metPatterns} ${s.lessons}`;
 
 export function useThumbnails(): Thumbnails {
   const api = useStudioApi();
@@ -64,7 +64,7 @@ export function useThumbnails(): Thumbnails {
       if (!current) return;
       if (sources && at === newest.current) {
         const changed = sources.filter((s) => seen.current.get(s.id) !== progressOf(s));
-        for (const s of changed) if (s.status === "done" && s.found > 0) toast(s.unstudied ? `${s.name}: studied, but for ${s.unstudied}.` : `${s.name}: studied.`);
+        for (const s of changed) if (s.status === "done" && (s.found > 0 || !!s.lessons)) toast(s.unstudied ? `${s.name}: studied, but for ${s.unstudied}.` : `${s.name}: studied.`);
         if (changed.length > 0) await reload();
         else setLibrary((l) => l && { ...l, sources });
       }

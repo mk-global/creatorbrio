@@ -16,7 +16,7 @@ import type { RenderView } from "@/lib/video/studio/types";
 import { useWorkspace } from "./workspace";
 
 /** Hands `blob` to the browser as a download named `name`, then lets the object URL go. */
-function saveBlob(blob: Blob, name: string): void {
+export function saveBlob(blob: Blob, name: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;

@@ -23,15 +23,21 @@ import path from "node:path";
 import { AnswerRefused } from "@/lib/video/library/understanding/answer";
 import { apiContext } from "@/lib/video/production/api/handlers";
 import { ImportFailure } from "@/lib/video/media/registry";
-import { same } from "./alike";
+import { geminiWatcher, WATCH_STOPS, watchConfigured, WatchFailure, type Watcher } from "@/lib/video/motion/gemini";
+import { nearest, same } from "./alike";
 import { claudeThumbnailCaller, STOPS, ThumbnailFailure, type ThumbnailCaller } from "./claude";
 import { findOfChannel, findReferences, type Finding } from "./find";
+import { chooseFrom, meantBy } from "./inside/choose";
+import { lookInside, lookInsideWeb } from "./inside/inside";
+import { withoutCover } from "./inside/pictures";
+import { edited, inViewing, viewing, type Viewing } from "./inside/viewings";
+import { showingOf, teach } from "./inside/teach";
 import { LocalFailure, picturesIn, readPicture, videoPictures } from "./local";
 import { forKeeping, forStudy, lookOf } from "./look";
-import { membersOf } from "./search";
+import { isEvidence, membersOf } from "./search";
 import { all, change, changeOne, daysOld, dropPicture, keepPicture, keptPicture, newId, NotInLibrary, type Candidate, type StoredSource } from "./store";
 import { BATCH, groupDrafts, SHOWN, studiedBy, studyTogether, writeUp, WRITTEN_TOGETHER, type ToStudy } from "./study";
-import { STUDY_TEXTS, type LeftOutItem, type Pattern, type PictureKind, type Source, type SourceKind, type ThumbnailReference, type YouTubeFacts } from "./types";
+import { STUDY_TEXTS, type LeftOutItem, type Pattern, type PictureKind, type Source, type Showing, type SourceKind, type ThumbnailReference, type YouTubeFacts } from "./types";
 import { channelAddress, channelSaid, channelVideos, publicVideo, videoFacts, videoPicture, WebVideoFailure, YouTubeFailure, youtubeChannel, youtubeKey, REFRESH_DAYS, SHORT_SECONDS } from "./youtube";
 
 const AT_ONCE = 4;
@@ -52,6 +58,9 @@ export interface LearnRequest {
   name: string;
   request: string;
   limit: number;
+  /** What the person wants from the videos they named, and the kept record it is to be found in. */
+  wish?: string;
+  viewing?: string;
   /** What is already known to be wanted: addresses that were given, or pictures that were taken in. */
   todo?: Candidate[];
 }
@@ -61,10 +70,12 @@ type Gone = Map<string, string | null>;
 
 export interface LearnerOptions {
   caller?: ThumbnailCaller;
+  /** What watches a public video on YouTube. */
+  watcher?: Watcher;
 }
 
 const running = (s: Pick<Source, "status">) => s.status === "running";
-const viewOf = ({ pid, todo, began, ...source }: StoredSource): Source => (void [pid, todo, began], source);
+const viewOf = ({ pid, todo, began, taught, meant, ...source }: StoredSource): Source => (void [pid, todo, began, taught, meant], source);
 const bare = (text: string): string => text.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, "");
 
 export class Learner {
@@ -75,12 +86,14 @@ export class Learner {
   private freed: (() => void)[] = [];
   private working = false;
   private readonly call: ThumbnailCaller;
+  private readonly watcher: Watcher;
   private refreshed = 0;
   /** A study under way still knows a pattern by the id it had, and writes it later; a restart ends every study, so this need not be kept. */
   private readonly gone: Gone = new Map();
 
-  constructor({ caller = claudeThumbnailCaller() }: LearnerOptions = {}) {
+  constructor({ caller = claudeThumbnailCaller(), watcher = geminiWatcher() }: LearnerOptions = {}) {
     this.call = caller;
+    this.watcher = watcher;
   }
 
   /** Every source, the newest first. One its server left behind is told as stopped. */
@@ -171,6 +184,7 @@ export class Learner {
       this.gone.set(id, into);
     });
     await change("references", (items) => items.forEach((r) => r.patterns.includes(id) && (r.patterns = there(r.patterns, this.gone))));
+    await change("lessons", (items) => items.forEach((l) => l.patterns.includes(id) && (l.patterns = there(l.patterns, this.gone))));
   }
 
   isLive(id: string): boolean {
@@ -185,7 +199,7 @@ export class Learner {
   /** Looks for what a source names, a few sources at a time, and then queues it to be studied. */
   private enqueue(id: string, only: Only | null = null): void {
     const { signal } = this.live.get(id)!;
-    const work = new Work(id, this.call, signal, this.gone, only);
+    const work = new Work(id, this.call, signal, this.gone, only, this.watcher);
     const ready = async () => {
       while (this.finding >= FINDING_AT_ONCE && !signal.aborted) {
         await new Promise<void>((resolve) => {
@@ -244,7 +258,7 @@ export class Learner {
 }
 
 function saidOf(error: unknown): { code: string; message: string } {
-  if (error instanceof ThumbnailFailure || error instanceof YouTubeFailure || error instanceof LocalFailure || error instanceof WebVideoFailure) return { code: error.code, message: error.message };
+  if (error instanceof ThumbnailFailure || error instanceof YouTubeFailure || error instanceof LocalFailure || error instanceof WebVideoFailure || error instanceof WatchFailure) return { code: error.code, message: error.message };
   if (error instanceof AnswerRefused) return { code: "unusable", message: "Claude did not give an answer that could be used. What was done is kept." };
   if (error instanceof ImportFailure) return { code: error.code, message: error.code === "tool_missing" ? "FFmpeg is not installed, so videos cannot be read." : "CreatorBrio cannot read this video. Choose another file." };
   if (error instanceof NotInLibrary) return { code: "removed", message: "It was removed while it was being studied." };
@@ -259,7 +273,7 @@ const isOf = (channel: string | null, names: readonly string[]): boolean => {
 /** YouTube gave no answer, which says nothing of the video. */
 const unanswered = (error: unknown): boolean => (error instanceof WebVideoFailure && error.code === "youtube_unreachable") || (error instanceof YouTubeFailure && error.code === "unreachable");
 
-type Fresh = { reference: ThumbnailReference } | { leftOut: LeftOutItem } | { sharedWith: string } | { later: Candidate };
+type Fresh = { reference: ThumbnailReference } | { leftOut: LeftOutItem } | { sharedWith: string; showing?: Showing } | { later: Candidate };
 /** One reference to be studied anew, and how its collection stood. */
 type Only = { reference: string } & Pick<Source, "status" | "error">;
 
@@ -285,7 +299,7 @@ class Work {
   /** How long it was worked on, waiting aside. */
   ms = 0;
 
-  constructor(private readonly id: string | null, private readonly call: ThumbnailCaller, private readonly signal: AbortSignal, private readonly gone: Gone, readonly only: Only | null = null) {}
+  constructor(private readonly id: string | null, private readonly call: ThumbnailCaller, private readonly signal: AbortSignal, private readonly gone: Gone, readonly only: Only | null = null, private readonly watcher: Watcher = geminiWatcher()) {}
 
   private async source(): Promise<StoredSource> {
     const source = (await all("sources")).find((s) => s.id === this.id);
@@ -334,7 +348,10 @@ class Work {
       try {
         this.signal.throwIfAborted();
         await this.edit((s) => Object.assign(s, { stage: "looking", began: s.began ?? new Date().toISOString() }));
-        if (!this.only) await this.takeIn(await this.source());
+        if (!this.only) {
+          await this.takeIn(await this.source());
+          await teach(await this.source());
+        }
         await this.studyAll();
         await this.stage("patterns");
         await this.writeUps();
@@ -348,17 +365,105 @@ class Work {
 
   // -- finding --------------------------------------------------------------------
 
-  private async find({ kind, request, limit }: StoredSource): Promise<Candidate[]> {
+  private async find(source: StoredSource): Promise<Candidate[]> {
+    const { kind, request, limit } = source;
+    // A question about a video that was looked through needs its record and nothing else.
+    const record = request === "" && source.viewing ? await viewing(source.viewing) : null;
+    if (record) return this.fromRecord(record, source);
     if (kind === "folder") {
       const { paths, more, tooDeep } = await picturesIn(request, limit);
       if (tooDeep > 0) await this.leaveOut([{ what: tooDeep === 1 ? "One folder far inside" : `${tooDeep} folders far inside`, why: "Folders are read five levels deep. Choose one of them to study what it holds." }]);
       if (more > 0) await this.leaveOut([{ what: `${more} more pictures`, why: `You asked for at most ${limit}.` }]);
       return paths.map((p) => ({ path: p }));
     }
-    if (kind === "video_file") return [{ path: request }];
+    if (kind === "video_file") return this.inside(source);
+    if (kind === "videos") return this.wished(source);
     if (kind === "channel") return this.ofChannel(request, limit);
     if (kind === "research") return this.researched(request, limit);
     return [];
+  }
+
+  // -- looking inside -------------------------------------------------------------
+
+  private async inside(source: StoredSource): Promise<Candidate[]> {
+    const { path: real, name, facts } = await apiContext().media.inspectVideo(source.request);
+    const references = (await all("references")).filter((r) => !r.sameAs && r.kind !== "frame");
+    const { record, leftOut } = await lookInside({ path: real, name, facts }, {
+      call: this.call,
+      patterns: await all("patterns"),
+      signal: this.signal,
+      spent: this.spent,
+      twice: (ask) => this.twice(ask),
+      stage: (stage) => this.stage(stage),
+      near: async (picture) => {
+        const reference = nearest(await lookOf(picture), references);
+        const its = reference && (await this.pictureOf(reference).catch((e: unknown) => (this.signal.aborted ? Promise.reject(e) : null)));
+        return its ? { id: reference.id, picture: its } : null;
+      },
+    });
+    await this.leaveOut(leftOut);
+    return this.fromRecord(record, source);
+  }
+
+  /** Of the videos somebody gave with a wish: their own thumbnails, what is shown inside them, or others like them. */
+  private async wished(source: StoredSource): Promise<Candidate[]> {
+    const ids = source.request.split(" ");
+    const wish = source.wish ?? "";
+    const meant = source.meant ?? (await this.twice(() => meantBy(wish, ids.length, this.call, this.signal, this.spent)));
+    await this.edit((s) => void (s.meant = meant));
+    if (meant === "others") return this.researched(`${wish} (${ids.map((id) => `https://www.youtube.com/watch?v=${id}`).join(" ")})`, source.limit);
+    const own: Candidate[] = meant === "inside" ? [] : ids.map((videoId) => ({ videoId }));
+    if (meant === "own") return own;
+    if (meant === "both" && !watchConfigured()) {
+      await this.edit((s) => void (s.note = "Only their own thumbnails: looking inside a YouTube video needs a free Gemini key. See Settings."));
+      return own;
+    }
+    const inside: Candidate[] = [];
+    for (const videoId of ids) {
+      try {
+        const record = await lookInsideWeb(videoId, { signal: this.signal, stage: (stage) => this.stage(stage) }, this.watcher, () => void this.spends.push(this.edit(({ usage }) => void (usage.watched = (usage.watched ?? 0) + 1)).catch(() => undefined)));
+        inside.push(...(await this.fromRecord(record, source)));
+      } catch (error) {
+        if (this.signal.aborted || ids.length === 1 || (error instanceof WatchFailure && WATCH_STOPS.includes(error.code)) || !(error instanceof WatchFailure || error instanceof WebVideoFailure || error instanceof AnswerRefused)) throw error;
+        await this.leaveOut([{ what: `youtube.com/watch?v=${videoId}`, why: saidOf(error).message }]);
+      }
+    }
+    return [...own, ...inside];
+  }
+
+  /** What of a kept record is wanted: all of it, or what answers the wish. */
+  private async fromRecord(record: Viewing, { wish: asked, request }: StoredSource): Promise<Candidate[]> {
+    const wish = asked ?? (record.late ? "Everything: every thumbnail and every lesson, and above all what is taught in words only." : undefined);
+    let examples = record.examples.filter((e) => !e.dropped).map((e) => e.n);
+    let lessons = record.lessons.filter((l) => !l.dropped).map((l) => l.n);
+    const shown = examples.length;
+    const notes: string[] = [];
+    if (wish && (shown + lessons.length > 0 || record.late)) {
+      const patterns = await all("patterns");
+      const chosen = await this.twice(() => chooseFrom(record, wish, patterns, this.call, this.signal, this.spent));
+      const last = Math.max(0, ...record.lessons.map((l) => l.n));
+      const more = chosen.more.filter((l) => !record.lessons.some((k) => k.text === l.text)).map((l, i) => ({ ...l, n: last + 1 + i }));
+      await edited(record.id, (v) => {
+        v.lessons.push(...more);
+        delete v.late;
+        for (const l of v.lessons) if (l.patterns.length === 0) l.patterns = chosen.known.get(l.n) ?? [];
+      });
+      [examples, lessons] = [chosen.examples, [...chosen.lessons, ...more.map((l) => l.n)]];
+      if (chosen.note) notes.push(chosen.note);
+    } else if (shown > 0) notes.push(shown === 1 ? "One thumbnail is shown in this video. It was taken from its clearest moment." : `${shown} thumbnails are shown in this video, each taken once, from its clearest moment.`);
+    if (shown === 0) notes.unshift(lessons.length > 0 ? "No thumbnails are shown in this video. What it teaches about them is kept as lessons." : "No thumbnails are shown in this video, and nothing about them was found in it.");
+    if (record.heard === "not_set_up") notes.push("What is said could not be used, because hearing speech is not set up. See Settings.");
+    if (record.heard === "not_heard") notes.push("What is said in it could not be heard.");
+    if (record.videoId && shown > 0) notes.push("A video on YouTube gives lessons and moments, never pictures. For the thumbnails themselves, choose the video as a file.");
+    await this.edit((s) => {
+      s.viewing = record.id;
+      s.taught = [...(s.taught ?? []).filter((t) => t.viewing !== record.id), { viewing: record.id, lessons }];
+      s.note = [s.request.includes(" ") ? s.note : null, ...notes].filter(Boolean).join(" ");
+    });
+    if (record.videoId) return [];
+    // As it always was for a video that shows none: its cover, or else a few of its frames.
+    if (shown === 0 && request) return [{ path: request }];
+    return examples.map((n) => ({ viewing: record.id, n }));
   }
 
   private async ofChannel(address: string, limit: number): Promise<Candidate[]> {
@@ -449,6 +554,8 @@ class Work {
         for (const f of fresh) {
           const there = "sharedWith" in f ? has.get(f.sharedWith) : "reference" in f ? place(items, f.reference) : undefined;
           if (there && !there.sources.includes(this.id!)) there.sources.push(this.id!);
+          const showing = "showing" in f ? f.showing : undefined;
+          if (there && showing && !there.shown?.some((s) => s.viewing === showing.viewing && s.n === showing.n)) (there.shown ??= []).push(showing);
         }
         return fresh.flatMap((f) => ("reference" in f && !items.includes(f.reference) ? [f.reference.id] : []));
       });
@@ -466,6 +573,7 @@ class Work {
 
   private async taken(candidate: Candidate, kind: SourceKind, byVideo: ReadonlyMap<string, ThumbnailReference>): Promise<Fresh[]> {
     if ("referenceId" in candidate) return [{ sharedWith: candidate.referenceId }];
+    if ("viewing" in candidate) return this.shownIn(candidate);
     if ("videoId" in candidate) {
       const there = byVideo.get(candidate.videoId);
       if (there) return !candidate.of || isOf(there.channel, candidate.of) ? [{ sharedWith: there.id }] : [];
@@ -476,13 +584,29 @@ class Work {
       if (kind !== "video_file") return [await this.local(await readPicture(candidate.path), "picture", path.basename(candidate.path))];
       const { path: real, name, facts } = await apiContext().media.inspectVideo(candidate.path);
       const { kind: what, pictures } = await videoPictures(real, facts.durationUs!, this.signal);
+      // It taught something: a few of its frames would add nothing to that.
+      if (what === "frame" && (await this.source()).taught?.some((t) => t.lessons.length > 0)) return [];
       if (pictures.length === 0) return [{ leftOut: { what: name, why: "It has no cover, and no frame of it shows enough to study." } }];
-      await this.edit((s) => (s.note = what === "cover" ? "The cover stored with this video. Whether it was ever published as its thumbnail is not known." : `${pictures.length === 1 ? "One frame" : `${pictures.length} frames`} of the video, because no cover is stored with it. A frame is not a thumbnail anyone made.`));
+      await this.edit((s) => void (s.note = `${s.note ? `${s.note} ` : ""}${what === "cover" ? "The cover stored with this video. Whether it was ever published as its thumbnail is not known." : `${pictures.length === 1 ? "One frame" : `${pictures.length} frames`} of the video, because no cover is stored with it. A frame is not a thumbnail anyone made.`}`));
       return await Promise.all(pictures.map((p, i) => this.local(p, what, pictures.length > 1 ? `${name}, frame ${i + 1}` : name)));
     } catch (error) {
       if (this.signal.aborted || kind === "video_file") throw error;
       return [{ leftOut: { what: path.basename(candidate.path), why: error instanceof LocalFailure ? error.message : "It could not be read as a picture." } }];
     }
+  }
+
+  /** A thumbnail that was cut out of a video: the library's own when it was recognised, which is then not studied again. */
+  private async shownIn({ viewing: id, n }: { viewing: string; n: number }): Promise<Fresh[]> {
+    const record = await viewing(id);
+    const example = record?.examples.find((e) => e.n === n && !e.dropped);
+    if (!record || !example?.box) return [];
+    const references = await all("references");
+    const there = references.find((r) => r.shown?.some((s) => s.viewing === id && s.n === n));
+    if (there) return [{ sharedWith: there.id }];
+    const showing = showingOf(record, example, example.box);
+    if (references.some((r) => r.id === example.known)) return [{ sharedWith: example.known!, showing }];
+    const reference = await keepLocal(await inViewing(id, String(n)), "shown", example.what);
+    return [{ reference: { ...reference, title: example.title, channel: example.channel, shown: [showing] } }];
   }
 
   /** null for a video that turns out to be another channel's. */
@@ -517,7 +641,9 @@ class Work {
     const patterns = new Map((await all("patterns")).map((p) => [p.id, p]));
     const used = new Set(mine.flatMap((r) => r.patterns).filter((p) => patterns.has(p)));
     const fresh = [...used].filter((p) => patterns.get(p)!.createdAt >= began).length;
+    const lessons = (await all("lessons")).filter((l) => l.sources.includes(id)).length;
     await this.edit((s) => {
+      if (lessons > 0) s.lessons = lessons;
       s.found = mine.length;
       s.known = mine.filter((r) => r.sameAs || (r.sources[0] !== id && r.study)).length;
       s.studied = mine.filter((r) => !r.sameAs && r.study && r.sources[0] === id).length;
@@ -554,7 +680,8 @@ class Work {
     const held = this.pictures.get(reference.id);
     if (held) return held;
     const whole = reference.videoId ? await videoPicture(reference.videoId, this.signal) : await keptPicture(reference.id).catch(() => null);
-    const picture = whole && (await forStudy(whole));
+    const [first] = reference.kind === "shown" ? (reference.shown ?? []) : [];
+    const picture = whole && (await forStudy(first?.over ? await withoutCover(whole, first.box, first.over) : whole));
     if (picture) this.pictures.set(reference.id, picture);
     return picture;
   }
@@ -563,7 +690,7 @@ class Work {
     this.signal.throwIfAborted();
     const items = (await inTurns(group, FETCHED_AT_ONCE, async (r): Promise<ToStudy | null> => {
       const picture = await this.pictureOf(r).catch((e: unknown) => (this.signal.aborted ? Promise.reject(e) : null));
-      return picture && { id: r.id, title: r.title, channel: r.channel, kind: r.kind, picture };
+      return picture && { id: r.id, title: r.title, channel: r.channel, kind: r.kind, picture, claims: r.shown?.map((s) => s.says).filter(Boolean), ...(r.kind === "shown" && r.shown?.[0]?.covered ? { hidden: r.shown[0].covered } : {}) };
     })).filter((i) => i !== null);
     const shown = new Set(items.map((i) => i.id));
     await this.problem(group.filter((r) => !shown.has(r.id)), "Its picture could not be fetched. Study it again to try once more.");
@@ -581,8 +708,8 @@ class Work {
           const own = Object.fromEntries(STUDY_TEXTS.filter((k) => r.corrected?.includes(k) && r.study).map((k) => [k, r.study![k]]));
           Object.assign(r, { study: { ...s.study, ...own }, studiedBy, problem: null, patterns: r.corrected?.includes("patterns") ? r.patterns : there(s.patterns, this.gone) });
           delete r.again;
-          // A frame may serve a known technique, and is no evidence of a new one.
-          const its = r.kind === "frame" ? [] : s.drafts.flatMap((k) => keyed.get(k) ?? []);
+          // A frame, or what may be no thumbnail at all, may serve a known technique, and is no evidence of a new one.
+          const its = !isEvidence(r) ? [] : s.drafts.flatMap((k) => keyed.get(k) ?? []);
           if (its.length > 0 && !r.corrected?.includes("patterns")) r.drafts = its;
           else delete r.drafts;
         }
@@ -615,11 +742,24 @@ class Work {
     await this.stage("patterns");
     const patterns = await all("patterns");
     const told = [...drafts.values()];
-    const { made, became } = await this.twice(() => groupDrafts(told, patterns, this.call, this.signal, this.spent));
+    // What a video explained in words is held against the new techniques in the same call.
+    const lessons = (await all("lessons")).filter((l) => l.unplaced && l.sources.includes(this.id!));
+    const { made, became, explains } = await this.twice(() => groupDrafts(told, patterns, this.call, this.signal, this.spent, lessons.map((l) => `${l.unplaced} (${l.text})`)));
     const at = new Date().toISOString();
     const fresh = made.map((p): Pattern => ({ ...p, id: newId("pat"), why: "", make: "", avoid: "", title: "", fits: [], layout: [], preference: null, createdAt: at, updatedAt: at }));
     await change("patterns", (items) => void items.push(...fresh));
-    const to = new Map(told.map((d, i) => [d.key, became[i].map((k) => (typeof k === "number" ? fresh[k].id : k))]));
+    const idOf = (k: string | number) => (typeof k === "number" ? fresh[k].id : k);
+    const to = new Map(told.map((d, i) => [d.key, became[i].map(idOf)]));
+    const explained = new Map(lessons.map((l, i) => [l.id, explains[i].map(idOf)]));
+    if (lessons.length > 0)
+      await change("lessons", (items) => {
+        for (const l of items) {
+          const its = explained.get(l.id);
+          if (!its) continue;
+          delete l.unplaced;
+          if (!l.corrected?.includes("patterns")) l.patterns = there([...l.patterns, ...its], this.gone);
+        }
+      });
     await change("references", (items) => {
       for (const r of items) {
         if (!r.drafts?.some((d) => to.has(d.key))) continue;
@@ -681,7 +821,8 @@ const blank = (kind: PictureKind): Omit<ThumbnailReference, "look"> => ({ id: ne
 export function place(items: ThumbnailReference[], reference: ThumbnailReference): ThumbnailReference {
   const known = items.find((r) => (reference.videoId ? r.videoId === reference.videoId : !r.videoId && r.look.bytes === reference.look.bytes));
   if (known) return known;
-  const twin = items.find((r) => !r.sameAs && same(r.look, reference.look));
+  // One that a video shows was compared by eye already: an original and its improved version look the same to a measure.
+  const twin = reference.shown ? undefined : items.find((r) => !r.sameAs && same(r.look, reference.look));
   if (twin) Object.assign(reference, { sameAs: twin.id, verdict: twin.verdict === "discarded" ? "discarded" : null });
   items.push(reference);
   return reference;

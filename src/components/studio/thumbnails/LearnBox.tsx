@@ -14,9 +14,8 @@ import { StudioApiError } from "@/lib/video/studio/api";
 import type { SourceAsk } from "@/lib/video/studio/thumbnails";
 import { channelSaid, wantedOf, youtubeChannel } from "@/lib/video/thumbnails/address";
 import { LIMITS } from "@/lib/video/thumbnails/types";
-import { FolderChooser } from "../library/FolderChooser";
-import { Modal, ModalFooter } from "../library/Modal";
 import { problemOf } from "../motion/useMotion";
+import { FromComputer } from "./FromComputer";
 import { Choice } from "./parts";
 import type { Thumbnails } from "./useThumbnails";
 
@@ -36,8 +35,11 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
   const [choosing, setChoosing] = useState<"folder" | "file" | null>(null);
   const files = useRef<HTMLInputElement>(null);
   const wanted = wantedOf(text);
+  const blocked = !wanted || wanted.kind === "unknown" || wanted.kind === "elsewhere";
   const many = wanted?.kind === "channels" || wanted?.kind === "research";
+  const wish = wanted?.kind === "videos" || wanted?.kind === "elsewhere" ? (wanted.wish ?? "") : "";
   const youtube = thumbnails.library?.youtube ?? false;
+  const watches = thumbnails.library?.watches ?? false;
 
   const begin = async (doing: string, work: () => Promise<void>) => {
     setBusy(doing);
@@ -57,7 +59,7 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
   const learn = (ask: SourceAsk) => thumbnails.calls.learn(ask);
   const send = () =>
     begin("Starting", async () => {
-      if (wanted?.kind === "videos") await learn({ kind: "videos", addresses: wanted.addresses });
+      if (wanted?.kind === "videos") await learn({ kind: "videos", addresses: wanted.addresses, ...(wish ? { wish } : {}) });
       else if (wanted?.kind === "channels") for (const request of wanted.addresses) await learn({ kind: "channel", request, limit });
       else await learn({ kind: "research", request: text.trim(), limit });
       setText("");
@@ -72,8 +74,13 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
       if (refused.length > 0) throw new StudioApiError(0, "pictures", refused.join(" "));
     }).then(() => files.current && (files.current.value = ""));
 
-  let said: ReactNode = "Paste the address of a video or a channel, or say in words what to look for.";
-  if (wanted?.kind === "videos") said = `${wanted.addresses.length === 1 ? "One video" : `${wanted.addresses.length} videos`}: each thumbnail is studied together with its title.`;
+  let said: ReactNode = "Paste the address of a video or a channel, or say in words what to look for. With a video, you can say what you want from it.";
+  if (wanted?.kind === "videos" && wish)
+    said = watches
+      ? "Claude reads your words first. If you mean the video's own thumbnail, that is studied. If you mean what is shown and explained inside it, Google's Gemini watches it on YouTube: it is sent the address and what to look for in every such video, not your words. On Gemini's free plan, Google may use what it is sent to improve its products."
+      : "The video's own thumbnail is studied with its title. For what is shown and explained inside it, a free Gemini key is needed, see Settings, or choose the video as a file.";
+  else if (wanted?.kind === "elsewhere") said = `Nothing is taken from ${wanted.platform}. ${wanted.platform === "Instagram" ? "Save the reel in Instagram's own app, if its maker allows that, or record your screen while it plays." : "Record your screen while it plays, or use the file if you have it."} Then choose the file here: what is shown and said in it is studied.`;
+  else if (wanted?.kind === "videos") said = `${wanted.addresses.length === 1 ? "One video" : `${wanted.addresses.length} videos`}: each thumbnail is studied together with its title.`;
   else if (wanted?.kind === "channels") said = `${wanted.addresses.map((a) => channelSaid(youtubeChannel(a)!)).join(", ")}: ${youtube ? "its newest videos, from YouTube's own list." : "the videos a web search finds, which is not the whole channel. A free YouTube key gives its whole list; see Settings."}`;
   else if (wanted?.kind === "research") said = "Claude searches the web for channels and videos that fit, and studies their thumbnails.";
   else if (wanted?.kind === "unknown") said = `This is not the address of a YouTube video or channel: ${wanted.address}`;
@@ -83,7 +90,7 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
       <form
         onSubmit={(e) => {
           e.preventDefault();
-          if (wanted && wanted.kind !== "unknown" && !busy) void send();
+          if (wanted && !blocked && !busy) void send();
         }}
       >
         <label htmlFor="learn-from" className={cn("block font-semibold text-ink", small ? "text-[15px]" : "text-[17px]")}>
@@ -92,7 +99,7 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
         <textarea
           id="learn-from"
           rows={small && !text ? 1 : 3}
-          maxLength={wanted?.kind === "research" ? LIMITS.request : 40_000}
+          maxLength={wanted?.kind === "research" ? LIMITS.request : wish ? text.length - wish.length + LIMITS.request : 40_000}
           value={text}
           placeholder="https://www.youtube.com/@channel, one or more video addresses, or: business documentaries whose thumbnails show a collapse"
           onChange={(e) => {
@@ -118,7 +125,13 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
               <Choice label="How many thumbnails" value={String(limit)} onChange={(v) => setLimit(Number(v))} options={LIMITS.choices.map((n) => [String(n), `${n} thumbnails`])} />
             </label>
           )}
-          <button type="submit" className="btn btn-primary ml-auto" disabled={!wanted || wanted.kind === "unknown" || busy !== null}>
+          {wanted?.kind === "elsewhere" && (
+            <button type="button" className="btn btn-primary ml-auto" onClick={() => setChoosing("file")}>
+              <Clapperboard className="size-4" aria-hidden />
+              Choose the file
+            </button>
+          )}
+          <button type="submit" className={cn("btn btn-primary ml-auto", wanted?.kind === "elsewhere" && "hidden")} disabled={blocked || busy !== null}>
             {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}
             {busy ?? "Study them"}
           </button>
@@ -151,60 +164,21 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
           A video
         </button>
       </div>
-      <p className="mt-3 text-[13px] text-graphite">Claude sees small copies of the pictures, with their titles and channels, on your Claude plan. Of a file, its name and place stay here. YouTube&rsquo;s pictures are never stored.</p>
+      <p className="mt-3 text-[13px] text-graphite">Claude sees small copies of the pictures, with their titles and channels, and of a video what is said in it as text, on your Claude plan. Of a file, its name and place stay here. YouTube&rsquo;s pictures are never stored.</p>
       {choosing && (
         <FromComputer
           kind={choosing}
           onClose={() => setChoosing(null)}
-          onChosen={async (path, most) => {
-            await learn(choosing === "folder" ? { kind: "folder", request: path, limit: most } : { kind: "video_file", request: path });
+          wish={wish}
+          onChosen={async (path, most, wanting) => {
+            await learn(choosing === "folder" ? { kind: "folder", request: path, limit: most } : { kind: "video_file", request: path, ...(wanting ? { wish: wanting } : {}) });
             setChoosing(null);
+            if (wanted?.kind === "elsewhere") setText("");
             toast(choosing === "folder" ? "The folder is being studied." : "The video is being studied.");
             await thumbnails.reload();
           }}
         />
       )}
     </div>
-  );
-}
-
-function FromComputer({ kind, onClose, onChosen }: { kind: "folder" | "file"; onClose: () => void; onChosen: (path: string, limit: number) => Promise<void> }) {
-  const [path, setPath] = useState("");
-  const [limit, setLimit] = useState<number>(LIMITS.perRequest);
-  const [sending, setSending] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const send = async () => {
-    setSending(true);
-    setError(null);
-    try {
-      await onChosen(path, limit);
-    } catch (e) {
-      setError(problemOf(e));
-      setSending(false);
-    }
-  };
-  return (
-    <Modal
-      title={kind === "folder" ? "Study a folder of pictures" : "Study a video's picture"}
-      description={kind === "folder" ? "Every picture in the folder and in the folders inside it, five levels deep. CreatorBrio keeps a copy of each; your files are not changed." : "If a cover is stored with the video, that is studied. If not, a few of its frames are, and they are called frames: a frame is not a thumbnail anyone made."}
-      onClose={onClose}
-    >
-      <div className="mt-4">
-        <FolderChooser kind={kind} chosen={path} onChoose={setPath} />
-      </div>
-      {kind === "folder" && (
-        <label className="mt-4 flex items-center gap-2 text-[14px] text-graphite">
-          Up to
-          <Choice label="How many pictures" value={String(limit)} onChange={(v) => setLimit(Number(v))} options={LIMITS.choices.map((n) => [String(n), `${n} pictures`])} />
-        </label>
-      )}
-      <p className="mt-4 text-[13px] text-graphite">Small copies of the pictures go to Claude on your plan. Their names and places stay on this computer.</p>
-      <ModalFooter error={error} onCancel={onClose}>
-        <button type="button" className="btn btn-primary" disabled={!path || sending} onClick={() => void send()}>
-          {sending && <Loader2 className="size-4 animate-spin" aria-hidden />}
-          Study it
-        </button>
-      </ModalFooter>
-    </Modal>
   );
 }

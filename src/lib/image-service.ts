@@ -402,3 +402,79 @@ async function requestImage(
 
   return { png, width: expected.width, height: expected.height };
 }
+
+/** What a picture is for decides which of the service's models draws it. */
+export const PICTURE_PURPOSES = ["photorealistic", "editorial", "conceptual"] as const;
+export type PicturePurpose = (typeof PICTURE_PURPOSES)[number];
+const HEALTH_TIMEOUT_MS = 2_000;
+const POLL_MS = 4_000;
+/** Longer than the service gives any of these jobs, waiting for another program's picture included. */
+const JOB_TIMEOUT_MS = 20 * 60_000;
+
+/** Whether the service is set up and answers just now. Setting up alone says nothing of whether it runs. */
+export async function imageServiceRunning(): Promise<boolean> {
+  if (!(await imageGenerationConfigured())) return false;
+  try {
+    const answer = await fetch(new URL("/health", serviceUrl()), { signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS), redirect: "error" });
+    await answer.body?.cancel();
+    return answer.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * One picture from words, as a job of the service (#614): it can take minutes,
+ * which outlasts one request. A service that is busy is asked again until the
+ * deadline; stopping it cancels the job, so the machine is free again.
+ */
+export async function makePicture(request: { prompt: string; purpose: PicturePurpose; aspectRatio: "16:9" | "1:1" | "4:5" }, { signal, pollMs = POLL_MS }: { signal: AbortSignal; pollMs?: number }): Promise<Buffer> {
+  const { prompt } = parseImageRequest(request);
+  const headers = { Authorization: `Bearer ${await readToken()}` };
+  const ends = AbortSignal.any([signal, AbortSignal.timeout(JOB_TIMEOUT_MS)]);
+  const ask = async (path: string, init: RequestInit = {}): Promise<Response> => {
+    try {
+      return await fetch(new URL(path, serviceUrl()), { ...init, headers: { ...headers, ...init.headers }, redirect: "error", signal: AbortSignal.any([ends, AbortSignal.timeout(60_000)]) });
+    } catch {
+      if (signal.aborted) throw cancelled();
+      if (ends.aborted) throw new ImageGenerationError(504, "image_generation_timeout", TIMED_OUT);
+      throw new ImageGenerationError(503, "image_service_unavailable", "The local image service is not running.");
+    }
+  };
+  const pause = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const timer = setTimeout(resolve, ms);
+      ends.addEventListener("abort", () => (clearTimeout(timer), resolve()), { once: true });
+    });
+  const body = JSON.stringify({ operation: "generate", prompt, aspectRatio: request.aspectRatio, quality: "high", purpose: request.purpose });
+  let id = "";
+  while (id === "") {
+    const answer = await ask("/jobs", { method: "POST", body, headers: { "Content-Type": "application/json" } });
+    if (answer.status === 202) {
+      const { jobId } = JSON.parse((await readCapped(answer)).toString("utf8")) as { jobId?: unknown };
+      if (typeof jobId !== "string" || !/^[\w-]{1,80}$/.test(jobId)) throw failed();
+      id = jobId;
+      break;
+    }
+    const error = await serviceError(answer, "generate");
+    if (error.code !== "image_service_busy") throw error;
+    await pause(pollMs * 2);
+    if (signal.aborted) throw cancelled();
+  }
+  try {
+    for (;;) {
+      await pause(pollMs);
+      const state = await ask(`/jobs/${id}`);
+      if (!state.ok) throw failed();
+      const { status } = JSON.parse((await readCapped(state)).toString("utf8")) as { status?: unknown };
+      if (status === "running") continue;
+      if (status !== "succeeded") throw failed();
+      const picture = await readCapped(await ask(`/jobs/${id}/image`));
+      return await sharp(picture).toColourspace("srgb").png().toBuffer().catch(() => Promise.reject(failed()));
+    }
+  } catch (error) {
+    // Its own signal: the one that ended the wait would end this too.
+    if (ends.aborted) await fetch(new URL(`/jobs/${id}`, serviceUrl()), { method: "DELETE", headers, redirect: "error", signal: AbortSignal.timeout(5_000) }).catch(() => undefined);
+    throw error;
+  }
+}

@@ -17,6 +17,12 @@ const MAX_PIXELS = 100_000_000;
 
 const open = (picture: Buffer) => sharp(picture, { limitInputPixels: MAX_PIXELS, failOn: "error" }).rotate().flatten({ background: "#ffffff" }).toColourspace("srgb");
 
+/** What a picture is by its own header, whatever it is called; AVIF is a HEIF packed with AV1. Null for what is no picture. */
+export async function kindOf(picture: Buffer): Promise<string | null> {
+  const meta = await sharp(picture, { limitInputPixels: MAX_PIXELS }).metadata().catch(() => null);
+  return meta?.format === "heif" && meta.compression === "av1" ? "avif" : (meta?.format ?? null);
+}
+
 /** A picture as wide as a thumbnail; what does not fit is left on a dark ground rather than cut off. */
 export const forStudy = (picture: Buffer): Promise<Buffer> => open(picture).resize({ ...STUDY_SIZE, fit: "contain", background: "#111111" }).jpeg({ quality: 82 }).toBuffer();
 
