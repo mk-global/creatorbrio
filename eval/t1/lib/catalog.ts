@@ -374,6 +374,7 @@ export const APP_ROUTE_WORDS = [
   "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "browse", "collections", "folders", "scenes", "search", "editor", "new",
   "research", "confirm", "autopilot", "stop", "resume", "budget", "retry-narration", "lessons", "narration", "auditions", "voices", "audio", "usage", "understanding", "moments", "still", "find",
   "motion", "graphics", "jobs", "pictures", "assistant", "techniques", "thumbnails", "sources", "patterns", "ask", "make", "work", "concepts", "picture",
+  "connection", "mcp", "workspace",
 ];
 
 export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
