@@ -1,7 +1,7 @@
 # A creative workspace around Claude
 
 Recorded 2027-01-01 for [#629](https://github.com/mk-global/creatorbrio/issues/629), against `main` at `6999a59e`, with the unmerged work of [#622](https://github.com/mk-global/creatorbrio/issues/622) read at `ec9a7e23`.
-What is said of its fourth audit and of its plans comes from a later version of its own record and from the session that works on it.
+What is said of its later audits and of its plans comes from the audit reports and from the session that works on it.
 
 The question: if CreatorBrio were built today around Claude, what would it be, how much of it is needed, and is it worth going on?
 
@@ -223,11 +223,12 @@ The project folders must not be there, or that place must be denied by name, as 
 
 ### What the last experiment means for #622
 
-By its own account, four audit rounds of #622 in a row found their serious faults in one place: laying a part of the video again and putting the person's changes back into it.
+Each of the last three audited versions of #622 had a serious fault in the same place: laying a part of the video again and putting the person's changes back into it.
+Earlier rounds also found serious faults elsewhere, which its session says are repaired.
 In the experiment Claude edited the clips themselves, and the server only calculated and refused what cannot be.
 *Judged:* a part should be laid as a whole only while nobody else has touched it, and after that be edited clip by clip.
-That session keeps its design for #622, whose repair was already written, and records this as the next simplification.
-If its last audit finds serious faults there again, it will put the choice to the founder.
+The last of those audits, of `a7879347`, refused the branch for it.
+Its session has stopped repairing that design and puts this one to the founder as its recommendation, so #622 is not a base to build on until that is decided.
 
 ## Security without a cage
 
@@ -255,14 +256,14 @@ Each step is useful alone, and each has a reason to stop.
 
 | | Step | What the person has after it | Stop when | Claude's working time |
 |---|---|---|---|---|
-| 0 | Settle #622 and let the founder make one video with it | The first judged film by this way of working | The film is worse than the automatic ones: find out why before going on | its own ticket |
+| 0 | Decide how #622 treats a part a person has touched, finish it, and let the founder make one video with it | The first judged film by this way of working | The film is worse than the automatic ones: find out why before going on | its own ticket |
 | 1 | **The connection** ([#630](https://github.com/mk-global/creatorbrio/issues/630)) | Their own Claude finds, opens and saves everything, and it appears in CreatorBrio | It is not used. Then the rest is not needed either | 2 to 4 hours |
 | 2 | **One conversation in the application** for slides, thumbnails, graphics and learning, with the project folder and the shell | One place to ask for anything. The planner, the refused addresses and the blocked key are gone | The person goes on using their own Claude beside the application: keep step 1, and drop the chat | 6 to 10 hours |
 | 3 | The video's tools join that conversation | "Change the opening, keep the ending" in the same place | | 2 to 4 hours |
 | 4 | Delete what was replaced, one area at a time, automatic production last ([#624](https://github.com/mk-global/creatorbrio/issues/624)) | Less to go wrong | An older project would no longer open | 2 to 3 hours an area |
 
 The times are estimates for a Claude session with this repository's tests, audits and reviews, which take most of it.
-They rest on #622, about 7,900 lines of source built and audited four times within about a day.
+They rest on #622, about 7,900 lines of source built and audited several times within about a day.
 The founder's own time to try each step comes on top, and decides the pace.
 
 **Cost.** *Measured:* US$0.07 to 0.60 at API prices for each small task here; *read:* up to US$14 for the film of #620.
