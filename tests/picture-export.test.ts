@@ -2,7 +2,7 @@
  * Transitions and effects are the same in the preview and the export (#615),
  * from real files: the film beyond a cut is measured, the export is decoded
  * from the finished MP4, and the preview's canvas is drawn by the page's own
- * engine from the proxy. The source is one file with two scenes: in the first a
+ * engine from the proxy, played by a video element as the page plays it. The source is one file with two scenes: in the first a
  * red marker moves 20 px a frame, in the second a blue one, so where a marker is says
  * which frame of which scene is on screen.
  */
@@ -26,7 +26,7 @@ import { starterOf } from "@/lib/video/picture/starters";
 import { admitProduction } from "@/lib/video/production";
 import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome";
 import { compile } from "@/lib/video/render/compile";
-import { executeRender } from "@/lib/video/render/execute";
+import { executeRender, pictureEnd } from "@/lib/video/render/execute";
 import { bundledFonts } from "@/lib/video/render/fonts";
 import { buildOverlay } from "@/lib/video/render/overlay";
 import type { RenderPlan } from "@/lib/video/render/plan";
@@ -103,6 +103,9 @@ function production(second: number, picture: PictureEdit[]): Production {
 }
 const wipe = (): PictureEdit => ({ id: "look-wipe", kind: "transition", into: { clip: { clipId: "second" } }, recipe: WIPE, by: "user" });
 
+/** A film of three seconds of picture and six of sound, as many recordings end, and its sound alone goes on. */
+let tail: MediaRecord;
+
 async function planOf(doc: Production): Promise<RenderPlan> {
   const admitted = admitProduction(doc, { ledger: await registry.ledger() });
   if (!admitted.ok) throw new Error(JSON.stringify(admitted.issues));
@@ -115,7 +118,7 @@ async function exported(plan: RenderPlan, name: string): Promise<string> {
   const fonts = await bundledFonts();
   const workDir = path.join(root, `export-${name}`);
   await mkdir(workDir);
-  const media = new Map([[record.mediaId, { record, originalPath: registry.originalPath(record) }]]);
+  const media = new Map([record, tail].map((r) => [r.mediaId, { record: r, originalPath: registry.originalPath(r) }]));
   return (await executeRender({ plan, profile: profileFor({ ...PICTURE, fps: FPS } as never), overlay: buildOverlay(plan, { catalog: DEFAULT_CATALOG, fonts, target: "export" }), fonts, media, workDir, workers: 1, signal: new AbortController().signal })).videoFile;
 }
 
@@ -124,33 +127,38 @@ async function previewed(plan: RenderPlan, frame: number): Promise<Buffer> {
   const drawing = drawingAt(plan, 0, frame)!;
   const elements = previewElements(plan);
   const sources = await Promise.all(
-    drawing.layers.map(async (l, i) => {
+    drawing.layers.map(async (l) => {
       if (!l) return null;
       const time = elementTarget(elements.find((e) => e.clipId === l.clipId)!, frame, frame / FPS, FPS);
-      const file = path.join(root, `proxy-${frame}-${i}.png`);
-      await ffmpeg(["-i", registry.derivedPath(record, "proxy.mp4"), "-vf", `select='lte(t,${(time + 0.0005).toFixed(6)})',scale=in_color_matrix=bt709:in_range=tv:out_range=pc,format=rgb24`, "-fps_mode", "passthrough", "-update", "1", file]);
-      return { url: `data:image/png;base64,${(await readFile(file)).toString("base64")}`, window: sourceWindow(plan.video.find((v) => v.clipId === l.clipId)!, plan.canvas, l.frame) };
+      return { time, window: sourceWindow(plan.video.find((v) => v.clipId === l.clipId)!, plan.canvas, l.frame) };
     })
   );
+  const film = (await readFile(registry.derivedPath(record, "proxy.mp4"))).toString("base64");
   const browser = await puppeteer.launch({ executablePath: chromeExecutable()!, headless: true, pipe: true, args: [...OVERLAY_CHROME_ARGS.filter((a) => !/gpu|webgl/i.test(a)), "--enable-unsafe-swiftshader"], userDataDir: await mkdtemp(path.join(root, "browser-")) });
   try {
     const page = await browser.newPage();
     const url = await page.evaluate(
-      async ({ engine, shaders, width, height, drawing, sources }) => {
+      async ({ engine, shaders, width, height, drawing, sources, film }) => {
         const canvas = document.createElement("canvas");
         const made = new Function(`return ${engine}`)()(canvas, shaders, width, height);
         if (!made) return null;
+        const file = URL.createObjectURL(await (await fetch(`data:video/mp4;base64,${film}`)).blob());
+        // The page's own way: a video element, whose colours are the browser's to read.
         const pictures = await Promise.all(sources.map(async (s) => {
           if (!s) return null;
-          const img = new Image();
-          img.src = s.url;
-          await img.decode();
-          return { pixels: img, width: img.naturalWidth, height: img.naturalHeight, window: s.window };
+          const video = document.createElement("video");
+          video.muted = true;
+          video.src = file;
+          await new Promise((ok, no) => ((video.onloadeddata = ok), (video.onerror = () => no(new Error(`the proxy does not play: ${video.error?.message}`)))));
+          const shown = new Promise((ok) => video.requestVideoFrameCallback(ok));
+          await new Promise((ok) => ((video.onseeked = ok), (video.currentTime = s.time)));
+          await shown;
+          return { pixels: video, width: video.videoWidth, height: video.videoHeight, window: s.window };
         }));
         made.draw(drawing, [pictures[0], pictures[1] ?? null], true);
         return canvas.toDataURL("image/png");
       },
-      { engine: pictureEngine.toString(), shaders: { vertex: VERTEX, layer: LAYER, mix: MIX }, ...PICTURE, drawing, sources }
+      { engine: pictureEngine.toString(), shaders: { vertex: VERTEX, layer: LAYER, mix: MIX }, ...PICTURE, drawing, sources, film }
     );
     if (!url) throw new Error("no WebGL 2 for the preview");
     const shot = path.join(root, `preview-${frame}-${Math.random().toString(36).slice(2)}.png`);
@@ -182,7 +190,15 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
       "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", source,
     ]);
     record = (await registry.importPath(source)).record;
+    const longer = path.join(root, "sound-goes-on.mp4");
+    await ffmpeg([
+      "-f", "lavfi", "-i", `color=c=0x707070:s=1920x1080:r=${FPS}:d=3`, ...box("0xff0000"), "-f", "lavfi", "-i", "sine=f=440:d=6",
+      "-filter_complex", `[0]format=yuv444p,drawgrid=w=240:h=180:t=40:c=0x404040[a];[a][1]overlay=x='${RED.x}+${STEP * FPS}/3*t':y=${RED.y}:format=yuv444:shortest=1,format=rgb24,scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[v]`,
+      "-map", "[v]", "-map", "2:a", "-c:v", "libx264", "-preset", "veryfast", "-crf", "10", "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", "-c:a", "aac", longer,
+    ]);
+    tail = (await registry.importPath(longer)).record;
     await jobs.enqueue(record.mediaId);
+    await jobs.enqueue(tail.mediaId);
     await jobs.idle();
     expect(await jobs.read(record.mediaId)).toMatchObject({ state: "succeeded" });
   }, 120_000);
@@ -259,7 +275,50 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
     const [treated, filmed] = [await pixels(video, at(60)), await pixels(before, at(60))];
     const asShown = apart(treated, await previewed(plan, 60));
     console.info("[picture export] effect: levels from the preview", asShown, "from the film", apart(treated, filmed));
-    expect(asShown).toBeLessThan(6);
+    expect(asShown).toBeLessThan(3);
     expect(apart(treated, filmed)).toBeGreaterThan(asShown * 2);
   });
+
+  /** Two shots of the film whose sound goes on: the first begins a second in and its picture ends half way, the second has one picture left. */
+  const soundGoesOn = (picture: PictureEdit[]): Production => {
+    const doc = production(90, picture);
+    const shot = (id: string, start: number, duration: number, inUs: number): VideoClip => ({ kind: "video", id, start, duration, source: { mediaId: tail.mediaId, inUs, outUs: inUs + Math.round((duration * 1e6) / FPS) }, provenance: PROVENANCE });
+    doc.media = [{ mediaId: tail.mediaId, role: "b-roll", label: "Source" }];
+    (doc.timeline.tracks[0] as { clips: unknown }).clips = [shot("first", 0, 120, 1_000_000), shot("second", 120, 40, 2_980_000)];
+    return doc;
+  };
+  const frames = async (file: string) => Number((await run(toolPath("ffprobe")!, ["-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries", "stream=nb_read_frames", "-of", "csv=p=0", file])).stdout.trim());
+
+  it("holds the last picture of a film whose sound goes on, in a transition and after it, for the whole length (#627)", { timeout: 240_000 }, async () => {
+    const plan = await planOf(soundGoesOn([wipe()]));
+    const [range] = treatedRanges(plan);
+    // The transition lies wholly after the first shot's last picture, and what follows it after the second's.
+    expect(range.startFrame).toBeGreaterThan(60);
+    expect([range.startFrame + range.durationFrames > 120, range.startFrame + range.durationFrames < 160]).toEqual([true, true]);
+    const [video, plain] = [await exported(plan, "tail"), await exported(await planOf(soundGoesOn([])), "tail as filmed")];
+    expect([await frames(video), await frames(plain)]).toEqual([160, 160]);
+    for (const frame of [30, 90, 105, 135, 159]) expect(apart(await pixels(video, at(frame)), await pixels(plain, at(frame))), `frame ${frame}`).toBeLessThan(1);
+    // Under the transition too the picture is there, and not black.
+    expect(spotsOf(await pixels(video, at(range.startFrame + 1))).red).toBeDefined();
+  });
+
+  it.each([
+    ["as filmed", []],
+    ["with an effect", [{ id: "look-warm", kind: "effect", over: { clip: { clipId: "second" } }, recipe: starterOf("starter-warm-memory")!.recipe as EffectRecipe, by: "user" }]],
+  ] as Array<[string, PictureEdit[]]>)("holds the last picture for a clip that begins after it, %s (#627)", { timeout: 240_000 }, async (name, picture) => {
+    const doc = soundGoesOn(picture);
+    const second = (doc.timeline.tracks[0].clips as VideoClip[])[1];
+    second.source = { ...second.source, inUs: 4_000_000, outUs: 4_000_000 + Math.round((40 * 1e6) / FPS) };
+    const video = await exported(await planOf(doc), `after the picture ${name}`);
+    expect(await frames(video)).toBe(160);
+    for (const frame of [121, 159]) expect(far(spotsOf(await pixels(video, at(frame))).red, { x: RED.x + (STEP * 89) / 3 + SIZE / 2, y: RED.y + SIZE / 2 }), `frame ${frame}`).toBeLessThanOrEqual(BOUND_PX);
+  });
+});
+
+it("reads where a film's picture ends as each container says it, and takes what is not said as anywhere (#627)", () => {
+  const said = (stream: object, start = "0.000000") => pictureEnd(JSON.stringify({ streams: [stream], format: { start_time: start } }));
+  expect(said({ start_time: "0.000000", duration: "3.000000" })).toBe(3_000_000);
+  expect(said({ start_time: "0.021000", tags: { DURATION: "00:44:01.500000000" } })).toBe(2_641_521_000);
+  expect(said({ start_time: "10.500000", duration: "3.000000" }, "10.000000")).toBe(3_500_000);
+  expect([said({}), pictureEnd("{}")]).toEqual([0, 0]);
 });

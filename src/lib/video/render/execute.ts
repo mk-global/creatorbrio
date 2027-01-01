@@ -28,7 +28,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 
 import { hdrConversionAvailable } from "@/lib/video/media/proxy";
-import { ffmpegHas, ffmpegRecentEnough, ffmpegRelease, ffmpegVersion, MIN_FFMPEG, runTool, toolPath, ToolError } from "@/lib/video/media/tools";
+import { ffmpegHas, ffmpegRecentEnough, ffmpegRelease, ffmpegVersion, fileUrl, MIN_FFMPEG, runTool, toolPath, ToolError } from "@/lib/video/media/tools";
 import { chromeExecutable, OVERLAY_CHROME_ARGS, PUPPETEER_VERSION } from "./chrome";
 import { RenderFailure, type ExecuteOptions, type ExecuteResult, type RenderProgress } from "./execute-types";
 import { masterAudio } from "./audio-master";
@@ -36,6 +36,7 @@ import type { AudioSourceFile } from "./ffmpeg-audio";
 import { graphOptions, GraphError, runArgs, videoRun, type FfmpegRun, type VideoSourceFile } from "./ffmpeg-graph";
 import { DEFAULT_FRAME_DEADLINE_MS, DEFAULT_LOAD_DEADLINE_MS } from "./overlay-browser";
 import { OverlayRenderer } from "./overlay-renderer";
+import type { RenderPlan } from "./plan";
 import { drawTreated, PICTURE_CHROME_ARGS } from "./treated";
 
 /** Per-render limits; the defaults suit production and tests may tighten them. */
@@ -147,6 +148,31 @@ function sourceFiles(options: ExecuteOptions): { audio: Map<string, AudioSourceF
   return { audio, video };
 }
 
+/**
+ * Notes where the picture of each film with sound ends (#627): the length a media is known by is its longest stream's,
+ * and a clip that begins where only sound is left gives FFmpeg no picture to hold. Zero where the file does not say.
+ */
+async function notePictureEnds(plan: RenderPlan, files: ReadonlyMap<string, VideoSourceFile>, signal: AbortSignal): Promise<void> {
+  const films = new Set(plan.video.flatMap((l) => (l.kind === "video" ? [l.mediaId] : [])));
+  for (const [mediaId, file] of files) {
+    if (!films.has(mediaId) || !file.input.hasAudio) continue;
+    const { stdout } = await runTool("ffprobe", ["-v", "error", "-print_format", "json", "-select_streams", "V:0", "-show_entries", "stream=start_time,duration:stream_tags=DURATION:format=start_time", fileUrl(file.path)], { timeoutMs: 60_000, signal });
+    file.pictureEndUs = pictureEnd(stdout);
+  }
+}
+
+/** Where the picture ends by ffprobe's word, in microseconds from the file's start; zero when it does not say. Exported for tests. */
+export function pictureEnd(stdout: string): number {
+  type Said = { start_time?: string; duration?: string; tags?: { DURATION?: string } };
+  const { streams, format } = JSON.parse(stdout) as { streams?: Said[]; format?: Said };
+  const stream = streams?.[0];
+  // Matroska says it in a tag, as a clock time.
+  const tagged = (stream?.tags?.DURATION ?? "").split(":").reduce((sum, part) => sum * 60 + Number(part), 0);
+  const seconds = Number(stream?.duration ?? tagged);
+  const from = Number(stream?.start_time ?? 0) - Number(format?.start_time ?? 0);
+  return seconds > 0 ? Math.max(0, Math.round((seconds + (Number.isFinite(from) ? from : 0)) * 1_000_000)) : 0;
+}
+
 /** Parses FFmpeg's `-progress` key=value stream. */
 class ProgressReader {
   private carry = "";
@@ -249,7 +275,7 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
     // Failures are latched as they happen, so the first in time is the one reported, and both
     // branches are awaited so neither leaves a process running.
     // Treated pictures (#615) are drawn first, into files the final run reads as it reads the footage.
-    const treating = drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal });
+    const treating = notePictureEnds(plan, files.video, latch.signal).then(() => drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal }));
     treating.catch((error) => latch.fail(error));
     opening.catch((error) => latch.fail(error));
     sound.catch((error) => latch.fail(error));

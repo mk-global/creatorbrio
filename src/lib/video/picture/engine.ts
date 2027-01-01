@@ -44,6 +44,8 @@ export function pictureEngine(canvas: HTMLCanvasElement | OffscreenCanvas, shade
       gl.attachShader(p, s);
     }
     gl.linkProgram(p);
+    // Unnoticed, every frame it draws would be black.
+    if (!gl.getProgramParameter(p, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error("a picture shader does not link: " + gl.getProgramInfoLog(p));
     const places = new Map<string, WebGLUniformLocation | null>();
     return { p, at: (name: string) => { if (!places.has(name)) places.set(name, gl.getUniformLocation(p, name)); return places.get(name)!; } };
   };

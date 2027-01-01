@@ -30,6 +30,7 @@ import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { starterOf } from "@/lib/video/picture/starters";
 import type { TransitionRecipe } from "@/types/picture";
+import type { ProductionOp } from "@/lib/video/production/changes";
 import type { Production } from "@/types/production";
 import type { LibrarySnapshot } from "@/types/source-library";
 import type { MediaUnderstanding } from "@/types/understanding";
@@ -279,6 +280,28 @@ describe("a run that directs its cut (#615)", () => {
     expect(steps.filter((s) => s.kind === "direct").map((s) => [s.outcome, s.why])).toEqual([["failed", "what was chosen could not be stored"]]);
     // The look at the draft that follows in the same pass is not told the refusal as its own.
     expect(steps.filter((s) => s.kind === "watch-draft").map((s) => s.why)).toEqual(["nothing to change"]);
+  });
+
+  it("leaves a scene the person marked final since as it is, and stores nothing of a change that would treat it (#626)", async () => {
+    await made();
+    const before = await doc();
+    const [first, theirs] = before.storyboard!.scenes;
+    const marked = await ws.store.apply(ID, { id: "cs-final", baseRevision: before.revision, at: AT, by: "user", summary: "Final", ops: [{ op: "setSceneStatus", sceneId: theirs.id, status: "final" }] });
+    expect(marked).toMatchObject({ status: "applied" });
+    const treating = async (look: DraftLook): Promise<DraftReview> => {
+      const at = await doc();
+      const into = (scene: string): ProductionOp => ({ op: "setPictureEdits", edits: [{ id: "look-theirs", kind: "transition", into: { scene }, recipe: dissolve.recipe as TransitionRecipe, by: "system" }] });
+      expect(await look.commit({ id: "cs-theirs", baseRevision: at.revision, summary: "A dissolve", scenes: [first.id], ops: [into(theirs.id)] })).toBe("refused");
+      // Not even the scene it would have made again beside it was opened.
+      expect((await doc()).revision).toBe(at.revision);
+      return nothing;
+    };
+    const { run } = await made({ directs: true, said: [treating] });
+    expect(looks.some((l) => l.file === null)).toBe(true);
+    expect(run.directed).toMatchObject({ changed: 0 });
+    const after = await doc();
+    expect(after.timeline.picture ?? []).toEqual([]);
+    expect(after.storyboard!.scenes[1].status).toBe("final");
   });
 
   it("is not held up for ever by a direction that was cut short every time", async () => {

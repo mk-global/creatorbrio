@@ -5,7 +5,7 @@
  */
 
 export { changedSceneIds } from "./scope";
-export { applyChangeSet, commit, heldBy, SYSTEM_OPS } from "./engine";
+export { applyChangeSet, commit, heldBy, keptPictureWhy, picturesKept, SYSTEM_OPS } from "./engine";
 export { automaticRecordIssues } from "./automatic-records";
 export { canonicalJson, markDivergence, realizationDigest } from "./realization";
 export type { ApplyOptions, OpenRun } from "./engine";

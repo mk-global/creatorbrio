@@ -12,7 +12,9 @@
  *    decided each script line's words and claims, what a person did to the
  *    plan's motion graphics);
  * 6. the guards check locked, approved and out-of-scope scenes (`scope.ts`);
- * 7. the whole result is admitted with `admitProduction()`.
+ * 7. the whole result is admitted with `admitProduction()`;
+ * 8. transitions and effects set on a scene that is not the actor's to change
+ *    refuse it (`treatments.ts`, #626).
  *
  * Any failure discards the copy: the caller's production is never modified,
  * and nothing is published that was not admitted. `commit()` is the shared
@@ -20,18 +22,21 @@
  * through admission.
  */
 
+import type { PictureEdit } from "@/types/picture";
 import { PRODUCTION_STAGES, type Clip, type Production, type ProductionStage, type Scene } from "@/types/production";
 import { admitProduction } from "../admit";
 import type { InvariantContext } from "../invariants";
 import { syncPlannedGraphics } from "../planned-graphics";
-import type { AdmissionIssue } from "../primitives";
+import { Issues, type AdmissionIssue } from "../primitives";
 import { isPlanned } from "../scene-span";
+import { checkPictureEdits } from "../shape-timeline";
 import { applyOp, OpFailure, type ApplyState } from "./apply";
 import { detachedCaptionIssues, keepAutomaticCaptions } from "./caption-ownership";
 import { stampLineAuthors } from "./line-authorship";
 import { canonicalJson, markDivergence, realizationDigest } from "./realization";
-import { checkProtectedScenes, checkScope } from "./scope";
+import { checkProtectedScenes, checkScope, PROTECTED } from "./scope";
 import { namedScenes, scopeTargets, targetKey, type ScopeTarget } from "./targets";
+import { keptPictures, type KeptPicture } from "./treatments";
 import type { Actor, ChangeIssue, ChangeSet, ChangeSetResult, ProductionOp } from "./types";
 import { validateChangeSet } from "./validate";
 
@@ -173,6 +178,34 @@ export function heldBy(production: Production, scene: Scene): string | null {
   if (scene.realization) return realizationDigest(production, scene.id) !== scene.realization.fingerprint ? "edited by hand" : null;
   return ownsClips(production, scene.id) ? "made by hand" : null;
 }
+
+/**
+ * The scenes whose transitions and effects `by` may not make others than they are, with why (#626): a locked one is
+ * nobody's, automatic production leaves every scene the person holds, and an agent one that is approved or made unless
+ * its scope names it, as with its clips.
+ */
+export function picturesKept(production: Production, doc: Production, next: readonly PictureEdit[], by: Actor, named: ReadonlySet<string> | null = null): KeptPicture[] {
+  // Whose a scene is was decided before this change set began.
+  const before = new Map((production.storyboard?.scenes ?? []).map((s) => [s.id, s]));
+  return keptPictures(
+    doc,
+    next,
+    ({ id }) => {
+      const scene = before.get(id);
+      if (!scene) return null;
+      if (scene.status === "locked") return "is locked";
+      if (by === "system") {
+        const held = heldBy(production, scene);
+        return held && `was ${held}`;
+      }
+      return by === "agent" && PROTECTED.includes(scene.status) && !named?.has(id) ? `is ${scene.status}, and the change does not name it in its scope` : null;
+    },
+    (clip) => (by === "system" && clip.provenance.by === "user" ? "was placed by the person" : null)
+  );
+}
+
+/** A refusal of `picturesKept` in words. */
+export const keptPictureWhy = ({ scene, why }: KeptPicture): string => `${scene ? `the scene "${scene.title}"` : "a shot outside the scenes"} ${why}, so the transitions and effects on it stay as they are`;
 
 function ownsClips(production: Production, sceneId: string): boolean {
   return production.timeline.tracks.some((t) => (t.clips as Clip[]).some((c) => c.sceneId === sceneId));
@@ -365,13 +398,19 @@ export function applyChangeSet(production: Production, input: unknown, options: 
   }
 
   const state: ApplyState = { draft: JSON.parse(JSON.stringify(production)) as Production, changeSet: cs, revision: production.revision + 1 };
+  const named = scope && namedScenes(scope);
+  /** Around each operation that sets the transitions and effects, the video it was made on and the list it left. */
+  const treated: Array<{ at: number; shown: Production; next: PictureEdit[] }> = [];
   for (let i = 0; i < cs.ops.length; i++) {
+    const op = cs.ops[i];
+    const shown = op.op === "setPictureEdits" ? structuredClone(state.draft) : null;
     try {
-      applyOp(state, cs.ops[i], `ops[${i}]`);
+      applyOp(state, op, `ops[${i}]`);
     } catch (error) {
       if (!(error instanceof OpFailure)) throw error;
       return { status: "rejected", stage: "operations", issues: [{ opIndex: i, path: error.path, code: error.code, message: error.message }] };
     }
+    if (shown && op.op === "setPictureEdits") treated.push({ at: i, shown, next: structuredClone(state.draft.timeline.picture ?? []) });
   }
 
   // The engine owns who decided each script line's words and claims (#380).
@@ -395,12 +434,20 @@ export function applyChangeSet(production: Production, input: unknown, options: 
 
   const guard = [
     ...(cs.by === "system" ? heldClipIssues(production, state.draft) : []),
-    ...checkProtectedScenes(production, state.draft, cs.by, scope && namedScenes(scope)),
+    ...checkProtectedScenes(production, state.draft, cs.by, named),
     ...(scope ? checkScope(production, state.draft, scope) : []),
   ];
   if (guard.length > 0) return { status: "rejected", stage: "scope", issues: guard };
 
   const committed = commit(state.draft, production, cs.at, options);
   if (!committed.ok) return { status: "rejected", stage: "admission", issues: committed.issues };
+  // Compared around that operation alone, because what moves or cuts a shot takes its treatments along, which is no change to them; and only once all is known to be well formed.
+  for (const { at, shown, next } of treated) {
+    const issues = new Issues();
+    checkPictureEdits(issues, next, `ops[${at}].edits`);
+    if (issues.list.length > 0) return { status: "rejected", stage: "admission", issues: issues.list };
+    const kept = picturesKept(production, shown, next, cs.by, named);
+    if (kept.length > 0) return { status: "rejected", stage: "scope", issues: kept.map((k) => ({ opIndex: at, path: `ops[${at}].edits`, code: cs.by === "agent" && k.scene?.status !== "locked" ? "out_of_scope" : "forbidden", message: keptPictureWhy(k) })) };
+  }
   return { status: "applied", production: committed.production, changeSetId: cs.id, fromRevision: production.revision, revision: committed.production.revision };
 }

@@ -81,7 +81,8 @@ A scene realized with every line held has no captions clip, so a line released t
 In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
 The production is not changed.
 The snapshot a render queued is compiled again when the render runs, with the same rule.
-Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), 4 since graphics from the plan can be withheld (#531), and 5 since a caption is hidden while a graphic says its words (#595).
+Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), 4 since graphics from the plan can be withheld (#531), 5 since a caption is hidden while a graphic says its words (#595), 6 since a video has transitions and effects (#615), and 7 since a transition ends where the next shot of its track begins (#627).
+It is only recorded in the manifest: a new version makes no finished video again.
 
 **Graphics from the plan (#531).**
 A motion graphic automatic production chose has an entry in the plan (`storyboard.structure.graphics`) and a clip marked `plannedAt`.
@@ -212,6 +213,8 @@ Its frames repeat on one machine and may differ slightly between graphics chips 
 `pictureChromeArgsSha256` in the manifest records its flags, only for a render that has such frames.
 
 **Picture and sound.** One FFmpeg graph cuts, rotates, scales and crops the originals, holds and moves over stills, converts HLG and PQ to BT.709, composites at 4:4:4 with the overlay converted explicitly to BT.709, and subsamples once to 4:2:0.
+A clip, or the rest of one after a transition, that begins where its film has only sound left shows the film's last picture (#627).
+The executor reads from each film with sound where its picture ends, and opens only a clip that begins near or after that from the keyframe before; every other clip is opened as it always was.
 It encodes with libx264 at the profile's settings, bitexact flags and fixed threads.
 The delivery file of the same plan is the same from run to run only while the film stays under the profile's bitrate cap (`-maxrate`, `-bufsize`): once the cap is reached, x264 on several threads does not repeat itself, although the frames it is given do.
 A track made of several clips, or with gaps, is put back on the frame grid after its pieces are joined, because joining them leaves microsecond timestamps that made the track end a frame early.

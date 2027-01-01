@@ -17,13 +17,12 @@ import { starterOf } from "@/lib/video/picture/starters";
 import { MIX_SHAPES, PICTURE_EDGES, type PictureRecipe } from "@/types/picture";
 import { EASINGS } from "@/types/production";
 import { type MotionCaller } from "./assistant";
-import type { LibraryTechnique, TechniqueWorks } from "./library-types";
+import { TECHNIQUES_A_CALL, type LibraryTechnique, type TechniqueWorks } from "./library-types";
 import { changeTechnique, listTechniques, TechniqueNotFound } from "./technique-store";
 import { plainWords } from "./words";
 
 /** Raised when the editor can do more than it could: only what could not be made is then asked about again. */
 export const WORKS_VERSION = 1;
-const TOGETHER = 6;
 const SIDE_BY_SIDE = 3;
 const REPAIRS = 1;
 
@@ -154,7 +153,7 @@ async function readOpen(caller: MotionCaller, signal: AbortSignal, onDone: (read
   const open = (await listTechniques()).filter(unread).sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
   let spare = most;
   const may = () => spare > 0 && spare-- > 0;
-  const calls = Array.from({ length: Math.ceil(open.length / TOGETHER) }, (_, i) => open.slice(i * TOGETHER, (i + 1) * TOGETHER));
+  const calls = Array.from({ length: Math.ceil(open.length / TECHNIQUES_A_CALL) }, (_, i) => open.slice(i * TECHNIQUES_A_CALL, (i + 1) * TECHNIQUES_A_CALL));
   let read = 0;
   let failed: { error: unknown } | null = null;
   const work = async () => {

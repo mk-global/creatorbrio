@@ -6,9 +6,10 @@
 import { describe, expect, it } from "vitest";
 
 import { filmFrame, drawingAt, treatedRanges } from "@/lib/video/picture/drawing";
+import { pictureEngine } from "@/lib/video/picture/engine";
 import { placeTransition } from "@/lib/video/picture/place";
 import { channelAt, readRecipe } from "@/lib/video/picture/recipe";
-import { anchorOf, findEdits, handlesNeeded } from "@/lib/video/picture/resolve";
+import { anchorOf, besideCut, findEdits, handlesNeeded, shotsOf } from "@/lib/video/picture/resolve";
 import { STARTERS } from "@/lib/video/picture/starters";
 import type { RenderPlan, VideoLayer } from "@/lib/video/render/plan";
 import type { PictureEdit, TransitionEdit, TransitionRecipe } from "@/types/picture";
@@ -80,6 +81,33 @@ describe("a transition moves nothing and shows no film that is not the shot's", 
     expect(place(9, 9, { out: 2, in: 2 })).toBeNull();
   });
 
+  it("ends where another shot of its track begins, and begins where one ends (#627)", () => {
+    const shot = (id: string, start: number, duration: number) => clip(id, "scene-1", start, duration, 100 + start);
+    const laid = (upper: VideoClip[], lower: VideoClip[], into: VideoClip) => {
+      const edit: TransitionEdit = { id: "t1", kind: "transition", into: { clip: anchorOf(into) }, recipe: dissolve, by: "user" };
+      const d = doc([], [edit], ["scene-1"]);
+      d.timeline.tracks = [lower, upper].map((clips, i) => ({ id: `t${i}`, kind: "video", role: "b-roll", hidden: false, clips })) as never;
+      const [t] = findEdits(d).transitions;
+      return { t, d, edit, beside: besideCut(shotsOf(d), t) };
+    };
+    // Out of an upper shot into a lower one, with another upper shot six frames on: drawn on the upper track, it must be over by then.
+    const [up, low, next] = [shot("up", 0, 60), shot("low", 60, 90), shot("next", 66, 30)];
+    const out = laid([up, next], [low], low);
+    expect([out.t.after?.clip.id, out.beside]).toEqual(["up", { trackIndex: 1, before: Infinity, after: 6 }]);
+    expect(placeTransition(dissolve, 30, { out: 60, in: 90 }, { out: Infinity, in: Infinity }, out.beside)).toEqual({ before: 24, after: 6 });
+    // Into an upper shot out of a lower one, with an upper shot that ended four frames before.
+    const [early, under, above] = [shot("early", 0, 56), shot("under", 0, 60), shot("above", 60, 60)];
+    const entry = laid([early, above], [under], above);
+    expect(entry.beside).toEqual({ trackIndex: 1, before: 4, after: Infinity });
+    expect(placeTransition(dissolve, 30, { out: 60, in: 60 }, { out: Infinity, in: Infinity }, entry.beside)).toEqual({ before: 4, after: 26 });
+    // With a shot right behind the cut there is no room at all, and that is said when it is asked for.
+    const none = laid([up, shot("next", 61, 30)], [low], low);
+    expect(placeTransition({ ...dissolve, mix: { ...dissolve.mix, shape: "cut" } }, 30, { out: 60, in: 90 }, { out: 0, in: 0 }, { ...none.beside, after: 0 })).toBeNull();
+    // Shots of one track one after another are what they always were.
+    const plain = laid([], [shot("a", 0, 60), shot("b", 60, 60), shot("c", 120, 60)], shot("b", 60, 60));
+    expect(placeTransition(dissolve, 30, { out: 60, in: 60 }, { out: Infinity, in: Infinity }, plain.beside)).toEqual({ before: 15, after: 15 });
+  });
+
   it("lets film run slower where there is no more of it, and never stops or goes back", () => {
     // The last 15 frames of a shot of 60, under a transition of 30.
     const out = Array.from({ length: 30 }, (_, i) => filmFrame(45 + i, { first: 45, last: 74, until: 59 }));
@@ -116,4 +144,16 @@ describe("a transition moves nothing and shows no film that is not the shot's", 
     expect(drawingAt(plan, 0, 60)!.layers.map((l) => l?.clipId)).toEqual(["a", "b"]);
     expect(drawingAt({ ...plan, picture: undefined }, 0, 60)).toBeNull();
   });
+});
+
+it("does not draw with a shader that did not link, and says why (#627)", () => {
+  const made = (linked: boolean, lost = false) => {
+    const answers: Record<string, unknown> = { LINK_STATUS: "link", getProgramParameter: (_: unknown, what: string) => (what === "link" ? linked : true), getShaderParameter: () => true, isContextLost: () => lost, getProgramInfoLog: () => "too many uniforms", getExtension: () => null, getParameter: () => "a stand-in" };
+    const gl = new Proxy(answers, { get: (t, name: string) => t[name] ?? (() => ({})) });
+    return pictureEngine({ getContext: () => gl } as never, { vertex: "", layer: "", mix: "" }, 16, 9);
+  };
+  expect(() => made(false)).toThrow("a picture shader does not link: too many uniforms");
+  expect(made(true)).not.toBeNull();
+  // A lost context fails everything and is told of elsewhere.
+  expect(made(false, true)).not.toBeNull();
 });
