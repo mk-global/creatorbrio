@@ -22,7 +22,7 @@ function Row({ id, title, status, children }: { id?: string; title: string; stat
 
 /** The Design Agent's profile (#227): contained, with its CLI version and any warning, or why it cannot run. */
 function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
-  if (status.profile === "legacy" && status.legacyRefusedForProviderCredentials) return <span className="tag tag-alert">Designing paused</span>;
+  if (status.profile === "legacy" && status.legacyRefusedForProviderCredentials) return <span className="tag tag-alert">Editor chat paused</span>;
   if (status.profile !== "contained") return <span className="tag tag-neutral">{status.profile === "invalid" ? "Setting invalid" : "Not contained"}</span>;
   if (!status.available) return <span className="tag tag-alert">Unavailable</span>;
   return status.versionWarning ? <span className="tag tag-alert">Untested version</span> : <span className="tag tag-ok">Contained</span>;
@@ -31,7 +31,7 @@ function DesignAgentTag({ status }: { status: DesignAgentStatus }) {
 /** What setting a provider key does to the default Design Agent, said before the person sets one. */
 function PausesDesigning({ status }: { status?: DesignAgentStatus }) {
   if (status?.profile !== "legacy" || status.legacyRefusedForProviderCredentials) return null;
-  return <p className="mt-2">While a key like this is set, designing by chat is paused unless you use the contained Design Agent, described under Design Agent protection on this page.</p>;
+  return <p className="mt-2">While a key like this is set, the chat in the carousel editor is paused unless you use the contained Design Agent, described under Design Agent protection on this page. Conversations with Claude go on.</p>;
 }
 
 function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
@@ -40,8 +40,8 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
     return (
       <>
         <p>
-          A provider key, such as your ElevenLabs, Brave Search, Gemini or YouTube key, is set, and the default Design Agent can read the files it is kept in. So designing by chat is paused until you do
-          one of these. You can still open, arrange and export existing work.
+          A provider key, such as your ElevenLabs, Brave Search, Gemini or YouTube key, is set, and the default Design Agent, which answers the chat in the carousel editor, can read the files it is
+          kept in. So that chat is paused until you do one of these. Conversations with Claude are not affected: ask there instead.
         </p>
         <div>
           <p>
@@ -66,7 +66,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   if (!status.available) {
     return (
       <>
-        <p>{status.reason} Designing by chat is unavailable until it is fixed; existing work can still be opened, arranged and exported.</p>
+        <p>{status.reason} The chat in the carousel editor is unavailable until it is fixed. Conversations with Claude are not affected: ask there instead.</p>
         <p>{status.guidance}</p>
       </>
     );
