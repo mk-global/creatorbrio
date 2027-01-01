@@ -279,7 +279,7 @@ describe("the video's own voice", () => {
     const [first] = await voices();
     await byHand({ op: "splitClip", clipId: first.id, atFrame: first.start + 30, newClipId: "their-half" });
     const told = await call("record_final_voice", {});
-    expect(told).toMatch(/their-half.*is gone because the take it was cut from is laid anew/);
+    expect(told).toMatch(/their-half.*is gone because what it was cut from is laid anew/);
     const own = await voices();
     expect(own).toHaveLength(2);
     expect(await call("check")).not.toMatch(/Still in the draft voice|nobody is heard/);

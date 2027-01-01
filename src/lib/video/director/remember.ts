@@ -8,9 +8,11 @@
 import { createHash } from "node:crypto";
 
 import { canonicalJson, realizationDigest, type NewClip } from "@/lib/video/production/changes";
-import type { Clip, JsonValue, Keyframe, Production } from "@/types/production";
+import { framesToSourceSpanUs } from "@/lib/video/production/time";
+import type { Clip, FrameRate, JsonValue, Keyframe, Production } from "@/types/production";
 import type { Desk } from "./desk";
 import { clipsOf } from "./describe";
+import type { LaidClip } from "./parts";
 
 /** What of a clip can be changed by itself, each as its digest. */
 export const marksOf = (clip: Clip | NewClip) => {
@@ -19,7 +21,7 @@ export const marksOf = (clip: Clip | NewClip) => {
   return {
     /** Which film, picture or kind of graphic it is: what no change of a clip changes. */
     what: mark([clip.kind, source?.mediaId ?? (clip.kind === "still" ? [clip.mediaId, clip.frameUs ?? null] : clip.kind === "graphics" ? clip.capability.id : null)]),
-    place: mark([clip.duration, source && [source.inUs, source.outUs]]),
+    place: mark([clip.duration, source && [source.inUs, source.outUs], (clip.kind === "video" || clip.kind === "audio" ? clip.speed : undefined) ?? 1]),
     sound: mark(clip.kind === "video" ? (clip.audio ?? null) : clip.kind === "audio" ? [clip.gainDb, clip.fadeInFrames ?? null, clip.fadeOutFrames ?? null] : null),
     framing: mark(clip.kind === "still" ? (clip.framing ?? null) : null),
     drawn: mark(clip.kind === "graphics" ? clip.capability : null),
@@ -27,19 +29,34 @@ export const marksOf = (clip: Clip | NewClip) => {
 };
 type Marks = ReturnType<typeof marksOf>;
 
-/** Something a part was written with that was taken out on the timeline, and by whom. */
-export interface Gone {
-  key: string;
-  id: string;
+/** Who took something out of a part on the timeline, and the clip it was then. */
+export interface TakenOut {
   by: "person" | "claude";
+  clip: string;
 }
 
-/** What a part was laid as. `at` and `marks` are those of the clip as it was written, whatever was made of it. */
+/** One thing of a part as it was written, whatever was made of its clip since. */
+export interface LaidThing {
+  id: string;
+  key: string;
+  of: readonly [string, string];
+  spec: string;
+  track: string;
+  /** Frames from the part's start. */
+  at: number;
+  duration: number;
+  marks: Marks;
+  /** Taken out on the timeline, and left out since. */
+  gone?: TakenOut;
+}
+
+/** What a part was laid as. */
 export interface LaidAs {
   title: string;
   frames: number;
-  clips: Array<{ id: string; key: string; spec: string; at: number; marks: Marks }>;
-  gone: Gone[];
+  things: LaidThing[];
+  /** Clips that carry the person's changes though Claude changed them last, as they asked: each with the change set that was the person's. */
+  held: Record<string, string>;
 }
 
 interface KeptPart extends LaidAs {
@@ -48,26 +65,16 @@ interface KeptPart extends LaidAs {
   laid: string;
 }
 
-export interface ClipSince {
-  clip: Clip;
-  track: string;
-  spec: string;
-  /** Frames it was moved by. */
-  moved: number;
-  /** What else is different from how it was laid. */
-  changed: ReadonlySet<keyof Marks>;
+/** One thing of a part with what became of it. */
+export interface ThingNow extends LaidThing {
+  /** Its clip on the timeline, or null when it was taken out. */
+  now: { clip: Clip; track: string; moved: number; changed: ReadonlySet<keyof Marks>; theirs: boolean } | null;
 }
 
 /** What became of a part since it was laid. */
 export interface SinceLaid {
-  now: ReadonlyMap<string, ClipSince>;
-  /** By the id each has on the timeline. */
-  keys: ReadonlyMap<string, string>;
-  gone: ReadonlyMap<string, Gone>;
-  /** Claude's own clips that were put in beside those it was laid as. */
-  added: ReadonlySet<string>;
-  /** Where each thing was laid, from the part's start. */
-  at: ReadonlyMap<string, number>;
+  things: readonly ThingNow[];
+  held: Readonly<Record<string, string>>;
   /** Where the part was laid, whatever was moved over its edges since; null when nothing is where it was. */
   slot: { start: number; end: number } | null;
   title: string;
@@ -93,9 +100,9 @@ export async function rememberPart(desk: Desk, doc: Production, partId: string, 
 
 /** How well what is on the timeline fits a version of its part; 0 and less is not at all. */
 function fits(kept: KeptPart, there: ReturnType<typeof inPart>): number {
-  return kept.clips.reduce((sum, c) => {
+  return kept.things.reduce((sum, c) => {
     const now = there.get(c.id);
-    if (!now) return sum - 0.25;
+    if (!now) return c.gone ? sum : sum - 0.25;
     const marks = marksOf(now.clip);
     if (marks.what !== c.marks.what) return sum - 0.5;
     return sum + 0.5 + (Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] === c.marks[k]).length / 10;
@@ -117,51 +124,93 @@ async function keptPart(desk: Desk, doc: Production, partId: string): Promise<Ke
   return best?.kept ?? null;
 }
 
-/** What is gone of a part's clips, and who took it out: a person, unless Claude's own step is on record for it. */
-const goneFrom = (kept: KeptPart, there: ReturnType<typeof inPart>): Gone[] => {
-  const known = new Set(kept.gone.map((g) => g.key));
-  const present = new Set(kept.clips.filter((c) => there.has(c.id)).map((c) => c.key));
-  return [...kept.gone.filter((g) => !present.has(g.key)), ...kept.clips.filter((c) => !there.has(c.id) && !known.has(c.key)).map((c) => ({ key: c.key, id: c.id, by: "person" as const }))];
-};
+/** A part's things with who took out what is not there: a person, unless Claude's own step is on record for it. */
+const withGone = (kept: KeptPart, there: ReturnType<typeof inPart>): LaidThing[] =>
+  kept.things.map(({ gone, ...thing }) => (there.has(thing.id) ? thing : { ...thing, gone: gone ?? { by: "person" as const, clip: thing.id } }));
 
-/** After Claude changed clips itself: what it took out is known as its own doing. */
+/** After Claude changed clips itself: what it took out is known as its own doing, and a clip of the person's it changed as they asked stays known as theirs. */
 export async function rememberAdjusted(desk: Desk, before: Production, after: Production): Promise<void> {
   for (const { id } of after.storyboard?.scenes ?? []) {
     if (!before.storyboard?.scenes.some((s) => s.id === id) || realizationDigest(before, id) === realizationDigest(after, id)) continue;
     const kept = await keptPart(desk, before, id);
     if (!kept) continue;
     const [was, now] = [inPart(before, id), inPart(after, id)];
-    await keep(desk, after, id, { ...kept, gone: [...goneFrom(kept, was), ...kept.clips.filter((c) => was.has(c.id) && !now.has(c.id)).map((c) => ({ key: c.key, id: c.id, by: "claude" as const }))] });
+    const things = withGone(kept, was).map((t): LaidThing => (was.has(t.id) && !now.has(t.id) ? { ...t, gone: { by: "claude", clip: t.id } } : t));
+    const held = Object.fromEntries(
+      [...now].flatMap(([clip, { clip: c }]) => {
+        const before = was.get(clip)?.clip.provenance;
+        const theirs = before?.by === "user" ? before.changeSetId : kept.held[clip];
+        return c.provenance.by !== "user" && theirs !== undefined ? [[clip, theirs]] : [];
+      })
+    );
+    await keep(desk, after, id, { ...kept, things, held });
   }
 }
 
-/** What was done to these parts on the timeline since they were laid. */
-export async function sinceLaid(desk: Desk, doc: Production, partIds: readonly string[]): Promise<Map<string, SinceLaid>> {
+/** Which of these clips carry a person's changes though Claude changed them last, each with the change set that was the person's. */
+export async function heldClips(desk: Desk, doc: Production, clipIds: ReadonlySet<string>): Promise<Map<string, string>> {
+  const parts = new Set(clipsOf(doc).flatMap(({ clip }) => (clip.sceneId !== undefined && clipIds.has(clip.id) ? [clip.sceneId] : [])));
+  const held = new Map<string, string>();
+  for (const id of parts) for (const [clip, by] of Object.entries((await keptPart(desk, doc, id))?.held ?? {})) if (clipIds.has(clip)) held.set(clip, by);
+  return held;
+}
+
+/** What was done to the video's parts on the timeline since they were laid. */
+export async function sinceLaid(desk: Desk, doc: Production): Promise<Map<string, SinceLaid>> {
   const out = new Map<string, SinceLaid>();
-  for (const id of partIds) {
+  for (const { id } of doc.storyboard?.scenes ?? []) {
     const kept = await keptPart(desk, doc, id);
     if (!kept) continue;
     const clips = inPart(doc, id);
-    const there = kept.clips.flatMap((c) => (clips.has(c.id) ? [{ laid: c, ...clips.get(c.id)! }] : []));
     // Where most of them still are is where the part begins.
     const origins = new Map<number, number>();
-    for (const { laid, clip } of there) origins.set(clip.start - laid.at, (origins.get(clip.start - laid.at) ?? 0) + 1);
+    for (const t of kept.things) {
+      const origin = clips.has(t.id) ? clips.get(t.id)!.clip.start - t.at : null;
+      if (origin !== null) origins.set(origin, (origins.get(origin) ?? 0) + 1);
+    }
     const start = [...origins].sort((a, b) => b[1] - a[1])[0]?.[0];
-    const known = new Set(kept.clips.map((c) => c.id));
     out.set(id, {
-      now: new Map(
-        there.map(({ laid, clip, track }) => {
-          const marks = marksOf(clip);
-          return [laid.key, { clip, track, spec: laid.spec, moved: clip.start - laid.at - start!, changed: new Set((Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] !== laid.marks[k])) }];
-        })
-      ),
-      keys: new Map(there.map(({ laid }) => [laid.id, laid.key])),
-      gone: new Map(goneFrom(kept, clips).map((g) => [g.key, g])),
-      added: new Set([...clips.values()].filter(({ clip }) => clip.provenance.by !== "user" && !known.has(clip.id)).map(({ clip }) => clip.id)),
-      at: new Map(kept.clips.map((c) => [c.key, c.at])),
+      things: withGone(kept, clips).map((t): ThingNow => {
+        const there = clips.get(t.id);
+        if (!there || start === undefined) return { ...t, now: null };
+        const marks = marksOf(there.clip);
+        const changed = new Set((Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] !== t.marks[k]));
+        return { ...t, now: { ...there, moved: there.clip.start - t.at - start, changed, theirs: there.clip.provenance.by === "user" || kept.held[t.id] !== undefined } };
+      }),
+      held: kept.held,
       slot: start === undefined ? null : { start, end: start + kept.frames },
       title: kept.title,
     });
+  }
+  return out;
+}
+
+/**
+ * Which of the things a part was laid as each of those it is laid as now is:
+ * the same by what it says or shows, and where that is there more than once,
+ * the one in the same beat; where some are gone, one somebody changed rather
+ * than one nobody did.
+ */
+export function paired(things: readonly ThingNow[], laid: readonly LaidClip[]): Map<LaidClip, ThingNow> {
+  const plain = (key: string) => key.replace(/ #\d+$/, "");
+  const out = new Map<LaidClip, ThingNow>();
+  for (const key of new Set(laid.map((l) => plain(l.key)))) {
+    let fresh = laid.filter((l) => plain(l.key) === key);
+    let old = things.filter((t) => plain(t.key) === key);
+    const touched = (t: ThingNow) => t.now === null || t.now.theirs || t.now.moved !== 0 || t.now.changed.size > 0;
+    const match = (same: (l: LaidClip, t: ThingNow) => boolean) => {
+      for (const l of fresh) {
+        const t = old.find((o) => same(l, o));
+        if (!t) continue;
+        out.set(l, t);
+        old = old.filter((o) => o !== t);
+      }
+      fresh = fresh.filter((l) => !out.has(l));
+    };
+    match((l, t) => l.of[0] === t.of[0]);
+    match((l, t) => l.of[1] === t.of[1]);
+    if (fresh.length < old.length) match((_, t) => touched(t));
+    match(() => true);
   }
   return out;
 }
@@ -187,7 +236,7 @@ function stretched<T>(keys: readonly Keyframe<T>[] | undefined, from: number, to
   return moved.every((k, i) => i === 0 || k.frame > moved[i - 1].frame) ? moved : null;
 }
 
-/** Captions somebody corrected, over another length: each stays as far into the line as it was. */
+/** Captions over another length: each stays as far into the line as it was. */
 function retimed(params: JsonValue, from: number, to: number): JsonValue {
   const { cues } = params as { cues?: Array<{ start: number; end: number }> };
   if (!Array.isArray(cues) || from === to) return params;
@@ -201,22 +250,78 @@ function retimed(params: JsonValue, from: number, to: number): JsonValue {
   return { ...(params as object), cues: moved.filter((c) => c.end <= to) } as unknown as JsonValue;
 }
 
+const sounding = (clip: NewClip) => clip.kind === "video" || clip.kind === "audio";
+/** The captions of a clip that fall between these of its frames, counted from the first. */
+function cuesBetween(params: JsonValue, from: number, to: number): JsonValue {
+  const { cues } = params as { cues?: Array<{ start: number; end: number }> };
+  if (!Array.isArray(cues)) return params;
+  return { ...(params as object), cues: cues.filter((c) => c.start < to && c.end > from).map((c) => ({ ...c, start: Math.max(c.start, from) - from, end: Math.min(c.end, to) - from })) } as unknown as JsonValue;
+}
+
+/** What is left of a clip between these of its frames. What is set along film and sound stays at its moment; how a still moves is over what is left. */
+export function between(clip: NewClip, from: number, to: number, fps: FrameRate): NewClip {
+  const duration = to - from;
+  const at = { ...clip, start: clip.start + from, duration } as NewClip;
+  if (at.kind === "graphics") return { ...at, capability: { ...at.capability, params: cuesBetween(at.capability.params, from, to) } };
+  if (at.kind === "still") return at.framing ? { ...at, framing: stretched(at.framing, clip.duration, duration) ?? at.framing.slice(0, 1).map((k) => ({ ...k, frame: 0 })) } : at;
+  const keys = (all: readonly Keyframe<number>[]) => {
+    const before = all.filter((k) => k.frame <= from).at(-1) ?? all[0];
+    return [...(before ? [{ ...before, frame: 0 }] : []), ...all.filter((k) => k.frame > from && k.frame < to && k !== before).map((k) => ({ ...k, frame: k.frame - from }))];
+  };
+  const fades = <T extends { fadeInFrames?: number; fadeOutFrames?: number }>(of: T): T => ({ ...of, ...(of.fadeInFrames === undefined ? {} : { fadeInFrames: Math.min(of.fadeInFrames, Math.floor(duration / 2)) }), ...(of.fadeOutFrames === undefined ? {} : { fadeOutFrames: Math.min(of.fadeOutFrames, Math.floor(duration / 2)) }) });
+  const inUs = at.source.inUs + framesToSourceSpanUs(from, fps, at.speed);
+  const source = { ...at.source, inUs, outUs: inUs + framesToSourceSpanUs(duration, fps, at.speed) };
+  if (at.kind === "audio") return fades({ ...at, source, gainDb: keys(at.gainDb) });
+  return { ...at, source, ...(at.framing ? { framing: stretched(at.framing, clip.duration, duration) ?? at.framing.slice(0, 1).map((k) => ({ ...k, frame: 0 })) } : {}), ...(at.audio ? { audio: fades({ ...at.audio, gainDb: keys(at.audio.gainDb) }) } : {}) };
+}
+
+/** A clip over this length from its beginning; film goes on no further than is known of it. */
+export function lasting(clip: NewClip, duration: number, fps: FrameRate, knownUs = 0): NewClip {
+  if (duration === clip.duration) return clip;
+  const most = sounding(clip) && "source" in clip ? Math.floor(((Math.max(knownUs, clip.source.outUs) - clip.source.inUs) * fps) / (1_000_000 * (clip.speed ?? 1)) + 0.01) : duration;
+  return between(clip, 0, Math.max(1, Math.min(duration, most)), fps);
+}
+
+/**
+ * Where a clip cut from `thing`, or put in its place, is when that is laid at
+ * `fresh`: an edge nobody touched goes where the thing's own edge is now, and
+ * one somebody set stays as far into it as they set it, and inside it where it
+ * was inside. `from` is where the thing was laid. Null when nothing is left.
+ */
+export function standsNow(clip: { start: number; duration: number }, thing: { from: number; duration: number }, fresh: { start: number; duration: number }): { start: number; duration: number } | null {
+  const start = fresh.start + clip.start - thing.from;
+  if (clip.duration === thing.duration) return { start, duration: fresh.duration };
+  const [end, was, now] = [clip.start + clip.duration, thing.from + thing.duration, fresh.start + fresh.duration];
+  const duration = end === was ? now - start : clip.start >= thing.from && end < was ? Math.min(clip.duration, now - start) : clip.duration;
+  return duration < 1 ? null : { start, duration };
+}
+
 /**
  * A clip laid again with what was changed on the one before it, and what could
  * not be taken over. A person's change is always made again where the same
- * thing is there; how Claude cut or timed something itself is laid anew.
+ * thing is there; how Claude cut or timed something itself is laid anew, and
+ * so is where anybody cut the narration or its captions, which are their words.
  */
-export function withChanges(fresh: NewClip, { clip: was, moved, changed }: ClipSince, whose: "person" | "claude", spoken: boolean): { clip: NewClip; lost: string[] } {
+export function withChanges(fresh: NewClip, thing: ThingNow, slotStart: number, fps: FrameRate, spoken: boolean): { clip: NewClip; lost: string[] } {
+  const { clip: was, moved, changed, theirs } = thing.now!;
   let clip = fresh;
   const lost: string[] = [];
-  const theirs = whose === "person";
-  if (theirs && moved !== 0) clip = { ...clip, start: clip.start + moved };
-  if (changed.has("place") || (!theirs && moved !== 0)) {
-    // A narrator's take of other words or another voice is not cut where the one before it was.
-    const same = marksOf(fresh).what === marksOf(was).what && !spoken;
-    if (!theirs || !same) lost.push(spoken ? "where the take was cut (a pause in the line does that)" : "where it begins or ends");
-    else clip = { ...clip, duration: was.duration, ...("source" in was ? { source: was.source } : {}) } as NewClip;
-  }
+  const cut = changed.has("place");
+  if (theirs && !spoken && (cut || moved !== 0)) {
+    const stands = standsNow(was, { from: slotStart + thing.at, duration: thing.duration }, fresh);
+    if (!stands) lost.push("where it begins and ends");
+    else if (!cut) clip = { ...fresh, start: stands.start };
+    else if ("source" in was && "source" in fresh) {
+      const inUs = was.source.inUs;
+      const { speed: _own, ...rest } = fresh;
+      void _own;
+      const from = { ...rest, ...(was.speed === undefined ? {} : { speed: was.speed }), start: stands.start, duration: was.duration, source: { ...fresh.source, inUs, outUs: was.source.outUs } } as NewClip;
+      clip = lasting(from, stands.duration, fps, fresh.source.outUs);
+      if (clip.duration < stands.duration) lost.push("its end, past which its film is not known to go on");
+    } else clip = { ...between(fresh, 0, stands.duration, fps), start: stands.start };
+  } else if (cut) lost.push(spoken ? "where it was cut (a pause in the line does that)" : "where it begins or ends");
+  else if (moved !== 0 && theirs) clip = { ...clip, start: clip.start + moved };
+  else if (moved !== 0) lost.push("where it is");
   const over = clip.duration;
   const short = (frames: number) => Math.min(frames, Math.floor(over / 2));
   if (changed.has("sound")) {
@@ -228,22 +333,18 @@ export function withChanges(fresh: NewClip, { clip: was, moved, changed }: ClipS
     else if (clip.kind === "audio") clip = defined({ ...clip, gainDb, ...fades });
     else lost.push("its level");
   }
-  if (clip.kind === "still") {
-    // How it moves is over its own length, whoever set that.
-    const framing = changed.has("framing") ? (was.kind === "still" ? stretched(was.framing, was.duration, over) : null) : stretched(clip.framing, fresh.duration, over);
+  if (changed.has("framing") && clip.kind === "still") {
+    const framing = was.kind === "still" ? stretched(was.framing, was.duration, over) : null;
+    const { framing: _asked, ...held } = clip;
+    void _asked;
     if (framing === null) lost.push("how it moves");
-    else if (framing.length > 0) clip = { ...clip, framing };
-    else {
-      const { framing: _held, ...held } = clip;
-      void _held;
-      clip = held;
-    }
+    else clip = framing.length > 0 ? { ...clip, framing } : held;
   }
   if (changed.has("drawn")) {
-    const params = was.kind === "graphics" && clip.kind === "graphics" && was.capability.id === clip.capability.id ? was.capability : null;
-    if (params && clip.kind === "graphics" && (theirs || params.id === "graphics.motion")) clip = { ...clip, capability: { ...params, params: retimed(params.params, was.duration, over) } };
-    // Captions are timed by the words as they are heard now.
-    else lost.push("what it shows");
+    const same = was.kind === "graphics" && clip.kind === "graphics" && was.capability.id === clip.capability.id ? was.capability : null;
+    // Captions that were cut hold some of the line's words, and Claude's own are timed by the words as they are heard now.
+    if (same && clip.kind === "graphics" && (theirs ? !(spoken && cut) : same.id === "graphics.motion")) clip = { ...clip, capability: { ...same, params: retimed(same.params, was.duration, over) } };
+    else if (theirs || !spoken || !cut) lost.push("what it shows");
   }
   return { clip, lost };
 }

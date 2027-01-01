@@ -27,7 +27,8 @@ import { counted, type DirectorStore } from "./store";
 import type { DirectorRecord } from "./types";
 import { ToolRefusal } from "./read";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
-import { changesBetween } from "./describe";
+import { changesBetween, clipsOf } from "./describe";
+import { heldClips } from "./remember";
 
 export interface DirectorDeps {
   store: ProductionStore;
@@ -61,6 +62,8 @@ export interface EditOptions {
   moves?: boolean;
   /** Clips of theirs a part is laid again with, or that go with the words they were for; `build` fills it. */
   theirs?: () => ReadonlySet<string>;
+  /** What they took out and asked to have back, by the clips it was; `build` fills it. */
+  back?: () => ReadonlySet<string>;
 }
 
 const TRIES = 6;
@@ -236,16 +239,19 @@ export class Desk {
   }
 
   /** Refuses to change what a person made, unless `asked` is what they said. A change that moves the clips after it changes those too. */
-  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed }: EditOptions): Promise<void> {
+  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed, back }: EditOptions): Promise<void> {
     const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const theirs = new Set<string>();
-    /** The change sets those clips have from the person. */
+    /** The change sets those have from the person, and how to find what carries none. */
     const made = new Set<string>();
+    const standing: Array<(d: Production) => unknown> = [];
+    const held = await heldClips(this, doc, new Set(ops.flatMap((op) => ("clipId" in op ? [op.clipId] : []))));
+    const isTheirs = (clip: Clip | undefined) => clip !== undefined && (clip.provenance.by === "user" || held.has(clip.id));
     const again = allowed?.() ?? new Set<string>();
     const clipOf = (id: string, more = "") => {
       const clip = clips.get(id)!;
-      made.add(clip.provenance.changeSetId);
+      made.add(held.get(id) ?? clip.provenance.changeSetId);
       theirs.add(`the clip "${id}"${more}`);
     };
     for (const op of ops) {
@@ -254,17 +260,31 @@ export class Desk {
         const from = clips.get(op.clipId)?.start ?? 0;
         for (const c of (track?.clips ?? []) as Clip[]) if (c.provenance.by === "user" && c.start > from) clipOf(c.id, ", which would move");
       }
-      if (op.op === "removeMarker" && doc.timeline.markers.find((m) => m.id === op.markerId)?.by === "user") theirs.add(`the marker "${op.markerId}"`);
-      if ("clipId" in op && clips.get(op.clipId)?.provenance.by === "user" && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
-      if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && lines.get(op.lineId)?.author?.by === "user") theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
+      if (op.op === "removeMarker" && doc.timeline.markers.find((m) => m.id === op.markerId)?.by === "user") {
+        theirs.add(`the marker "${op.markerId}"`);
+        standing.push((d) => d.timeline.markers.find((m) => m.id === op.markerId));
+      }
+      if ("clipId" in op && isTheirs(clips.get(op.clipId)) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
+      if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && lines.get(op.lineId)?.author?.by === "user") {
+        const line = lines.get(op.lineId)!;
+        made.add(line.author!.changeSetId);
+        theirs.add(`the line "${line.text.slice(0, 80)}"`);
+      }
       if (op.op === "setPictureEdits") {
         const after = new Map(op.edits.map((e) => [e.id, JSON.stringify(e)]));
-        for (const edit of doc.timeline.picture ?? []) if (edit.by === "user" && after.get(edit.id) !== JSON.stringify(edit)) theirs.add(`the treatment "${edit.recipe.name}"`);
+        for (const edit of doc.timeline.picture ?? []) if (edit.by === "user" && after.get(edit.id) !== JSON.stringify(edit)) {
+          theirs.add(`the treatment "${edit.recipe.name}"`);
+          standing.push((d) => d.timeline.picture?.find((e) => e.id === edit.id));
+        }
       }
+    }
+    for (const id of back?.() ?? []) {
+      theirs.add(`the cut that took out "${id}"`);
+      standing.push((d) => clipsOf(d).some(({ clip }) => clip.id === id));
     }
     if (theirs.size === 0) return;
     const when = asked ? await this.saidAt(asked) : null;
-    if (when !== null && (await this.changedBy(made)) <= when) return;
+    if (when !== null && (await this.changedAt(doc, made, standing)) <= when) return;
     if (when !== null) throw new ToolRefusal("Nothing was changed: the person said that before they changed this themselves, so it is not about what they made since. Leave theirs, or ask them.");
     throw new ToolRefusal(
       `Nothing was changed: the person made ${[...theirs].slice(0, 6).join(", ")} themselves. Leave it as it is and work around it. Only if they asked for this change, send they_asked with their own words.`
@@ -288,11 +308,17 @@ export class Desk {
     return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).findLast(({ all }) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)))?.at ?? null;
   }
 
-  /** When the last of these change sets was made, in milliseconds; 0 for those longer ago than is kept. */
-  private async changedBy(changeSetIds: ReadonlySet<string>): Promise<number> {
-    if (changeSetIds.size === 0) return 0;
+  /** When the last of these change sets was made, or the last of these things became as it is, in milliseconds; 0 for what is longer ago than is kept. */
+  private async changedAt(doc: Production, changeSetIds: ReadonlySet<string>, things: ReadonlyArray<(d: Production) => unknown>): Promise<number> {
     const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
-    return journal.status === "ok" ? Math.max(0, ...journal.entries.filter((e) => changeSetIds.has(e.event.id)).map((e) => Date.parse(e.document.updatedAt))) : 0;
+    if (journal.status !== "ok") return 0;
+    const at = (e: JournalEntry) => Date.parse(e.document.updatedAt);
+    const since = things.map((of) => {
+      const now = JSON.stringify(of(doc));
+      const other = journal.entries.findIndex((e) => JSON.stringify(of(e.document)) !== now);
+      return other <= 0 ? 0 : at(journal.entries[other - 1]);
+    });
+    return Math.max(0, ...since, ...journal.entries.filter((e) => changeSetIds.has(e.event.id)).map(at));
   }
 
   /** What somebody else changed since Claude last looked, in words, once; null when nothing. Claude's own changes among them are left out. */

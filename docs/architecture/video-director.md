@@ -95,18 +95,27 @@ Each clip is known by what it says or shows, so when a part is revised, written 
 
 | On the timeline | When the part is laid again |
 |---|---|
-| The person moved, trimmed or changed a clip | The same thing is laid where it belongs now, with their change made on it again, and it stays theirs |
+| The person moved, trimmed or changed a clip | The same thing is laid where it belongs now, with their change made on it again, and it stays theirs. An edge they set stays as far into it as they set it, and one they did not touch follows the cut |
+| They cut a picture in two, or held a frame of it | The pieces stay together in its place |
+| They cut a take or a caption | It is laid whole, because its words are timed by the voice, and Claude is told to say so. A pause inside a line does the same and lasts |
 | They changed a take or its captions, and the line is no longer there | It goes with its words, and Claude is told to say so |
 | They took a clip out | It stays out |
-| They made a clip of their own | It moves with what it stood beside |
+| They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in |
+| Claude changed a clip of theirs because they asked | What they had changed of it before stays known as theirs |
 | They renamed the part | The name stays |
 | Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over when the part is revised, or said to be lost. Writing the part whole replaces it |
 | The part was changed while Claude prepared it | Nothing is laid, and Claude is told to look again |
+
+When everything has its place, `settle` makes room: of two clips of a track that would lie over each other, the earlier one ends sooner or the later one begins later, narration is never cut for anything else, and every such change of something of the person's is told.
+So no edit of theirs can make a part, or the narration of a whole video, impossible to lay again.
+`tests/director-together.test.ts` cuts parts at random with the Studio's own edits and holds it to that.
 
 Which version of a part is on the timeline is told from what is there: this very state, or the one it is most like.
 So after an undo Claude goes on from what the person went back to.
 
 A clip laid again stays the person's because the engine lets an agent say so (`insertClip` with `theirs`), for a clip of theirs that the same change set took out and nothing else, and never over HTTP.
+
+Where the same picture or the same words are in a part more than once, each is known by its beat.
 
 There is no limit to the number of parts and no structure they have to follow.
 
@@ -114,6 +123,7 @@ There is no limit to the number of parts and no structure they have to follow.
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
 - It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo.
+  That holds for clips, lines, markers, transitions and effects, and for what they took out.
 - In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
 - Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way. In a video made by hand that has no footage yet, Claude may choose some.
 - What they say counts as read only once Claude has answered after it. Until then it is given again.

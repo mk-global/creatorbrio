@@ -248,7 +248,10 @@ export async function prepareStart(ctx: ApiContext, fields: Record<string, unkno
 export function startAutopilot(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    const { document, budgetUsd, narrationCharacters, source } = await prepareStart(ctx, selectFields(await readJsonObject(request), ["instruction", "format"], START_FIELDS));
+    const fields = selectFields(await readJsonObject(request), ["instruction", "format"], START_FIELDS);
+    // Leaving the balance to Claude means something only where Claude makes the video (#622).
+    if (fields.mix === null) throw invalid("mix must be a balance, or left out");
+    const { document, budgetUsd, narrationCharacters, source } = await prepareStart(ctx, fields);
     if (source) {
       const { collectionId, library, chosen, mediaIds } = source;
       // Footage more than one research call reads would only fail at research, after the start (#498): it is refused

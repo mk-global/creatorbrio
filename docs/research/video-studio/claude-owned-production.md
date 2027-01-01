@@ -97,6 +97,12 @@ An undo could be reversed by the next revision, because the version written last
 And permission to replace one clip gave up all of theirs in the part.
 Now a change belongs to the thing it was made on, the timeline says which version it holds, and permission names what it is for.
 
+A sixth reviewer read only that repair, and found ten more, three of them serious.
+An ordinary cut in the Studio, a caption split in two or a frame held, could leave clips that would lie over each other, and then no revision of the part and no final voice was accepted any more.
+Each of those had an answer of its own, and answering them one by one would have left the next one to be found.
+So the last step of laying parts is now one rule that always gives every clip a place, and the test for it does not list cases: it cuts parts at random with the Studio's own edits, has Claude lay them again, and asks that nothing is refused and nothing of the person's goes without a word.
+It ran 150 such videos once, with 600 changes of Claude's among them, and runs twelve with every build.
+
 It also asked whether the CLI's own limit counts a resumed session from its beginning, which would have stopped long videos at once.
 Measured with CLI 2.1.358 in four calls without tools, for US$0.01: the cost it reports goes on counting, and the limit does not.
 A stretch given a third of what the session had used went through, and one given less than it needed itself was stopped.
@@ -104,6 +110,7 @@ A stretch given a third of what the session had used went through, and one given
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
 And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
+Where two people can do anything in any order, a list of cases is never finished: what must always hold is worth more, and so is a test that looks for what breaks it.
 
 ## What remains, and why
 
