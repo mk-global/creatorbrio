@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { describe, it, expect } from "vitest";
 import { NextRequest } from "next/server";
+import { POST as addFile } from "@/app/api/workspace/projects/[id]/files/route";
 import { checkApiRequest, isLoopbackHost } from "@/lib/request-guard";
 import { proxy, config } from "@/proxy";
 
@@ -83,8 +84,26 @@ describe("checkApiRequest", () => {
 });
 
 describe("proxy", () => {
-  it("runs only for API routes", () => {
-    expect(config.matcher).toBe("/api/:path*");
+  // The matcher has no named parts, so it reads the same as a pattern.
+  const runsFor = (pathname: string) => new RegExp(`^${config.matcher}$`).test(pathname);
+
+  it("runs for every API route but one, and for no page", () => {
+    const root = path.join(process.cwd(), "src/app");
+    const routes = readdirSync(path.join(root, "api"), { recursive: true, encoding: "utf-8" })
+      .filter((f) => path.basename(f) === "route.ts")
+      .map((f) => `/api/${path.dirname(f).replace(/\[\.\.\.[^\]]+\]/g, "one/two").replace(/\[[^\]]+\]/g, "one")}`);
+    expect(routes.length).toBeGreaterThan(60);
+    expect(routes.filter((url) => !runsFor(url))).toEqual(["/api/workspace/projects/one/files"]);
+    for (const page of ["/", "/claude", "/projects/documents"]) expect(runsFor(page), page).toBe(false);
+  });
+
+  it("leaves that one to its own check, which is the same", async () => {
+    const send = (headers: Record<string, string>) =>
+      addFile(new Request("http://localhost:3000/api/workspace/projects/one/files?name=a.txt", { method: "POST", headers: { "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", ...headers }, body: "x" }), { params: Promise.resolve({ id: "one" }) });
+    expect((await send({ host: "evil.example", origin: "http://evil.example" })).status).toBe(403);
+    expect((await send({ host: "localhost:3000", origin: "https://evil.example" })).status).toBe(403);
+    // It is the check that refused them: from the app itself it is asked about the project.
+    expect((await send({ host: "localhost:3000", origin: "http://localhost:3000" })).status).toBe(404);
   });
 
   it("lets an allowed request through", () => {
