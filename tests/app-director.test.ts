@@ -15,7 +15,7 @@ import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { DirectorView } from "@/lib/video/director/types";
@@ -170,11 +170,19 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     expect(answers.some((a) => a.text.includes("Please end on the open door."))).toBe(true);
 
     // A person's own edit in the editor stays theirs while Claude goes on, and the editor follows what Claude changes.
+    // Whether the video also has an automatic run is not answered yet, and its conversation is there all the same.
+    const waiting: HTTPRequest[] = [];
+    const hold = (r: HTTPRequest) => void (new URL(r.url()).pathname.endsWith("/autopilot") ? waiting.push(r) : r.continue());
+    await page.setRequestInterception(true);
+    page.on("request", hold);
     await press("Open editor");
-    await page.waitForSelector('[data-tab="assistant"]');
-    expect(await page.$eval('[data-tab="assistant"]', (e) => (e as HTMLElement).innerText)).toBe("Claude");
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-tab="assistant"]')?.innerText === "Claude", { timeout: 30_000 });
     await page.click('[data-tab="assistant"]');
     await says("Shall the ending stay this short?");
+    expect(waiting.length).toBeGreaterThan(0);
+    page.off("request", hold);
+    for (const r of waiting) await r.continue();
+    await page.setRequestInterception(false);
     const before = await production(id);
     const clip = before.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === clipId)!;
     await api(`/api/video/productions/${id}/changes`, { baseRevision: before.revision, summary: "Shorter", ops: [{ op: "trimClip", clipId, edge: "out", toFrame: clip.start + 30 }] });
@@ -213,6 +221,8 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     await press("Continue");
     await says("does it work?");
     expect((await production(id)).storyboard?.scenes.map((s) => s.id)).toEqual(["one", "two"]);
+    // It is reminded that the video is not finished and has nothing more to do: at rest before another video begins.
+    await until("its turn to end", async () => !(await director(id)).working);
   });
 
   it("helps with a video made by hand once it is asked", { timeout: 120_000 }, async () => {
@@ -227,5 +237,11 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     await page.keyboard.press("Enter");
     await says("There is an opening card now.");
     expect((await production("by-hand")).storyboard?.scenes.map((s) => s.title)).toEqual(["Opening"]);
+
+    // A turn that ends without a word is told, and can be gone on with.
+    await (await named("Write to Claude", "textbox")).type("And another.");
+    await page.keyboard.press("Enter");
+    await says("Claude ended without an answer.");
+    await named("Continue", "button");
   });
 });

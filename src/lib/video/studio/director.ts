@@ -32,18 +32,27 @@ export function directedStatus(d: Pick<DirectedState, "task" | "state" | "workin
   return d.finished === revision ? { label: "Ready to review", tone: "ready" } : { label: "Changed since it was finished", tone: "neutral" };
 }
 
+/** Claude rests and said nothing to what the person said last, or nothing at all about the video it was to make. */
+export function unanswered(view: Pick<DirectorView, "state" | "working" | "brief" | "messages" | "finished">): boolean {
+  if (view.working || (view.state !== "waiting" && view.state !== "finished")) return false;
+  const last = view.messages.at(-1);
+  if (!last) return view.state === "waiting" && view.brief.task === "make";
+  return last.from === "person" && !(view.finished && view.finished.at > last.at);
+}
+
 /** How the work stands, in a sentence; null when the conversation itself says it. */
-export function directedLine(view: Pick<DirectorView, "state" | "held" | "working" | "finished" | "brief" | "activity">): string | null {
+export function directedLine(view: Pick<DirectorView, "state" | "held" | "working" | "finished" | "brief" | "activity" | "messages">): string | null {
   if (view.working) return view.activity.findLast((a) => a.kind !== "thought")?.text ?? "Reading what you asked for…";
   if (view.held) return view.held.message;
   if (view.state === "stopped") return "Stopped. Everything made so far is here, and Continue goes on from it.";
+  if (unanswered(view)) return "Claude ended without an answer. Continue, or write to it again.";
   return view.finished?.summary ?? null;
 }
 
 /** The one control that fits: Stop while it works, Continue when it can go on without an answer. */
-export function directedControl(view: Pick<DirectorView, "state" | "held" | "working" | "finished" | "brief">): "stop" | "continue" | null {
+export function directedControl(view: Pick<DirectorView, "state" | "held" | "working" | "finished" | "brief" | "messages">): "stop" | "continue" | null {
   if (view.working) return "stop";
-  if (view.state === "stopped" || view.state === "held") return "continue";
+  if (view.state === "stopped" || view.state === "held" || unanswered(view)) return "continue";
   return null;
 }
 

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import type { DirectorActivity, DirectorMessage, DirectorView } from "@/lib/video/director/types";
 import { playbookFormOf, playbookFromForm } from "@/lib/playbook-form";
 import { newRule, rulesFormOf, rulesFromForm } from "@/lib/rules-form";
-import { conversationOf, directedControl, directedLine, directedStatus, spentWords, workWords } from "@/lib/video/studio/director";
+import { conversationOf, directedControl, directedLine, directedStatus, spentWords, unanswered, workWords } from "@/lib/video/studio/director";
 import { buildStartRequest, type StartChoices } from "@/lib/video/studio/video-start";
 import { studioBudgetUsd } from "@/lib/video/studio/video-start";
 import type { BrandPlaybook, DirectionRule } from "@/types/playbook";
@@ -36,10 +36,22 @@ describe("how Claude's work on a video stands", () => {
     expect(directedControl(view({ working: true }))).toBe("stop");
     expect(directedControl(view({ state: "stopped" }))).toBe("continue");
     expect(directedControl(view({ state: "held" }))).toBe("continue");
-    expect(directedControl(view())).toBeNull();
-    expect(directedLine(view())).toBeNull();
+    const asks = view({ messages: [said(1, "claude", "How shall it end?")] });
+    expect(directedControl(asks)).toBeNull();
+    expect(directedLine(asks)).toBeNull();
     expect(directedLine(view({ state: "held", held: { code: "allowance", message: "It is used up.", until: null } }))).toBe("It is used up.");
     expect(directedLine(view({ working: true, activity: [step(1, "looked", "Reading a film"), step(2, "thought", "Hm.")] }))).toBe("Reading a film");
+  });
+
+  it("says so when it ended without a word, and lets it go on", () => {
+    const silent = "Claude ended without an answer. Continue, or write to it again.";
+    for (const v of [view(), view({ messages: [said(1, "claude", "Hello."), said(2, "person", "Shorter.")] }), view({ state: "finished", finished: { ...finished!, at: at(1) }, messages: [said(2, "person", "Shorter.")] })]) {
+      expect([directedLine(v), directedControl(v)]).toEqual([silent, "continue"]);
+      expect(unanswered({ ...v, working: true })).toBe(false);
+    }
+    // Finishing it after that was the answer, and a video nobody asked anything of has nothing to answer.
+    expect(directedLine(view({ state: "finished", finished: { ...finished!, at: at(3) }, messages: [said(2, "person", "Shorter.")] }))).toBe("It is done.");
+    expect(unanswered(view({ brief: { task: "help" } as DirectorView["brief"] }))).toBe(false);
   });
 
   it("puts what was said and done in order, what was done in between as one", () => {

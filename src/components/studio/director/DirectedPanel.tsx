@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef } from "react";
 import { Pause, Play, X } from "lucide-react";
 
-import { directedControl, directedLine, HELP_SUGGESTIONS } from "@/lib/video/studio/director";
+import { directedControl, directedLine, HELP_SUGGESTIONS, unanswered } from "@/lib/video/studio/director";
 import { frameTime, sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import { useWorkspace } from "../workspace";
 import { Allowances } from "./Allowances";
@@ -36,7 +36,7 @@ export function DirectedPanel({ directed, words, onWordsUsed }: { directed: Dire
   if (read.status === "error") return <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{read.message}</p>;
   const control = view && directedControl(view);
   // What it finished with is the last thing it said; why it stands still is not.
-  const line = view && !view.working && (view.held || !view.finished) ? directedLine(view) : null;
+  const line = view && !view.working && (view.held || !view.finished || unanswered(view)) ? directedLine(view) : null;
   const send = async (text: string) => {
     const sent = await say(text, { frame: playhead.getSnapshot().frame, ...(selectedClipId ? { clipId: selectedClipId } : {}), ...(words ? { words } : {}) });
     if (sent) onWordsUsed();

@@ -45,9 +45,10 @@ export function tabForKey(tab: PanelTab, key: string): PanelTab | null {
 export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: PanelTab) => void }) {
   const { api, session, state } = useWorkspace();
   const autopilot = useAutopilotRun(api, session, state.view.production.id);
-  // A video of automatic production keeps its own assistant; every other is worked on with Claude.
-  const automatic = autopilot.state.status !== "none";
-  const directed = useDirected(api, session, state.view.production.id, automatic);
+  // A video of automatic production keeps its own assistant; every other is worked on with Claude. Both are asked at
+  // once and either answer settles it, so a run that cannot be read never hides Claude's conversation.
+  const directed = useDirected(api, session, state.view.production.id, autopilot.state.status === "ready");
+  const automatic = autopilot.state.status !== "none" && directed.read.status !== "ready";
   const working = directed.read.status === "ready" && directed.read.view.working;
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
