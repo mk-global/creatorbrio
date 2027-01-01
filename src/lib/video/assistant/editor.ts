@@ -22,7 +22,7 @@
  *   video as it was is kept by name before any is made.
  */
 import { mutateData, readDataSafe } from "@/lib/data";
-import { applyChangeSet, changedSceneIds, heldBy, keptLabel, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, changedSceneIds, heldBy, keptLabel, personsEditsLost, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
 import type { ProductionStore } from "@/lib/video/production/store";
 import type { ClipAnchor } from "@/types/picture";
 import type { Clip, Production } from "@/types/production";
@@ -803,6 +803,8 @@ export class VideoAssistant {
         // Automatic production never changes the graphics of a scene the creator holds.
         if (look) for (const c of idea.changes) if (c.do === "graphic" && doc.storyboard!.scenes.some((s) => heldBy(doc, s) !== null && s.id === graphicScene(doc, refs.graphics?.get(c.graphic)))) why.push(`${c.graphic} lies in a scene the creator made or changed by hand, so it stays`);
         if (idea.changes.some((c) => c.do === "music") && musicByHand(doc)) why.push("the creator placed or changed the music by hand, so it stays");
+        // Nor what the creator put on the picture. Tried below as theirs it would pass, and the whole look would then be refused as automatic production's (#615).
+        if (look) for (const op of made.ops) if (op.op === "setPictureEdits") for (const kept of personsEditsLost(doc.timeline.picture ?? [], op.edits)) why.push(`it would change or take away ${[...(refs.treatments ?? [])].find(([, editId]) => editId === kept.id)?.[0] ?? kept.recipe.name}, which the creator made, so it stays`);
         // Nobody asked for this look (#584), so what the creator set for the whole channel stays.
         if (watched && idea.changes.some((c) => c.do === "episode_labels")) why.push("whether episodes are named on screen is the creator's to decide");
         if (why.length === 0 && made.ops.length === 0) why.push("its changes leave the video exactly as it is");

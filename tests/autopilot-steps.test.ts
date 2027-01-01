@@ -29,7 +29,8 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
   return { ...actual, probeFile: (file: string) => probePngStill(file, actual.UnsupportedMedia) };
 });
 
-const { captionSpans, checkRender, checkScene, filmSpans } = await import("@/lib/video/autopilot/checks");
+const { captionSpans, checkRender, checkScene, filmSpans, hiddenByTransitions, sceneMiddles } = await import("@/lib/video/autopilot/checks");
+const { starterOf } = await import("@/lib/video/picture/starters");
 const materialize = await import("@/lib/video/autopilot/materialize");
 const { OUTLINE_LIMITS, outlineInput, outlineOps, parseOutline, sceneDurationMs } = await import("@/lib/video/autopilot/outline");
 const { newAutopilotProduction, STUDIO_TRACKS } = await import("@/lib/video/production/new-production");
@@ -374,6 +375,30 @@ describe("checks", () => {
       // Nothing is drawn after the last clip until the card.
       { startFrame: 360, endFrame: 380 },
     ]);
+  });
+
+  it("leaves out of the film the frames a transition itself hides, read from what is drawn there, and never an effect's (#615)", () => {
+    const layer = (clipId: string, startFrame: number, durationFrames: number, trackIndex = 0) => ({ clipId, trackId: "t", trackIndex, kind: "video", mediaId: "m", startFrame, durationFrames, sourceInUs: 0, placement: {} });
+    const into = (starter: string, more: object = {}) => ({ id: "look", trackIndex: 0, startFrame: 72, durationFrames: 36, recipe: starterOf(starter)!.recipe, strength: 1, from: { clipId: "a", until: 89 }, to: { clipId: "b", since: 0 }, ...more });
+    const plan = (transitions: object[], effects: object[] = [], above: object[] = []) => ({ canvas: { width: 1920, height: 1080, fps: 30 }, durationFrames: 180, video: [layer("a", 0, 90), layer("b", 90, 90), ...above], graphics: [], picture: { transitions, effects } }) as never;
+    for (const plain of ["starter-dissolve", "starter-soft-wipe"]) expect(hiddenByTransitions(plan([into(plain)])), plain).toEqual([]);
+    for (const hiding of ["starter-dip-to-black", "starter-push", "starter-focus-pull", "starter-light-leak"]) expect(hiddenByTransitions(plan([into(hiding)])), hiding).toEqual([{ from: 72, to: 108 }]);
+    // Turned all the way down, it darkens nothing.
+    expect(hiddenByTransitions(plan([into("starter-dip-to-black", { strength: 0 })]))).toEqual([]);
+    // A shot an effect blacks out is still told of, under a transition too.
+    const black = { id: "dark", trackIndex: 0, startFrame: 0, durationFrames: 180, recipe: { v: 1, kind: "effect", name: "Lights out", comes: 0, leaves: 0, layer: { channels: { exposure: -5 } } }, strength: 1 };
+    expect(hiddenByTransitions(plan([into("starter-dissolve")], [black]))).toEqual([]);
+    // Into the first shot there is nothing to come from: it comes up from black until it is there.
+    expect(hiddenByTransitions(plan([into("starter-dissolve", { startFrame: 0, from: null, to: { clipId: "a", since: 0 } })]))).toEqual([{ from: 0, to: 36 }]);
+    // Under a picture that lies above, it hides nothing that is seen.
+    expect(hiddenByTransitions(plan([into("starter-dip-to-black")], [], [layer("above", 0, 100, 1)]))).toEqual([{ from: 100, to: 108 }]);
+
+    const clip = (id: string, start: number) => ({ id, start, duration: 90, kind: "video", sceneId: "scene-1" });
+    const doc = { timeline: { tracks: [{ id: "t", clips: [clip("a", 0), clip("b", 90)] }] }, storyboard: { scenes: [{ id: "scene-1", scriptLineIds: [] }] } } as never;
+    expect(filmSpans(doc, plan([into("starter-dip-to-black")])).map((s) => [s.startFrame, s.endFrame, s.clipId])).toEqual([[0, 72, "a"], [108, 180, "b"]]);
+    // The scene's middle is the cut: not looked at by itself while it is dark on purpose.
+    expect(sceneMiddles(doc, plan([into("starter-dip-to-black")]))).toEqual([]);
+    expect(sceneMiddles(doc, plan([into("starter-dissolve")]))).toEqual([{ sceneId: "scene-1", frame: 90 }]);
   });
 
   it("finds where captions are drawn for as long as each cue is shown (#581)", () => {

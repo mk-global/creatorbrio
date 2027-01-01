@@ -41,6 +41,7 @@ A transition whose pictures change at once needs no film beyond its cut, and eac
 Words, narration, captions, sound and every length stay as they were.
 
 Only the frames that are treated are drawn by the export's own Chromium; the rest of the video is made as before, and a video without treatments exactly as before.
+The check of the finished video does not take a picture a transition hides on purpose, such as the dark of a dip to black, for missing film ([Film without a picture](video-autopilot.md#film-without-a-picture)).
 
 ## What a described technique can be used for
 
@@ -70,7 +71,8 @@ It reads what the assistant reads: every line with its timing, what is seen and 
 It decides at most 16 things and is told that none is a good answer; there is no number to reach.
 Each decision is stored with its reason, told in the conversation beside the editor, and can be taken back alone.
 A decision about one thing in a picture is put where one look at that shot's frames finds it, or not at all.
-A request that fails leaves the cut as it was and says so (`not_directed`); it is never tried without end.
+It never changes, removes or replaces a transition or effect the creator made: an idea that would is refused by itself, the model is told why, and the other ideas are kept.
+A request that fails, or whose decisions cannot be stored, leaves the cut as it was, and every later report of the run says so (`not_directed`); it is never tried without end.
 
 **The library is read in bounds.**
 At most 56 looks, 16 techniques and 40 graphics are read, however many there are.
@@ -118,4 +120,4 @@ It is copied into a video with the rest, and is part of a brand's file.
 
 ## Tests
 
-`tests/picture-treatments.test.ts` (recipes, anchors, places, frames), `tests/picture-export.test.ts` (preview and export from real files), `tests/assistant-picture.test.ts` (in words), `tests/studio-picture-edits.test.ts` (by hand), `tests/technique-works.test.ts`, `tests/autopilot-last-file.test.ts` and `tests/video-assistant.test.ts` (direction), `tests/graphics-rules.test.ts` (what is offered).
+`tests/picture-treatments.test.ts` (recipes, anchors, places, frames), `tests/picture-export.test.ts` (preview and export from real files), `tests/assistant-picture.test.ts` (in words), `tests/studio-picture-edits.test.ts` (by hand), `tests/technique-works.test.ts`, `tests/autopilot-last-file.test.ts` and `tests/video-assistant.test.ts` (direction), `tests/graphics-rules.test.ts` (what is offered), `tests/autopilot-steps.test.ts` and `tests/render-execute.test.ts` (transitions and the finished video's check).

@@ -54,7 +54,7 @@ import { twoEvents } from "@/lib/video/motion/starters/two-events";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { fillTime, layoutPictures, lineTimes, shotRanges, wordTimes, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
-import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_VALIDATOR, RENDER_VERSION_ACCEPTED, SCENE_VALIDATOR, settledByPerson, type RenderEvidence } from "./checks";
+import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_VALIDATOR, RENDER_VERSION_ACCEPTED, SCENE_VALIDATOR, sceneMiddles, settledByPerson, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
 import { expectedCharacters, FAINT_FILM_SOUND, FILM_SOUND_NOT_READ, hasQuotedLine, isNarratorLine, earlierNarrateInputs, JOIN_HEARD_MS, joinOf, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, NO_FILM_SHOWN, NO_FILM_SOUND, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
@@ -523,6 +523,9 @@ export class Pass {
       }
     }
     if (this.deps.signal.aborted && this.run.state !== "stopped") await this.setState("stopped", null);
+    // Told with every report, not only by the pass that tried to direct (#615): the person reads the last one.
+    const undirected = this.run.directed?.failed;
+    if (undirected) this.findings.push({ code: "not_directed", severity: "info", message: `No transitions or effects were added for the whole video: ${undirected}. Ask the assistant for them when you like` });
     this.run.passes += 1;
     await this.save();
     const chosen = this.footageChoice.size > 0 ? this.sceneIds().flatMap((sceneId) => (this.footageChoice.has(sceneId) ? [{ sceneId, lines: this.footageChoice.get(sceneId)! }] : [])) : [];
@@ -3572,7 +3575,6 @@ export class Pass {
       this.run.directed = directed;
       await this.save();
       this.report("direct", unit, outcome, why, started);
-      if (directed.failed) this.findings.push({ code: "not_directed", severity: "info", message: `No transitions or effects were chosen for the whole video: ${directed.failed}. Ask the assistant for them when you like` });
     };
     if (!this.affords(DIRECT_CAP_USD)) return over({ changed: 0, failed: "too little of this video's budget is left" }, "skipped", "too little budget is left");
     const fp = fingerprint({ kind: "direct", unit, inputs: { cut: String(this.doc.revision) } });
@@ -3587,10 +3589,14 @@ export class Pass {
     if (this.lookHeld) throw this.lookHeld;
     // What a look at the draft did last is told from its own change.
     this.lookChange = null;
+    // A refused change is this direction's alone, never taken for the look at the draft that may follow in this pass.
+    const unstored = this.lookRefused;
+    this.lookRefused = false;
     // The next pass directs what the edit left.
     if (review.uncounted === "outdated") return this.report("direct", unit, "skipped", "the video was edited meanwhile", started);
     if (review.stopped) return over({ changed: 0 }, "skipped", "you stopped it");
     if (review.failed) return over({ changed: 0, failed: review.failed.replace(/[.\s]+$/, "") }, "failed", review.failed);
+    if (unstored) return over({ changed: 0, failed: "what was chosen could not be stored" }, "failed", "what was chosen could not be stored");
     await over({ changed: review.changed.length }, "ran", review.changed.length > 0 ? `${review.changed.length} ${review.changed.length === 1 ? "change" : "changes"} made` : "the cut stands as it is");
     // Its scenes are laid out, and the graphics it asked for chosen, before anything is rendered.
     if (review.changed.length > 0) throw new Again();
@@ -5846,11 +5852,6 @@ export class Pass {
       this.report("check-render", this.productionId, "reused", "the video is unchanged", checkStarted);
     } else {
       const job = await this.deps.service.readRender(this.productionId, video.renderId);
-      // The middle of each scene's clips as they are: a scene the person kept may not be its target length.
-      const sceneFrames = scenes.flatMap((s) => {
-        const span = sceneSpan(this.doc, s.id);
-        return span ? [{ sceneId: s.id, frame: span.start + Math.floor((span.end - span.start) / 2) }] : [];
-      });
       // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
       // unless they turned it down until it is hardly heard.
       const clipScene = new Map((this.doc.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.id, c.sceneId]));
@@ -5860,7 +5861,7 @@ export class Pass {
         const sceneId = clipScene.get(a.clipId);
         return [{ ...(sceneId ? { sceneId } : {}), startFrame: a.startFrame, durationFrames: a.durationFrames, gainDb: Math.round(20 * Math.log10(loudest) * 10) / 10 || 0 }];
       });
-      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames, narration, film: filmSpans(this.doc, compiled.plan), captions: captionSpans(compiled.plan) }, this.deps.signal);
+      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames: sceneMiddles(this.doc, compiled.plan), narration, film: filmSpans(this.doc, compiled.plan), captions: captionSpans(compiled.plan) }, this.deps.signal);
       this.checkAbort();
       // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
       const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));

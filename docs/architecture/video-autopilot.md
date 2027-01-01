@@ -755,6 +755,10 @@ A `film_blank_avoided` information finding says how many were changed.
 Every stretch of film without a picture is a `black_frame` finding with its time, its scene and what clears it.
 A stretch goes on over a cut between two clips: each clip with 0.2 seconds of it is named, or, where none has that much, each clip it lies in.
 Frames that show an image, a card or a graphic that hides the film, and the closing fade, are not judged as film.
+Nor are the frames whose picture a transition hides on purpose (#615), such as a dip to black or a bloom to white, and the middle of a scene is not looked at in them.
+They are told by what is drawn at each frame (`hiddenByTransitions` in `checks.ts`), not by a look's name: anywhere the transition darkens, flashes or lights both pictures, or moves, enlarges, blurs, dims, bars, tints or re-exposes one of them.
+A transition into the first shot has no picture to come from, so it is left out while it comes up from black.
+Any other plain dissolve or wipe is read through, and so is a shot that an effect blacks out.
 The finding is material, and is an information finding while the person holds the scene or placed the clip: that is decided each time the finding is read, so it follows the person's decision without checking the video again.
 A picture that cannot be read through in a minute and twice the video's length is `picture_unmeasured`: it never passes, and is tried again on the next pass.
 A video checked before this existed (version 2 of the check) stays checked, and keeps its film.

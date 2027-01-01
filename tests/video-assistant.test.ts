@@ -28,6 +28,8 @@ import { stepLabel } from "@/lib/video/studio/history-labels";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { graphicBasis } from "@/lib/video/production/planned-graphics";
 import { STARTERS } from "@/lib/video/motion/starters";
+import { starterOf } from "@/lib/video/picture/starters";
+import type { TransitionRecipe } from "@/types/picture";
 import type { Production, Scene } from "@/types/production";
 
 const ID = "prod-bakery";
@@ -1416,13 +1418,39 @@ describe("watching a finished draft for automatic production (#584)", () => {
     expect(turn.review!.watched).toBeUndefined();
   });
 
-  it("makes what it decides about one shot, and changes or takes away what lies there already (#615)", async () => {
-    followsRunning();
-    directs = true;
+  /** The first scene's film, two shots of it, as automatic production laid it. */
+  const twoShots = () => {
     const shown = structuredClone(doc());
     const { fps } = shown.format;
     shown.timeline.tracks.find((t) => t.kind === "video")!.clips = [0, 1].map((i) => ({ kind: "video", id: `shot-${i}`, start: i * 3 * fps, duration: 3 * fps, sceneId: "scene-1", source: { mediaId: FILM, inUs: i * 60_000_000, outUs: i * 60_000_000 + 3_000_000 }, provenance: { by: "system", changeSetId: "cs-laid" } })) as never;
     history = { ...history, current: shown };
+  };
+
+  it.each([
+    ["changes", { do: "adjust", treatment: "T1", seconds: 0.5 }],
+    ["removes", { do: "remove_treatment", treatment: "T1" }],
+    ["puts another in the place of", { do: "transition", into: "P2", look: "starter-iris", seconds: null, why: "A new look." }],
+  ])("refuses by itself an idea that %s a transition the creator made, and keeps the rest of the direction (#615)", async (_, change) => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    edit([{ op: "setPictureEdits", edits: [{ id: "look-mine", kind: "transition", into: { clip: { clipId: "shot-1", sceneId: "scene-1" } }, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe, by: "user" }] }]);
+    const mine = doc().timeline.picture;
+    const THEIRS = { title: "Touch theirs", scene: "S1", problem: "It is slow.", fix: "Change it.", changes: [change] };
+    const OLDER = { title: "An older picture", scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [{ do: "effect", over: "P1", look: "starter-old-film", strength: null, why: "It was long ago." }] };
+    const { review, turn } = await watch({ file: null, free: false }, { works: "", ideas: [THEIRS, OLDER] }, { works: "", ideas: [] });
+    expect(heard[1]).toContain('"Touch theirs": it would change or take away T1, which the creator made, so it stays');
+    expect(review.failed).toBeNull();
+    expect(turn).toMatchObject({ state: "changed", review: { ideas: [{ title: "An older picture", made: true }] } });
+    expect(turn.review!.ideas).toHaveLength(1);
+    expect(doc().timeline.picture).toMatchObject([...mine!, { kind: "effect", by: "system" }]);
+    expect(doc().timeline.picture![0]).toEqual(mine![0]);
+  });
+
+  it("makes what it decides about one shot, and changes or takes away what lies there already (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
     const idea = (title: string, change: object) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [change] });
     const first = await watch({ file: null, free: false }, { works: "", ideas: [idea("An older picture", { do: "effect", over: "P1", look: "starter-old-film", strength: null, why: "It was long ago." }), idea("Time passes", { do: "transition", into: "P2", look: "starter-dissolve", seconds: null, why: "Hours have passed." })] }, { works: "", ideas: [] });
     expect(first.turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["An older picture", true], ["Time passes", true]]);

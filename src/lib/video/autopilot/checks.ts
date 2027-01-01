@@ -10,7 +10,8 @@
  *   (#581, `blank-picture.ts`). Where the middle of a scene shows no film,
  *   that one frame must not be black (dark, with almost no bright pixels: a
  *   dark brand background with white text is not black, and a stray bright
- *   pixel or faint noise does not make black visible).
+ *   pixel or faint noise does not make black visible). Neither is asked of a
+ *   frame whose picture a transition hides on purpose (#615).
  *   Where the plan places a narration take, the video's sound must be heard
  *   (#366), expected as much quieter as the person turned the take down: a
  *   take left out of the mix is silence where the person expects speech. Any
@@ -30,7 +31,10 @@ import { textLength } from "@/lib/video/capabilities/params";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import { blankStretches, gridFor, leastBlank, looksOf, readGrey, type Cells, type Grid, type GreyFrame, type Look } from "@/lib/video/media/blank-picture";
 import { toolPath } from "@/lib/video/media/tools";
+import { LAYER_CHANNELS, LAYER_ORDER, MIX_CHANNELS, MIX_ORDER, type ChannelRule, type LayerChannel, type MixChannel } from "@/lib/video/picture/channels";
+import { drawingAt } from "@/lib/video/picture/drawing";
 import { heldBy } from "@/lib/video/production/changes";
+import { sceneSpan } from "@/lib/video/production/scene-span";
 import type { RenderPlan } from "@/lib/video/render/plan";
 import type { Clip, GraphicsClip, Production, Scene } from "@/types/production";
 import { FADE, ownedClips } from "./materialize";
@@ -122,15 +126,57 @@ export interface CaptionSpan {
   box: Cells;
 }
 
+/** What of a transition can take the picture away (#615): of the two pictures together, and of one of them by itself. */
+const HIDES_BOTH: readonly MixChannel[] = ["dark", "flash", "leak"];
+const HIDES_ONE: readonly LayerChannel[] = ["exposure", "contrast", "blur", "tint", "bars", "dim", "x", "y", "zoom"];
+const away = (value: number, { neutral }: ChannelRule) => Math.abs(value - neutral) > 1e-6;
+
+/**
+ * The frames whose picture a transition itself hides, as its recipe asks (#615): a dip to black, a bloom to white, a whip
+ * past the frame. Read from the numbers each of its frames is drawn with, so a learned look counts as a built-in one does.
+ * Where no picture goes before it, as into the first shot, what has not come yet is black, as in a fade.
+ * An effect excuses nothing, a plain dissolve or wipe hides nothing, and neither does a transition under another picture.
+ */
+export function hiddenByTransitions(plan: RenderPlan): Array<{ from: number; to: number }> {
+  const out: Array<{ from: number; to: number }> = [];
+  for (const { trackIndex, startFrame, durationFrames, from } of plan.picture?.transitions ?? []) {
+    for (let frame = startFrame; frame < startFrame + durationFrames; frame++) {
+      if (plan.video.some((v) => v.trackIndex > trackIndex && v.startFrame <= frame && frame < v.startFrame + v.durationFrames)) continue;
+      const { layers, mix } = drawingAt(plan, trackIndex, frame)!;
+      const hides =
+        (!from && mix !== null && mix.c[MIX_ORDER.indexOf("mix")] < 1) ||
+        (mix !== null && HIDES_BOTH.some((name) => away(mix.c[MIX_ORDER.indexOf(name)], MIX_CHANNELS[name]))) ||
+        // The transition's own pass is a picture's last; those before it are the picture's effects.
+        layers.some((l) => l !== null && HIDES_ONE.some((name) => away(l.passes.at(-1)!.c[LAYER_ORDER.indexOf(name)], LAYER_CHANNELS[name])));
+      if (!hides) continue;
+      const last = out.at(-1);
+      if (last?.to === frame) last.to++;
+      else out.push({ from: frame, to: frame + 1 });
+    }
+  }
+  return out;
+}
+
+/** The frame at the middle of each scene's clips as they are (a scene the person kept may not be its target length), but none whose picture a transition hides. */
+export function sceneMiddles(doc: Production, plan: RenderPlan): RenderEvidence["sceneFrames"] {
+  const hidden = hiddenByTransitions(plan);
+  return (doc.storyboard?.scenes ?? []).flatMap((s) => {
+    const span = sceneSpan(doc, s.id);
+    if (!span) return [];
+    const frame = span.start + Math.floor((span.end - span.start) / 2);
+    return hidden.some((h) => h.from <= frame && frame < h.to) ? [] : [{ sceneId: s.id, frame }];
+  });
+}
+
 /**
  * Where the video's picture is film (#581), read from its plan: moving, or a frame of it held. Left out are the frames
- * where something else is the picture: an image, a graphic that hides what is under it, and a fade the video asks for.
- * Where nothing is drawn at all the picture is black, so those frames are in it too.
+ * where something else is the picture: an image, a graphic that hides what is under it, a fade the video asks for, and
+ * what a transition hides (`hiddenByTransitions`). Where nothing is drawn at all the picture is black, so those frames are in it too.
  */
 export function filmSpans(doc: Production, plan: RenderPlan): FilmSpan[] {
   const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
   const spans = plan.graphics.filter((g) => !isCaptionsClip(g)).map((g) => ({ from: g.startFrame, to: g.startFrame + g.durationFrames, g }));
-  const hidden = spans.flatMap(({ from, to, g }) => (g.capability.id === FADE.id ? [{ from, to }] : g.covers ? [{ from: g.covers.startFrame, to: g.covers.endFrame }] : []));
+  const hidden = [...hiddenByTransitions(plan), ...spans.flatMap(({ from, to, g }) => (g.capability.id === FADE.id ? [{ from, to }] : g.covers ? [{ from: g.covers.startFrame, to: g.covers.endFrame }] : []))];
   const layers = plan.video.map((v) => ({ from: v.startFrame, to: v.startFrame + v.durationFrames, v }));
   const edges = [...new Set([0, plan.durationFrames, ...[...hidden, ...layers, ...spans].flatMap(({ from, to }) => [from, to])])].filter((e) => e >= 0 && e <= plan.durationFrames).sort((a, b) => a - b);
   const out: FilmSpan[] = [];

@@ -25,6 +25,7 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
+import type { PictureEdit } from "@/types/picture";
 import { editsOn, followSplit, followTrim } from "@/lib/video/picture/follow";
 import { isPlainObject } from "../primitives";
 import { canonicalJson } from "./realization";
@@ -47,6 +48,14 @@ export class OpFailure extends Error {
 const fail = (code: ChangeIssueCode, path: string, message: string): never => {
   throw new OpFailure(code, path, message);
 };
+
+/**
+ * The transitions and effects a person made that a new list would change or take away (#615): one of theirs stays only
+ * exactly as it was, whoever the list says it is by. Automatic production may do neither.
+ */
+export function personsEditsLost(stored: readonly PictureEdit[], next: readonly PictureEdit[]): PictureEdit[] {
+  return stored.filter((was) => was.by !== "system" && !next.some((edit) => isPlainObject(edit) && edit.id === was.id && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was)));
+}
 
 /** Scene lifecycle (spec 04 §3). Editing a scene's plan returns it to `proposed`. */
 export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
@@ -495,7 +504,7 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         const was = isPlainObject(edit) ? stored.get(edit.id) : undefined;
         return was && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was) ? was : { ...copy(edit), by };
       });
-      if (by === "system" && [...stored.values()].some((e) => e.by !== "system" && !edits.includes(e))) fail("forbidden", `${path}.edits`, "automatic production does not change a transition or effect that is a person's");
+      if (by === "system" && personsEditsLost([...stored.values()], op.edits).length > 0) fail("forbidden", `${path}.edits`, "automatic production does not change a transition or effect that is a person's");
       if (edits.length > 0) doc.timeline.picture = edits;
       else delete doc.timeline.picture;
       return;
