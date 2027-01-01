@@ -4,6 +4,7 @@
  * versions they can go back to, and what they ask to be kept for next time.
  * What changes more than the video needs their own words for it.
  */
+import { DIRECTOR_RUN_PREFIX } from "../run-ids";
 import { randomUUID } from "node:crypto";
 import sharp from "sharp";
 
@@ -135,7 +136,7 @@ const versions: Tool = {
     const label = Object.keys(labels).find((n) => shown(n) === back);
     if (!label) throw new ToolRefusal(`There is no version "${back}".`);
     if (!(await desk.onlyMineSince(labels[label].revision))) await theyAsked(desk, asked, "Going back over what they changed since");
-    await desk.restore(label, `changes-${randomUUID()}`);
+    await desk.restore(label, `${DIRECTOR_RUN_PREFIX}back-${randomUUID()}`);
     return `The video is what it was as "${back}".\n\n${videoInWords(await desk.doc())}`;
   },
 };

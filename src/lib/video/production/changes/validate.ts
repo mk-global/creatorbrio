@@ -185,7 +185,7 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   setStoryStructure: { required: { structure: objectOrNull } },
   addTrack: { required: { track: objectC, index: frameC } },
   removeTrack: { required: { trackId: idC } },
-  insertClip: { required: { trackId: idC, clip: entity(["provenance"]) } },
+  insertClip: { required: { trackId: idC, clip: entity(["provenance"]) }, optional: { theirs: (i, v, p) => void (v === true || i.add(p, "invalid_value", "is true or left out")) } },
   removeClip: { required: { clipId: idC, ripple: boolC } },
   moveClip: { required: { clipId: idC, start: frameC }, optional: { trackId: idC } },
   trimClip: { required: { clipId: idC, edge: enumC(["in", "out"]), toFrame: frameC } },

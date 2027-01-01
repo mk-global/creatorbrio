@@ -91,8 +91,19 @@ They found it did what was decided, and that much of it broke as soon as two wer
 
 Writing the tests for these found three more: a video waiting for the plan never went on when the limit had passed already, the version a finished video leaves behind was never kept because its name was refused without a word, and other pictures over film without sound failed without saying why.
 
+A fifth reviewer then read the repairs, and found that the first of them was made in the wrong place.
+A clip the person had touched was kept at its moment while the words around it moved, so a longer line, or the final voice, left their picture under the wrong sentence and cut the words beside it.
+An undo could be reversed by the next revision, because the version written last was taken for the one on the timeline.
+And permission to replace one clip gave up all of theirs in the part.
+Now a change belongs to the thing it was made on, the timeline says which version it holds, and permission names what it is for.
+
+It also asked whether the CLI's own limit counts a resumed session from its beginning, which would have stopped long videos at once.
+Measured with CLI 2.1.358 in four calls without tools, for US$0.01: the cost it reports goes on counting, and the limit does not.
+A stretch given a third of what the session had used went through, and one given less than it needed itself was stopped.
+
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
+And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
 
 ## What remains, and why
 

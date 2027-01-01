@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 
 import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
-import type { JournalEntry, LoadedProduction, ProductionStore } from "@/lib/video/production/store";
+import type { JournalEntry, LoadedProduction, MutationResult, ProductionStore } from "@/lib/video/production/store";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import type { FilmHearing } from "@/lib/video/media/film-hearing";
 import type { MediaRecord, MediaRegistry } from "@/lib/video/media/registry";
@@ -54,6 +54,15 @@ export interface DirectorDeps {
   now(): string;
 }
 
+export interface EditOptions {
+  /** The person's own words asking for a change of what they made. */
+  asked?: string;
+  /** Clips are only moved to make room, which never makes them Claude's. */
+  moves?: boolean;
+  /** Clips of theirs a part is laid again with, or that go with the words they were for; `build` fills it. */
+  theirs?: () => ReadonlySet<string>;
+}
+
 const TRIES = 6;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 /** Words without case, and without the marks around a sentence. */
@@ -63,7 +72,9 @@ const sentences = (text: string) => text.split(/(?<=[.!?…])\s+|\n+/).map(flat)
 const STANDS_ALONE = 16;
 
 /** A step of Claude's own in the store's journal; keeping a name for a version changes nothing. */
-const ownStep = (e: JournalEntry) => isDirectorRun(e.runId ?? "") || (e.event.kind === "end_run" && isDirectorRun(e.event.id)) || e.event.kind === "label";
+const ownStep = (e: JournalEntry) => isDirectorRun(e.runId ?? "") || isDirectorRun(e.event.id) || e.event.kind === "label";
+/** Runs of this server's that could not be ended when their change was done, for example on a full disk. */
+const unended = new Set<string>();
 
 export class Desk {
   private libraryRead: Promise<SourceLibrary> | null = null;
@@ -161,10 +172,9 @@ export class Desk {
 
   /**
    * Changes the video as one undo step. `build` is given the video as it is
-   * and may be asked again when somebody changed it meanwhile. `moves` says
-   * that clips are only moved to make room, which never makes them Claude's.
+   * and may be asked again when somebody changed it meanwhile.
    */
-  async edit(summary: string, build: (doc: Production) => Promise<ProductionOp[]> | ProductionOp[], options: { asked?: string; moves?: boolean } = {}): Promise<Production> {
+  async edit(summary: string, build: (doc: Production) => Promise<ProductionOp[]> | ProductionOp[], options: EditOptions = {}): Promise<Production> {
     const { store } = this.deps;
     for (let attempt = 0; attempt < TRIES; attempt++) {
       if (this.signal.aborted) throw new ToolRefusal("The person stopped the work.");
@@ -173,6 +183,7 @@ export class Desk {
       if (state.run) {
         // An owner nobody can ask after counts as gone: this server holds the video's claim.
         if (isDirectorRun(state.run.runId) && state.run.ownerAlive !== true) await this.recover(state);
+        else if (unended.has(state.run.runId)) await this.end(state.run.runId, "discard");
         continue;
       }
       const doc = state.history.current;
@@ -185,7 +196,7 @@ export class Desk {
       if (begun.status !== "applied") continue;
       const applied = await store.apply(this.productionId, { id: `cs-${randomUUID()}`, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops }).catch((error: unknown) => ({ status: "error" as const, error }));
       const kept = applied.status === "applied";
-      const ended = await store.endRun(this.productionId, { runId, decision: kept ? "keep" : "discard", changeSetId: `${kept ? "keep" : "drop"}-${randomUUID()}`, at: this.deps.now() });
+      const ended = await this.end(runId, kept ? "keep" : "discard");
       if (applied.status === "error") throw applied.error;
       if (applied.status === "conflict") continue;
       if (applied.status !== "applied" || ended.status !== "applied") {
@@ -204,24 +215,47 @@ export class Desk {
     throw new ToolRefusal("Nothing was changed: the video is being changed by somebody else at this moment. Try again.");
   }
 
+  /** Ends a run, which nobody else can change the video before; one that cannot be ended now is ended by the next change. */
+  private async end(runId: string, decision: "keep" | "discard"): Promise<MutationResult> {
+    unended.add(runId);
+    for (let attempt = 1; ; attempt++) {
+      try {
+        const ended = await this.deps.store.endRun(this.productionId, { runId, decision, changeSetId: `${DIRECTOR_RUN_PREFIX}${decision}-${randomUUID()}`, at: this.deps.now() });
+        if (ended.status === "applied") unended.delete(runId);
+        if (ended.status !== "io_error" || attempt === TRIES) return ended;
+      } catch (error) {
+        if (attempt === TRIES) throw error;
+      }
+      await pause(150 * attempt);
+    }
+  }
+
   /** Takes back a change a stopped server left half made. */
   private async recover(state: LoadedProduction): Promise<void> {
     await this.deps.store.resolveInterruptedRun(this.productionId, { runId: state.run!.runId, decision: "discard", changeSetId: `drop-${randomUUID()}`, at: this.deps.now() });
   }
 
   /** Refuses to change what a person made, unless `asked` is what they said. A change that moves the clips after it changes those too. */
-  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves }: { asked?: string; moves?: boolean }): Promise<void> {
+  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed }: EditOptions): Promise<void> {
     const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const theirs = new Set<string>();
+    /** The change sets those clips have from the person. */
+    const made = new Set<string>();
+    const again = allowed?.() ?? new Set<string>();
+    const clipOf = (id: string, more = "") => {
+      const clip = clips.get(id)!;
+      made.add(clip.provenance.changeSetId);
+      theirs.add(`the clip "${id}"${more}`);
+    };
     for (const op of ops) {
       if (op.op === "removeClip" && op.ripple) {
         const track = doc.timeline.tracks.find((t) => t.clips.some((c) => c.id === op.clipId));
         const from = clips.get(op.clipId)?.start ?? 0;
-        for (const c of (track?.clips ?? []) as Clip[]) if (c.provenance.by === "user" && c.start > from) theirs.add(`the clip "${c.id}", which would move`);
+        for (const c of (track?.clips ?? []) as Clip[]) if (c.provenance.by === "user" && c.start > from) clipOf(c.id, ", which would move");
       }
       if (op.op === "removeMarker" && doc.timeline.markers.find((m) => m.id === op.markerId)?.by === "user") theirs.add(`the marker "${op.markerId}"`);
-      if ("clipId" in op && clips.get(op.clipId)?.provenance.by === "user" && !(moves && op.op === "moveClip")) theirs.add(`the clip "${op.clipId}"`);
+      if ("clipId" in op && clips.get(op.clipId)?.provenance.by === "user" && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
       if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && lines.get(op.lineId)?.author?.by === "user") theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
       if (op.op === "setPictureEdits") {
         const after = new Map(op.edits.map((e) => [e.id, JSON.stringify(e)]));
@@ -229,7 +263,9 @@ export class Desk {
       }
     }
     if (theirs.size === 0) return;
-    if (asked && (await this.saidByPerson(asked))) return;
+    const when = asked ? await this.saidAt(asked) : null;
+    if (when !== null && (await this.changedBy(made)) <= when) return;
+    if (when !== null) throw new ToolRefusal("Nothing was changed: the person said that before they changed this themselves, so it is not about what they made since. Leave theirs, or ask them.");
     throw new ToolRefusal(
       `Nothing was changed: the person made ${[...theirs].slice(0, 6).join(", ")} themselves. Leave it as it is and work around it. Only if they asked for this change, send they_asked with their own words.`
     );
@@ -241,10 +277,22 @@ export class Desk {
    * meaning allow anything. What they wrote before there was a video does not.
    */
   async saidByPerson(quote: string): Promise<boolean> {
+    return (await this.saidAt(quote)) !== null;
+  }
+
+  /** When they last said it, in milliseconds; null when they did not. */
+  private async saidAt(quote: string): Promise<number | null> {
     const wanted = sentences(quote).join(" ");
-    if (wanted === "") return false;
-    const said = (await this.record()).messages.filter((m) => m.from === "person").map((m) => sentences(m.text));
-    return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).some((all) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)));
+    if (wanted === "") return null;
+    const said = (await this.record()).messages.filter((m) => m.from === "person").map((m) => ({ at: Date.parse(m.at), all: sentences(m.text) }));
+    return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).findLast(({ all }) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)))?.at ?? null;
+  }
+
+  /** When the last of these change sets was made, in milliseconds; 0 for those longer ago than is kept. */
+  private async changedBy(changeSetIds: ReadonlySet<string>): Promise<number> {
+    if (changeSetIds.size === 0) return 0;
+    const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
+    return journal.status === "ok" ? Math.max(0, ...journal.entries.filter((e) => changeSetIds.has(e.event.id)).map((e) => Date.parse(e.document.updatedAt))) : 0;
   }
 
   /** What somebody else changed since Claude last looked, in words, once; null when nothing. Claude's own changes among them are left out. */

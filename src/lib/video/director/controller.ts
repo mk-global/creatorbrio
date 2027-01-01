@@ -101,10 +101,9 @@ export class Directors {
   /** Takes up the waits for the plan that a restart broke off; `origin` is where this server answers now. */
   async start(origin?: string): Promise<void> {
     for (const id of await this.deps.files.list()) {
-      let record = await this.deps.files.read(id).catch(() => null);
+      const record = await this.deps.files.read(id).catch(() => null);
       if (record?.state !== "held" || record.held?.code !== "plan_limit") continue;
-      if (origin !== undefined && record.origin !== origin) record = await this.deps.files.update(id, (r) => void (r.origin = origin));
-      this.resumeAt(record);
+      this.resumeAt(record, origin);
     }
   }
 
@@ -272,7 +271,7 @@ export class Directors {
     return record;
   }
 
-  private async go(productionId: string, input: string | null = null): Promise<void> {
+  private async go(productionId: string, input: string | null = null, origin?: string): Promise<void> {
     if (this.working.has(productionId)) return;
     this.forgetTimer(productionId);
     let settle = () => {};
@@ -286,6 +285,8 @@ export class Directors {
         r.state = "working";
         r.held = null;
         r.owner = owner;
+        // Only the server that works on it says where its tools are.
+        if (origin !== undefined) r.origin = origin;
       });
     } catch (error) {
       this.working.delete(productionId);
@@ -492,7 +493,7 @@ export class Directors {
     if (code === "plan_limit") this.resumeAt(record);
   }
 
-  private resumeAt(record: DirectorRecord): void {
+  private resumeAt(record: DirectorRecord, origin?: string): void {
     if (!record.held?.until) return;
     const { productionId } = record;
     this.forgetTimer(productionId);
@@ -502,7 +503,7 @@ export class Directors {
       this.timers.delete(productionId);
       // A limit that is over by now: the stretch it ended is still putting its things away.
       const before = this.working.get(productionId)?.done ?? Promise.resolve();
-      void before.then(() => this.deps.files.read(productionId)).then((r) => (r?.state === "held" && r.held?.code === "plan_limit" ? this.go(productionId) : undefined)).catch(() => undefined);
+      void before.then(() => this.deps.files.read(productionId)).then((r) => (r?.state === "held" && r.held?.code === "plan_limit" ? this.go(productionId, null, origin) : undefined)).catch(() => undefined);
     }, Math.min(wait, 2 ** 31 - 1));
     timer.unref();
     this.timers.set(productionId, timer);

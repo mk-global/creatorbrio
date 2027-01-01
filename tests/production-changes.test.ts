@@ -354,6 +354,27 @@ describe("actors, agent runs and scope", () => {
     expect(clipOf(moved)).toMatchObject({ start: mine.start + 300, provenance: { by: "user", changeSetId: "hand-1" } });
   });
 
+  it("lays a person's clip again as theirs only where the same step took it out (#622)", () => {
+    const doc = footageProduction();
+    const find = (d: Production, id: string) => d.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => ({ track: t.id, clip: c }))).find((c) => c.clip.id === id)!;
+    const { track, clip } = find(doc, "clip-b1");
+    clip.provenance = { by: "user", changeSetId: "hand-1" };
+    const { provenance: _by, ...again } = { ...clip, start: clip.start + 300 };
+    void _by;
+    const out = { op: "removeClip", clipId: "clip-b1", ripple: false };
+    const back = { op: "insertClip", trackId: track, clip: again, theirs: true };
+    const open = { run: { runId: "run-1", scope: [sceneTarget("scene-point")] } };
+    expect(find(applied(apply(doc, agent(doc, [out, back]), open)), "clip-b1").clip).toMatchObject({ start: again.start, provenance: { by: "user", changeSetId: "hand-1" } });
+    expect(find(applied(apply(doc, agent(doc, [out, { ...back, theirs: undefined }].map((o) => JSON.parse(JSON.stringify(o)))), open)), "clip-b1").clip.provenance.by).toBe("agent");
+    // A new clip, one of another kind, one laid twice, and a person saying so themselves.
+    rejected(apply(doc, agent(doc, [{ ...back, clip: { ...again, id: "clip-new" } }]), open), "operations", "forbidden");
+    rejected(apply(doc, agent(doc, [out, { ...back, clip: { ...again, sceneId: "scene-hook" } }]), open), "operations", "forbidden");
+    rejected(apply(doc, changeSet(doc, [out, back])), "operations", "forbidden");
+    const agents = structuredClone(doc);
+    find(agents, "clip-b1").clip.provenance = { by: "agent", changeSetId: "a-1" };
+    rejected(apply(agents, agent(agents, [out, back]), open), "operations", "forbidden");
+  });
+
   it("stops an agent changing an approved or realised scene it was not asked to change", () => {
     const doc = footageProduction();
     const edit = [{ op: "trimClip", clipId: "clip-b1", edge: "out", toFrame: 95 }];

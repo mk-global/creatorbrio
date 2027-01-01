@@ -171,6 +171,9 @@ describe("authority comes from a credential, never from the body", () => {
     expect(approve.status).toBe(422);
     expect(approve.body.error.issues[0]).toMatchObject({ code: "forbidden" });
     expect((await call("changes", { ...id(), token, body: { ...rename(8, "x"), by: "user" } })).body.error.code).toBe("server_owned_field");
+    // Nor can it say that a clip it lays is the person's (#622).
+    const claimed = { baseRevision: 8, summary: "theirs", ops: [{ op: "insertClip", trackId: "t", clip: {}, theirs: true }] };
+    expect((await call("changes", { ...id(), token, body: claimed })).body.error).toMatchObject({ code: "server_owned_field", fields: ["theirs"] });
 
     // Nothing else is open to an agent, and nothing on another production.
     const g = await generation();

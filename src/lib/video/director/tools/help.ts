@@ -24,7 +24,8 @@ export const TOPICS = {
 {"op": "addMarker", "marker": {"id": "...", "fromFrame": 300, "toFrame": 330, "note": "...", "kind": "note" or "question"}}, {"op": "removeMarker", "markerId": "..."}
 {"op": "renameProduction", "name": "The video's title"}
 Tracks: t-footage film that has the word; t-images every other picture, in front of it; t-titles cards; t-labels and t-motion graphics; t-captions; t-narration; t-room, t-beside and t-sounds film sound; t-music.
-What you change here is kept when the part is revised or its narration recorded, as far as the same thing is still there, and you are told what was not. Writing the part whole replaces it.`,
+What you change here is kept when the part is revised or its narration recorded, as far as the same thing is still there, and you are told what was not. Writing the part whole replaces what you changed.
+What the person changed is made again on the same thing wherever it is laid, and what they took out stays out, also when you write the part whole. You are told of each. Only when they ask for one of those to go or to come back, name it in replace and send they_asked.`,
   sound: `The finished video is brought to the right loudness as a whole, so set levels beside the narrator and not in the absolute. Film that is played for its words is levelled to the narrator by itself: "sound": 0 is as loud, 2 or 3 makes a shout feel like one.
 Music and the sound of film in the background are turned down by about 12 dB while the narrator or film with the word speaks, and come back after it. So "sound": -12 is clear in a pause and low under a voice.
 Silence between two sounds is heard as a mistake when it is total: a room's sound under a pause makes it a pause. listen_to_film tells you what a stretch holds.

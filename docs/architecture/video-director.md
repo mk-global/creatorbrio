@@ -90,23 +90,31 @@ Writing a part again moves what follows and keeps the ids and authorship of line
 Film that is heard can have other pictures in front of it while it goes on speaking.
 `edit_timeline` has every typed operation an agent may use, for what parts do not cover.
 
-What was done to a part on the timeline since it was laid is known by what each clip says or shows, not by its number (`sinceLaid`):
+What was done to a part on the timeline belongs to what it was done to, and not to a moment of the video (`remember.ts`, `place.ts`).
+Each clip is known by what it says or shows, so when a part is revised, written whole, or its voice recorded, the change is found again:
 
-| On the timeline | When the part is revised or its voice recorded |
+| On the timeline | When the part is laid again |
 |---|---|
-| The person moved, trimmed or changed a clip | It stays as they have it, and nothing is laid beside it |
-| A clip was taken out | It stays out |
-| Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over while the same thing is there, or said to be lost |
+| The person moved, trimmed or changed a clip | The same thing is laid where it belongs now, with their change made on it again, and it stays theirs |
+| They changed a take or its captions, and the line is no longer there | It goes with its words, and Claude is told to say so |
+| They took a clip out | It stays out |
+| They made a clip of their own | It moves with what it stood beside |
+| They renamed the part | The name stays |
+| Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over when the part is revised, or said to be lost. Writing the part whole replaces it |
 | The part was changed while Claude prepared it | Nothing is laid, and Claude is told to look again |
 
-`write_part` replaces what Claude had adjusted itself, never what the person made.
+Which version of a part is on the timeline is told from what is there: this very state, or the one it is most like.
+So after an undo Claude goes on from what the person went back to.
+
+A clip laid again stays the person's because the engine lets an agent say so (`insertClip` with `theirs`), for a clip of theirs that the same change set took out and nothing else, and never over HTTP.
 
 There is no limit to the number of parts and no structure they have to follow.
 
 ## What is the person's
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
-- It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing.
+- It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo.
+- In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
 - Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way. In a video made by hand that has no footage yet, Claude may choose some.
 - What they say counts as read only once Claude has answered after it. Until then it is given again.
 - What others changed since Claude last looked is told to it with its next tool's answer.
@@ -129,7 +137,7 @@ A check says what was found, when, and on what evidence. **It never changes the 
 - An answer holds for what was found. When that becomes something else, it is asked again.
 - A **must** of the creator that no figure says is put to Claude once: it looks for it and answers in words how the video keeps to it.
 - The critic is given what was asked, what was said since, the rules, what the library knows of the film shown and, for the film, the whole file as it is now with what a listener makes out in it.
-- `finish` needs every part to have been watched as it is now. After a change only the parts that changed, or that something was laid over, have to be watched again.
+- `finish` needs every part to have been watched as it is now. After a change only the parts that changed, or that something was laid over, have to be watched again. Music alone asks for no new look: `check` measures the file's sound.
 - Only what nobody could want, or what the person said must hold, is a **must**. `finish` renders the full export, measures that file, and does not finish while a must is open. What is a matter of taste never stops it.
 
 ## Money

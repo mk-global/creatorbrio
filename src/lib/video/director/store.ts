@@ -23,6 +23,8 @@ import { ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { DIRECTOR_LIMITS, type DirectorActivity, type DirectorRecord } from "./types";
 
 const DIGEST = /^[0-9a-f]{64}$/;
+/** So many ways a part was written are told apart when it was changed by hand. */
+const PART_VERSIONS = 24;
 
 export class AlreadyDirected extends Error {}
 
@@ -116,14 +118,15 @@ export class DirectorStore {
     return this.write(this.dir(productionId, "parts", `${digest}.json`), part);
   }
 
-  /** A part as it was last written, whatever became of it on the timeline. */
-  readLatest(productionId: string, partId: string): Promise<unknown> {
-    return ID_PATTERN.test(partId) ? this.json(this.dir(productionId, "parts", "latest", `${partId}.json`)) : Promise.resolve(null);
+  /** The ways a part was last written, the newest last. */
+  async readVersions(productionId: string, partId: string): Promise<unknown[]> {
+    const kept = ID_PATTERN.test(partId) ? await this.json(this.dir(productionId, "parts", "versions", `${partId}.json`)) : null;
+    return Array.isArray(kept) ? kept : [];
   }
 
-  writeLatest(productionId: string, partId: string, part: unknown): Promise<void> {
+  async addVersion(productionId: string, partId: string, part: unknown): Promise<void> {
     if (!ID_PATTERN.test(partId)) throw new Error("not a part's id");
-    return this.write(this.dir(productionId, "parts", "latest", `${partId}.json`), part);
+    await this.write(this.dir(productionId, "parts", "versions", `${partId}.json`), [...(await this.readVersions(productionId, partId)), part].slice(-PART_VERSIONS));
   }
 
   readPage(productionId: string, url: string): Promise<unknown> {

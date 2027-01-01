@@ -148,7 +148,7 @@ describe("what a person made", () => {
     await call("write_part", part("open", "One two three four five six seven."));
     expect(await clip("open-p1")).toMatchObject({ provenance: { by: "user" } });
 
-    await ws.files.update(ID, (r) => void r.messages.push({ id: "m1", from: "person", text: "Please take my picture out again.", at: "2027-01-01T00:00:00.000Z" }));
+    await ws.files.update(ID, (r) => void r.messages.push({ id: "m1", from: "person", text: "Please take my picture out again.", at: new Date().toISOString() }));
     // A few words out of what they said allow nothing.
     expect(await call("edit_timeline", { ops: [{ op: "removeClip", clipId: "open-p1", ripple: false }], why: "As asked", they_asked: "take my picture out" })).toContain("the person made");
     expect(await call("edit_timeline", { ops: [{ op: "removeClip", clipId: "open-p1", ripple: false }], why: "As asked", they_asked: "Please take my picture out again" })).not.toContain("Nothing was changed");

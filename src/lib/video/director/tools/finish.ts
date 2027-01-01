@@ -24,7 +24,8 @@ import { excerptOf, render, renderedFile } from "../render";
 import { MEASURE_LABELS, sharesOf } from "../rules";
 import { DIRECTOR_LIMITS, type Fact } from "../types";
 import { Narrator } from "../voice";
-import { ChangedMeanwhile, partStates, prepare, rememberedPart, type Written } from "../write";
+import { rememberedPart } from "../remember";
+import { ChangedMeanwhile, partStates, prepare, type Written } from "../write";
 import { layParts } from "./cut";
 import { stretchOnSheets } from "./footage";
 import { inputOf, picture, words, type Answer, type Tool } from "./tool";
@@ -108,7 +109,8 @@ async function renderWhole(desk: Desk, doc: Production, draft: boolean): Promise
   const { renderId } = await render(desk, doc, draft);
   await desk.deps.files.update(desk.productionId, (rec) => {
     rec.render = { renderId, revision: doc.revision, draft, parts: partStates(doc) };
-    rec.whole = { renderId, revision: doc.revision, draft };
+    // The finished file stays the one to download while another look is taken at the same video.
+    if (!draft || !rec.whole || rec.whole.draft || rec.whole.revision !== doc.revision) rec.whole = { renderId, revision: doc.revision, draft };
   });
   return renderId;
 }
@@ -185,8 +187,12 @@ async function seen(desk: Desk, from: number | undefined, to: number | undefined
   });
   const perLine = 20;
   const levels = Array.from({ length: Math.ceil(inside.length / perLine) }, (_, i) => `${(v.from + start + i * perLine * everyS).toFixed(0)} s: ${inside.slice(i * perLine, (i + 1) * perLine).join(" ")}`);
-  const shown = (end - start) / pictures > WATCHED_EVERY_S ? [] : Object.entries(v.parts).filter(([, p]) => p.from >= v.from + start - 0.25 && p.to <= v.from + end + 0.25);
-  return { sheets, parts: Object.fromEntries(shown), text: `${v.stale ? `${STALE} ` : ""}Times are the video's own.\nPARTS ${parts.join("; ")}\nHOW LOUD each half second is, in dB:\n${levels.join("\n")}` };
+  const inView = Object.entries(v.parts).filter(([, p]) => p.to > v.from + start && p.from < v.from + end);
+  const apart = (end - start) / pictures > WATCHED_EVERY_S;
+  const shown = apart ? [] : inView.filter(([, p]) => p.from >= v.from + start - 0.25 && p.to <= v.from + end + 0.25);
+  const not = inView.filter(([id]) => !shown.some(([other]) => other === id)).map(([id]) => (id ? `"${id}"` : "the video"));
+  const partly = not.length === 0 ? "" : `\nNot counted as watched, because ${apart ? `the pictures are more than ${WATCHED_EVERY_S} s apart` : "this is only a piece of it"}: ${not.join(", ")}. A part counts when one look covers all of it.`;
+  return { sheets, parts: Object.fromEntries(shown), text: `${v.stale ? `${STALE} ` : ""}Times are the video's own.\nPARTS ${parts.join("; ")}\nHOW LOUD each half second is, in dB:\n${levels.join("\n")}${partly}` };
 }
 
 const HEARD_AT_ONCE_S = 60;
