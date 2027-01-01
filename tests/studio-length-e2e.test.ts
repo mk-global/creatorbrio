@@ -45,7 +45,7 @@ describe.skipIf(MISSING)(`how long a video is, in the built app${MISSING ? ` (sk
   };
   /** Starts the video and gives back the target its brief was stored with. */
   const target = async () => {
-    await button("Generate draft");
+    await button("Make this video");
     await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "progress", { timeout: 30_000 });
     const id = new URL(page.url()).searchParams.get("production")!;
     const res = await fetch(`${app.url}/api/video/productions/${id}`, { headers: { "x-creatorbrio-human-key": key } });
@@ -96,7 +96,7 @@ describe.skipIf(MISSING)(`how long a video is, in the built app${MISSING ? ` (sk
     await platform("Instagram Reel");
     const refusal = "7 minutes 30 seconds is too long. An Instagram Reel can be 15 to 90 seconds long.";
     await says(refusal);
-    await button("Generate draft");
+    await button("Make this video");
     await page.waitForFunction((t) => document.querySelector('[role="alert"]')?.textContent === t, { timeout: 30_000 }, refusal);
     expect(new URL(page.url()).searchParams.get("view")).not.toBe("progress");
     expect(await value("#video-length-minutes")).toBe("7");

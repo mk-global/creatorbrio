@@ -163,6 +163,17 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
         "other": ""
       }
     },
+    "rules": [
+      {
+        "text": "The narrator carries the story; the film speaks only where it says it better.",
+        "strength": "must",
+        "measure": {
+          "what": "narration_of_speech",
+          "min": 85,
+          "max": 95
+        }
+      }
+    ],
     "lessons": [
       {
         "text": "Name the person before the clip.",

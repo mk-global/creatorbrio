@@ -48,7 +48,8 @@ describe("a draft's plan", () => {
   it("is encoded quickly, with the export's own sound", () => {
     const draft = draftProfile(YOUTUBE_PROFILE);
     expect([draft.video.preset, YOUTUBE_PROFILE.video.preset]).toEqual(["veryfast", "medium"]);
-    expect([draft.audio, draft.loudness, draft.id]).toEqual([YOUTUBE_PROFILE.audio, YOUTUBE_PROFILE.loudness, "youtube"]);
+    // Mixed to the same loudness, and not refused for missing it (#622).
+    expect([draft.audio, draft.loudness, draft.id]).toEqual([YOUTUBE_PROFILE.audio, { ...YOUTUBE_PROFILE.loudness, toleranceLu: 100 }, "youtube"]);
   });
 });
 

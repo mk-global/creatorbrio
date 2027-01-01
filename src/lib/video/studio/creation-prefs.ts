@@ -44,7 +44,7 @@ export interface CreationDraft {
 const PREFS_KEY = "creatorbrio.studio.creation-prefs.v1";
 const DRAFT_KEY = "creatorbrio.studio.creation-draft.v1";
 
-export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "balanced", localVoice: null };
+export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "claude", localVoice: null };
 
 function read(storage: () => Storage, key: string): unknown {
   try {
@@ -76,7 +76,7 @@ export function readPrefs(storage: () => Storage = () => window.localStorage): C
     seconds: typeof v.seconds === "number" && Number.isInteger(v.seconds) && v.seconds >= lengths.min && v.seconds <= lengths.max ? v.seconds : null,
     brandId: typeof v.brandId === "string" ? v.brandId : null,
     narration: typeof v.narration === "boolean" ? v.narration : true,
-    dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",
+    dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "claude",
     localVoice: typeof v.localVoice === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.localVoice) ? v.localVoice : null,
     ...(typeof v.chosenBrandId === "string" || v.chosenBrandId === null ? { chosenBrandId: v.chosenBrandId } : {}),
     ...(typeof v.savedAt === "string" ? { savedAt: v.savedAt } : {}),
@@ -106,7 +106,7 @@ export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | 
   const current = brand !== null && prefs.brandId === brand.id && prefs.savedAt !== undefined && prefs.savedAt >= brand.updatedAt;
   return {
     narration: current ? prefs.narration : true,
-    dialogue: usePlaybook && guidesBalance(brand?.playbook) ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "balanced" : prefs.dialogue,
+    dialogue: usePlaybook && guidesBalance(brand?.playbook) ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "claude" : prefs.dialogue,
   };
 }
 

@@ -26,7 +26,7 @@ export function BalanceRow({ choice, own, playbook, seconds, onChange }: { choic
           About {time.dialogue} s of dialogue, {time.breathing} s of breathing room and {time.narration} s of narration{custom ? ", for this video only" : choice === "brand" ? ", as this brand prefers" : ""}.
         </p>
       )}
-      {balance.ok && !mix && <p className="mt-2 text-[13px] text-graphite">As this brand&rsquo;s playbook describes it. It sets no numbers.</p>}
+      {balance.ok && !mix && <p className="mt-2 text-[13px] text-graphite">{choice === "brand" ? "As this brand’s playbook describes it. It sets no numbers." : "As the story needs: nothing is set."}</p>}
       {pictures && !custom && (
         <ul aria-label="What is on screen" className="mt-1.5 text-[13px] text-graphite">
           {pictures.map((p) => (

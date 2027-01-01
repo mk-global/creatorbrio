@@ -7,6 +7,7 @@
  * imported brand file (#522).
  */
 import { mixProblem, narrationSeconds, pickBrandPlaybook, STARTER_PLAYBOOK, withStarter, MIX_SECONDS } from "@/lib/video-playbook";
+import { rulesFormOf, rulesFromForm, type RuleForm } from "@/lib/rules-form";
 import { PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
 
 /** A mix as typed; everything empty for no preference. */
@@ -26,6 +27,8 @@ export interface PlaybookForm extends MixForm {
   music: PlaybookMusic | null;
   /** How its motion graphics are (#531); only what is set. */
   graphics: PlaybookGraphics;
+  /** What its videos must do, should do and could do (#622). */
+  rules: RuleForm[];
 }
 
 export function mixFormOf(mix: PlaybookMix | undefined): MixForm {
@@ -43,6 +46,7 @@ export function playbookFormOf(stored: Omit<BrandPlaybook, "lessons"> | undefine
     channelUrl: stored?.channelUrl ?? "",
     music: stored?.music ?? null,
     graphics: stored?.graphics ?? {},
+    rules: rulesFormOf(stored?.rules),
     ...mixFormOf(stored?.mix),
   };
 }
@@ -102,7 +106,9 @@ export function mixFromForm(form: MixForm): { ok: true; mix: PlaybookMix | undef
 export function playbookFromForm(form: PlaybookForm, stored: BrandPlaybook | undefined): { ok: true; playbook: BrandPlaybook | undefined } | { ok: false; error: string } {
   const mix = mixFromForm(form);
   if (!mix.ok) return mix;
-  const picked = pickBrandPlaybook({ playbook: { ...form.text, channelName: form.channelName, channelUrl: form.channelUrl, ...(mix.mix ? { mix: mix.mix } : {}), ...(form.music ? { music: form.music } : {}), ...(Object.keys(form.graphics).length > 0 ? { graphics: form.graphics } : {}) } });
+  const rules = rulesFromForm(form.rules);
+  if (!rules.ok) return rules;
+  const picked = pickBrandPlaybook({ playbook: { ...form.text, channelName: form.channelName, channelUrl: form.channelUrl, ...(mix.mix ? { mix: mix.mix } : {}), ...(form.music ? { music: form.music } : {}), ...(Object.keys(form.graphics).length > 0 ? { graphics: form.graphics } : {}), ...(rules.rules.length > 0 ? { rules: rules.rules } : {}) } });
   if (!picked.ok) return { ok: false, error: picked.error.replace(/^playbook: /, "") };
   const playbook = picked.playbook ?? {};
   return { ok: true, playbook: Object.keys(playbook).length === 0 && stored === undefined ? undefined : playbook };

@@ -4,6 +4,7 @@
  * tested.
  */
 import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
+import { NEW_PRODUCTION_FORMATS } from "@/lib/video/production/new-production";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
 import { checkProductionName, nameFromText } from "./production-ids";
@@ -26,6 +27,9 @@ const STUDIO_BUDGET_PER_MINUTE_USD = 3.5;
 /** The limit a video of this length starts with, in whole dollars. */
 export const studioBudgetUsd = (seconds: number | null): number => Math.min(MAX_BUDGET_USD, Math.max(STUDIO_BUDGET_USD, Math.ceil(((seconds ?? 0) / 60) * STUDIO_BUDGET_PER_MINUTE_USD)));
 
+/** The length the limits of a video are worked out for: the one asked for, or the longest that can be asked for when it is left to Claude (#622), as the server does. */
+export const lengthToAllow = (format: VideoFormat, choice: LengthChoice): number | null => (choice.open ? NEW_PRODUCTION_FORMATS[format].askSeconds.max : chosenLength(format, choice).seconds);
+
 export const PLATFORMS: ReadonlyArray<{ id: VideoFormat; label: string; detail: string }> = [
   { id: "youtube", label: "YouTube", detail: "16:9 · 1920 × 1080" },
   { id: "instagram-reel", label: "Instagram Reel", detail: "9:16 · 1080 × 1920" },
@@ -47,7 +51,7 @@ export interface StartChoices extends LengthChoice {
   /** False leaves the brand's Video Playbook (#512), and what its videos taught (#531), out of this video. */
   playbook?: boolean;
   /** The balance shown for a video from footage (`balanceFor`, #514), or why its typed numbers are not one. */
-  balance?: { ok: true; mix: PlaybookMix | null } | { ok: false; error: string };
+  balance?: { ok: true; mix: PlaybookMix | null; unset?: true } | { ok: false; error: string };
   /** A video from footage: the collection, its media and those chosen. */
   source: { collectionId: string; mediaIds: readonly string[]; chosen: readonly string[] } | null;
 }
@@ -55,7 +59,8 @@ export interface StartChoices extends LengthChoice {
 export interface StartRequest {
   instruction: string;
   format: VideoFormat;
-  durationSeconds: number;
+  /** Absent when the length is left to Claude (#622). */
+  durationSeconds?: number;
   /** Only when the creator set their own (#558). */
   durationRange?: { min: number; max: number };
   brandId?: string;
@@ -67,7 +72,8 @@ export interface StartRequest {
   title?: string;
   voice?: { engine: "local"; voiceId: string };
   playbook?: false;
-  mix?: PlaybookMix;
+  /** Null leaves the brand's own balance out of this video (#622). */
+  mix?: PlaybookMix | null;
 }
 
 export type BuiltStart = { ok: true; request: StartRequest } | { ok: false; message: string };
@@ -87,9 +93,9 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     const named = checkProductionName(nameFromText(c.direction.direction));
     if (named.ok) title = named.name;
   }
-  const length = chosenLength(c.format, c);
-  if (length.problem) return { ok: false, message: length.problem.message };
-  const budget = c.budgetUsd.trim() === "" ? studioBudgetUsd(length.seconds) : Number(c.budgetUsd);
+  const length = c.open ? null : chosenLength(c.format, c);
+  if (length?.problem) return { ok: false, message: length.problem.message };
+  const budget = c.budgetUsd.trim() === "" ? studioBudgetUsd(lengthToAllow(c.format, c)) : Number(c.budgetUsd);
   if (!Number.isFinite(budget) || budget <= 0 || budget > MAX_BUDGET_USD) return { ok: false, message: `The model spending limit is more than $0 and at most $${MAX_BUDGET_USD}.` };
   const narrated = c.narration && c.voiceAvailable;
   let characters: number | undefined;
@@ -113,8 +119,8 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
     request: {
       instruction,
       format: c.format,
-      durationSeconds: length.seconds,
-      ...(c.typedRange ? { durationRange: length.range } : {}),
+      ...(length ? { durationSeconds: length.seconds } : {}),
+      ...(length && c.typedRange ? { durationRange: length.range } : {}),
       ...(c.brandId ? { brandId: c.brandId } : {}),
       budgetUsd: budget,
       narration: narrated,
@@ -124,7 +130,7 @@ export function buildStartRequest(c: StartChoices): BuiltStart {
       ...(scoped ? { mediaIds: scoped } : {}),
       ...(title ? { title } : {}),
       ...(c.playbook === false ? { playbook: false as const } : {}),
-      ...(balance?.mix ? { mix: balance.mix } : {}),
+      ...(balance?.mix ? { mix: balance.mix } : balance?.unset ? { mix: null } : {}),
     },
   };
 }

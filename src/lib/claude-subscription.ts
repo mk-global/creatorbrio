@@ -93,8 +93,9 @@ const held = (): boolean => last !== null && Date.now() < last.resetsAt && (last
 /**
  * One structured call on the subscription, or why it was not made or was
  * stopped. `args` are those of `structuredClaudeArgs` with `stream`.
+ * `onMessage` is given each message after it was checked here (#622).
  */
-export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
+export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv, onMessage?: (message: Record<string, unknown>, stop: () => void) => void): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
   if (held()) return { refused: "paid_usage", started: false };
   const own = subscriptionEnv(env);
   const plan = await onSubscription(own);
@@ -117,6 +118,7 @@ export async function runOnSubscription(args: string[], cwd: string, input: stri
     }
     if (limit?.using) refused = "paid_usage";
     if (refused) stop();
+    else onMessage?.(message, stop);
   });
   // An answer that never said what it ran on is not taken for one on the plan.
   if (!refused && outcome.stdout !== "" && !introduced) refused = "no_subscription";
@@ -124,6 +126,9 @@ export async function runOnSubscription(args: string[], cwd: string, input: stri
   const result = parseStructuredResult(outcome.stdout);
   return { refused: null, outcome, atLimit: out && (outcome.exitCode !== 0 || !result || result.is_error === true) };
 }
+
+/** When the plan answers again, as the last call said; null when it said nothing of it. */
+export const planResetsAt = (): number | null => last?.resetsAt ?? null;
 
 /** For tests: forgets what the last call said of the plan. */
 export const forgetPlan = (): void => void (last = null);

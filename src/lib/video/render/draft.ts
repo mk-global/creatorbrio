@@ -48,7 +48,11 @@ export function draftPlan(plan: RenderPlan): RenderPlan {
   };
 }
 
-/** The export's profile, encoded quickly: a file for looking at, with the same sound. */
+/**
+ * The export's profile, encoded quickly: a file for looking at, with the same sound. How loud it came out is measured
+ * and not required (#622): whoever watches a draft is there to find such things, and a few seconds of a video often
+ * cannot be brought to the loudness of the whole.
+ */
 export function draftProfile(profile: ExportProfile): ExportProfile {
-  return { ...profile, video: { ...profile.video, preset: "veryfast", crf: 26 } };
+  return { ...profile, loudness: { ...profile.loudness, toleranceLu: 100 }, video: { ...profile.video, preset: "veryfast", crf: 26 } };
 }

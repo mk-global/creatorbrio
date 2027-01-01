@@ -99,9 +99,10 @@ export function presetsFor(kind: CreationKind): readonly VideoPreset[] {
  * The simple ways a video made from footage can divide its time (#514). Each is a mix like a brand's own, sent with the
  * start as numbers and kept in the video's playbook; until #514 it was a sentence added to the instruction.
  */
-export const BALANCES: ReadonlyArray<{ id: "less" | "balanced" | "more"; label: string; mix: PlaybookMix }> = [
+export const BALANCES: ReadonlyArray<{ id: "claude" | "less" | "more"; label: string; mix: PlaybookMix | null }> = [
+  // Nothing is sent: a split nobody chose would be read as a wish (#622).
+  { id: "claude", label: "Claude decides", mix: null },
   { id: "less", label: "Mostly narration", mix: STARTER_PLAYBOOK.mix },
-  { id: "balanced", label: "Balanced", mix: { dialogueSeconds: 75, breathingSeconds: 15, pictures: { dialogue: 25, moving: 25, stills: 25, graphics: 15, other: 10 } } },
   { id: "more", label: "More from the footage", mix: { dialogueSeconds: 135, breathingSeconds: 15, pictures: { dialogue: 45, moving: 30, stills: 15, graphics: 5, other: 5 } } },
 ];
 /** `brand`: what the brand's playbook says, in numbers or in words (#512). `custom`: numbers typed for this video only (#514). */
@@ -109,16 +110,19 @@ export type DialoguePreference = (typeof BALANCES)[number]["id"] | "brand" | "cu
 
 /**
  * The mix a video is made with (#514): the brand's, a simple choice, or the numbers typed for it, or why those are not a
- * mix. Null when the brand describes its balance in words only: numbers nobody chose would win over those words.
+ * mix. Null when it is left to Claude, or the brand describes its balance in words only: numbers nobody chose would win
+ * over those words.
  */
-export function balanceFor(choice: DialoguePreference, playbook: Pick<VideoPlaybook, "mix" | "dialogue" | "visuals"> | null, own: MixForm | null): { ok: true; mix: PlaybookMix | null } | { ok: false; error: string } {
+export function balanceFor(choice: DialoguePreference, playbook: Pick<VideoPlaybook, "mix" | "dialogue" | "visuals"> | null, own: MixForm | null): { ok: true; mix: PlaybookMix | null; unset?: true } | { ok: false; error: string } {
   if (choice === "custom" && own) {
     const typed = mixFromForm(own);
     if (!typed.ok) return typed;
     return typed.mix ? { ok: true, mix: typed.mix } : { ok: false, error: "fill in the numbers, or choose one of the balances above them" };
   }
   if (choice === "brand" && guidesBalance(playbook)) return { ok: true, mix: playbook?.mix ?? null };
-  return { ok: true, mix: (BALANCES.find((b) => b.id === choice) ?? BALANCES.find((b) => b.id === "balanced")!).mix };
+  const mix = BALANCES.find((b) => b.id === choice)?.mix ?? null;
+  // Left to Claude although the brand has numbers: this video is made without them.
+  return { ok: true, mix, ...(mix === null && playbook?.mix ? { unset: true as const } : {}) };
 }
 
 export interface CreativeDirection {

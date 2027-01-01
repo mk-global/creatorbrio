@@ -2,6 +2,7 @@ import Link from "next/link";
 
 import type { LearnedRead } from "@/components/brands/useLearned";
 import { playbookParts, saidOf, withLearned } from "@/lib/video-playbook";
+import { measureInWords, STRENGTH_LABELS } from "@/lib/video/director/rules";
 import { CATEGORY_LABELS } from "@/lib/video/studio/motion-library";
 import type { Brand } from "@/types/brand";
 import { GRAPHIC_KINDS, type BrandPlaybook, type PlaybookGraphics } from "@/types/playbook";
@@ -24,6 +25,7 @@ function partsOf(playbook: BrandPlaybook | undefined, learned: LearnedRead): Arr
   const taught = Array.isArray(learned) ? withLearned(null, learned.filter((l) => saidOf(own ?? {}, l) === undefined))?.graphics : undefined;
   const said = own && (graphicsSaid(own) || (taught ? "" : "As designed, of any kind."));
   return [
+    ...(playbook?.rules?.length ? [{ label: "Rules", text: playbook.rules.map((r) => `${STRENGTH_LABELS[r.strength]}: ${r.text}${r.measure ? ` (${measureInWords(r.measure)})` : ""}`).join("\n") }] : []),
     ...(playbook ? playbookParts(playbook) : []),
     ...(playbook?.music ? [{ label: "Music", text: `${playbook.music.name}, ${playbook.music.level}.` }] : []),
     ...(said ? [{ label: "Motion graphics", text: said }] : []),

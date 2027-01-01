@@ -345,6 +345,15 @@ describe("actors, agent runs and scope", () => {
     rejected(apply(doc, agent(doc, [{ op: "setScriptStatus", status: "approved" }]), { run }), "operations", "forbidden");
   });
 
+  it("never makes a person's clip an agent's by moving it out of the way (#622)", () => {
+    const doc = footageProduction();
+    const clipOf = (d: Production) => d.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === "clip-b1")!;
+    const mine = clipOf(doc);
+    mine.provenance = { by: "user", changeSetId: "hand-1" };
+    const moved = applied(apply(doc, agent(doc, [{ op: "moveClip", clipId: "clip-b1", start: mine.start + 300 }]), { run: { runId: "run-1", scope: [sceneTarget("scene-point")] } }));
+    expect(clipOf(moved)).toMatchObject({ start: mine.start + 300, provenance: { by: "user", changeSetId: "hand-1" } });
+  });
+
   it("stops an agent changing an approved or realised scene it was not asked to change", () => {
     const doc = footageProduction();
     const edit = [{ op: "trimClip", clipId: "clip-b1", edge: "out", toFrame: 95 }];

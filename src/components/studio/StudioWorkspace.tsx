@@ -12,6 +12,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ListChecks, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
+import { readDirected } from "@/lib/video/studio/director";
 import { timelineEndFrame } from "@/lib/video/studio/frames";
 import { fullestFrame } from "@/lib/video/studio/motion-library";
 import { editRefusalMessage } from "@/lib/video/studio/studio-messages";
@@ -44,12 +45,12 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
     setToShow(show && clipId ? { clipId } : null);
     if (clipId && !keepPanel) setTab((tab) => (tab === "assistant" ? tab : "properties"));
   }, []);
-  // Progress is offered only for a production an automatic run makes; one made by hand has none to show.
+  // Progress is offered only for a production Claude (#622) or an automatic run makes; one made by hand has none to show.
   const [hasRun, setHasRun] = useState(false);
   useEffect(() => {
     let current = true;
-    api.autopilot(productionId).then(
-      (run) => current && setHasRun(run !== null),
+    Promise.all([readDirected(api, productionId).catch(() => null), api.autopilot(productionId)]).then(
+      ([claude, run]) => current && setHasRun(claude !== null || run !== null),
       () => undefined
     );
     return () => {

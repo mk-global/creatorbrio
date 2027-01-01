@@ -832,7 +832,7 @@ function validNarrationCap(characters: number): boolean {
 }
 
 /** The installation's narration: its engines from the server environment (the key never leaves the server), and whisper.cpp for the check. */
-function defaultNarration(): NonNullable<PassDeps["narration"]> {
+export function defaultNarration(): NonNullable<PassDeps["narration"]> {
   return { installation: narrationInstallation(), engine: (name) => engineFor(name), transcriber: whisperTranscriber(), draftVoice: async () => (await localVoiceList())?.[0] ?? null };
 }
 

@@ -13,7 +13,7 @@ import { pickBrandThumbnails, THUMBNAIL_LIMITS } from "@/lib/brand-thumbnails";
 import { ELEVENLABS_V4_MODEL } from "@/lib/video/narration/models";
 import { maxOf, MIX_SECONDS, pickBrandLessons, pickBrandPlaybook, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { DEFAULT_BRAND, type BrandColors, type BrandConfig, type BrandFonts, type BrandNarration, type BrandNarrationDirection, type BrandPattern, type BrandThumbnails, type CustomFont } from "@/types/brand";
-import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type GraphicKind, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
+import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, RULE_MEASURES, RULE_STRENGTHS, type BrandPlaybook, type DirectionRule, type GraphicKind, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookMix, type PlaybookMusic } from "@/types/playbook";
 import { NARRATION_ENGINES, NARRATION_TONES } from "@/types/production";
 
 export const BRAND_FILE_VERSION = 1;
@@ -41,6 +41,7 @@ const HELP = [
   `narration: engine is ${NARRATION_ENGINES.join(" or ")}; voiceId is the engine's own id for the voice; pronunciations maps one word to how it is said, like "Nguyen": "win".`,
   `narration.direction: rate 0.8 to 1.25; energy calm, neutral or energetic; tone ${NARRATION_TONES.join(", ")}; pitchShift -12 to 12 semitones.`,
   `playbook: each text at most ${PLAYBOOK_LIMITS.text} characters, examples ${PLAYBOOK_LIMITS.examples}. mix: whole seconds of a ${MIX_SECONDS}-second video, the rest is narration. mix.pictures: whole percents that add up to 100, all five or none; dialogue is the film with its own words, moving the film with the sound off, stills held frames of it, graphics original cards and drawings, other any other original or licensed pictures. graphics, for the motion graphics chosen for a video: energy ${GRAPHIC_ENERGIES.join(", ")}; pace ${GRAPHIC_PACES.join(", ")}; size ${GRAPHIC_SIZES.join(", ")}; each of kinds never or allowed. lessons: at most ${PLAYBOOK_LIMITS.lessons} of { "text": at most ${PLAYBOOK_LIMITS.lesson} characters, "example": at most ${PLAYBOOK_LIMITS.example} }.`,
+  `playbook.rules: what the creator asks of every video, each { text, strength, measure }. strength: ${RULE_STRENGTHS.join(", ")}. measure is only for what can be counted, and may stay empty: what is ${RULE_MEASURES.join(", ")}; min and max whole percents.`,
   `thumbnails: direction, at most ${THUMBNAIL_LIMITS.direction} characters, says what makes a thumbnail recognisably this channel's. prefer and avoid: patterns of the Thumbnail Library as { "id", "name" }; an id belongs to one CreatorBrio. kept: at most ${THUMBNAIL_LIMITS.kept} decisions its next thumbnails follow. automatic: true prepares concepts by itself when a video of the brand is finished.`,
 ];
 
@@ -76,6 +77,7 @@ export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKey
         mix: { dialogueSeconds, breathingSeconds, pictures } satisfies Every<PlaybookMix>,
         music: { mediaId: playbook?.music?.mediaId ?? "", name: playbook?.music?.name ?? "", level: playbook?.music?.level ?? "quiet" } satisfies Every<PlaybookMusic>,
         graphics: { energy: graphicEnergy, pace, size, kinds: Object.fromEntries(GRAPHIC_KINDS.map((kind) => [kind, kinds?.[kind] ?? ""])) as Record<GraphicKind, string> } satisfies Every<PlaybookGraphics>,
+        rules: (playbook?.rules ?? []).map((r) => ({ text: r.text, strength: r.strength, measure: { what: r.measure?.what ?? "", min: r.measure?.min ?? null, max: r.measure?.max ?? null } }) satisfies Every<Omit<DirectionRule, "id">>),
         lessons: (playbook?.lessons ?? []).map((l) => ({ text: l.text, example: l.example ?? "" }) satisfies Every<LessonNote>),
       } satisfies Every<BrandPlaybook>,
       thumbnails: {
@@ -216,7 +218,10 @@ function readNarration(value: Json | undefined): BrandNarration | string | undef
 
 /** The file's playbook with its lessons, naming each part by its name in the file. */
 function readPlaybook(value: Json, refuse: (problem: string) => void): NonNullable<BrandSettings["playbook"]> {
-  const { lessons, music, ...parts } = value;
+  const { lessons, music, rules, ...parts } = value;
+  // The file has no ids; a rule's place in it is enough.
+  if (Array.isArray(rules)) parts.rules = rules.map((r, i) => (isObject(r) ? { ...r, id: `rule-${i + 1}` } : r));
+  else if (rules !== undefined) parts.rules = rules;
   // A level without a file is where music would start, as in an empty file.
   if (isObject(music) && music.mediaId !== undefined) parts.music = music;
   else if (isObject(music) && typeof music.name === "string" && music.name.trim() !== "") refuse("playbook.music has a name but no mediaId: choose the file on the Brands screen after the import, and empty name.");

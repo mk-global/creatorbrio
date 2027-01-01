@@ -4,8 +4,8 @@
  * Creative direction (#498): the kind of video, a working title, the creative
  * direction in the creator's own words (up to 10,000 characters with the
  * preset's, line breaks kept) and any further instructions, beside the
- * production panel. Generate draft starts automatic production with exactly
- * what `buildStartRequest` builds, and opens the new production.
+ * production panel. Make this video gives it to Claude (#622) with exactly
+ * what `buildStartRequest` builds and the rules for this video, and opens it.
  */
 import { useEffect, useId, useMemo, useState } from "react";
 
@@ -17,10 +17,13 @@ import { balanceFor, presetsFor, remainingCharacters } from "@/lib/video/studio/
 import { readPrefs, rememberedBrand, startingChoices, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { defaultVideoBrand, voiceFor } from "@/lib/video/studio/narration-choice";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
+import { startDirected } from "@/lib/video/studio/director";
+import { rulesFromForm, type RuleForm } from "@/lib/rules-form";
 import { buildStartRequest } from "@/lib/video/studio/video-start";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
 import { DirectionSummary, type Footage, type SummaryValues } from "./DirectionSummary";
+import { RulesFields } from "./RulesFields";
 import { SOURCE_STEPS } from "./LibraryScreen";
 import { PresetGrid } from "./PresetGrid";
 import { useLibrary } from "./useLibrary";
@@ -52,6 +55,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [rules, setRules] = useState<RuleForm[]>([]);
   const id = useId();
 
   // The remembered preferences, once the brands and the voices on this computer are known; then what the person changes.
@@ -99,13 +103,15 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
 
   async function generate() {
     if (!values || sending) return;
-    const built = buildStartRequest({ direction, title: draft.title, format: values.format, seconds: values.seconds, typedLength: values.typedLength, typedRange: values.typedRange, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: values.playbook, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
+    const built = buildStartRequest({ direction, title: draft.title, format: values.format, open: values.open, seconds: values.seconds, typedLength: values.typedLength, typedRange: values.typedRange, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: values.playbook, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
+    const own = rulesFromForm(rules);
+    if (!own.ok) return setError(`The rules for this video: ${own.error}.`);
     setSending(true);
     setError(null);
     try {
-      const started = await api.startAutopilot(built.request);
-      writePrefs({ format: values.format, seconds: built.request.durationSeconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue === "custom" ? readPrefs().dialogue : values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
+      const started = await startDirected(api, { ...built.request, ...(own.rules.length > 0 ? { rules: own.rules } : {}) });
+      writePrefs({ format: values.format, seconds: built.request.durationSeconds ?? values.seconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue === "custom" ? readPrefs().dialogue : values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
       onStarted(started.productionId);
     } catch (e) {
       setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));
@@ -121,7 +127,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
           <div className="min-w-0 space-y-10">
             <div>
               <h1 className="type-title">Creative direction</h1>
-              <p className="mt-2 text-[16px] text-graphite">{draft.kind === "source" ? "Tell CreatorBrio the story to tell with your footage." : "Tell CreatorBrio what the video should explain."}</p>
+              <p className="mt-2 text-[16px] text-graphite">{draft.kind === "source" ? "Tell Claude what the video should be. As much or as little as you like: what you leave open, Claude decides." : "Tell Claude what the video should explain. What you leave open, Claude decides."}</p>
             </div>
             <PresetGrid presets={presetsFor(draft.kind)} value={draft.presetId} onChange={(presetId) => onChange({ ...draft, presetId })} />
             <div>
@@ -144,6 +150,14 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
                 Additional instructions <span className="text-[15px] font-normal text-graphite">(optional)</span>
               </label>
               <textarea id={`${id}-additional`} value={draft.additional} onChange={(e) => onChange({ ...draft, additional: e.target.value })} rows={4} placeholder="Anything else: words to pronounce, a call to action, a line to end on." className={cn(textArea, "mt-4 resize-y")} />
+            </div>
+            <div>
+              <h2 className="type-section">
+                Rules for this video <span className="text-[15px] font-normal text-graphite">(optional)</span>
+              </h2>
+              <div className="mt-3">
+                <RulesFields id={id} rules={rules} onChange={setRules} hint="Beside your brand's own, for this video only. Claude settles each Must before it finishes, or tells you why it could not." />
+              </div>
             </div>
           </div>
           <div className="lg:sticky lg:top-8 lg:self-start">

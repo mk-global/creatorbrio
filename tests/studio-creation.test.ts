@@ -335,7 +335,7 @@ describe("a local voice for a video whose brand voice cannot narrate here (#502)
       createElement(DirectionSummary, {
         footage: { status: "ready", title: "Films", films: 1, minutes: 44 },
         onChooseFootage: () => {},
-        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
+        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands: [{ id: "b", name: "" }] as unknown as Brand[],
         learned: [],
@@ -533,7 +533,7 @@ describe("the creative direction screen's production panel (#498)", () => {
       createElement(DirectionSummary, {
         footage: { status: "ready", title: "Films", films: 1, minutes: 44 },
         onChooseFootage: () => {},
-        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" },
+        values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
         learned: [],
@@ -558,11 +558,11 @@ describe("the creative direction screen's production panel (#498)", () => {
     expect(html).toContain("Local voice · af_heart");
     expect(html).toContain(defaultNarrationCharacters(300).toLocaleString("en-US"));
     expect(html).toContain('aria-label="Balance"');
-    expect(html).toContain("Generate draft");
+    expect(html).toContain("Make this video");
   });
 
   it("shows a length that is no quick choice as typed, its range, and an allowance that follows them (#558)", () => {
-    const values = { format: "youtube", seconds: 450, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" };
+    const values = { format: "youtube", seconds: 450, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" };
     const typed = render({ values });
     expect(typed).toMatch(/id="video-length-minutes"[^>]*value="7"/);
     expect(typed).toMatch(/id="video-length-seconds"[^>]*value="30"/);
@@ -573,7 +573,7 @@ describe("the creative direction screen's production panel (#498)", () => {
   });
 
   it("keeps a length the platform cannot have as it was, says so, and works nothing out from it (#558)", () => {
-    const html = render({ values: { format: "instagram-reel", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", localVoice: null, budgetUsd: "", narrationCharacters: "" } });
+    const html = render({ values: { format: "instagram-reel", seconds: 300, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" } });
     expect(html).toContain("5 minutes is too long. An Instagram Reel can be 15 to 90 seconds long.");
     expect(html).toMatch(/id="video-length-minutes"[^>]*aria-invalid="true"[^>]*value="5"/);
     expect(html).not.toContain("s of dialogue");
@@ -589,7 +589,7 @@ describe("the creative direction screen's production panel (#498)", () => {
   });
 
   it("holds Generate for a video from footage while its footage is read, and offers to choose it when it cannot be found", () => {
-    const disabled = (html: string) => /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Generate draft/.test(html);
+    const disabled = (html: string) => /<button[^>]*disabled=""[^>]*>(?:(?!<\/button>)[\s\S])*Make this video/.test(html);
     const loading = render({ footage: { status: "loading" } });
     expect(loading).toContain("Reading your footage");
     expect(loading).not.toContain("Research on the web");
@@ -607,28 +607,28 @@ describe("the creative direction screen's production panel (#498)", () => {
     const html = render({ voice: paid });
     expect(html).toContain(`about ${narrationEstimate(300).toLocaleString("en-US")} characters for one narration`);
     expect(html).toContain(`at most ${defaultNarrationCharacters(300).toLocaleString("en-US")} for this video, revisions included`);
-    const typed = render({ voice: paid, values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "5,000" } });
+    const typed = render({ voice: paid, values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", budgetUsd: "", narrationCharacters: "5,000" } });
     expect(typed).toContain("at most 5,000 for this video");
   });
 
   it("says that pictures of the draft go to Claude for a video from footage, which is watched, and not for one about a topic (#593)", () => {
-    const said = "small still pictures of it go to Claude";
+    const said = "still pictures of it and of the draft go to Claude";
     const footage = render({ footage: { status: "ready", title: "Films", films: 1, minutes: 44 } });
     expect(footage).toContain(said);
     expect(render({ footage: null })).not.toContain(said);
-    // And of the stills an effect on one thing takes while the video is directed (#615).
-    expect(footage).toContain("three small still pictures of that shot from your own footage are sent to find it, for at most eight things at a time, by itself while the video is directed");
+    // That covers the stills an effect on one thing takes (#615): whatever Claude looks at of the footage is said once.
+    expect(footage).toContain("no sound does");
   });
 
   it("states the model spending limit the video starts with beside Generate: the Studio's, or a valid amount typed under Advanced settings", () => {
-    expect(render()).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
-    const typed = (budgetUsd: string) => render({ values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "balanced", budgetUsd, narrationCharacters: "" } });
-    expect(typed("20")).toContain("up to $20.00 of model spending");
-    expect(typed("abc")).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} of model spending`);
+    expect(render()).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} counted at API prices`);
+    const typed = (budgetUsd: string) => render({ values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", budgetUsd, narrationCharacters: "" } });
+    expect(typed("20")).toContain("up to $20.00 counted at API prices");
+    expect(typed("abc")).toContain(`up to $${STUDIO_BUDGET_USD.toFixed(2)} counted at API prices`);
     // A longer video takes more calls, so it starts with more, and what is shown is what is sent (#586).
-    const long = render({ values: { format: "youtube", seconds: 1_800, brandId: "b", narration: true, dialogue: "balanced", budgetUsd: "", narrationCharacters: "" } });
+    const long = render({ values: { format: "youtube", seconds: 1_800, brandId: "b", narration: true, dialogue: "claude", budgetUsd: "", narrationCharacters: "" } });
     expect([null, 300, 600, 1_200, 1_800].map(studioBudgetUsd)).toEqual([STUDIO_BUDGET_USD, STUDIO_BUDGET_USD, 35, 70, 100]);
-    expect(long).toContain(`up to $${studioBudgetUsd(1_800).toFixed(2)} of model spending`);
+    expect(long).toContain(`up to $${studioBudgetUsd(1_800).toFixed(2)} counted at API prices`);
     expect(buildStartRequest(choices({ seconds: 1_800 }))).toMatchObject({ ok: true, request: { budgetUsd: studioBudgetUsd(1_800) } });
   });
 });
@@ -776,7 +776,7 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(startingChoices(stale, { ...brand, playbook: { tone: "Dry" } }, true).dialogue).toBe("more");
     // Without the brand's mix, what was last chosen, and never a mix that is not there.
     expect(startingChoices(stale, brand, false).dialogue).toBe("more");
-    expect(startingChoices({ ...stale, dialogue: "brand" }, plain, false).dialogue).toBe("balanced");
+    expect(startingChoices({ ...stale, dialogue: "brand" }, plain, false).dialogue).toBe("claude");
   });
 
   it("shows what will be applied and the voice by its name, with nothing to confirm", () => {
@@ -786,11 +786,11 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(html).toContain("About 30 s of dialogue, 15 s of breathing room and 255 s of narration");
     expect(html).toContain("ElevenLabs · June");
     expect(html).toContain('href="/brands/b#playbook"');
-    const off = render({ values: { ...values, playbook: false, dialogue: "balanced" } });
+    const off = render({ values: { ...values, playbook: false, dialogue: "claude" } });
     expect(off).toContain("Not used");
     expect(off).not.toContain("as this brand prefers");
-    expect(off).toContain("About 75 s of dialogue, 15 s of breathing room and 210 s of narration");
-    expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "balanced" } })).toContain("Set one up");
+    expect(off).toContain("As the story needs: nothing is set.");
+    expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "claude" } })).toContain("Set one up");
   });
 
   it("shows what the brand's videos taught where it says nothing itself, with the switch to leave it out (#531)", () => {
@@ -835,12 +835,16 @@ describe("the balance of one video (#514)", () => {
     renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], learned: [], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
 
   it("offers simple choices the server accepts, each with its film on screen as long as its dialogue is heard", () => {
-    expect(BALANCES.map((b) => b.label)).toEqual(["Mostly narration", "Balanced", "More from the footage"]);
-    for (const { mix } of BALANCES) {
+    expect(BALANCES.map((b) => b.label)).toEqual(["Claude decides", "Mostly narration", "More from the footage"]);
+    // Left to Claude no split is sent, and a brand's own numbers are left out (#622).
+    expect(balanceFor("claude", null, null)).toEqual({ ok: true, mix: null });
+    const left = buildStartRequest(choices({ balance: balanceFor("claude", { mix: brandMix }, null) }));
+    expect(left.ok && left.request.mix).toBeNull();
+    for (const { mix } of BALANCES.slice(1)) {
       expect(mixProblem(mix)).toBeNull();
-      expect(mix.pictures!.dialogue * 3).toBe(mix.dialogueSeconds);
+      expect(mix!.pictures!.dialogue * 3).toBe(mix!.dialogueSeconds);
     }
-    expect(BALANCES[0].mix).toEqual(STARTER_PLAYBOOK.mix);
+    expect(BALANCES[1].mix).toEqual(STARTER_PLAYBOOK.mix);
   });
 
   it("is the brand's, a simple one or the numbers typed for it, and says what is wrong with those", () => {

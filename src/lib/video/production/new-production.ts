@@ -1,6 +1,6 @@
 /**
- * A new, empty Edit Studio production (#150): a footage workflow at the
- * assembly stage, formatted as an Instagram Reel or a YouTube 16:9 video
+ * A new, empty Edit Studio production (#150): a hybrid workflow, so it can
+ * also be narrated (#622), at the assembly stage, formatted as an Instagram Reel or a YouTube 16:9 video
  * (#282), with the tracks the Studio
  * page edits. It is pure, so the page and the tests make productions the same
  * way, and the store's admission stays the only judge of what is valid.
@@ -89,7 +89,7 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
     name,
     brandId,
     styleProfileId: null,
-    workflow: "footage",
+    workflow: "hybrid",
     usageIntent: "commercial",
     revision: 0,
     stage: "assembly",
