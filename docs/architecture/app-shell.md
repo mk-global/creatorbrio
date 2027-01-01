@@ -13,7 +13,7 @@ The visual language they follow is in [../design/design-c.md](../design/design-c
 | `/projects` | Every project, with search, this brand or all brands, a format filter, sorting, and sheet or list view | Its filters and view |
 | `/templates` | Every template, with **Use template** and delete | Nothing |
 | `/brands`, `/brands/new`, `/brands/[id]` | Brand cards, and the brand editor, with the brand's narration voice (#366), voice comparison and [Video Playbook](video-playbook.md) (#512) | The draft being edited |
-| `/settings` | Whether Claude Code, image generation and web search for research are set up, whether the Video Studio answers, where your data is and what leaves this computer | Nothing |
+| `/settings` | Whether Claude Code, image generation and web search for research are set up, whether the Video Studio answers, where your data is and what leaves this computer | The key your own Claude connects with ([workspace.md](workspace.md#the-persons-own-claude)) |
 | `/carousel/[id]` | The editor | The editor's view state; the project lives on the server |
 | `/carousel/[id]/research` | A project's research ([research.md](research.md#the-research-screen)) | The direction being edited; the research lives on the server |
 | `/studio` | The Video Studio ([video-studio-page.md](video-studio-page.md)) | Unchanged by the shell |

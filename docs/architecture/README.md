@@ -48,6 +48,7 @@ flowchart LR
 | Production store | Durable Video Studio productions: an append-only journal with content-addressed documents, committed by a compare-and-swap that holds across processes, with recovery | `src/lib/video/production/store/` |
 | Production API | The Video Studio's only write path: authority for a person (the local human key for API clients, or with no credential a request from the app's own page, #493) and for agent runs (a per-run token), strict request parsing, typed errors | `src/lib/video/production/api/`, `src/app/api/video/` |
 | Media library | Imports media by path into read-only content-addressed copies and prepares preview files as durable jobs | `src/lib/video/media/` |
+| Workspace | Everything the app keeps, as Claude finds, opens, looks at and saves it, with versions; served as tools with a key to the person's own Claude (#630) | `src/lib/workspace/`, `src/lib/claude-session/` |
 | App shell and screens | The persistent sidebar and the Home, Projects, Templates, Brands, Settings and New project screens; project formats over one carousel engine; brands loaded once for every screen | `src/app/(app)/`, `src/components/app/`, `src/lib/formats.ts` |
 | Video Studio page | The `/studio` editor: opens without pairing or a key on this computer (#493), imports media by path, previews a production against one clock, edits it one change set at a time with undo and redo, and exports a verified Reel; it owns no state and calls only the Production API | `src/app/(app)/studio/`, `src/components/studio/`, `src/lib/video/studio/` |
 | Automatic production | Turns one instruction, brand and format into a verified video; reconciles incrementally so only work whose inputs changed runs, within a per-production model budget (#283) | `src/lib/video/autopilot/` |
@@ -86,6 +87,7 @@ The details are in [creative-workflow.md](creative-workflow.md).
 - [design-decisions.md](design-decisions.md): why the system is shaped this way, and the trade-offs.
 - [design-agent.md](design-agent.md): how the chat route runs the Design Agent, how it reaches the app, and the configuration it inherits.
 - [carousel-export.md](carousel-export.md): carousel export formats and availability, how slides become PNGs and a native PDF, and the native PDF's limits.
+- [workspace.md](workspace.md): the workspace: how Claude finds, opens, looks at and saves everything CreatorBrio keeps, versions, and connecting your own Claude.
 - [app-shell.md](app-shell.md): the app shell and its screens, project formats, the path from an idea to the editor, and their browser test; the visual language is [../design/design-c.md](../design/design-c.md).
 - [video-production-store.md](video-production-store.md): the Video Studio production store: layout, commit protocol, concurrency and crash guarantees, recovery.
 - [video-media-registry.md](video-media-registry.md): the Video Studio media registry and asset ledger: import by path, derived preview files and their jobs, HDR proxies.

@@ -4,6 +4,8 @@ import Link from "next/link";
 import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus, type DesignAgentStatus } from "@/components/app/useAppStatus";
 import { useStudioStatus } from "@/components/app/useStudioStatus";
+import { Command } from "@/components/settings/Command";
+import { ConnectClaude } from "@/components/settings/ConnectClaude";
 import { ENVIRONMENT_FILE_LIST } from "@/lib/provider-secrets";
 
 function Row({ id, title, status, children }: { id?: string; title: string; status?: React.ReactNode; children: React.ReactNode }) {
@@ -81,14 +83,10 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   );
 }
 
-function Command({ children }: { children: string }) {
-  return <code className="mt-2 block overflow-x-auto rounded-lg bg-ink px-4 py-3 font-mono text-[13.5px] whitespace-nowrap text-white">{children}</code>;
-}
-
 /**
- * Whether everything is working, and where work is kept (#175). Read-only:
+ * Whether everything is working, and where work is kept (#175). Apart from that connection read-only:
  * the statuses come from the app itself, and nothing here shows a path, a
- * key or a token.
+ * key or a token, apart from the key a person makes for their own Claude, once.
  */
 export default function SettingsPage() {
   const status = useAppStatus();
@@ -130,6 +128,9 @@ export default function SettingsPage() {
           ) : (
             <p>Designing by chat runs Claude Code on this computer, with your own Claude account. CreatorBrio checks that it can be found, not that you are signed in.</p>
           )}
+        </Row>
+        <Row id="connect-claude" title="Your own Claude">
+          <ConnectClaude />
         </Row>
         <Row
           id="design-agent"
@@ -302,6 +303,10 @@ export default function SettingsPage() {
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about
             the film on screen, and the names, descriptions and example words of graphics in your library to Claude through Claude Code; for a video about a topic, the web is searched as it is for research. Each new automatic video is also directed once, without being asked: that sends what a review sends, with the names and descriptions of the looks and editing techniques of your Creative Library, of its graphics when one is asked for, and the brand&apos;s Video Playbook, and it costs at most US$3 of the video&apos;s budget. It is done again only if an edit or a stop of yours overtakes it before it is done. A video made from your own footage is also watched by CreatorBrio before it is finished: small still pictures of the draft, how loud it is and what a review sends, the names and lengths of music files in your library included, go to Claude, up to three times for each video and again each time a look, or a request it makes, fails, or an edit, an undo or a stop of yours overtakes it, whether or not the watching in Media Library is paused. Narration text goes to ElevenLabs only when you choose an
             ElevenLabs voice, for a video or for a sample you prepare in Brands.
+          </p>
+          <p>
+            When you connect your own Claude, what it finds, opens and looks at here goes to Claude through your Claude Code: your work, your brands, what your library knows, and the notes, lines and still pictures of your footage. Pages and
+            pictures it asks for by their address are fetched from this computer.
           </p>
           <p>Fonts for slides load from Google Fonts.</p>
         </Row>

@@ -45,6 +45,38 @@ function dropNonText(html: string): string {
     .replace(/<(script|style|template|noscript|svg|iframe|object)\b[\s\S]*?(<\/\1\s*>|$)/gi, " ");
 }
 
+/** What a page says of itself for previews: these stand in its head also where the page itself shows nothing without a script. */
+export interface PageCard {
+  title: string;
+  description: string;
+  site: string;
+  author: string;
+  published: string;
+  /** The address of its preview picture, as the page gives it. */
+  picture: string;
+}
+export function pageCard(html: string): PageCard {
+  const meta = new Map<string, string>();
+  for (const [tag] of html.slice(0, 2_000_000).matchAll(/<meta\b[^>]{0,8000}>/gi)) {
+    const of = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
+    const key = of("(?:property|name|itemprop)");
+    const value = of("content");
+    if (key && value) {
+      const k = (key[1] ?? key[2]).toLowerCase();
+      if (!meta.has(k)) meta.set(k, textOf(value[1] ?? value[2] ?? ""));
+    }
+  }
+  const first = (...keys: string[]) => keys.map((k) => meta.get(k)).find((v) => v) ?? "";
+  return {
+    title: first("og:title", "twitter:title"),
+    description: first("og:description", "twitter:description", "description"),
+    site: first("og:site_name", "application-name"),
+    author: first("author", "article:author", "twitter:creator"),
+    published: first("article:published_time", "og:updated_time", "date"),
+    picture: first("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"),
+  };
+}
+
 const BLOCK = /<(h[1-6]|p|li)\b[^>]*>([\s\S]*?)(?=<\/\1\s*>|<(?:h[1-6]|p|li)\b|$)/gi;
 
 export function extractText(html: string): ExtractedText {
@@ -78,6 +110,19 @@ export function extractPlainText(body: string): ExtractedText {
     .join("\n");
   const truncated = full.length > MAX_SOURCE_TEXT_CHARS;
   return { title: "", text: truncated ? full.slice(0, MAX_SOURCE_TEXT_CHARS) : full, truncated };
+}
+
+/** The addresses a page links to, each once, with the words of its link. */
+export function linksOf(html: string, base: string): Array<{ text: string; url: string }> {
+  const found = new Map<string, string>();
+  for (const [, quoted, single, words] of dropNonText(html).matchAll(/<a\b[^>]{0,4000}?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]{0,4000}>([\s\S]{0,4000}?)<\/a\s*>/gi)) {
+    const href = decodeEntities(quoted ?? single ?? "").trim();
+    if (!URL.canParse(href, base)) continue;
+    const url = new URL(href, base);
+    url.hash = "";
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.href !== base && !found.get(url.href)) found.set(url.href, textOf(words).slice(0, 120));
+  }
+  return [...found].map(([url, text]) => ({ text, url }));
 }
 
 /** The delimiters of an untrusted page block; page text can never contain them. */

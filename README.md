@@ -64,6 +64,7 @@ The same idea is being extended to video: one production that you can edit by ha
 | Review and arrange | **Works.** Live preview in a sandboxed frame, an Instagram safe-zone overlay, full-window preview, drag to reorder, five undo steps per slide, delete, rename and duplicate. |
 | Recover an unfinished design | **Works.** If a design stops, the slides it saved are kept, Export waits for you to accept them, and **Continue** makes only the missing ones. |
 | Projects and templates | **Works.** Home shows recent work and templates for the current brand; Projects lists every project with search, a format filter and sorting. Save a project as a template and start new projects from it. |
+| Work from your own Claude Code | **Early.** Settings, **Your own Claude**, gives one line for a terminal. Your Claude Code can then find, open and look at everything CreatorBrio keeps (work, brands, libraries and described footage) and save documents, pictures, carousels, motion graphics and thumbnails back as versions you can go back to. It cannot publish, buy or delete ([docs/architecture/workspace.md](./docs/architecture/workspace.md)). |
 | Captions and hashtags | **Works.** The agent writes them on request; the editor shows them with copy buttons but does not edit them. |
 | Export | **Works.** **Instagram · PNG ZIP** at exact pixel sizes (or one PNG for a one-slide carousel) and **LinkedIn · PDF**, printed natively so its text can be selected and searched. A slide the PDF cannot print faithfully is refused with the reason, not flattened into a picture. |
 | Edit a video by hand (Video Studio) | **Early.** Import by file path, preview with sound, move, trim, split and delete clips, hold a frame of a video and move gently over a still, add titles, lower thirds and typed captions, undo and redo, lay your own music under a narrated video, and export an MP4 checked against Instagram's Reel requirements or, for 16:9, a 1920x1080 YouTube profile. Verified with synthetic media only. |
@@ -215,6 +216,8 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set in the environment or in an environment file, and the CLI of a run already going is sent the stop when one appears (SIGTERM, then SIGKILL after 5 seconds).
   The CLI ends the tool processes it runs when it exits on SIGTERM, but a process the agent detaches or starts in a new session can outlive the stop, so the contained profile is the isolation boundary.
   To keep a key, use the contained profile; otherwise remove the key ([docs/architecture/design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile), [docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment)).
+- **Your own Claude.** When you connect it in Settings, what it finds, opens and looks at goes to Anthropic through your Claude Code: your work, your brands, what your library knows, and the notes, lines and still pictures of your footage.
+  Pages and pictures it asks for by address are fetched from this computer ([docs/architecture/workspace.md](docs/architecture/workspace.md)).
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
@@ -274,6 +277,7 @@ The preview and the export are compiled from the same timeline by the same compi
 More detail:
 
 - [docs/architecture/README.md](docs/architecture/README.md): goals, components and boundaries.
+- [docs/architecture/workspace.md](docs/architecture/workspace.md): how Claude finds, opens and saves everything the app keeps.
 - [docs/architecture/creative-workflow.md](docs/architecture/creative-workflow.md) and [visual-director.md](docs/architecture/visual-director.md): planning, the Creative Brief, retries, limits and the image lifecycle.
 - [docs/architecture/design-agent.md](docs/architecture/design-agent.md): how the design agent runs and reaches the app.
 - [docs/architecture/carousel-export.md](docs/architecture/carousel-export.md): export formats, how slides are printed, and the effects the native PDF refuses.
