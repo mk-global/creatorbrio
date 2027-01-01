@@ -302,10 +302,14 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
     expect(spotsOf(await pixels(video, at(range.startFrame + 1))).red).toBeDefined();
   });
 
-  it("holds the last picture a recording itself holds for long, whatever length the file tells (#627)", { timeout: 240_000 }, async () => {
+  it.each([
     // As a screen recording ends: nothing moves any more, so there is no later picture, but the file counts its time as picture.
-    const file = path.join(root, "recording.mp4");
-    await ffmpeg(["-i", registry.originalPath(tail), "-an", "-c", "copy", "-bsf:v", "setts=duration=if(eq(N\\,89)\\,7/TB\\,DURATION)", file]);
+    ["a recording that itself holds it for long, whatever length the file tells", "recording.mp4", ["-an", "-c", "copy", "-bsf:v", "setts=duration=if(eq(N\\,89)\\,7/TB\\,DURATION)"]],
+    // A file without an index, whose one keyframe is at its beginning.
+    ["a transport stream, which cannot be searched by time", "stream.ts", ["-f", "lavfi", "-i", "sine=d=10", "-map", "0:v", "-map", "1:a", "-c:v", "copy", "-c:a", "aac"]],
+  ])("holds the last picture of %s (#627)", { timeout: 240_000 }, async (_, name, options) => {
+    const file = path.join(root, name);
+    await ffmpeg(["-i", registry.originalPath(tail), ...options, file]);
     const held = (await registry.importPath(file)).record;
     await jobs.enqueue(held.mediaId);
     await jobs.idle();
@@ -315,7 +319,7 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
     for (const c of clips) c.source = { mediaId: held.mediaId, inUs: 5_000_000, outUs: 5_000_000 + Math.round((c.duration * 1e6) / FPS) };
     const others = tail;
     tail = held;
-    const video = await planOf(doc).then((plan) => exported(plan, "recording")).finally(() => (tail = others));
+    const video = await planOf(doc).then((plan) => exported(plan, name.split(".")[0])).finally(() => (tail = others));
     expect(await frames(video)).toBe(160);
     // What was on screen at five seconds: the last picture, from just before three, give or take two of its 90.
     expect(far(spotsOf(await pixels(video, at(10))).red, { x: RED.x + (STEP * 88) / 3 + SIZE / 2, y: RED.y + SIZE / 2 })).toBeLessThanOrEqual((2 * STEP) / 3);
@@ -334,10 +338,10 @@ describe.skipIf(MISSING)(`a treated picture is the same in the preview and the e
   });
 });
 
-it("reads when a film's last picture begins from its pictures, and takes what it is not told as anywhere (#627)", () => {
-  const said = (times: string[], start = "0.000000") => lastPicture(JSON.stringify({ packets: times.map((pts_time) => ({ pts_time })), format: { start_time: start } }));
+it("reads when a film's last picture begins from its pictures, and the keyframe it is read from (#627)", () => {
+  const said = (times: [string, string][], start = "0.000000") => lastPicture(JSON.stringify({ packets: times.map(([pts_time, flags]) => ({ pts_time, flags })), format: { start_time: start } }));
   // In the order they are stored, which is not the order they are shown in.
-  expect(said(["2.000000", "2.933333", "2.900000"])).toBe(2_933_333);
-  expect(said(["11.000000"], "10.000000")).toBe(1_000_000);
-  expect([said([]), lastPicture("{}"), lastPicture(JSON.stringify({ packets: [{}] }))]).toEqual([0, 0, 0]);
+  expect(said([["2.000000", "K__"], ["2.933333", "___"], ["2.900000", "___"]])).toEqual({ us: 2_933_333, keyUs: 2_000_000 });
+  expect(said([["11.000000", "___"]], "10.000000")).toEqual({ us: 1_000_000, keyUs: null });
+  for (const none of ["{}", JSON.stringify({ packets: [] }), JSON.stringify({ packets: [{}] })]) expect(lastPicture(none)).toEqual({ us: 0, keyUs: null });
 });

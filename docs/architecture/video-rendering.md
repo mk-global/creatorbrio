@@ -214,7 +214,7 @@ Its frames repeat on one machine and may differ slightly between graphics chips 
 
 **Picture and sound.** One FFmpeg graph cuts, rotates, scales and crops the originals, holds and moves over stills, converts HLG and PQ to BT.709, composites at 4:4:4 with the overlay converted explicitly to BT.709, and subsamples once to 4:2:0.
 A clip, or the rest of one after a transition, that begins where its film has only sound left shows the film's last picture (#627).
-The executor reads from each film when the last picture its clips may reach begins, and opens only a clip that begins after that from the keyframe before; every other clip is opened as it always was.
+The executor reads from each film when the last picture its clips may reach begins, and opens only a clip that begins after that at that picture's own keyframe; every other clip is opened as it always was.
 It encodes with libx264 at the profile's settings, bitexact flags and fixed threads.
 The delivery file of the same plan is the same from run to run only while the film stays under the profile's bitrate cap (`-maxrate`, `-bufsize`): once the cap is reached, x264 on several threads does not repeat itself, although the frames it is given do.
 A track made of several clips, or with gaps, is put back on the frame grid after its pieces are joined, because joining them leaves microsecond timestamps that made the track end a frame early.

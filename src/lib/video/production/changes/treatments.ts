@@ -19,22 +19,34 @@ function lookOf(edit: PictureEdit): string {
   return canonicalJson(look);
 }
 
+/** An edit as it lies on one scene, or on one clip that is in none: what it is, and where on the clips there. */
+interface Lying {
+  edit: PictureEdit;
+  as: string;
+}
+
 /** The edits that lie on each scene's picture, and on each clip that is in no scene, in the order they are drawn. One that is on nothing lies nowhere. */
-function lying(doc: Production): { scenes: Map<string, PictureEdit[]>; loose: Map<string, PictureEdit[]> } {
-  const out = { scenes: new Map<string, PictureEdit[]>(), loose: new Map<string, PictureEdit[]>() };
+function lying(doc: Production): { scenes: Map<string, Lying[]>; loose: Map<string, Lying[]> } {
+  const out = { scenes: new Map<string, Lying[]>(), loose: new Map<string, Lying[]>() };
   const found = findEdits(doc);
   const plain = backgroundClips(doc);
   const shots = shotsOf(doc).map((s) => s.clip).filter((c) => !plain.has(c.id));
-  // A transition lies on both of its shots, and an effect on every picture it is drawn on.
-  const on = new Map<PictureEdit, PictureClip[]>([
-    ...found.transitions.map(({ edit, into, after }): [PictureEdit, PictureClip[]] => [edit, [into.clip, ...(after ? [after.clip] : [])]]),
-    ...found.effects.map(({ edit, shot, startFrame, durationFrames }): [PictureEdit, PictureClip[]] => [edit, shot ? [shot.clip] : shots.filter((c) => c.start < startFrame + durationFrames && startFrame < c.start + c.duration)]),
+  /** Where it lies on a clip, counted from the clip itself, so that a scene that only moves in the video is the same. */
+  type Place = { clip: PictureClip; at: string };
+  const on = new Map<PictureEdit, Place[]>([
+    // A transition lies on both of its shots, and an effect on every picture it is drawn on.
+    ...found.transitions.map(({ edit, into, after }): [PictureEdit, Place[]] => [edit, [{ clip: into.clip, at: "in" }, ...(after ? [{ clip: after.clip, at: "out" }] : [])]]),
+    ...found.effects.map(({ edit, shot, startFrame, durationFrames }): [PictureEdit, Place[]] => [
+      edit,
+      shot ? [{ clip: shot.clip, at: `${startFrame - shot.clip.start}+${durationFrames}` }] : shots.filter((c) => c.start < startFrame + durationFrames && startFrame < c.start + c.duration).map((clip) => ({ clip, at: "" })),
+    ]),
   ]);
-  const put = (map: Map<string, PictureEdit[]>, key: string, edit: PictureEdit) => void map.set(key, [...(map.get(key) ?? []), edit]);
+  const put = (map: Map<string, Lying[]>, key: string, edit: PictureEdit, places: Place[]) =>
+    void map.set(key, [...(map.get(key) ?? []), { edit, as: [lookOf(edit), ...places.map(({ clip, at }) => `${clip.id}:${at}`).sort()].join("\n") }]);
   for (const edit of doc.timeline.picture ?? []) {
-    const clips = on.get(edit) ?? [];
-    for (const id of new Set(clips.flatMap((c) => c.sceneId ?? []))) put(out.scenes, id, edit);
-    for (const clip of clips) if (clip.sceneId === undefined) put(out.loose, clip.id, edit);
+    const places = on.get(edit) ?? [];
+    for (const id of new Set(places.flatMap((p) => p.clip.sceneId ?? []))) put(out.scenes, id, edit, places.filter((p) => p.clip.sceneId === id));
+    for (const place of places) if (place.clip.sceneId === undefined) put(out.loose, place.clip.id, edit, [place]);
   }
   return out;
 }
@@ -54,12 +66,12 @@ export function keptPictures(before: Production, after: Production, keeps: (scen
   const whole = (doc: Production) => new Map((doc.timeline.picture ?? []).map((e) => [e.id, canonicalJson({ ...e, by: null })]));
   const [stored, next] = [whole(before), whole(after)];
   const untouched = (e: PictureEdit) => stored.has(e.id) && stored.get(e.id) === next.get(e.id);
-  const changed = (a: readonly PictureEdit[] = [], b: readonly PictureEdit[] = []) => {
-    const [looksA, looksB] = [a.map(lookOf), b.map(lookOf)];
+  const changed = (a: readonly Lying[] = [], b: readonly Lying[] = []) => {
+    const [there, here] = [a, b].map((list) => new Set(list.map((l) => l.as)));
     // What only came or went with the cut is no change to it; what was set is.
-    if (a.some((e, i) => !looksB.includes(looksA[i]) && !untouched(e)) || b.some((e, i) => !looksA.includes(looksB[i]) && !untouched(e))) return true;
+    if (a.some((l) => !here.has(l.as) && !untouched(l.edit)) || b.some((l) => !there.has(l.as) && !untouched(l.edit))) return true;
     // Nor may what stays be drawn in another order.
-    return looksA.filter((l) => looksB.includes(l)).join() !== looksB.filter((l) => looksA.includes(l)).join();
+    return a.filter((l) => here.has(l.as)).map((l) => l.as).join() !== b.filter((l) => there.has(l.as)).map((l) => l.as).join();
   };
   const scenes = (before.storyboard?.scenes ?? []).flatMap((scene): KeptPicture[] => {
     const why = changed(was.scenes.get(scene.id), is.scenes.get(scene.id)) ? keeps(scene) : null;

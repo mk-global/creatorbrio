@@ -151,28 +151,36 @@ function sourceFiles(options: ExecuteOptions): { audio: Map<string, AudioSourceF
 /**
  * Notes where the last picture of each film begins (#627): a film's sound may go on after it, or a recording hold it for
  * long, and a clip that begins well after it gives FFmpeg no picture to hold. Read from the pictures themselves, from the
- * keyframe before its latest clip ends to just after, because the length a container tells may be its longest stream's. Zero where it cannot be read, and
- * every clip of that film is then opened as if there were none.
+ * keyframe before its latest clip ends to just after, because the length a container tells may be its longest stream's.
+ * A file without an index (a transport stream) may not give that keyframe; all its packets are then gone through, where a
+ * clip goes on past its pictures. What cannot be read is taken as no picture, and its clips are opened from the keyframe before.
  */
 async function noteLastPictures(plan: RenderPlan, files: ReadonlyMap<string, VideoSourceFile>, signal: AbortSignal): Promise<void> {
-  const from = new Map<string, number>();
-  for (const l of plan.video) if (l.kind === "video") from.set(l.mediaId, Math.max(from.get(l.mediaId) ?? 0, (l.sourceInUs ?? 0) + Math.ceil((l.durationFrames * 1_000_000) / plan.canvas.fps)));
-  for (const [mediaId, until] of from) {
+  const ends = new Map<string, number>();
+  for (const l of plan.video) if (l.kind === "video") ends.set(l.mediaId, Math.max(ends.get(l.mediaId) ?? 0, (l.sourceInUs ?? 0) + Math.ceil((l.durationFrames * 1_000_000) / plan.canvas.fps)));
+  for (const [mediaId, until] of ends) {
     const file = files.get(mediaId);
     if (!file) continue;
-    const args = ["-v", "error", "-print_format", "json", "-select_streams", "V:0", "-read_intervals", `${(until / 1_000_000).toFixed(6)}%${(until / 1_000_000 + 1).toFixed(6)}`, "-show_entries", "packet=pts_time:format=start_time", fileUrl(file.path)];
-    const said = await runTool("ffprobe", args, { timeoutMs: 60_000, maxStdout: 64 * 1024 * 1024, signal }).catch(() => null);
-    signal.throwIfAborted();
-    file.lastPictureUs = said ? lastPicture(said.stdout) : 0;
+    const read = async (interval: string[]) => {
+      const args = ["-v", "error", "-print_format", "json", "-select_streams", "V:0", ...interval, "-show_entries", "packet=pts_time,flags:format=start_time", fileUrl(file.path)];
+      const said = await runTool("ffprobe", args, { timeoutMs: 60_000, maxStdout: 64 * 1024 * 1024, signal }).catch(() => null);
+      signal.throwIfAborted();
+      return said && lastPicture(said.stdout);
+    };
+    const near = await read(["-read_intervals", `${(until / 1_000_000).toFixed(6)}%${(until / 1_000_000 + 1).toFixed(6)}`]);
+    const found = near && (near.keyUs !== null || near.us >= until) ? near : ((await read([])) ?? near);
+    file.lastPicture = found ?? { us: 0, keyUs: null };
   }
 }
 
-/** When the last of the pictures ffprobe names begins, in microseconds from the file's start; zero when it names none. Exported for tests. */
-export function lastPicture(stdout: string): number {
-  const { packets, format } = JSON.parse(stdout) as { packets?: Array<{ pts_time?: string }>; format?: { start_time?: string } };
+/** The last of the pictures ffprobe names, in microseconds from the file's start, with the keyframe it is read from; zero when it names none. Exported for tests. */
+export function lastPicture(stdout: string): { us: number; keyUs: number | null } {
+  const { packets, format } = JSON.parse(stdout) as { packets?: Array<{ pts_time?: string; flags?: string }>; format?: { start_time?: string } };
   const start = Number(format?.start_time ?? 0) || 0;
-  const last = (packets ?? []).reduce((most, p) => Math.max(most, Number(p.pts_time ?? NaN) || 0), 0);
-  return last > 0 ? Math.max(0, Math.round((last - start) * 1_000_000)) : 0;
+  const times = (packets ?? []).flatMap(({ pts_time, flags }) => (Number.isFinite(Number(pts_time ?? NaN)) ? [{ us: Math.max(0, Math.round((Number(pts_time) - start) * 1_000_000)), key: flags?.startsWith("K") ?? false }] : []));
+  const last = times.reduce((most, t) => Math.max(most, t.us), 0);
+  const keys = times.filter((t) => t.key).map((t) => t.us);
+  return { us: last, keyUs: keys.length > 0 ? keys.reduce((most, us) => Math.max(most, us), 0) : null };
 }
 
 /** Parses FFmpeg's `-progress` key=value stream. */

@@ -98,8 +98,8 @@ export interface VideoSourceFile {
   /** Absolute path of the original. */
   path: string;
   input: PlanInput;
-  /** When the last of its pictures that a clip may reach begins (#627); there may be later ones no clip reaches. */
-  lastPictureUs?: number;
+  /** The last of its pictures that a clip may reach (#627), there may be later ones no clip reaches: when it begins, and the keyframe it is read from, null where that was not found. */
+  lastPicture?: { us: number; keyUs: number | null };
 }
 
 
@@ -179,9 +179,10 @@ const held = (frames: number) => [`tpad=stop_mode=clone:stop=${frames}`, `trim=e
  * The input options and first filters that open a video at a source time as SDR: its frames from there, or, `held`, the
  * one frame on screen then. With `late` there may be no frame from there on, only sound (#627): the last one before is
  * then shown, as it is where a clip runs into that part, because a layer of no frames cannot be joined to the others.
+ * It is opened at that picture's own keyframe, because a file without an index does not find the one before a time.
  */
-function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, sourceInUs: number, fps: number, held: boolean, late = false): { options: string[]; steps: string[] } {
-  const openAt = Math.max(0, sourceInUs - PREROLL_US);
+function sourceInput(input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, sourceInUs: number, fps: number, held: boolean, late?: { keyUs: number | null }): { options: string[]; steps: string[] } {
+  const openAt = Math.max(0, Math.min(sourceInUs, late?.keyUs ?? Infinity) - PREROLL_US);
   const shiftUs = sourceInUs - openAt + SELECT_TOLERANCE_US;
   const options: string[] = [];
   const steps: string[] = [];
@@ -211,7 +212,7 @@ export const momentInput = (input: Pick<PlanInput, "dynamicRange" | "display" | 
 export const stretchInput = (input: Pick<PlanInput, "dynamicRange" | "display" | "rotation">, fromUs: number, fps: number) => sourceInput(input, fromUs, fps, false);
 
 /** The filters that turn one layer's input into exactly its clip's frames, placed on the canvas, as yuva444p BT.709. */
-function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input, lastPictureUs = Infinity }: VideoSourceFile): { options: string[]; chain: string } {
+function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input, lastPicture }: VideoSourceFile): { options: string[]; chain: string } {
   const { width, height, fps } = plan.canvas;
   const { placement } = layer;
   const ints = [layer.durationFrames, placement.scaledWidth, placement.scaledHeight, placement.offsetX, placement.offsetY];
@@ -238,7 +239,7 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, { input,
   }
   const sourceInUs = layer.sourceInUs;
   if (sourceInUs === undefined || !Number.isSafeInteger(sourceInUs) || sourceInUs < 0) throw new GraphError("a video layer has no valid source time");
-  const late = !heldFrame && sourceInUs > lastPictureUs;
+  const late = !heldFrame && lastPicture && sourceInUs > lastPicture.us ? lastPicture : undefined;
   const { options, steps } = sourceInput(input, sourceInUs, fps, heldFrame, late);
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }

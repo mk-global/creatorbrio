@@ -312,6 +312,24 @@ describe("transitions and effects on a scene that is not the actor's to change (
     expect(outcome(doc, [mine, warm])).toBe("applied");
   });
 
+  it("keeps a look on the very shot, frames and cut of a held scene where it lies, though it is the same look", () => {
+    const doc = produced();
+    const part = (clipId: string, from: number, seconds: number): PictureEdit => ({ ...over(clipId, "scene-1", "part"), over: { clip: { clipId, sceneId: "scene-1" }, from, seconds } });
+    const cut = (clipId: string): PictureEdit => ({ ...into(clipId, "scene-1"), id: "cut" });
+    doc.timeline.picture = [part("clip-a", 0, 0.5), cut("clip-b")];
+    const moves: PictureEdit[][] = [[part("clip-b", 0, 0.5), cut("clip-b")], [part("clip-a", 0.5, 0.5), cut("clip-b")], [part("clip-a", 0, 1), cut("clip-b")], [part("clip-a", 0, 0.5), cut("clip-a")]];
+    for (const edits of moves) expect(outcome(doc, edits)).toBe("applied");
+    sceneOf(doc, "scene-1").status = "approved";
+    for (const edits of moves) {
+      expect(outcome(doc, edits)).toBe("scope:forbidden");
+      expect(outcome(doc, edits, "agent")).toBe("scope:out_of_scope");
+      expect(outcome(doc, edits, "user")).toBe("applied");
+    }
+    expect(outcome(doc, [...doc.timeline.picture, over("clip-d", "scene-3")])).toBe("applied");
+    sceneOf(doc, "scene-1").status = "locked";
+    for (const edits of moves) expect(outcome(doc, edits, "user")).toBe("scope:forbidden");
+  });
+
   it("holds an agent to approved and made scenes unless its scope names them, and never counts film as made by hand against it", () => {
     const doc = video().current;
     expect(outcome(doc, [over("clip-c", "scene-2")], "agent")).toBe("applied");
