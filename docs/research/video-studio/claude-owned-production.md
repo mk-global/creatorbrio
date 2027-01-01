@@ -13,6 +13,7 @@ How it works now is in [Claude makes the video](../../architecture/video-directo
 **Objectives.** Replace the way new videos are made, keep what the studio does well, and let a person work with Claude in the app as they would outside it.
 **Scope.** Making and editing videos: architecture, server, Studio pages, tests.
 **Not in scope.** Making any video, narration, music, thumbnail or picture; removing automatic production.
+**Tickets.** #622 is the whole of it and has no constituent tickets. What it leaves open is [#621](https://github.com/mk-global/creatorbrio/issues/621) (real videos and their comparison), [#624](https://github.com/mk-global/creatorbrio/issues/624) (removing automatic production) and [#625](https://github.com/mk-global/creatorbrio/issues/625) (a video without the web).
 
 **Earlier records this one starts from:** the assessment of 2027-01-01 (#620, its record not merged when this was written), [videos worth finishing](videos-worth-finishing.md) (#576), [creative direction](creative-direction.md) (#553) and [autonomous video production](autonomous-video-production.md) (#272).
 
@@ -68,6 +69,31 @@ Measured in #620 on stored records of two automatic runs, and not measured again
 - The cost the CLI reports goes on counting when a session is resumed. Adding it up again each time would have charged the person's allowance several times.
 - A draft of a stretch is not normalised as an export is, and was refused for its loudness by the check of exports.
 
+## What an independent review of the first version found
+
+Four reviewers who had not built it read it before it was finished: one for editing, one for the work and its money, one as the filmmaker who would use the tools, one as the creator who would use the page.
+They found it did what was decided, and that much of it broke as soon as two were editing.
+
+| Found | Now |
+|---|---|
+| A part written again laid a second copy of a clip the person had moved, filled the gap of one they had trimmed, and brought back one they had deleted | Clips are known by what they say or show |
+| Recording the final voice lost every finer adjustment made before it | Carried over, or named as lost |
+| A change made in the minute Claude was preparing a part was overwritten | Refused, and Claude looks again |
+| A take that was paid for and came back unusable was bought again at each try | Never asked for twice |
+| What a stretch had used was forgotten when it was stopped or the server ended | Kept with every answer |
+| A message that reached a broken connection counted as read | It waits until Claude has answered after it |
+| A few words out of a sentence of the person's could allow a change they had not asked for | Whole sentences only |
+| A finding once answered stayed answered when it became worse | The answer holds for what was found |
+| A must without a figure was never asked about | Asked once, and answered where the person can read it |
+| The thumbnail library, the creator's pictures, kept versions and lessons were out of reach | Tools of their own |
+| Claude could not help with a video made by hand that had no footage | It can choose some |
+| The footage screen still limited a choice to what one call of automatic production reads | It opens with every film that is ready |
+
+Writing the tests for these found three more: a video waiting for the plan never went on when the limit had passed already, the version a finished video leaves behind was never kept because its name was refused without a word, and other pictures over film without sound failed without saying why.
+
+**What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
+Nearly everything that was wrong lay between two authors, or between an action and the record of it.
+
 ## What remains, and why
 
 | Still a limit | Why |
@@ -78,6 +104,7 @@ Measured in #620 on stored records of two automatic runs, and not measured again
 | An allowance, and the plan only | It is the person's money |
 | No shell and no files | It reads text from strangers |
 | Claude cannot hear | No model it has can. It is given words and loudness |
+| What it knows could leave through an address it is talked into reading | It needs the web to research. It has no secrets to lose, and what it does know is in the [limits](../../architecture/video-director.md#limits). [#625](https://github.com/mk-global/creatorbrio/issues/625) |
 
 ## What was removed
 
@@ -85,8 +112,8 @@ Of the way a new video is made: the fixed order of steps, the fixed amount of re
 
 Of the code: nothing yet.
 Automatic production is about 23,000 lines and stays while videos depend on it.
-What replaces it for new videos is about 4,700 lines, because the library, the voice, the change sets and the renderer were there already and are used as they are.
-It can be removed when no video needs it, and that is a decision of its own.
+What replaces it for new videos is about 6,000 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+It can be removed when no video needs it, and that is a decision of its own ([#624](https://github.com/mk-global/creatorbrio/issues/624)).
 
 ## Verification
 
@@ -97,6 +124,7 @@ It can be removed when no video needs it, and that is a decision of its own.
 - The independent acceptance of this record is the audit and review of its pull request.
 
 **Not verified:** a real video from beginning to end; a session of hours; a real plan limit; a library of many seasons; how a narrator's voice sounds; whether the videos are good.
+All of these wait for the founder's first videos ([#621](https://github.com/mk-global/creatorbrio/issues/621)).
 
 ## Left out of this record
 
