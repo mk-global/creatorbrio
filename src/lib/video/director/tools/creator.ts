@@ -140,7 +140,7 @@ const versions: Tool = {
     if (!label) throw new ToolRefusal(`There is no version "${back}".`);
     const theirs = await desk.othersSince(labels[label].revision);
     if (theirs !== null) await theyAsked(desk, asked, "Going back over what they changed since", theirs);
-    await desk.restore(label, `${DIRECTOR_RUN_PREFIX}back-${randomUUID()}`);
+    await desk.restore(label, `${DIRECTOR_RUN_PREFIX}back-${randomUUID()}`, state);
     return `The video is what it was as "${back}".\n\n${videoInWords(await desk.doc())}`;
   },
 };

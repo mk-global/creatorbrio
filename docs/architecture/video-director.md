@@ -100,18 +100,25 @@ Each clip is known by what it says or shows, so when a part is revised, written 
 | They cut a picture in two, or held a frame of it | The pieces stay together in its place |
 | They cut a take or a caption | It is laid whole, because its words are timed by the voice, and Claude is told to say so. A pause inside a line does the same and lasts |
 | They changed a take or its captions, and the line is no longer there | It goes with its words, and Claude is told to say so |
-| They took a clip out | It stays out |
-| They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in |
+| They took a clip out | It stays out, whatever moves in the part, and is known by what it said or showed and not by a name another clip may have by now |
+| They put something else in a clip's place | That is what is shown there |
+| They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in. Where its part is shorter than it is, it is shorter for as long as that is so, which is told, and has the length they gave it again when there is room |
+| Everything after a place moved, because they held a frame there | The parts that moved whole are as they were laid, and Claude's |
 | Claude changed a clip of theirs because they asked | It is laid again as theirs, as if they had changed it themselves |
-| They renamed the part | The name stays |
+| They renamed the part, or made it by hand | The name stays |
+| They wrote down differently what the film says | Their words stay for as long as that is what is played |
 | Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over when the part is revised, or said to be lost. Writing the part whole replaces it |
 | The part was changed while Claude prepared it | Nothing is laid, and Claude is told to look again |
 
-When everything has its place, `settle` makes room: of two clips of a track that would lie over each other, the earlier one ends sooner or the later one begins later, narration is never cut for anything else, and every such change of something of the person's is told.
+When everything has its place, `settle` makes room: of two clips of a track that would lie over each other, the earlier one ends sooner or the later one begins later, and every such change of something of the person's is told.
+Narration is never cut for anything else: a take that would be said over another is where its line belongs again.
+What had no room left was taken out by nobody, and is laid again with its part.
 So no edit of theirs can make a part, or the narration of a whole video, impossible to lay again.
-`tests/director-together.test.ts` cuts parts at random with the Studio's own edits and holds it to that.
+`tests/director-together.test.ts` cuts parts at random with the Studio's own edits, undoes and redoes, while lines are added and change places, and holds it to that (`CREATORBRIO_TEST_CUTS` sets how many videos).
 
-Which version of a part is on the timeline is told from what is there: this very state, or the one it is most like.
+How a part was laid and whose its things are is written down before the change itself is kept, so a stop in between forgets nothing.
+
+Which version of a part is on the timeline is told from everything that is in it, also what Claude did not lay: this very state, or the one it is most like.
 So after an undo Claude goes on from what the person went back to.
 
 A clip laid again stays the person's because the engine lets an agent say so (`insertClip` with `theirs`), for a clip of theirs that the same change set took out and nothing else, and never over HTTP.
@@ -125,9 +132,10 @@ There is no limit to the number of parts and no structure they have to follow.
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
 - The video's name is theirs when they gave it, and Claude's to better when it was only taken from what they asked for.
-- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards.
-- It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo.
-  That holds for clips, lines, markers, transitions and effects, and for what they took out.
+- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards, and so is what is as Claude laid it and only moved together with its part.
+- A transition or an effect of theirs that is drawn on nothing after a change of Claude's is named in the answer.
+- It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo, also where that was an undo of Claude's own change.
+  That holds for clips, lines, markers, transitions and effects, for the name of a part that would be taken out, and for what they took out.
 - In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
 - Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way, and for going back they must have said it after their last change. In a video made by hand that has no footage yet, Claude may choose some.
 - What they say counts as read only once Claude has answered after it. Until then it is given again.
@@ -160,7 +168,7 @@ A check says what was found, when, and on what evidence. **It never changes the 
 |---|---|
 | Claude | An allowance for the video, counted at API prices although the plan pays: the starting budget the founder approved for the length, and the one for the longest video when the length is left open. The CLI is given what is left of it as its own limit. What a stretch uses is estimated with every answer and put right when the CLI says what it was, so a stop or a crash forgets nothing but the answer that was under way |
 | Draft voices | Free, on this computer |
-| The video's own voice | Only through `record_final_voice`, within the person's characters. In a video made by hand there are none until the person allows some under "What Claude may use", because nobody showed them a price, and a start over HTTP that does not ask for narration has none either. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
+| The video's own voice | Only through `record_final_voice`, within the person's characters, and only when laying it was tried first and would be possible. In a video made by hand there are none until the person allows some under "What Claude may use", because nobody showed them a price, and a start over HTTP that does not ask for narration has none either. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
 | Renders | The same video is never rendered twice |
 
 ## API
@@ -178,6 +186,7 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 ## Limits
 
+- A clip that Claude laid outside any part, or alone in one, and that moved because the person held a frame before it, counts as moved by them. Claude then needs their words to change it.
 - That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
 - A session the CLI lost is replaced only with the last try, about twelve minutes after the first.
 - Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.

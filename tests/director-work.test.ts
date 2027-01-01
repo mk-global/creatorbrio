@@ -250,9 +250,12 @@ describe("stopping and going on", () => {
     await ws.begin({}, { allowanceUsd: 2 });
     const held = await settled("held");
     expect(held).toMatchObject({ held: { code: "allowance" }, spent: { usd: 2, allowanceUsd: 2 } });
-    await ws.directors.say(ID, "Go on.", {}, ORIGIN);
+    await ws.directors.say(ID, "Go on.", {}, "http://127.0.0.1:3999");
     expect(claude.requests).toHaveLength(1);
-    await expect(ws.directors.goOn(ID, ORIGIN)).rejects.toMatchObject({ code: "invalid" });
+    const { cap } = (await ws.files.read(ID))!.narration;
+    await expect(ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 5_000 })).rejects.toMatchObject({ code: "invalid" });
+    // What started nothing changed nothing but what was said: not what is allowed, nor where the tools are.
+    expect(await ws.files.read(ID)).toMatchObject({ narration: { cap }, origin: ORIGIN });
     await ws.directors.goOn(ID, ORIGIN, { allowanceUsd: 10 });
     await vi.waitFor(() => expect(claude.requests).toHaveLength(2));
     await settled("waiting");

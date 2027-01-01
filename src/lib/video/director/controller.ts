@@ -153,14 +153,11 @@ export class Directors {
   async say(productionId: string, text: string, context: DirectorMessage["context"], origin: string): Promise<void> {
     const record = await this.mine(productionId);
     const message: DirectorMessage = { id: randomUUID(), from: "person", text, at: this.deps.now(), ...(context && Object.keys(context).length > 0 ? { context } : {}), waiting: true };
-    await this.deps.files.update(productionId, (r) => {
-      r.messages.push(message);
-      r.origin = origin;
-    });
+    await this.deps.files.update(productionId, (r) => void r.messages.push(message));
     if (this.working.has(productionId)) return;
     // What holds the work is not lifted by words: the message waits with it.
     if (record.state === "held" && (record.held?.code === "plan_limit" || record.held?.code === "allowance")) return;
-    await this.go(productionId);
+    await this.go(productionId, null, origin);
   }
 
   async stop(productionId: string): Promise<void> {
@@ -181,8 +178,8 @@ export class Directors {
   async goOn(productionId: string, origin: string, more: { allowanceUsd?: number; narrationCharacters?: number } = {}): Promise<void> {
     const record = await this.mine(productionId);
     if (more.allowanceUsd !== undefined && (!Number.isFinite(more.allowanceUsd) || more.allowanceUsd <= record.spent.usd || more.allowanceUsd > MAX_BUDGET_USD)) throw new DirectorRefused("invalid", `The allowance must be more than what is used and at most $${MAX_BUDGET_USD}.`);
+    if (record.state === "held" && record.held?.code === "allowance" && (more.allowanceUsd ?? record.spent.allowanceUsd) - record.spent.usd < LEAST_CAP_USD) throw new DirectorRefused("invalid", "Allow this video more first.");
     await this.deps.files.update(productionId, (r) => {
-      r.origin = origin;
       if (more.allowanceUsd !== undefined) r.spent.allowanceUsd = more.allowanceUsd;
       if (more.narrationCharacters === undefined || more.narrationCharacters === r.narration.cap) return;
       r.narration.cap = more.narrationCharacters;
@@ -193,8 +190,7 @@ export class Directors {
       if ((await this.deps.files.read(productionId))?.state === "working") return;
       await work.done; // It rests already and is only putting its things away.
     }
-    if (record.state === "held" && record.held?.code === "allowance" && (more.allowanceUsd ?? record.spent.allowanceUsd) - record.spent.usd < LEAST_CAP_USD) throw new DirectorRefused("invalid", "Allow this video more first.");
-    await this.go(productionId, record.state === "waiting" || record.state === "finished" ? PRESSED : GO_ON);
+    await this.go(productionId, record.state === "waiting" || record.state === "finished" ? PRESSED : GO_ON, origin);
   }
 
   async view(productionId: string): Promise<DirectorView | null> {

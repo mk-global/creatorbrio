@@ -116,6 +116,57 @@ describe("the creative library", () => {
   });
 });
 
+describe("a change of the person's between Claude's look and its step", () => {
+  const card = (id: string) => ({ part: { id, title: id, beats: [{ card: id, seconds: 2 }, { card: `${id} too`, seconds: 2 }] } });
+  const byHand = async (...ops: unknown[]) => {
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    expect((await ws.store.apply(ID, { id: `hand-${Math.random().toString(36).slice(2)}`, baseRevision: loaded.state.history.current.revision, at: new Date().toISOString(), by: "user", summary: "x", ops: ops as never })).status).toBe("applied");
+  };
+
+  it("is not undone by going back to a version", async () => {
+    const { call } = await begin();
+    await call("write_part", card("one"));
+    await call("versions", { keep: "safe" });
+    await call("write_part", card("two"));
+    const journal = ws.store.journal.bind(ws.store);
+    let once = true;
+    ws.store.journal = async (...args) => {
+      const read = await journal(...args);
+      if (once) {
+        once = false;
+        await byHand({ op: "renameProduction", name: "Theirs" });
+      }
+      return read;
+    };
+    expect(await call("versions", { back_to: "safe" })).toContain("somebody else is changing the video");
+    expect(await ws.doc()).toMatchObject({ name: "Theirs" });
+  });
+
+  it("is theirs when they took something out just after Claude's own step, and Claude's step is its own when it could not be written down", async () => {
+    const { call } = await begin();
+    await call("write_part", card("one"));
+    const clips = async () => (await ws.doc()).timeline.tracks.flatMap((t) => t.clips.map((c) => ({ id: c.id, duration: c.duration })));
+    const [first, second] = await clips();
+    const end = ws.store.endRun.bind(ws.store);
+    ws.store.endRun = async (...args) => {
+      const ended = await end(...args);
+      ws.store.endRun = end;
+      await byHand({ op: "removeClip", clipId: second.id, ripple: false });
+      return ended;
+    };
+    expect(await call("edit_timeline", { why: "Shorter", ops: [{ op: "trimClip", clipId: first.id, edge: "out", toFrame: 30 }] })).toContain("Done");
+    expect(await call("write_part", card("one"))).toContain("was taken out on the timeline by the person and stays out");
+    // Nothing is changed that is not on record.
+    const write = ws.files.writePart.bind(ws.files);
+    ws.files.writePart = async () => Promise.reject(new Error("no room"));
+    const before = await clips();
+    await call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: first.id, ripple: false }] });
+    ws.files.writePart = write;
+    expect(await clips()).toEqual(before);
+  });
+});
+
 describe("what the person adds while Claude works", () => {
   it("is there when it is listed or named, without a new session", async () => {
     const { call } = await begin();

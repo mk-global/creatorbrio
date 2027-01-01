@@ -50,17 +50,34 @@ export interface LaidThing {
   gone?: TakenOut;
 }
 
+/** A clip of the person's that has less room in its part now than they gave it. */
+export interface Shortened {
+  /** What it was shortened to (`shapeOf`): changed since, it is as they changed it. */
+  as: string;
+  /** Frames from where it begins now to where it began. */
+  from: number;
+  /** As they made it. */
+  clip: NewClip;
+}
+
 /** What a part was laid as. */
 export interface LaidAs {
   title: string;
   frames: number;
   things: LaidThing[];
+  /** Theirs that have less room than they gave them, by clip: they have it again when there is room. */
+  shortened?: Record<string, Shortened>;
 }
+
+/** A clip whatever its place and whoever made it, as its digest. */
+export const shapeOf = ({ provenance: _by, ...clip }: NewClip & { provenance?: unknown }): string => (void _by, createHash("sha256").update(canonicalJson({ ...clip, start: 0 })).digest("hex").slice(0, 16));
 
 interface KeptPart extends LaidAs {
   input: unknown;
   /** The part on the timeline as it was laid (`realizationDigest`). */
   laid: string;
+  /** Everything that was in it then, also what Claude did not lay: by this the version that is there is known. */
+  clips: Record<string, Marks>;
 }
 
 /** One thing of a part with what became of it. */
@@ -75,6 +92,8 @@ export interface SinceLaid {
   /** Where the part was laid, whatever was moved over its edges since; null when nothing is where it was. */
   slot: { start: number; end: number } | null;
   title: string;
+  /** Clips of theirs that were shortened for want of room, as they made them. */
+  whole: ReadonlyMap<string, Clip>;
 }
 
 export interface RememberedPart {
@@ -85,7 +104,8 @@ export interface RememberedPart {
 
 const inPart = (doc: Production, partId: string) => new Map(clipsOf(doc).flatMap(({ track, clip }) => (clip.sceneId === partId ? [[clip.id, { clip, track: track.id }] as const] : [])));
 
-async function keep(desk: Desk, doc: Production, partId: string, kept: KeptPart): Promise<void> {
+async function keep(desk: Desk, doc: Production, partId: string, part: Omit<KeptPart, "clips">): Promise<void> {
+  const kept: KeptPart = { ...part, clips: Object.fromEntries([...inPart(doc, partId)].map(([id, { clip }]) => [id, marksOf(clip)])) };
   await desk.deps.files.writePart(desk.productionId, realizationDigest(doc, partId), kept);
   await desk.deps.files.addVersion(desk.productionId, partId, kept);
 }
@@ -97,13 +117,14 @@ export async function rememberPart(desk: Desk, doc: Production, partId: string, 
 
 /** How well what is on the timeline fits a version of its part; 0 and less is not at all. */
 function fits(kept: KeptPart, there: ReturnType<typeof inPart>): number {
-  return kept.things.reduce((sum, c) => {
-    const now = there.get(c.id);
-    if (!now) return c.gone ? sum : sum - 0.25;
+  const unknown = [...there.keys()].filter((id) => !(id in kept.clips)).length;
+  return Object.entries(kept.clips).reduce((sum, [id, had]) => {
+    const now = there.get(id);
+    if (!now) return sum - 0.25;
     const marks = marksOf(now.clip);
-    if (marks.what !== c.marks.what) return sum - 0.5;
-    return sum + 0.5 + (Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] === c.marks[k]).length / 10;
-  }, 0);
+    if (marks.what !== had.what) return sum - 0.5;
+    return sum + 0.5 + (Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] === had[k]).length / 10;
+  }, unknown * -0.25);
 }
 
 /** How the part that is there now was written: this very state, or else the version it is most like, the later of two alike. */
@@ -127,17 +148,29 @@ async function keptPart(desk: Desk, doc: Production, partId: string): Promise<Ke
 }
 
 /** A part's things with who took out what is not there: a person, unless Claude's own step is on record for it. */
-const withGone = (kept: KeptPart, there: ReturnType<typeof inPart>): LaidThing[] =>
-  kept.things.map(({ gone, ...thing }) => (there.has(thing.id) ? thing : { ...thing, gone: gone ?? { by: "person" as const, clip: thing.id } }));
+function withGone(kept: KeptPart, there: ReturnType<typeof inPart>): LaidThing[] {
+  const named = new Set(kept.things.filter((t) => !t.gone).map((t) => t.id));
+  return kept.things.map(({ gone, ...thing }): LaidThing => {
+    if (!gone) return there.has(thing.id) ? thing : { ...thing, gone: { by: "person", clip: thing.id } };
+    // It is back when its clip is, and not when another thing of the part has that name by now.
+    const back = named.has(gone.clip) ? undefined : there.get(gone.clip);
+    return back && marksOf(back.clip).what === thing.marks.what ? { ...thing, id: gone.clip } : { ...thing, gone };
+  });
+}
 
-/** After Claude changed clips itself: what it took out is known as its own doing. */
-export async function rememberAdjusted(desk: Desk, before: Production, after: Production): Promise<void> {
+/**
+ * After Claude changed clips itself: what it took out is known as its own
+ * doing. Where clips only gave way to others (`room`), nobody took them out,
+ * and they are laid again with the part. `but` are parts that were written.
+ */
+export async function rememberAdjusted(desk: Desk, before: Production, after: Production, { room = false, but = new Set() }: { room?: boolean; but?: ReadonlySet<string> } = {}): Promise<void> {
   for (const { id } of after.storyboard?.scenes ?? []) {
-    if (!before.storyboard?.scenes.some((s) => s.id === id) || realizationDigest(before, id) === realizationDigest(after, id)) continue;
+    if (but.has(id) || !before.storyboard?.scenes.some((s) => s.id === id) || realizationDigest(before, id) === realizationDigest(after, id)) continue;
     const kept = await keptPart(desk, before, id);
     if (!kept) continue;
     const [was, now] = [inPart(before, id), inPart(after, id)];
-    const things = withGone(kept, was).map((t): LaidThing => (was.has(t.id) && !now.has(t.id) ? { ...t, gone: { by: "claude", clip: t.id } } : t));
+    const went = (t: LaidThing) => was.has(t.id) && !now.has(t.id) && !t.gone;
+    const things = withGone(kept, was).flatMap((t): LaidThing[] => (!went(t) ? [t] : room ? [] : [{ ...t, gone: { by: "claude", clip: t.id } }]));
     await keep(desk, after, id, { ...kept, things });
   }
 }
@@ -147,17 +180,29 @@ export async function rememberAdjusted(desk: Desk, before: Production, after: Pr
 /**
  * The clips that are the person's, each with the change set that made it
  * theirs: those they made or changed last, and those Claude changed since as
- * they asked (`taken`). This is the only answer to whose a clip is; everything
- * that changes the video, or lays it again, asks here.
+ * they asked (`taken`). What is as Claude laid it, and only moved together
+ * with its part when they changed something before it, is not. This is the only
+ * answer to whose a clip is; everything that changes the video, or lays it
+ * again, asks here.
  */
 export async function theirClips(desk: Desk, doc: Production): Promise<Map<string, string>> {
   const { taken = {} } = await desk.record();
-  return new Map(
-    clipsOf(doc).flatMap(({ clip: { id, provenance } }) => {
+  const all = clipsOf(doc);
+  const out = new Map(
+    all.flatMap(({ clip: { id, provenance } }) => {
       const by = provenance.by === "user" ? provenance.changeSetId : taken[provenance.changeSetId]?.[id];
       return by === undefined ? [] : [[id, by] as const];
     })
   );
+  const parts = new Set(all.flatMap(({ clip }) => (out.has(clip.id) && clip.sceneId !== undefined ? [clip.sceneId] : [])));
+  for (const id of parts) {
+    const part = await partNow(desk, doc, id);
+    if (!part) continue;
+    const asLaid = part.things.filter((t) => t.now && t.now.moved === 0 && t.now.changed.size === 0);
+    // One alone may have been moved by itself: that cannot be told from its part being moved.
+    if (asLaid.length > 1) for (const t of asLaid) out.delete(t.id);
+  }
+  return out;
 }
 
 const linesIn = (doc: Production) => new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -230,32 +275,46 @@ export async function rememberTaken(desk: Desk, before: Production, after: Produ
   });
 }
 
+type ThingThere = LaidThing & { now: Omit<NonNullable<ThingNow["now"]>, "theirs"> | null };
+
+/** A part as it was laid, with what is there of it now; null when it is not known how it was laid. */
+async function partNow(desk: Desk, doc: Production, id: string): Promise<(Omit<SinceLaid, "things"> & { things: ThingThere[] }) | null> {
+  const kept = await keptPart(desk, doc, id);
+  if (!kept) return null;
+  const whole = new Map<string, Clip>();
+  for (const { clip } of clipsOf(doc)) {
+    const short = kept.shortened?.[clip.id];
+    if (short && shapeOf(clip) === short.as) whole.set(clip.id, { ...short.clip, start: clip.start + short.from, provenance: clip.provenance } as Clip);
+  }
+  const clips = new Map([...inPart(doc, id)].map(([clipId, there]) => [clipId, { ...there, clip: whole.get(clipId) ?? there.clip }] as const));
+  // Where most of them still are is where the part begins.
+  const origins = new Map<number, number>();
+  for (const t of kept.things) {
+    const origin = clips.has(t.id) ? clips.get(t.id)!.clip.start - t.at : null;
+    if (origin !== null) origins.set(origin, (origins.get(origin) ?? 0) + 1);
+  }
+  const start = [...origins].sort((a, b) => b[1] - a[1])[0]?.[0];
+  return {
+    things: withGone(kept, clips).map((t): ThingThere => {
+      const there = clips.get(t.id);
+      if (!there || start === undefined) return { ...t, now: null };
+      const marks = marksOf(there.clip);
+      const changed = new Set((Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] !== t.marks[k]));
+      return { ...t, now: { ...there, moved: there.clip.start - t.at - start, changed } };
+    }),
+    slot: start === undefined ? null : { start, end: start + kept.frames },
+    title: kept.title,
+    whole,
+  };
+}
+
 /** What was done to the video's parts on the timeline since they were laid. */
 export async function sinceLaid(desk: Desk, doc: Production): Promise<Map<string, SinceLaid>> {
   const out = new Map<string, SinceLaid>();
   const theirs = await theirClips(desk, doc);
   for (const { id } of doc.storyboard?.scenes ?? []) {
-    const kept = await keptPart(desk, doc, id);
-    if (!kept) continue;
-    const clips = inPart(doc, id);
-    // Where most of them still are is where the part begins.
-    const origins = new Map<number, number>();
-    for (const t of kept.things) {
-      const origin = clips.has(t.id) ? clips.get(t.id)!.clip.start - t.at : null;
-      if (origin !== null) origins.set(origin, (origins.get(origin) ?? 0) + 1);
-    }
-    const start = [...origins].sort((a, b) => b[1] - a[1])[0]?.[0];
-    out.set(id, {
-      things: withGone(kept, clips).map((t): ThingNow => {
-        const there = clips.get(t.id);
-        if (!there || start === undefined) return { ...t, now: null };
-        const marks = marksOf(there.clip);
-        const changed = new Set((Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] !== t.marks[k]));
-        return { ...t, now: { ...there, moved: there.clip.start - t.at - start, changed, theirs: theirs.has(t.id) } };
-      }),
-      slot: start === undefined ? null : { start, end: start + kept.frames },
-      title: kept.title,
-    });
+    const part = await partNow(desk, doc, id);
+    if (part) out.set(id, { ...part, things: part.things.map((t) => ({ ...t, now: t.now && { ...t.now, theirs: theirs.has(t.id) } })) });
   }
   return out;
 }
@@ -381,8 +440,16 @@ export function standsNow(clip: { start: number; duration: number }, thing: { fr
  */
 export function withChanges(fresh: NewClip, thing: ThingNow, slotStart: number, fps: FrameRate, spoken: boolean): { clip: NewClip; lost: string[] } {
   const { clip: was, moved, changed, theirs } = thing.now!;
-  let clip = fresh;
   const lost: string[] = [];
+  // They put something else in its place: that is what is shown, for as long.
+  if (theirs && changed.has("what")) {
+    const { provenance: _by, ...other } = was;
+    void _by;
+    const stands = spoken ? { start: fresh.start + moved, duration: was.duration } : standsNow(was, { from: slotStart + thing.at, duration: thing.duration }, fresh);
+    if (stands) return { clip: { ...lasting(other, stands.duration, fps), start: stands.start }, lost };
+    return { clip: { ...other, start: fresh.start, duration: Math.min(was.duration, fresh.duration) } as NewClip, lost: ["where it begins and ends"] };
+  }
+  let clip = fresh;
   const cut = changed.has("place");
   if (theirs && !spoken && (cut || moved !== 0)) {
     const stands = standsNow(was, { from: slotStart + thing.at, duration: thing.duration }, fresh);

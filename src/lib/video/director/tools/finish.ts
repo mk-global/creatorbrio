@@ -26,9 +26,9 @@ import { DIRECTOR_LIMITS, type Fact } from "../types";
 import { Narrator } from "../voice";
 import { rememberedPart } from "../remember";
 import { ChangedMeanwhile, partStates, prepare, type Written } from "../write";
-import { layParts } from "./cut";
+import { layParts, rehearseParts } from "./cut";
 import { stretchOnSheets } from "./footage";
-import { inputOf, picture, words, type Answer, type Tool } from "./tool";
+import { ASKED, inputOf, picture, words, type Answer, type Tool } from "./tool";
 
 const secs = (frames: number, doc: Pick<Production, "format">) => (frames / doc.format.fps).toFixed(1);
 
@@ -36,7 +36,7 @@ const recordFinalVoice: Tool = {
   name: "record_final_voice",
   description:
     'Records the narration in the video\'s own voice and lays every part again in its timing. Do it when the words are settled: this voice may be paid for, and each different line is paid once. With "only_price" it says what it would take and records nothing.',
-  input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "Only these parts; all of them when left out." }, only_price: { type: "boolean" } }),
+  input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "Only these parts; all of them when left out." }, only_price: { type: "boolean" }, they_asked: ASKED }),
   doing: (a) => (a.only_price ? null : "Recording the narration in the video's own voice"),
   async run(desk, args) {
     const r = new Reading();
@@ -67,6 +67,9 @@ const recordFinalVoice: Tool = {
     const charges = NARRATION_ENGINE_CHARGES[own.engine!];
     if (price) return charges ? `${cost} characters are not recorded yet; the person allows ${Math.max(0, left)} more for this video.` : "This voice costs nothing.";
     if (charges && cost > left) throw new ToolRefusal(`Nothing was recorded. It needs ${cost} characters of the paid voice and the person allows ${Math.max(0, left)} more for this video. Tell them so, or shorten the narration.`);
+    const asked = typeof args.they_asked === "string" ? { asked: args.they_asked } : {};
+    // Nothing is paid for that could not be laid.
+    if (charges && cost > 0) await rehearseParts(desk, await Promise.all(parts.map((p) => prepare(desk, doc, readPart(p.input)))), asked);
     for (const [i, beat] of all.entries()) {
       if (desk.signal.aborted) throw new ToolRefusal("The work was stopped. What was recorded is kept.");
       try {
@@ -82,7 +85,7 @@ const recordFinalVoice: Tool = {
       written = [];
       for (const p of parts) written.push(await prepare(desk, doc, readPart(p.input)));
       try {
-        told = await layParts(desk, "Recorded the narration", written, parts.map((p) => p.input));
+        told = await layParts(desk, "Recorded the narration", written, parts.map((p) => p.input), asked);
         break;
       } catch (error) {
         // The person changed a part meanwhile: laid again as it is now. What was recorded is there.

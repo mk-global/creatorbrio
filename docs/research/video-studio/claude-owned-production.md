@@ -125,8 +125,18 @@ So there is one record now, which every tool asks, and nothing else says whose a
 The random test had missed it because its two voices spoke at the same pace and Claude never changed anything of the person's in it.
 With both put right it found one more fault by itself, a fade longer than the clip it was on, and then none in 250 videos at three paces.
 
+The third audit refused it.
+Something the person took out was kept under the name its clip would have had, and when Claude added a line, another clip got that name.
+A picture they had cut to 50 frames became one of 7, and a line they had taken out came back.
+The random test had passed 250 videos because it always laid the same lines in the same places: it repeated what its author had thought of.
+The reviewer's own, which moved lines, held frames and undid, broke it within minutes, and now is part of ours.
+Ours found two more once it could do the same: a line said over another because its part came first, and a caption that had given way and was then told as taken out by the person.
+Three things had been taken for each other: what the person changed, what only moved along with it, and what had given way for want of room.
+Each is told apart now, and the final narration is paid for only after laying it was tried.
+
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
+A random test is as good as what it may do: ask what it never does before believing that it finds nothing.
 And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
 Where two people can do anything in any order, a list of cases is never finished: what must always hold is worth more, and so is a test that looks for what breaks it.
 
@@ -148,7 +158,7 @@ Of the way a new video is made: the fixed order of steps, the fixed amount of re
 
 Of the code: nothing yet.
 Automatic production is about 23,000 lines and stays while videos depend on it.
-What replaces it for new videos is about 7,200 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+What replaces it for new videos is about 7,300 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
 It can be removed when no video needs it, and that is a decision of its own ([#624](https://github.com/mk-global/creatorbrio/issues/624)).
 
 ## Verification

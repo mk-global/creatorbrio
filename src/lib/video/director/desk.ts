@@ -6,7 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 
-import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
 import type { JournalEntry, LoadedProduction, MutationResult, ProductionStore } from "@/lib/video/production/store";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import type { FilmHearing } from "@/lib/video/media/film-hearing";
@@ -66,6 +66,10 @@ export interface EditOptions {
   back?: () => ReadonlySet<string>;
   /** What went or was replaced: a clip with that id is another one from now on; `build` fills it. */
   released?: () => ReadonlySet<string>;
+  /** Parts that go and have a name the person gave them; `build` fills it. */
+  named?: () => ReadonlySet<string>;
+  /** Keeps what has to be known of this change, before the change itself is kept: a stop in between forgets nothing. */
+  record?: (before: Production, after: Production) => Promise<void>;
 }
 
 const TRIES = 6;
@@ -217,7 +221,10 @@ export class Desk {
         .apply(this.productionId, { id, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops })
         .then(async (made) => {
           // Before the change is kept: what was theirs is never forgotten to a stop in between.
-          if (made.status === "applied") await rememberTaken(this, doc, made.production, ops, id, options.released?.() ?? new Set());
+          if (made.status === "applied") {
+            await rememberTaken(this, doc, made.production, ops, id, options.released?.() ?? new Set());
+            await options.record?.(doc, made.production);
+          }
           return made;
         })
         .catch((error: unknown) => ({ status: "error" as const, error }));
@@ -229,17 +236,27 @@ export class Desk {
         const issues = "issues" in applied ? applied.issues.slice(0, 8).map((i) => `${i.path}: ${i.message}`) : [];
         throw new ToolRefusal(`Nothing was changed. ${issues.length > 0 ? issues.join("; ") : "The video could not be stored"}.`);
       }
-      const { generation } = ended;
+      const { generation, production: after } = ended;
       // What others did before this edit has still to be told, and is told without this edit.
       const { seenGeneration } = await this.record();
       if (this.told === state.generation || (this.told === null && seenGeneration === state.generation)) this.told = generation;
       if (seenGeneration === state.generation) await this.deps.files.update(this.productionId, (r) => void (r.seenGeneration = Math.max(r.seenGeneration, generation)));
-      const after = await this.doc();
       if (after.name !== doc.name) await this.deps.files.update(this.productionId, (r) => void (r.named = after.name));
       await this.deps.files.note(this.productionId, "changed", summary);
       return after;
     }
     throw new ToolRefusal("Nothing was changed: the video is being changed by somebody else at this moment. Try again.");
+  }
+
+  /** Refuses what `edit` would refuse, and changes nothing. */
+  async rehearse(summary: string, build: (doc: Production) => Promise<ProductionOp[]>, options: EditOptions = {}): Promise<void> {
+    const doc = await this.doc();
+    const ops = await build(doc);
+    if (ops.length === 0) return;
+    await this.protect(doc, ops, options);
+    const runId = `${DIRECTOR_RUN_PREFIX}rehearsal`;
+    const tried = applyChangeSet(doc, { id: `cs-${randomUUID()}`, baseRevision: doc.revision, at: this.deps.now(), by: "agent", runId, summary: summary.slice(0, 200), ops }, { run: { runId, scope: null } });
+    if (tried.status !== "applied") throw new ToolRefusal(`Nothing was changed. ${"issues" in tried ? tried.issues.slice(0, 8).map((i) => `${i.path}: ${i.message}`).join("; ") : tried.message}.`);
   }
 
   /** Ends a run, which nobody else can change the video before; one that cannot be ended now is ended by the next change. */
@@ -263,7 +280,7 @@ export class Desk {
   }
 
   /** Refuses to change what a person made, unless `asked` is what they said. A change that moves the clips after it changes those too. */
-  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed, back }: EditOptions): Promise<void> {
+  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed, back, named }: EditOptions): Promise<void> {
     const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const theirs = new Set<string>();
@@ -274,6 +291,7 @@ export class Desk {
     const again = allowed?.() ?? new Set<string>();
     const clipOf = (id: string, more = "") => {
       made.add(held.get(id)!);
+      standing.push((d) => clipsOf(d).filter(({ clip }) => clip.id === id).map(({ clip: { provenance: _by, ...clip } }) => (void _by, clip)));
       theirs.add(`the clip "${id}"${more}`);
     };
     for (const op of ops) {
@@ -293,6 +311,7 @@ export class Desk {
       if ("clipId" in op && held.has(op.clipId) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
       if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && written.has(op.lineId)) {
         made.add(written.get(op.lineId)!);
+        standing.push((d) => (d.script?.sections ?? []).flatMap((s) => s.lines).find((l) => l.id === op.lineId)?.text);
         theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
       }
       if (op.op === "setPictureEdits") {
@@ -307,9 +326,14 @@ export class Desk {
       theirs.add(`the cut that took out "${id}"`);
       standing.push((d) => clipsOf(d).some(({ clip }) => clip.id === id));
     }
+    for (const id of named?.() ?? []) {
+      const titleOf = (d: Production) => d.storyboard?.scenes.find((s) => s.id === id)?.title;
+      theirs.add(`the name of the part "${titleOf(doc)}"`);
+      standing.push(titleOf);
+    }
     if (theirs.size === 0) return;
     const when = asked ? await this.saidAt(asked) : null;
-    if (when !== null && (await this.changedAt(doc, made, standing)) <= when) return;
+    if (when !== null && (await this.changedAt(made, standing)) <= when) return;
     if (when !== null) throw new ToolRefusal("Nothing was changed: the person said that before they changed this themselves, so it is not about what they made since. Leave theirs, or ask them.");
     throw new ToolRefusal(
       `Nothing was changed: the person made ${[...theirs].slice(0, 6).join(", ")} themselves. Leave it as it is and work around it. Only if they asked for this change, send they_asked with their own words.`
@@ -333,17 +357,17 @@ export class Desk {
     return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).findLast(({ all }) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)))?.at ?? null;
   }
 
-  /** When the last of these change sets was made, or the last of these things became as it is, in milliseconds. What is longer ago than is kept counts as the oldest step that is, so that older words do not reach over it. */
-  private async changedAt(doc: Production, changeSetIds: ReadonlySet<string>, things: ReadonlyArray<(d: Production) => unknown>): Promise<number> {
+  /** When the last of these change sets was made, or somebody else than Claude last changed one of these things, also by an undo, in milliseconds. What is longer ago than is kept counts as the oldest step that is, so that older words do not reach over it. */
+  private async changedAt(changeSetIds: ReadonlySet<string>, things: ReadonlyArray<(d: Production) => unknown>): Promise<number> {
     const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
     if (journal.status !== "ok") return 0;
     const at = (e: JournalEntry) => Date.parse(e.document.updatedAt);
     const last = journal.entries.at(-1);
     const oldest = last && last.event.kind !== "create" ? at(last) : 0;
     const since = things.map((of) => {
-      const now = JSON.stringify(of(doc));
-      const other = journal.entries.findIndex((e) => JSON.stringify(of(e.document)) !== now);
-      return other <= 0 ? oldest : at(journal.entries[other - 1]);
+      const values = journal.entries.map((e) => JSON.stringify(of(e.document)));
+      const theirs = journal.entries.find((e, i) => i + 1 < values.length && values[i] !== values[i + 1] && !ownStep(e));
+      return theirs ? at(theirs) : oldest;
     });
     const steps = [...changeSetIds].map((id) => journal.entries.find((e) => e.event.id === id));
     return Math.max(0, ...since, ...steps.map((e) => (e ? at(e) : oldest)));
@@ -388,10 +412,9 @@ export class Desk {
     return journal.entries.some((e) => e.document.revision <= revision) ? null : 0;
   }
 
-  /** Makes the video what it was under a name, as one step. */
-  async restore(label: string, changeSetId: string): Promise<void> {
+  /** Makes the video what it was under a name, as one step, unless somebody changed it since it was `state`. */
+  async restore(label: string, changeSetId: string, state: LoadedProduction): Promise<void> {
     await this.news();
-    const state = await this.loaded();
     const done = await this.deps.store.restoreLabel(this.productionId, label, { changeSetId, at: this.deps.now() }, { expectedGeneration: state.generation });
     if (done.status !== "applied") throw new ToolRefusal("Nothing was changed: somebody else is changing the video at this moment. Try again.");
     if (this.told === state.generation) this.told = done.generation;

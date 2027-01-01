@@ -49,7 +49,7 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
   const [hasRun, setHasRun] = useState(false);
   useEffect(() => {
     let current = true;
-    Promise.all([readDirected(api, productionId).catch(() => null), api.autopilot(productionId)]).then(
+    Promise.all([readDirected(api, productionId).catch(() => null), api.autopilot(productionId).catch(() => null)]).then(
       ([claude, run]) => current && setHasRun(claude !== null || run !== null),
       () => undefined
     );

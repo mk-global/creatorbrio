@@ -87,13 +87,16 @@ export async function askCritic(desk: Desk, record: DirectorRecord, about: Criti
     ...(watched ? [`THE FINISHED FILE\n${watched.text}`] : []),
     ...(question ? [`THE DIRECTOR ASKS IN PARTICULAR\n${question}`] : []),
   ].join("\n\n");
+  const spent: Array<Promise<void>> = [];
   try {
-    const answer = await desk.deps.caller({ system: SYSTEM[about], schema: ANSWER, input, files: watched?.files ?? new Map(), effort: "medium", signal: desk.signal, used: (call) => void desk.spend(call.estimatedUsd) });
+    const answer = await desk.deps.caller({ system: SYSTEM[about], schema: ANSWER, input, files: watched?.files ?? new Map(), effort: "medium", signal: desk.signal, used: (call) => void spent.push(desk.spend(call.estimatedUsd)) });
     const findings = isRecord(answer) && Array.isArray(answer.findings) ? answer.findings.filter(isRecord) : null;
     if (!findings) throw new ToolRefusal("The second pair of eyes did not answer usably. Ask again, or go on without.");
     return `${String((answer as { verdict?: unknown }).verdict ?? "")}\n${findings.map((f) => `- ${String(f.weight).toUpperCase()} at ${String(f.where)}: ${String(f.what)} Evidence: ${String(f.evidence)}${f.could ? ` Could: ${String(f.could)}` : ""}`).join("\n") || "No findings."}\n\nIt may be wrong: check before you change anything, and keep what you judge better as it is.`;
   } catch (error) {
     if (error instanceof MotionFailure) throw new ToolRefusal(`There was no second opinion: ${error.message}`);
     throw error;
+  } finally {
+    await Promise.all(spent);
   }
 }

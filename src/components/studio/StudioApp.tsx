@@ -206,7 +206,7 @@ function ChooseView({ productionId, onChosen }: { productionId: string; onChosen
   useEffect(() => {
     let current = true;
     const directed = readDirected(api, productionId).catch(() => null);
-    Promise.all([directed, api.autopilot(productionId)]).then(
+    Promise.all([directed, api.autopilot(productionId).catch(() => null)]).then(
       ([claude, run]) => current && onChosen(claude?.brief.task === "make" || (run && (run.active || run.state === "running" || !draftRendered(run))) ? "progress" : "edit"),
       () => current && onChosen("edit")
     );
