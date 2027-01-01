@@ -51,37 +51,20 @@ export default function Home() {
       ? templates.state.items.filter((t) => templateBrandId(t, defaultBrandId) === selectedBrand.id)
       : [];
 
+  // Only the editor's own chat runs on the Design Agent; conversations with Claude do not.
+  const agent = status?.claude.available ? status.designAgent : undefined;
+  const editorChatPaused =
+    agent?.profile === "contained" && !agent.available
+      ? agent.reason
+      : agent?.profile === "legacy" && agent.legacyRefusedForProviderCredentials
+        ? "A provider key is set, and that chat could read the file it is kept in."
+        : null;
+
   if (brandError) return <BrandsUnavailable message={brandError} onRetry={() => void reloadBrands()} />;
 
   return (
     <div className="space-y-14 lg:space-y-20">
       <RestartNotice status={status} />
-      {status?.claude.available && status.designAgent?.profile === "contained" && !status.designAgent.available && (
-        <PageNotice
-          tone="alert"
-          title="The Design Agent can't run on this computer"
-          action={
-            <Link href="/settings#design-agent" className="btn btn-quiet btn-sm">
-              What it needs
-            </Link>
-          }
-        >
-          You can still open, arrange and export existing work. {status.designAgent.reason}
-        </PageNotice>
-      )}
-      {status?.claude.available && status.designAgent?.profile === "legacy" && status.designAgent.legacyRefusedForProviderCredentials && (
-        <PageNotice
-          tone="alert"
-          title="Designing is paused while a provider key is set"
-          action={
-            <Link href="/settings#design-agent" className="btn btn-quiet btn-sm">
-              How to continue
-            </Link>
-          }
-        >
-          You can still open, arrange and export existing work. The default Design Agent could read the file the key is kept in: use the contained Design Agent, or remove the key.
-        </PageNotice>
-      )}
       {status && !status.claude.available && (
         <PageNotice
           tone="alert"
@@ -149,6 +132,20 @@ export default function Home() {
 
       <section aria-labelledby="one-piece">
         <SectionHead id="one-piece" title="Or make one piece yourself" />
+        {editorChatPaused && (
+          <div className="mt-6 max-w-[860px]">
+            <PageNotice
+              title="The chat in the carousel editor is paused"
+              action={
+                <Link href="/settings#design-agent" className="btn btn-quiet btn-sm">
+                  How to turn it on
+                </Link>
+              }
+            >
+              {editorChatPaused} You can still open, arrange and export what you have, and ask Claude above for anything else.
+            </PageNotice>
+          </div>
+        )}
         <div className="mt-8 min-h-[300px]">{selectedBrand && <FormatStage brand={selectedBrand} projects={all} />}</div>
 
         <form

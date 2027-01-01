@@ -4,7 +4,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import type { BrandConfig } from "@/types/brand";
-import { createChatStreamParser, legacyWithProviderCredentialsMessage, type ChatStreamEvent } from "@/lib/chat-stream";
+import { ASK_CLAUDE_INSTEAD, createChatStreamParser, legacyWithProviderCredentialsMessage, type ChatStreamEvent } from "@/lib/chat-stream";
 import { ENVIRONMENT_FILE_LIST, ENVIRONMENT_FILE_NAMES, PROVIDER_SECRET_ENV } from "@/lib/provider-secrets";
 import { stubDirector, typographyPlanFor } from "./helpers/stub-director";
 
@@ -238,6 +238,7 @@ describe("a legacy design run while a provider key is configured (#347)", () => 
       { type: "done", sessionId: null },
     ]);
     expect((events[0] as { message: string }).message).toMatch(/BRAVE_SEARCH_API_KEY and ELEVENLABS_API_KEY are set \(in \.env\.local\)/);
+    expect((events[0] as { message: string }).message).toContain(ASK_CLAUDE_INSTEAD);
     expect(await invocations()).toEqual([]);
     expect(director.requests).toHaveLength(0);
     for (const secret of [KEY, OTHER_KEY]) {

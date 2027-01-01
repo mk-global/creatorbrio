@@ -56,7 +56,7 @@ A provider credential is a setting in `PROVIDER_SECRET_ENV` (`src/lib/provider-s
 While one is configured, `POST /api/chat` refuses every legacy design, whether new, continued (`continueRunId`), resumed (`sessionId`) or retried (`retryRunId`).
 The refusal is `legacy_with_provider_credentials`.
 It comes before anything is planned, like `restart_required`: no Director call, no CLI, no slide changed, and a Continue offer already on the carousel is kept.
-The message names the configured settings, never a value, and says how to go on: use the contained profile (set `CREATORBRIO_DESIGN_AGENT_PROFILE=contained` in `.env.local`, give it its separate sign-in as described under [Contained](#contained), restart CreatorBrio), or remove the key from the environment and from the environment files in the app folder (`.env`, `.env.local` and the `.env.<mode>` and `.env.<mode>.local` files, as the message lists them) and restart.
+The message names the configured settings, never a value, and says how to go on: ask Claude on the Claude page, whose conversations do not run on this agent ([conversations.md](conversations.md)), use the contained profile (set `CREATORBRIO_DESIGN_AGENT_PROFILE=contained` in `.env.local`, give it its separate sign-in as described under [Contained](#contained), restart CreatorBrio), or remove the key from the environment and from the environment files in the app folder (`.env`, `.env.local` and the `.env.<mode>` and `.env.<mode>.local` files, as the message lists them) and restart.
 The contained profile is opt-in; nothing here makes it the default (that is evaluated separately, #364).
 A person with no provider credential sees no change.
 
@@ -92,7 +92,7 @@ That is not a guarantee: a process the agent detaches or starts in a new session
 The legacy profile runs under local trust, so the stop is not an isolation boundary; the contained profile is, and making it the default is evaluated in #364.
 
 `GET /api/status` reports `designAgent.legacyRefusedForProviderCredentials`, a boolean and nothing more: no setting name, file name or value.
-Home and Settings show the explanation and the two ways out.
+Home says that the chat in the carousel editor is paused, beside what it affects, and Settings explains the two ways out (#640).
 The acceptance harness's servers run this route, so they refuse likewise, and its Design-Agent-only arm, which starts the legacy agent outside the server, applies the same check (`eval/acceptance/baseline.ts`).
 The qualification harness's legacy controls run against a stand-in model in a synthetic home and are not subject to it.
 

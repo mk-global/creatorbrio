@@ -668,12 +668,12 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await page.close();
   }, 60_000);
 
-  it("says on Home and Settings that designing is paused only while a provider key refuses the default Design Agent (#347)", async () => {
+  it("says on Home and Settings that the editor's chat is paused, and only that, while a provider key refuses the default Design Agent (#347, #640)", async () => {
     // With no provider key set in the environment this app was started with, the default Design Agent is not refused and nothing is shown.
     const real = await api<{ designAgent: { profile: string; legacyRefusedForProviderCredentials?: boolean } }>("/api/status");
     expect(real.body.designAgent).toEqual({ profile: "legacy", legacyRefusedForProviderCredentials: false });
     const paused = (page: Page) =>
-      page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent ?? "").filter((t) => t.includes("Designing is paused while a provider key is set")));
+      page.$$eval('[role="status"]', (els) => els.map((e) => e.textContent ?? "").filter((t) => t.includes("The chat in the carousel editor is paused")));
     const page = await openPage();
     const settledWithStatus = async (path: string) => {
       const status = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/status");
@@ -684,7 +684,7 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     await settledWithStatus("/");
     expect(await paused(page)).toEqual([]);
     await settledWithStatus("/settings");
-    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Designing paused");
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain("Editor chat paused");
 
     // What the app says while a key is set is staged here: the status such a server answers.
     await page.setRequestInterception(true);
@@ -695,12 +695,16 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
       } else void r.continue().catch(() => undefined);
     });
     await settled(page, "/");
-    await page.waitForFunction(() => [...document.querySelectorAll('[role="alert"]')].some((e) => e.textContent?.includes("Designing is paused while a provider key is set")), { timeout: 10_000 });
+    await page.waitForFunction(() => [...document.querySelectorAll('[role="status"]')].some((e) => e.textContent?.includes("The chat in the carousel editor is paused")), { timeout: 10_000 });
     const shown = await paused(page);
     expect(shown).toHaveLength(1);
-    expect(shown[0]).toMatch(/You can still open, arrange and export existing work\..*contained Design Agent, or remove the key/);
+    expect(shown[0]).toMatch(/A provider key is set.*ask Claude above for anything else/);
+    // It stands with what it is about, below the box for Claude, and nothing on the page is an alert.
+    expect(await page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent).filter(Boolean))).toEqual([]);
+    expect(await page.$eval('section[aria-labelledby="one-piece"]', (e) => e.textContent)).toContain("The chat in the carousel editor is paused");
     await settled(page, "/settings");
-    await page.waitForFunction(() => document.body.innerText.includes("Designing paused"), { timeout: 10_000 });
+    await page.waitForFunction(() => document.body.innerText.includes("Conversations with Claude do not run on it: ask there instead."), { timeout: 10_000 });
+    await page.waitForFunction(() => document.body.innerText.includes("Editor chat paused"), { timeout: 10_000 });
     const text = await page.evaluate(() => document.body.innerText);
     expect(text).toMatch(/Use the contained Design Agent,[\s\S]*cannot read those files/);
     expect(text).toContain("CREATORBRIO_DESIGN_AGENT_PROFILE=contained");
