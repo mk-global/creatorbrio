@@ -74,7 +74,7 @@ export interface Bench<R, Desk> {
   made?(tool: Tool<Desk>, args: Fields, answer: ToolAnswer): Promise<void>;
   /** What came back from a tool of the CLI's own. */
   found?(text: string): void;
-  /** Changes when the work did; what is asked again after that is not a repetition. */
+  /** Changes when the work did, and then alone says so. Without it, every tool with `changes` that was not refused counts as a change. */
   stamp?(): Promise<string>;
   close?(): Promise<void>;
 }
@@ -190,7 +190,7 @@ export class Sessions<R extends SessionRecord, Desk> {
     });
   }
 
-  /** Ends the conversation and takes away what was kept of it. The work it made is in other stores and stays. */
+  /** Ends the conversation and takes away what was kept of it. Work in other stores stays; anything a host keeps in the conversation's own folder goes with it. */
   async remove(id: string): Promise<void> {
     await this.stop(id);
     // Taken first, so no other server begins on it meanwhile.
@@ -365,9 +365,11 @@ export class Sessions<R extends SessionRecord, Desk> {
     const note = (kind: "doing" | "thought", line: string) => void store.note(id, kind, line).catch(() => undefined);
 
     const asked = new Map<string, number>();
-    let stamp = "";
+    // A tool that may change something often does not, such as one that says what is still missing.
+    const began = (await bench.stamp?.().catch(() => null)) ?? null;
+    let stamp = began;
     const repeated = async (name: string, args: unknown): Promise<number> => {
-      const at = (await bench.stamp?.()) ?? "";
+      const at = (await bench.stamp?.()) ?? null;
       if (at !== stamp) asked.clear();
       stamp = at;
       const key = `${name} ${JSON.stringify(args)}`;
@@ -386,7 +388,7 @@ export class Sessions<R extends SessionRecord, Desk> {
         if (line) note("doing", line);
       },
       after: async (tool, answer, args) => {
-        if (tool.changes && !answer.refused) {
+        if (!bench.stamp && tool.changes && !answer.refused) {
           changed = true;
           asked.clear();
         }
@@ -472,6 +474,7 @@ export class Sessions<R extends SessionRecord, Desk> {
       await noted;
       await handing.settled();
       work.writing = "";
+      if (bench.stamp) changed = (await bench.stamp().catch(() => began)) !== began;
       await bench.close?.().catch(() => undefined);
     }
     return { ended, changed };

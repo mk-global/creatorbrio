@@ -280,7 +280,7 @@ It counts against the plan.
 
 ## What is left to move and to remove
 
-Added with [#634](https://github.com/mk-global/creatorbrio/issues/634), for the initiative that follows.
+Added with [#634](https://github.com/mk-global/creatorbrio/issues/634), for the initiative that follows, [#635](https://github.com/mk-global/creatorbrio/issues/635).
 Nothing was removed with steps 1 and 2: each old way works until its replacement was used for real work.
 
 | Today's way | Does a conversation do it now? | Before it can go |

@@ -190,6 +190,36 @@ describe("when it may not go on", () => {
     expect((await now()).held?.code).toBe("repeating");
   });
 
+  it("goes by the work itself where that can be asked: a tool that may change something and did not is a repetition, and no reason to try again", async () => {
+    let work = "as it was";
+    const bench = async (): Promise<Bench<SessionRecord, null>> => ({ spec, workDir: path.join(root, ID, "files"), tools, desk: null, opening: async () => "OPENING", stamp: async () => work });
+    const heard: string[] = [];
+    const circles = sessions([async (r, call) => {
+      answers(r, 1);
+      for (let i = 0; i < 10; i++) {
+        // What did change is not a repetition.
+        if (i === 2) work = "another";
+        heard.push(await call("make", { what: "it" }).catch(() => "stopped"));
+      }
+      return { how: "stopped", usd: null, begun: true };
+    }], { bench });
+    await begin(circles);
+    await circles.say(ID, "Finish.");
+    await circles.settled(ID);
+    expect(heard.slice(0, 4)).toEqual(["made", "made", "made", "made"]);
+    expect(heard[4]).toContain("3 times");
+    expect(heard[9]).toBe("stopped");
+    expect((await now()).held?.code).toBe("repeating");
+
+    asked = [];
+    const broke: Play = async (r, call) => (answers(r, 1), await call("make", { what: "it" }), { how: "broke", usd: null, begun: true });
+    const failing = sessions([broke, broke, broke, broke], { bench });
+    await failing.goOn(ID);
+    await failing.settled(ID);
+    expect((await now()).held?.code).toBe("failed");
+    expect(asked).toHaveLength(4);
+  });
+
   it("is not worked on by two servers, and is taken over from one that is gone", async () => {
     const all = sessions([async (r) => (answers(r, 1), turn("Mine."))]);
     await begin(all);
