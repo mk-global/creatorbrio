@@ -88,7 +88,8 @@ function limitOf(message: Record<string, unknown>): Limit | null {
 
 /** What the last call said of the plan's limit. */
 let last: Limit | null = null;
-const held = (): boolean => last !== null && Date.now() < last.resetsAt && (last.using || (last.extra && last.near && Date.now() < last.at + HOLD_MS));
+/** Whether what follows would be, or may be, paid extra usage: nothing more may be asked now. */
+export const extraUsageNext = (): boolean => last !== null && Date.now() < last.resetsAt && (last.using || (last.extra && last.near && Date.now() < last.at + HOLD_MS));
 
 /**
  * One structured call on the subscription, or why it was not made or was
@@ -96,13 +97,13 @@ const held = (): boolean => last !== null && Date.now() < last.resetsAt && (last
  * `onMessage` is given each message after it was checked here (#622).
  */
 export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv, onMessage?: (message: Record<string, unknown>, stop: () => void) => void): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
-  if (held()) return { refused: "paid_usage", started: false };
+  if (extraUsageNext()) return { refused: "paid_usage", started: false };
   const own = subscriptionEnv(env);
   const plan = await onSubscription(own);
   if (signal.aborted) return { refused: "cancelled", started: false };
   if (!plan) return { refused: plan === null ? "unavailable" : "no_subscription", started: false };
   // Another call may have learned it while this one asked.
-  if (held()) return { refused: "paid_usage", started: false };
+  if (extraUsageNext()) return { refused: "paid_usage", started: false };
   let refused: SubscriptionRefusal | null = null;
   let introduced = false;
   let out = false;

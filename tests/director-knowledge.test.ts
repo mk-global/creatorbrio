@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { MediaUnderstanding } from "@/types/understanding";
+import { changesBetween } from "@/lib/video/director/describe";
 import { directorWorkspace, ID, type DirectorWorkspace, type WorkspaceOptions } from "./helpers/director-fixtures";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 import { STORY, storedMoment } from "./helpers/understanding-fixtures";
@@ -37,7 +38,7 @@ async function begin(options: WorkspaceOptions = {}, brief: Parameters<DirectorW
   await ws.begin({ task: "help", ...brief });
   return { call: ws.tools().call, film: ws.film.slice(0, 8) };
 }
-const say = (text: string) => ws.files.update(ID, (r) => void r.messages.push({ id: `m${r.messages.length}`, from: "person", text, at: "2027-01-01T00:00:00.000Z" }));
+const say = (text: string, at = "2027-01-01T00:00:00.000Z") => ws.files.update(ID, (r) => void r.messages.push({ id: `m${r.messages.length}`, from: "person", text, at }));
 
 describe("the footage", () => {
   it("is found by meaning, which counts as used, and read as stories", async () => {
@@ -143,6 +144,22 @@ describe("what is the person's to decide", () => {
     await call("write_part", card("three"));
     expect(await call("versions", { back_to: "before-the-turn" })).toContain("the person's to decide");
     expect(await scenes()).toEqual(["one", "three"]);
+    // What they said before they changed it is not about what they made since.
+    await say("Go back to how it was before the turn.");
+    const back = { back_to: "before-the-turn", they_asked: "Go back to how it was before the turn." };
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    const now = await ws.store.load(ID);
+    if (now.status !== "ok") throw new Error(now.status);
+    const scene = now.state.history.current.storyboard!.scenes[0];
+    const byHand = await ws.store.apply(ID, { id: "hand-2", baseRevision: now.state.history.current.revision, at: new Date().toISOString(), by: "user", summary: "x", ops: [{ op: "addMarker", marker: { id: "look", fromFrame: 30, toFrame: 31, note: "Look here", kind: "note" } }, { op: "editScene", sceneId: scene.id, patch: { title: "Theirs" } }] });
+    expect(byHand.status).toBe("applied");
+    // Both are told to Claude.
+    expect(changesBetween(now.state.history.current, await ws.doc())).toEqual(['the part "one" is now called "Theirs"', expect.stringMatching(/^added the marker "look" at .* s: Look here$/)]);
+    expect(await call("versions", back)).toContain("said that before they changed");
+    expect(await scenes()).toEqual(["one", "three"]);
+    await say("Do go back to how it was before the turn.", new Date().toISOString());
+    expect(await call("versions", { ...back, they_asked: "Do go back to how it was before the turn." })).toContain("is what it was");
+    expect(await scenes()).toEqual(["one"]);
   });
 });
 

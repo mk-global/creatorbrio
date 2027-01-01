@@ -117,6 +117,12 @@ export interface DirectorRecord {
   finished: { revision: number; at: string; summary: string } | null;
   /** The store's generation Claude last saw, to tell it what others changed since. */
   seenGeneration: number;
+  /**
+   * Clips and lines of the person's that Claude changed last, as they asked, by
+   * the change set that did and then by the thing: the change set that was the
+   * person's. Absent until there is one.
+   */
+  taken?: Record<string, Record<string, string>>;
   /** Where this server answers, for the session's tools. */
   origin: string;
 }

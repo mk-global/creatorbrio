@@ -54,7 +54,14 @@ export function DirectedPanel({ directed, words, onWordsUsed }: { directed: Dire
           </div>
         )}
         {line && <p role="status" className="mt-4 rounded-md bg-muted px-3 py-2 text-[13px]">{line}</p>}
-        {view?.held?.code === "allowance" && <Allowances view={view} disabled={sending} onContinue={work} />}
+        {view?.held?.code === "allowance" ? (
+          <Allowances view={view} disabled={sending} onContinue={work} />
+        ) : view && (
+          <details className="mt-4 text-[13px]">
+            <summary className="cursor-pointer text-xs text-muted-foreground">What Claude may use</summary>
+            <Allowances view={view} disabled={sending} onContinue={work} />
+          </details>
+        )}
         <div ref={foot} />
       </div>
       <div className="shrink-0 border-t border-border px-3 py-2.5">

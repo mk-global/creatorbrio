@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { planResetsAt, runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
+import { extraUsageNext, planResetsAt, runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
 import { parseStructuredResult, WEB_SEARCH_TOOL } from "@/lib/structured-claude";
 import { DIRECTOR_PROMPT } from "./prompt";
 import { isRecord } from "./read";
@@ -128,6 +128,7 @@ export const runStretch: RunStretch = async (r) => {
   let heard = Date.now();
   let begun = false;
   let thought = "";
+  let nearPaid = false;
   /** By answer: one comes in several pieces, each with the same id and the same count of what it read. */
   const answers = new Map<string, { usd: number; content: unknown[] }>();
   const watchdog = setInterval(() => {
@@ -138,8 +139,13 @@ export const runStretch: RunStretch = async (r) => {
     // The token is not in the file: the CLI puts it in from its own environment.
     await writeFile(config, JSON.stringify({ mcpServers: { studio: { type: "http", url: `${r.origin}${MCP_PATH}`, timeout: TOOL_TIMEOUT_MS, headers: { Authorization: `Bearer \${${TOKEN_VARIABLE}}` } } } }), { mode: 0o600 });
     const env = { ...process.env, [TOKEN_VARIABLE]: r.token, ENABLE_TOOL_SEARCH: "false", MAX_MCP_OUTPUT_TOKENS: "200000" };
-    const made = await runOnSubscription(stretchArgs(r, config), r.workDir, r.input, STRETCH_MS, signal, env, (message) => {
+    const made = await runOnSubscription(stretchArgs(r, config), r.workDir, r.input, STRETCH_MS, signal, env, (message, stop) => {
       heard = Date.now();
+      // One call may end when the plan is nearly used and paid usage would follow; work of hours may not go on into it.
+      if (message.type === "rate_limit_event" && extraUsageNext()) {
+        nearPaid = true;
+        return stop();
+      }
       if (message.type !== "assistant") return;
       begun = true;
       const answer = (isRecord(message.message) ? message.message : {}) as { id?: unknown; content?: unknown };
@@ -151,6 +157,7 @@ export const runStretch: RunStretch = async (r) => {
       if (thought) r.onThought(thought);
       thought = textOf(message);
     });
+    if (nearPaid) return { how: "refused", code: "paid_usage", usd: null, begun };
     if (made.refused === "cancelled") return { how: "stopped", usd: null, begun };
     if (made.refused) return { how: "refused", code: made.refused, usd: null, begun };
     const result = parseStructuredResult(made.outcome.stdout) as { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number } | null;

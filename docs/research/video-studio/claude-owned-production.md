@@ -1,6 +1,6 @@
 # One Claude session owns the video
 
-Recorded 2027-01-01 for [#622](https://github.com/mk-global/creatorbrio/issues/622), built on `feat/creative-direction` at `b374958d` ([#615](https://github.com/mk-global/creatorbrio/issues/615)).
+Recorded 2027-01-01 for [#622](https://github.com/mk-global/creatorbrio/issues/622), begun on `feat/creative-direction` at `b374958d` and finished on `main` at `6999a59e`, which holds that work ([#615](https://github.com/mk-global/creatorbrio/issues/615)).
 
 The question: how should the Video Studio be built so that Claude is its filmmaker, with everything the studio can do as its tools?
 
@@ -113,6 +113,11 @@ The conversation with Claude waited for an answer about automatic production, an
 A turn that ended without a word said nothing to the person who was waiting.
 And a video that had used its allowance told them to press a button that was off.
 
+The audit before shipping passed it, and found two more things worth holding it back for.
+A clip or a line of the person's was no longer protected after Claude had changed it once as they asked, outside the parts where that was kept.
+And help with a video made by hand began with an allowance of paid narration that nobody had been shown.
+Both were mended before it shipped, with a stretch that could have run on into paid usage of the plan.
+
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
 And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
@@ -136,7 +141,7 @@ Of the way a new video is made: the fixed order of steps, the fixed amount of re
 
 Of the code: nothing yet.
 Automatic production is about 23,000 lines and stays while videos depend on it.
-What replaces it for new videos is about 6,000 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+What replaces it for new videos is about 7,100 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
 It can be removed when no video needs it, and that is a decision of its own ([#624](https://github.com/mk-global/creatorbrio/issues/624)).
 
 ## Verification

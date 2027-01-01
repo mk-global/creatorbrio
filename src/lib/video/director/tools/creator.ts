@@ -21,8 +21,10 @@ import { bounded, inputOf, picture, said, words, type Tool } from "./tool";
 
 /** The person's own words asking for something that is theirs to decide. */
 const THEIR_WORDS = words("What they said that asks for this: a whole sentence of theirs, copied exactly.");
-async function theyAsked(desk: Desk, quote: string, what: string): Promise<void> {
-  if (quote === "" || !(await desk.saidByPerson(quote))) throw new ToolRefusal(`Nothing was changed. ${what} is the person's to decide: send they_asked with their own words asking for it, or ask them.`);
+async function theyAsked(desk: Desk, quote: string, what: string, since = 0): Promise<void> {
+  const said = quote === "" ? null : await desk.saidAt(quote);
+  if (said !== null && said < since) throw new ToolRefusal("Nothing was changed: the person said that before they changed the video themselves, so it is not about what they made since. Leave theirs, or ask them.");
+  if (said === null) throw new ToolRefusal(`Nothing was changed. ${what} is the person's to decide: send they_asked with their own words asking for it, or ask them.`);
 }
 
 const chooseFootage: Tool = {
@@ -135,7 +137,8 @@ const versions: Tool = {
     if (back === "") return Object.entries(labels).map(([name, l]) => `"${shown(name)}", revision ${l.revision}${l.revision === current.revision ? " (as it is now)" : ""}`).join("\n") || "No version was kept yet.";
     const label = Object.keys(labels).find((n) => shown(n) === back);
     if (!label) throw new ToolRefusal(`There is no version "${back}".`);
-    if (!(await desk.onlyMineSince(labels[label].revision))) await theyAsked(desk, asked, "Going back over what they changed since");
+    const theirs = await desk.othersSince(labels[label].revision);
+    if (theirs !== null) await theyAsked(desk, asked, "Going back over what they changed since", theirs);
     await desk.restore(label, `${DIRECTOR_RUN_PREFIX}back-${randomUUID()}`);
     return `The video is what it was as "${back}".\n\n${videoInWords(await desk.doc())}`;
   },

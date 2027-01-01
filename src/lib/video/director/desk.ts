@@ -28,7 +28,7 @@ import type { DirectorRecord } from "./types";
 import { ToolRefusal } from "./read";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
 import { changesBetween, clipsOf } from "./describe";
-import { heldClips } from "./remember";
+import { heldClips, rememberTaken, theirLines } from "./remember";
 
 export interface DirectorDeps {
   store: ProductionStore;
@@ -197,7 +197,15 @@ export class Desk {
       const at = this.deps.now();
       const begun = await store.beginRun(this.productionId, { runId }, { expectedGeneration: state.generation });
       if (begun.status !== "applied") continue;
-      const applied = await store.apply(this.productionId, { id: `cs-${randomUUID()}`, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops }).catch((error: unknown) => ({ status: "error" as const, error }));
+      const id = `cs-${randomUUID()}`;
+      const applied = await store
+        .apply(this.productionId, { id, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops })
+        .then(async (made) => {
+          // Before the change is kept: what was theirs is never forgotten to a stop in between.
+          if (made.status === "applied") await rememberTaken(this, doc, made.production, ops, id);
+          return made;
+        })
+        .catch((error: unknown) => ({ status: "error" as const, error }));
       const kept = applied.status === "applied";
       const ended = await this.end(runId, kept ? "keep" : "discard");
       if (applied.status === "error") throw applied.error;
@@ -246,7 +254,9 @@ export class Desk {
     /** The change sets those have from the person, and how to find what carries none. */
     const made = new Set<string>();
     const standing: Array<(d: Production) => unknown> = [];
-    const held = await heldClips(this, doc, new Set(ops.flatMap((op) => ("clipId" in op ? [op.clipId] : []))));
+    const ripples = ops.some((op) => op.op === "removeClip" && op.ripple);
+    const held = await heldClips(this, doc, new Set(ripples ? clips.keys() : ops.flatMap((op) => ("clipId" in op ? [op.clipId] : []))));
+    const written = await theirLines(this, doc, new Set(ops.flatMap((op) => (op.op === "editScriptLine" || op.op === "removeScriptLine" ? [op.lineId] : []))));
     const isTheirs = (clip: Clip | undefined) => clip !== undefined && (clip.provenance.by === "user" || held.has(clip.id));
     const again = allowed?.() ?? new Set<string>();
     const clipOf = (id: string, more = "") => {
@@ -258,17 +268,20 @@ export class Desk {
       if (op.op === "removeClip" && op.ripple) {
         const track = doc.timeline.tracks.find((t) => t.clips.some((c) => c.id === op.clipId));
         const from = clips.get(op.clipId)?.start ?? 0;
-        for (const c of (track?.clips ?? []) as Clip[]) if (c.provenance.by === "user" && c.start > from) clipOf(c.id, ", which would move");
+        for (const c of (track?.clips ?? []) as Clip[]) if (isTheirs(c) && c.start > from) clipOf(c.id, ", which would move");
+      }
+      if (op.op === "renameProduction" && op.name !== doc.name && (await this.namedByPerson(doc))) {
+        theirs.add(`the video's name "${doc.name}"`);
+        standing.push((d) => d.name);
       }
       if (op.op === "removeMarker" && doc.timeline.markers.find((m) => m.id === op.markerId)?.by === "user") {
         theirs.add(`the marker "${op.markerId}"`);
         standing.push((d) => d.timeline.markers.find((m) => m.id === op.markerId));
       }
       if ("clipId" in op && isTheirs(clips.get(op.clipId)) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
-      if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && lines.get(op.lineId)?.author?.by === "user") {
-        const line = lines.get(op.lineId)!;
-        made.add(line.author!.changeSetId);
-        theirs.add(`the line "${line.text.slice(0, 80)}"`);
+      if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && written.has(op.lineId)) {
+        made.add(written.get(op.lineId)!);
+        theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
       }
       if (op.op === "setPictureEdits") {
         const after = new Map(op.edits.map((e) => [e.id, JSON.stringify(e)]));
@@ -291,6 +304,16 @@ export class Desk {
     );
   }
 
+  /** Whether the video's name is one the person gave it, and not Claude's or the beginning of what they asked for. */
+  private async namedByPerson(doc: Production): Promise<boolean> {
+    const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
+    if (journal.status !== "ok") return true;
+    const other = journal.entries.findIndex((e) => e.document.name !== doc.name);
+    if (other > 0) return !ownStep(journal.entries[other - 1]);
+    const { task, instruction } = (await this.record()).brief;
+    return task === "help" || !flat(instruction).startsWith(flat(doc.name));
+  }
+
   /**
    * Whether this is what the person said in the conversation: a whole message
    * of theirs or whole sentences of one, so that no few words out of another
@@ -301,7 +324,7 @@ export class Desk {
   }
 
   /** When they last said it, in milliseconds; null when they did not. */
-  private async saidAt(quote: string): Promise<number | null> {
+  async saidAt(quote: string): Promise<number | null> {
     const wanted = sentences(quote).join(" ");
     if (wanted === "") return null;
     const said = (await this.record()).messages.filter((m) => m.from === "person").map((m) => ({ at: Date.parse(m.at), all: sentences(m.text) }));
@@ -351,12 +374,13 @@ export class Desk {
     });
   }
 
-  /** Whether everything since this revision was Claude's own work. */
-  async onlyMineSince(revision: number): Promise<boolean> {
+  /** When somebody else last changed the video after this revision, in milliseconds; null when everything since was Claude's own work, 0 when that cannot be known. */
+  async othersSince(revision: number): Promise<number | null> {
     const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
-    if (journal.status !== "ok") return false;
-    const from = journal.entries.find((e) => e.document.revision <= revision);
-    return from !== undefined && journal.entries.every((e) => e.document.revision <= revision || ownStep(e));
+    if (journal.status !== "ok") return 0;
+    const last = journal.entries.find((e) => e.document.revision > revision && !ownStep(e));
+    if (last) return Date.parse(last.document.updatedAt);
+    return journal.entries.some((e) => e.document.revision <= revision) ? null : 0;
   }
 
   /** Makes the video what it was under a name, as one step. */

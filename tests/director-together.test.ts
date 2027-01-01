@@ -163,6 +163,86 @@ describe("whose a change is", () => {
   });
 });
 
+describe("what Claude changed for them once", () => {
+  const TITLE = "Shorten my title, please.";
+  const trim = { why: "Shorter", ops: [{ op: "trimClip", clipId: "mine", edge: "out", toFrame: 60 }] };
+
+  it("stays theirs outside any part, through an undo, a move and a cut in two", async () => {
+    const { call } = await begin();
+    await hand(title("mine", 0, 90));
+    await later();
+    await say(TITLE);
+    expect(await call("edit_timeline", trim)).toContain("the person made");
+    expect(await call("edit_timeline", { ...trim, they_asked: TITLE })).toContain("Done");
+    expect((await clip("mine"))!.provenance.by).toBe("agent");
+    const out = (id: string) => call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: id, ripple: false }] });
+    expect(await out("mine")).toContain("the person made");
+    // Each change more that they asked for, a cut in two among them, leaves all of it theirs.
+    expect(await call("edit_timeline", { why: "In two", ops: [{ op: "splitClip", clipId: "mine", atFrame: 30, newClipId: "mine-b" }, { op: "moveClip", clipId: "mine-b", start: 200 }], they_asked: TITLE })).toContain("Done");
+    for (const id of ["mine", "mine-b"]) expect(await out(id)).toContain("the person made");
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    await ws.store.undo(ID, { changeSetId: "undo-1", at: new Date().toISOString() }, { expectedGeneration: loaded.state.generation });
+    expect(await clip("mine-b")).toBeUndefined();
+    expect(await out("mine")).toContain("the person made");
+    // What is Claude's own is not taken for theirs.
+    await call("edit_timeline", { why: "A title", ops: [title("its-own", 300, 30)] });
+    expect(await out("its-own")).toContain("Done");
+  });
+
+  it("stays theirs in a part when it was cut in two", async () => {
+    const { call, film } = await begin();
+    await call("write_part", part(film, "open"));
+    const shot = (await clip("open-p2"))!;
+    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 40 });
+    await later();
+    await say("Cut that picture in two.");
+    expect(await call("edit_timeline", { why: "In two", ops: [{ op: "splitClip", clipId: "open-p2", atFrame: shot.start + 20, newClipId: "half" }], they_asked: "Cut that picture in two." })).toContain("Done");
+    for (const id of ["open-p2", "half"]) expect(await call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: id, ripple: false }] })).toContain("the person made");
+    expect(await call("revise_part", longer(film))).not.toContain("Nothing was changed");
+    expect(await clip("half")).toBeDefined();
+  });
+
+  it("stays theirs when it is a line, changed by itself or with its part", async () => {
+    const { call, film } = await begin();
+    await call("write_part", part(film, "open"));
+    const lines = async () => (await ws.doc()).script!.sections[0].lines;
+    await hand({ op: "editScriptLine", lineId: (await lines())[0].id, text: "Words of their own." });
+    await later();
+    const ask = "Add a word to my line.";
+    await say(ask);
+    const write = async (text: string, they_asked?: string) => call("edit_timeline", { why: "The line", ops: [{ op: "editScriptLine", lineId: (await lines())[0].id, text }], ...(they_asked ? { they_asked } : {}) });
+    expect(await write("Good words of their own.", ask)).toContain("Done");
+    expect(await write("Words of mine.")).toContain("the person made");
+    const whole = (say: string, they_asked?: string) => call("write_part", { ...part(film, "open", { beats: [{ say, pictures: [{ film, from: 0, sound: "silent" }] }, { say: TWO, pictures: [{ film, from: 8, sound: "silent" }] }] }), ...(they_asked ? { they_asked } : {}) });
+    expect(await whole("Some good words of their own.", ask)).not.toContain("Nothing was changed");
+    expect((await lines())[0].text).toBe("Some good words of their own.");
+    expect(await whole("Words of mine.")).toContain("the person made");
+    expect((await lines())[0].text).toBe("Some good words of their own.");
+  });
+});
+
+describe("the video's name", () => {
+  const name = (to: string, they_asked?: string) => ws.tools().call("edit_timeline", { why: "Its name", ops: [{ op: "renameProduction", name: to }], ...(they_asked ? { they_asked } : {}) });
+
+  it("is the person's when they gave it one, and Claude's to better when it was only made from what they asked", async () => {
+    await begin();
+    expect(await name("Mine")).toContain("the video's name");
+    await say("Call it something shorter.");
+    expect(await name("Mine", "Call it something shorter.")).toContain("Done");
+    expect(await name("Mine again")).toContain("Done");
+    await later();
+    await hand({ op: "renameProduction", name: "Theirs" });
+    expect(await name("Mine")).toContain("the video's name");
+    expect(await name("Mine", "Call it something shorter.")).toContain("said that before they changed this");
+    await ws.dispose();
+    ws = await directorWorkspace();
+    await ws.create({ name: "Make a short video about the signal…" });
+    await ws.begin();
+    expect(await name("The signal at dawn")).toContain("Done");
+  });
+});
+
 describe("the same thing twice in a part", () => {
   it("keeps their change on the one they made it on", async () => {
     const { call, film } = await begin();

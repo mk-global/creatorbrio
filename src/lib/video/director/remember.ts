@@ -7,7 +7,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { canonicalJson, realizationDigest, type NewClip } from "@/lib/video/production/changes";
+import { canonicalJson, realizationDigest, type NewClip, type ProductionOp } from "@/lib/video/production/changes";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, JsonValue, Keyframe, Production } from "@/types/production";
 import type { Desk } from "./desk";
@@ -129,7 +129,8 @@ const withGone = (kept: KeptPart, there: ReturnType<typeof inPart>): LaidThing[]
   kept.things.map(({ gone, ...thing }) => (there.has(thing.id) ? thing : { ...thing, gone: gone ?? { by: "person" as const, clip: thing.id } }));
 
 /** After Claude changed clips itself: what it took out is known as its own doing, and a clip of the person's it changed as they asked stays known as theirs. */
-export async function rememberAdjusted(desk: Desk, before: Production, after: Production): Promise<void> {
+export async function rememberAdjusted(desk: Desk, before: Production, after: Production, ops: readonly ProductionOp[]): Promise<void> {
+  const cutFrom = splitsIn(ops);
   for (const { id } of after.storyboard?.scenes ?? []) {
     if (!before.storyboard?.scenes.some((s) => s.id === id) || realizationDigest(before, id) === realizationDigest(after, id)) continue;
     const kept = await keptPart(desk, before, id);
@@ -138,8 +139,9 @@ export async function rememberAdjusted(desk: Desk, before: Production, after: Pr
     const things = withGone(kept, was).map((t): LaidThing => (was.has(t.id) && !now.has(t.id) ? { ...t, gone: { by: "claude", clip: t.id } } : t));
     const held = Object.fromEntries(
       [...now].flatMap(([clip, { clip: c }]) => {
-        const before = was.get(clip)?.clip.provenance;
-        const theirs = before?.by === "user" ? before.changeSetId : kept.held[clip];
+        const from = cutFrom.get(clip) ?? clip;
+        const before = was.get(from)?.clip.provenance;
+        const theirs = before?.by === "user" ? before.changeSetId : kept.held[from];
         return c.provenance.by !== "user" && theirs !== undefined ? [[clip, theirs]] : [];
       })
     );
@@ -151,8 +153,80 @@ export async function rememberAdjusted(desk: Desk, before: Production, after: Pr
 export async function heldClips(desk: Desk, doc: Production, clipIds: ReadonlySet<string>): Promise<Map<string, string>> {
   const parts = new Set(clipsOf(doc).flatMap(({ clip }) => (clip.sceneId !== undefined && clipIds.has(clip.id) ? [clip.sceneId] : [])));
   const held = new Map<string, string>();
-  for (const id of parts) for (const [clip, by] of Object.entries((await keptPart(desk, doc, id))?.held ?? {})) if (clipIds.has(clip)) held.set(clip, by);
+  const known = new Set<string>();
+  for (const id of parts) {
+    const kept = await keptPart(desk, doc, id);
+    if (!kept) continue;
+    known.add(id);
+    for (const [clip, by] of Object.entries(kept.held)) if (clipIds.has(clip)) held.set(clip, by);
+  }
+  const { taken = {} } = await desk.record();
+  for (const { clip } of clipsOf(doc)) {
+    if (!clipIds.has(clip.id) || clip.provenance.by === "user" || (clip.sceneId !== undefined && known.has(clip.sceneId))) continue;
+    const by = taken[clip.provenance.changeSetId]?.[clip.id];
+    if (by !== undefined) held.set(clip.id, by);
+  }
   return held;
+}
+
+const linesIn = (doc: Production) => new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+const lineKey = (id: string) => `line ${id}`;
+
+/** The change set that made each of these lines the person's, also where Claude changed it last, as they asked. */
+export async function theirLines(desk: Desk, doc: Production, lineIds: ReadonlySet<string>): Promise<Map<string, string>> {
+  const { taken = {} } = lineIds.size > 0 ? await desk.record() : {};
+  return new Map(
+    [...linesIn(doc).values()].flatMap(({ id, author }) => {
+      const by = !lineIds.has(id) || !author ? undefined : author.by === "user" ? author.changeSetId : taken[author.changeSetId]?.[lineKey(id)];
+      return by === undefined ? [] : [[id, by] as const];
+    })
+  );
+}
+
+/** The clip each half that is new was cut from. */
+function splitsIn(ops: readonly ProductionOp[]): Map<string, string> {
+  const from = new Map<string, string>();
+  for (const op of ops) if (op.op === "splitClip") from.set(op.newClipId, from.get(op.clipId) ?? op.clipId);
+  return from;
+}
+
+/** So many of Claude's changes of what is a person's are remembered beside those the video is made of now, for an undo to come back to. */
+const TAKEN_KEPT = 200;
+
+/**
+ * Keeps whose the things are that this change of Claude's took over: clips and
+ * lines of the person's it changed as they asked, which stay theirs. It is kept
+ * under the change set that they now name as their own, so an undo needs nothing.
+ */
+export async function rememberTaken(desk: Desk, before: Production, after: Production, ops: readonly ProductionOp[], changeSetId: string): Promise<void> {
+  const cutFrom = splitsIn(ops);
+  // A clip that was taken out and laid anew is another one under the same name.
+  const anew = new Set(ops.flatMap((op) => (op.op === "removeClip" ? [op.clipId] : [])));
+  const clips = clipsOf(after).flatMap(({ clip }) => (clip.provenance.changeSetId === changeSetId && !anew.has(clip.id) ? [clip.id] : []));
+  const source = (id: string) => cutFrom.get(id) ?? id;
+  const were = new Map(clipsOf(before).map(({ clip }) => [clip.id, clip]));
+  const held = await heldClips(desk, before, new Set(clips.map(source)));
+  const mine: Record<string, string> = {};
+  for (const id of clips) {
+    const was = were.get(source(id));
+    const by = was?.provenance.by === "user" ? was.provenance.changeSetId : held.get(source(id));
+    if (by !== undefined) mine[id] = by;
+  }
+  const [old, now] = [linesIn(before), linesIn(after)];
+  const lines = new Map([...now.values()].flatMap((l) => (l.author?.changeSetId === changeSetId && old.has(l.id) ? [[l.id, l.id]] : [])));
+  // A line of a part that is worded anew is a new one in the place of the old.
+  for (const scene of after.storyboard?.scenes ?? []) {
+    const prior = before.storyboard?.scenes.find((s) => s.id === scene.id)?.scriptLineIds ?? [];
+    if (prior.length === scene.scriptLineIds.length) scene.scriptLineIds.forEach((id, i) => (!old.has(id) && !now.has(prior[i]) ? lines.set(id, prior[i]) : undefined));
+  }
+  const theirs = await theirLines(desk, before, new Set(lines.values()));
+  for (const [id, was] of lines) if (theirs.has(was)) mine[lineKey(id)] = theirs.get(was)!;
+  if (Object.keys(mine).length === 0) return;
+  const inUse = new Set([...clipsOf(after).map(({ clip }) => clip.provenance.changeSetId), ...[...now.values()].flatMap((l) => l.author?.changeSetId ?? [])]);
+  await desk.deps.files.update(desk.productionId, (r) => {
+    const all = Object.entries({ ...r.taken, [changeSetId]: mine });
+    r.taken = Object.fromEntries(all.filter(([id], i) => inUse.has(id) || i >= all.length - TAKEN_KEPT));
+  });
 }
 
 /** What was done to the video's parts on the timeline since they were laid. */

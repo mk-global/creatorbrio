@@ -90,6 +90,12 @@ export function changesBetween(before: Production, after: Production): string[] 
   }
   for (const [id, { clip }] of old) if (!fresh.has(id)) out.push(`removed from ${seconds(clip.start, before)} s: ${id}, ${clipInWords(clip)}`);
   if (JSON.stringify(before.timeline.picture ?? []) !== JSON.stringify(after.timeline.picture ?? [])) out.push("transitions or effects were changed");
+  const titles = new Map((before.storyboard?.scenes ?? []).map((s) => [s.id, s.title]));
+  for (const { id, title } of after.storyboard?.scenes ?? []) if (titles.has(id) && titles.get(id) !== title) out.push(`the part "${id}" is now called "${title}"`);
+  const marks = (d: Production) => new Map(d.timeline.markers.map((m) => [m.id, `the marker "${m.id}" at ${seconds(m.fromFrame, d)} s: ${m.note}`]));
+  const [marked, marking] = [marks(before), marks(after)];
+  for (const [id, text] of marking) if (marked.get(id) !== text) out.push(`${marked.has(id) ? "changed" : "added"} ${text}`);
+  for (const [id, text] of marked) if (!marking.has(id)) out.push(`removed ${text}`);
   if (before.name !== after.name) out.push(`it is now called "${after.name}"`);
   return out.length > 40 ? [...out.slice(0, 40), `and ${out.length - 40} more; read_video shows it as it is`] : out;
 }

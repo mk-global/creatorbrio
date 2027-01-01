@@ -16,7 +16,7 @@ vi.mock("@/lib/claude-path", () => ({ getClaudePath: () => cli.path }));
 
 import { forgetPlan } from "@/lib/claude-subscription";
 import { answerMcp } from "@/lib/video/director/mcp";
-import { runStretch, stretchArgs } from "@/lib/video/director/session";
+import { estimatedUsd, runStretch, stretchArgs } from "@/lib/video/director/session";
 import { TOOLS } from "@/lib/video/director/tools";
 import { TIMELINE_OPS, TOPICS } from "@/lib/video/director/tools/help";
 import { validateChangeSet, OP_NAMES } from "@/lib/video/production/changes/validate";
@@ -67,6 +67,17 @@ describe("what the session is started with", () => {
     expect(args).toContain("--strict-mcp-config");
     expect(args.join(" ")).not.toMatch(/dangerously|bypass/);
     expect(stretchArgs({ sessionId: "s", resume: true, capUsd: 1 }, "x").slice(-2)).toEqual(["--resume", "s"]);
+  });
+});
+
+describe("what an answer is counted at before the session says what it cost", () => {
+  it("counts what was read, kept and written at its own price", () => {
+    const usage = { input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 2_000_000, cache_creation: { ephemeral_1h_input_tokens: 1_000_000 }, output_tokens: 999_000 };
+    // 4 read new, 0.20 read again, 5 and 8 kept for five minutes and an hour, 20 written with what was thought.
+    expect(estimatedUsd({ usage, content: [] })).toBeCloseTo(37.2, 6);
+    // Written is counted from the words when the CLI counted before they were there, and never as nothing.
+    expect(estimatedUsd({ usage: { output_tokens: 1 }, content: [{ type: "text", text: "x".repeat(35_000) }] })).toBeGreaterThan(0.2);
+    expect(estimatedUsd(undefined)).toBeCloseTo(0.02, 3);
   });
 });
 
@@ -135,6 +146,27 @@ describe("the whole way through the CLI", () => {
     // The token is in no file, and the session's tool settings are gone.
     expect((await readdir(path.join(ws.dir, "data/video-director", ID))).filter((n) => n.startsWith("mcp-"))).toEqual([]);
     vi.unstubAllEnvs();
+  });
+
+  it("ends a stretch under way when the plan is nearly used and paid usage would follow, before the next answer", async () => {
+    ws = await directorWorkspace({ run: runStretch });
+    await writeFile(path.join(dir, "script.json"), JSON.stringify([{ calls: [["studio_overview", {}], ["limit", { status: "allowed_warning", overageStatus: "allowed", isUsingOverage: false, resetsAt: Date.now() / 1000 + 3600 }], ["read_video", {}]], text: "WAIT", usd: 1 }]));
+    await ws.create();
+    await ws.directors.begin(ID, { task: "make", instruction: "A short video.", format: "youtube", length: null, narrated: true, source: null, rules: [] }, { allowanceUsd: 30, narrationCharacters: 0, origin });
+    await vi.waitFor(async () => expect((await ws.files.read(ID))!.state).toBe("held"), { timeout: 20_000 });
+    await ws.directors.settled(ID);
+    expect((await ws.files.read(ID))!.held?.code).toBe("paid_usage");
+    expect((await lines("answers.jsonl")).map((a) => a.name)).toEqual(["studio_overview"]);
+    expect(await lines("started.jsonl")).toHaveLength(1);
+  });
+
+  it("works on when the plan is nearly used and nothing paid can follow", async () => {
+    ws = await directorWorkspace({ run: runStretch });
+    await writeFile(path.join(dir, "script.json"), JSON.stringify([{ calls: [["limit", { status: "allowed_warning", overageStatus: "rejected", isUsingOverage: false, resetsAt: Date.now() / 1000 + 3600 }], ["read_video", {}]], text: "WAIT", usd: 1 }]));
+    await ws.create();
+    await ws.directors.begin(ID, { task: "make", instruction: "A short video.", format: "youtube", length: null, narrated: true, source: null, rules: [] }, { allowanceUsd: 30, narrationCharacters: 0, origin });
+    await vi.waitFor(async () => expect((await ws.files.read(ID))!.state).toBe("waiting"), { timeout: 20_000 });
+    expect((await lines("answers.jsonl")).map((a) => a.name)).toEqual(["read_video"]);
   });
 });
 

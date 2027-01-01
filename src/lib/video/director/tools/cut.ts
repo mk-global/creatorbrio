@@ -397,7 +397,7 @@ const editTimeline: Tool = {
     const { named, listed } = await withMedia(desk, ops as Fields[]);
     let before: Production | null = null;
     const doc = await desk.edit(why, (d) => ((before = d), [...listed.flatMap(({ record, role }) => desk.listing(d, record, role, record.kind === "video" ? Desk.title(record) : record.originalName)), ...named]), typeof args.they_asked === "string" ? { asked: args.they_asked } : {});
-    await rememberAdjusted(desk, before!, doc);
+    await rememberAdjusted(desk, before!, doc, named);
     return `Done. The video is ${secs(lengthOf(doc), doc)} s, revision ${doc.revision}.`;
   },
 };

@@ -41,6 +41,7 @@ Every part is optional.
 - **Rules** (`rules`, #622): at most 40 sentences of at most 400 characters, each **Must**, **Prefer** or **Idea**, with an optional figure that is measured on the finished video ([Rules](video-director.md#rules)).
   They are given to Claude with a new video and are not part of the production's copy of the playbook, so automatic production never reads them.
   A video can have rules of its own beside them, which never change the brand.
+  A version of CreatorBrio from before #622 refuses to start a video for a brand that has rules, so take them out before going back to one.
 - **Lessons**: up to 30 notes the creator chose to keep, each with an optional example.
 - **Channel name and link**: for the creator's reference.
   The link is never opened and is not copied into a video.

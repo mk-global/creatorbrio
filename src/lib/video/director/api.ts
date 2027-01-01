@@ -194,7 +194,8 @@ async function helpWith(ctx: ApiContext, directors: Directors, productionId: str
   await directors.begin(
     productionId,
     { task: "help", instruction: doc.brief.objective?.value ?? "", format: formatOf(doc), length: null, narrated: true, source: await footageOf(ctx, doc), rules: brand?.playbook?.rules ?? [] },
-    { allowanceUsd: studioBudgetUsd(seconds), narrationCharacters: defaultNarrationCharacters(seconds), origin }
+    // Nobody was shown a price for a voice here, so none that costs money is used until the person allows it (`workDirector`).
+    { allowanceUsd: studioBudgetUsd(seconds), narrationCharacters: 0, origin }
   );
 }
 

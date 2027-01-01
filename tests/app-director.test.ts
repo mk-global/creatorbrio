@@ -255,6 +255,10 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     await page.keyboard.press("Enter");
     await says("There is an opening card now.");
     expect((await production("by-hand")).storyboard?.scenes.map((s) => s.title)).toEqual(["Opening"]);
+    // A voice that costs money is not used until the person allows it here.
+    await page.evaluate(() => [...document.querySelectorAll("summary")].find((e) => e.textContent === "What Claude may use")!.click());
+    await page.waitForFunction(() => document.body.innerText.includes("no paid voice is used for this video until you allow it"));
+    await shot("by-hand-may-use");
 
     // A turn that ends without a word is told, and can be gone on with.
     await (await named("Write to Claude", "textbox")).type("And another.");

@@ -53,6 +53,7 @@ A video opens, edits and exports without it.
 | It helps with a video made by hand | `waiting` |
 | Something broke | Tried again after 20 seconds, 2 minutes and 10 minutes, the last time with a new session; then `held` |
 | The plan's limit | `held`, and it goes on by itself when the plan says it can |
+| The plan is nearly used and paid extra usage is turned on for it | `held` at once, also in the middle of a stretch, because what follows could be paid for. Without extra usage it works on to the plan's limit |
 | The allowance is used up | `held`, until the person gives it more |
 
 ## The tools
@@ -123,12 +124,14 @@ There is no limit to the number of parts and no structure they have to follow.
 ## What is the person's
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
+- The video's name is theirs when they gave it, and Claude's to better when it was only taken from what they asked for.
+- What Claude changed of theirs because they asked stays theirs, also a clip or a line outside any part, and both halves of one it cut in two (`rememberTaken`). It is kept by the change set the thing names as its own, so an undo needs nothing.
 - It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo.
   That holds for clips, lines, markers, transitions and effects, and for what they took out.
 - In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
-- Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way. In a video made by hand that has no footage yet, Claude may choose some.
+- Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way, and for going back they must have said it after their last change. In a video made by hand that has no footage yet, Claude may choose some.
 - What they say counts as read only once Claude has answered after it. Until then it is given again.
-- What others changed since Claude last looked is told to it with its next tool's answer.
+- What others changed since Claude last looked, markers and the names of parts too, is told to it with its next tool's answer.
 - Each change is made on the newest revision. A change that no longer fits is refused and nothing of it is kept.
 
 ## Rules
@@ -142,14 +145,14 @@ A rule for one video never changes the brand.
 
 A check says what was found, when, and on what evidence. **It never changes the video.**
 
-- `check` measures the timeline, and the rendered file when there is one of exactly this state: black and frozen pictures, silence, jumps in loudness, words cut in two, lines nobody speaks, repeated footage, captions, and the rules that have a figure.
+- `check` measures the timeline, and the rendered file when there is one of exactly this state: black pictures, silence, jumps in loudness, words cut in two, lines nobody speaks, repeated footage, graphics that cannot be read, and the rules that have a figure. It does not find a picture that stands still in the film itself, and does not read the captions in the file: Claude looks at those with `watch`.
 - `ask_critic` is one fresh call that did not make the video, for its facts, its story or the finished film.
 - A finding keeps its id while the same thing is wrong in the same place. It is gone when it is solved, or answered with a reason (`accept_finding`) that the person can read.
 - An answer holds for what was found. When that becomes something else, it is asked again.
 - A **must** of the creator that no figure says is put to Claude once: it looks for it and answers in words how the video keeps to it.
 - The critic is given what was asked, what was said since, the rules, what the library knows of the film shown and, for the film, the whole file as it is now with what a listener makes out in it.
 - `finish` needs every part to have been watched as it is now. After a change only the parts that changed, or that something was laid over, have to be watched again. Music alone asks for no new look: `check` measures the file's sound.
-- Only what nobody could want, or what the person said must hold, is a **must**. `finish` renders the full export, measures that file, and does not finish while a must is open. What is a matter of taste never stops it.
+- Only what nobody could want, facts nobody but Claude has checked, or what the person said must hold, is a **must**. `finish` renders the full export, measures that file, and does not finish while a must is open. What is a matter of taste never stops it.
 
 ## Money
 
@@ -157,7 +160,7 @@ A check says what was found, when, and on what evidence. **It never changes the 
 |---|---|
 | Claude | An allowance for the video, counted at API prices although the plan pays: the starting budget the founder approved for the length, and the one for the longest video when the length is left open. The CLI is given what is left of it as its own limit. What a stretch uses is estimated with every answer and put right when the CLI says what it was, so a stop or a crash forgets nothing |
 | Draft voices | Free, on this computer |
-| The video's own voice | Only through `record_final_voice`, within the person's characters. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
+| The video's own voice | Only through `record_final_voice`, within the person's characters. In a video made by hand there are none until the person allows some under "What Claude may use", because nobody showed them a price. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
 | Renders | The same video is never rendered twice |
 
 ## API
@@ -175,6 +178,8 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 ## Limits
 
+- That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
+- A session the CLI lost is replaced only with the last try, about twelve minutes after the first.
 - Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.
 - A long video can use much of a Claude plan. That is the price of one session that looks at its own work.
 - One server works on a video at a time: it claims it with a file that only one can make (`claims/`), and a second server leaves it alone.
@@ -183,5 +188,5 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 ## Tests
 
-`tests/director-tools.test.ts` (the tools on a real file), `director-edits.test.ts` (a video two are editing), `director-knowledge.test.ts` (what Claude can look up, and what needs the person's words), `director-work.test.ts` (the controller with a scripted Claude), `director-session.test.ts` (the CLI's arguments, its stream and its ends), `director-api.test.ts` (who may do what), `director-page.test.ts` (the page's words and forms) and `app-director.test.ts` (the whole path in the built app, with a stand-in for the CLI that calls the real tools).
+`tests/director-tools.test.ts` (the tools on a real file), `director-edits.test.ts` (a video two are editing), `director-together.test.ts` (whatever a person cuts in a part, and what stays theirs), `director-knowledge.test.ts` (what Claude can look up, and what needs the person's words), `director-work.test.ts` (the controller with a scripted Claude), `director-session.test.ts` (the CLI's arguments, its stream and its ends), `director-api.test.ts` (who may do what), `director-page.test.ts` (the page's words and forms) and `app-director.test.ts` (the whole path in the built app, with a stand-in for the CLI that calls the real tools).
 They use flat pictures and tones made for them. None calls Claude, a voice service or the web.

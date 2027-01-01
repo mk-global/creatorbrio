@@ -23,7 +23,7 @@ type Module = Record<string, Handler | undefined>;
 
 let workdir: string;
 let cwd: string;
-let routes: Record<"all" | "one" | "work" | "tools" | "productions" | "old", Module>;
+let routes: Record<"all" | "one" | "work" | "tools" | "productions" | "old" | "automatic" | "stopOld", Module>;
 let asked: StretchRequest[];
 
 beforeAll(async () => {
@@ -38,6 +38,8 @@ beforeAll(async () => {
     tools: await import(`${base}/director/mcp/route`),
     productions: await import(`${base}/productions/route`),
     old: await import(`${base}/productions/[id]/autopilot/route`),
+    automatic: await import(`${base}/autopilot/route`),
+    stopOld: await import(`${base}/productions/[id]/autopilot/stop/route`),
   } as typeof routes;
 });
 afterAll(async () => {
@@ -152,5 +154,17 @@ describe("working together on it", () => {
     await vi.waitFor(() => expect(asked).toHaveLength(1));
     expect(asked[0].input).toContain("Write an opening.");
     expect((await call("one", { text: "Hello?" }, "nobody")).status).toBe(404);
+    // No price was shown, so no voice that costs money may be used until the person allows it.
+    expect(body.director.narration).toEqual({ cap: 0, used: 0, uncertain: 0 });
+    expect((await call("work", { action: "continue", narrationCharacters: 2_000 }, "by-hand")).body.director.narration!.cap).toBe(2_000);
+  });
+
+  it("leaves a video of automatic production to its own assistant", async () => {
+    const made = await routes.automatic.POST!(new Request(`${ORIGIN}/api/video`, { method: "POST", headers: { host: "127.0.0.1:3000", "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ instruction: "Explain why we sleep.", format: "youtube" }) }));
+    const { productionId } = (await made.json()) as { productionId: string };
+    expect(productionId).toBeTruthy();
+    await routes.stopOld.POST!(new Request(`${ORIGIN}/api/video`, { method: "POST", headers: { host: "127.0.0.1:3000", "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", origin: ORIGIN, "content-type": "application/json" }, body: "{}" }), { params: Promise.resolve({ id: productionId }) });
+    expect(await call("one", { text: "Write an opening." }, productionId)).toMatchObject({ status: 409, body: { error: { code: "already_directed" } } });
+    expect(asked).toHaveLength(0);
   });
 });

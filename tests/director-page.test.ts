@@ -64,6 +64,7 @@ describe("how Claude's work on a video stands", () => {
   it("says what was used, and what may have been charged without an answer", () => {
     expect(spentWords(view())).toEqual(["Claude: $1.50 of $49.00, counted at API prices. It runs on your Claude plan."]);
     expect(spentWords(view({ narration: { cap: 9_000, used: 1_200, uncertain: 80 } }))[1]).toBe("Narration: 1,200 of 9,000 characters, and 80 that may have been charged without an answer.");
+    expect(spentWords(view({ narration: { cap: 0, used: 0, uncertain: 0 } }))[1]).toContain("no paid voice is used for this video until you allow it");
   });
 });
 

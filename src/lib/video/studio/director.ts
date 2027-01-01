@@ -90,7 +90,7 @@ export function spentWords(view: Pick<DirectorView, "spent" | "narration">): str
   const { narration } = view;
   return [
     `Claude: ${usd(view.spent.usd)} of ${usd(view.spent.allowanceUsd)}, counted at API prices. It runs on your Claude plan.`,
-    ...(narration ? [`Narration: ${narration.used.toLocaleString("en-US")} of ${narration.cap.toLocaleString("en-US")} characters${narration.uncertain > 0 ? `, and ${narration.uncertain.toLocaleString("en-US")} that may have been charged without an answer` : ""}.`] : []),
+    ...(narration && narration.cap === 0 ? ["Narration: no paid voice is used for this video until you allow it characters here, which its voice service charges for. Free voices need none."] : narration ? [`Narration: ${narration.used.toLocaleString("en-US")} of ${narration.cap.toLocaleString("en-US")} characters${narration.uncertain > 0 ? `, and ${narration.uncertain.toLocaleString("en-US")} that may have been charged without an answer` : ""}.`] : []),
   ];
 }
 

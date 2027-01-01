@@ -37,6 +37,12 @@ const stretches = JSON.parse(readFileSync(script, "utf-8"));
 const n = readFileSync(new URL("./started.jsonl", import.meta.url), "utf-8").trim().split("\n").length - 1;
 const { calls = [], text = "", usd = 1 } = stretches[n] ?? {};
 for (const [name, given] of calls) {
+  // `["limit", info]`: what the CLI says of the plan's limit.
+  if (name === "limit") {
+    say({ type: "rate_limit_event", rate_limit_info: given });
+    await new Promise((r) => setTimeout(r, 300));
+    continue;
+  }
   // `["until", file]`: at work until the test writes the file beside the script.
   if (name === "until") {
     while (!existsSync(new URL(`./${given}`, import.meta.url))) await new Promise((r) => setTimeout(r, 100));
