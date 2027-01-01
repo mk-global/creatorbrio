@@ -76,7 +76,7 @@ import { graphicShown } from "@/lib/video/production/planned-graphics";
 import { isPlanned } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, LaidTake, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
-import { backgroundClips, findEdits, handleKey, type FilmHandles, type FoundEdits, type PictureClip } from "@/lib/video/picture/resolve";
+import { backgroundClips, besideCut, findEdits, handleKey, shotsOf, type FilmHandles, type FoundEdits, type PictureClip } from "@/lib/video/picture/resolve";
 import { placeTransition } from "@/lib/video/picture/place";
 import { buildEnvelope, type Interval } from "./audio-envelope";
 import { coverPlacement, displaySize, framingWindows } from "./placement";
@@ -101,7 +101,7 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 6;
+export const COMPILER_VERSION = 7;
 
 export interface CompileOptions {
   profile: ExportProfile;
@@ -346,10 +346,12 @@ class Compilation {
       if (clip.kind === "still") return Infinity;
       return frames(this.options.handles?.get(handleKey(clip.source.mediaId, side, side === "after" ? clip.source.outUs : clip.source.inUs)) ?? 0);
     };
+    const shots = shotsOf(this.production);
     const transitions = found.transitions.flatMap(({ edit, into, after }): PlanPicture["transitions"] => {
+      const beside = besideCut(shots, { into, after });
       const wanted = Math.max(1, Math.round((edit.seconds ?? edit.recipe.seconds) * this.fps));
       const free = { out: after ? room(after.clip, "after") : 0, in: room(into.clip, "before") };
-      const placed = placeTransition(edit.recipe, wanted, { out: after?.clip.duration ?? null, in: into.clip.duration }, free);
+      const placed = placeTransition(edit.recipe, wanted, { out: after?.clip.duration ?? null, in: into.clip.duration }, free, beside);
       if (!placed) {
         this.idleEdits.push({ edit, why: "the shots beside this cut are too short for it" });
         return [];
@@ -357,7 +359,7 @@ class Compilation {
       return [
         {
           id: edit.id,
-          trackIndex: Math.max(into.trackIndex, after?.trackIndex ?? 0),
+          trackIndex: beside.trackIndex,
           startFrame: into.clip.start - placed.before,
           durationFrames: placed.before + placed.after,
           recipe: edit.recipe,

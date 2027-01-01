@@ -22,10 +22,10 @@
  *   video as it was is kept by name before any is made.
  */
 import { mutateData, readDataSafe } from "@/lib/data";
-import { applyChangeSet, changedSceneIds, heldBy, keptLabel, personsEditsLost, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, changedSceneIds, heldBy, keptLabel, personsEditsLost, picturesKept, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
 import type { ProductionStore } from "@/lib/video/production/store";
 import type { ClipAnchor } from "@/types/picture";
-import type { Clip, Production } from "@/types/production";
+import type { Clip, PlannedGraphic, Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
 import type { TakeWords } from "@/lib/video/production/narration";
 import type { FilmHearing, HeardFilm } from "@/lib/video/media/film-hearing";
@@ -235,6 +235,10 @@ function placeOf(change: Change): string | null {
 /** The scene a motion graphic of the plan lies in. */
 const graphicScene = (doc: Production, id: string | undefined): string | undefined => doc.timeline.tracks.flatMap((t): Clip[] => t.clips).find((c) => c.id === id)?.sceneId;
 
+/** The plan's motion graphics a person gave other words, another look or another place, and that a draft would take away (#627). */
+const personsGraphicsLost = (doc: Production, draft: Draft): PlannedGraphic[] =>
+  (doc.storyboard?.structure?.graphics ?? []).filter((g) => g.changed && !g.removed && !draft.structure?.graphics?.some((d) => d.id === g.id && !d.removed));
+
 /** A change as the model wrote it, short enough to point at it. */
 const told = (change: Change): string => `${change.do}${"line" in change ? ` ${change.line}` : "scene" in change && change.scene ? ` ${change.scene}` : ""}`;
 
@@ -429,7 +433,7 @@ export class VideoAssistant {
             if (own.aborted || !(error instanceof Unable)) throw error;
             // What was found stands, and can still be made by the creator.
             delete turn.from;
-            await this.update(productionId, turn.id, { from: undefined, kept: undefined, changeSetId: null, state: "answered", stage: null, missed: [error.message] });
+            await this.update(productionId, turn.id, { from: undefined, kept: undefined, changeSetId: null, state: "answered", stage: null, missed: [...turn.missed, error.message] });
           });
         } else await this.update(productionId, turn.id, { state: "answered", stage: null });
         const now = (await this.stored(productionId)).find((t) => t.id === turn.id);
@@ -764,6 +768,8 @@ export class VideoAssistant {
     let works = "";
     let ask = input;
     const looked: Looked = new Map();
+    /** Ideas for the picture of a scene the creator holds, by title, as they are told of. */
+    const left = new Map<string, string>();
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0 && (this.allowances.get(productionId)?.usd ?? CAP_USD) < CAP_USD) break;
       let said: string;
@@ -807,6 +813,11 @@ export class VideoAssistant {
         if (idea.changes.some((c) => c.do === "music") && musicByHand(doc)) why.push("the creator placed or changed the music by hand, so it stays");
         // Nor what the creator put on the picture. Tried below as theirs it would pass, and the whole look would then be refused as automatic production's (#615).
         if (look) for (const op of made.ops) if (op.op === "setPictureEdits") for (const kept of personsEditsLost(doc.timeline.picture ?? [], op.edits)) why.push(`it would change or take away ${[...(refs.treatments ?? [])].find(([, editId]) => editId === kept.id)?.[0] ?? kept.recipe.name}, which the creator made, so it stays`);
+        if (look) for (const g of personsGraphicsLost(doc, made.draft)) why.push(`it would take away ${[...(refs.graphics ?? [])].find(([, id]) => id === g.id)?.[0] ?? "a motion graphic"}, which the creator changed, so it stays`);
+        // Nor anything on the picture of a scene the creator holds (#626). Told to them too, because such a scene is often one they would like treated.
+        const untouched = look ? made.ops.flatMap((op) => (op.op === "setPictureEdits" ? picturesKept(doc, doc, op.edits, "system") : [])) : [];
+        for (const { scene, why: held } of untouched) why.push(`${(scene && [...refs.scenes].find(([, id]) => id === scene.id)?.[0]) ?? "a shot outside the scenes"} ${held}, so the transitions and effects on it stay as they are, also at its cuts to the scenes beside it: treat other shots, or leave it out`);
+        if (untouched.length > 0 && idea.title !== "") left.set(idea.title, `“${idea.title}”, because ${untouched[0].scene ? `“${flat(untouched[0].scene.title)}”` : "a shot there"} ${untouched[0].why}`);
         // Nobody asked for this look (#584), so what the creator set for the whole channel stays.
         if (watched && idea.changes.some((c) => c.do === "episode_labels")) why.push("whether episodes are named on screen is the creator's to decide");
         if (why.length === 0 && made.ops.length === 0) why.push("its changes leave the video exactly as it is");
@@ -833,7 +844,8 @@ export class VideoAssistant {
     const reply = works || (ideas.length === 0 ? (directing ? "This cut needs nothing more on its picture." : "I found nothing that would clearly make this video better.") : "Here is what I would change.");
     // With its ideas to be made at once, the request is still being worked on.
     const next = improve && ideas.length > 0 ? ({ state: "working", stage: "changing" } as const) : ({ state: "answered", stage: null } as const);
-    const found = { reply, review: { works, ideas, ...(watched ? { watched: true as const } : {}), ...(open.length > 0 ? { open } : {}) }, work: { refs: refsOut(refs), ideas: kept } };
+    const missed = [...left].flatMap(([title, told]) => (ideas.some((i) => i.title === title) ? [] : [sentence(told)]));
+    const found = { ...(missed.length > 0 ? { missed } : {}), reply, review: { works, ideas, ...(watched ? { watched: true as const } : {}), ...(open.length > 0 ? { open } : {}) }, work: { refs: refsOut(refs), ideas: kept } };
     await this.update(productionId, turn.id, { ...next, ...found });
     Object.assign(turn, found);
     return ideas.map((i) => i.id);
@@ -1055,7 +1067,7 @@ export class VideoAssistant {
       const unfit = live.owners ? await this.unfit(productionId, turn, live.owners, unfitting, stale) : made.problems;
       // Beside changes that were made, one that changed nothing would otherwise be passed over in silence. An idea of a review that another one already did is there all the same.
       const already = live.owners ? [] : made.idle.map(({ said }) => `${said}: it was so already, so nothing changed there`);
-      const told = [...missed, ...unfit, ...already, ...keptByHand(made.draft)].map((p) => sentence(p));
+      const told = [...missed, ...(look ? turn.missed : []), ...unfit, ...already, ...keptByHand(made.draft)].map((p) => sentence(p));
       if (made.ops.length === 0) {
         if (!last) return ["the changes leave the video exactly as it is"];
         await this.update(productionId, turn.id, { state: "answered", stage: null, reply: "I could not do that with this video, so nothing changed.", missed: told, proposal: undefined });

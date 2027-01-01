@@ -4,6 +4,9 @@ import type { LayoutWarning } from "./layout";
 import type { Area, LearnedFrom, TechniqueUse } from "./reference-types";
 import type { MotionDesign, MotionValues, StyleOverride } from "./types";
 
+/** How many described techniques are read in one call for what a video can use them for (#615). */
+export const TECHNIQUES_A_CALL = 6;
+
 export const CATEGORIES = ["character", "title", "lower-third", "timeline", "comparison", "statistic", "quote", "list", "explainer", "wellness", "transition", "effect", "other"] as const;
 export type MotionCategory = (typeof CATEGORIES)[number];
 

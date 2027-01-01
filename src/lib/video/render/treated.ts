@@ -106,7 +106,12 @@ function piecesOf(plan: RenderPlan, at: (name: string) => string): Piece[] {
 async function drawPiece(args: { engine: string; shaders: { vertex: string; layer: string; mix: string }; width: number; height: number; base: string; drawings: Drawing[]; ahead: number; clearEvery: number }): Promise<string> {
   const { width, height, base, drawings, ahead, clearEvery } = args;
   const make = (0, eval)(`(${args.engine})`) as typeof pictureEngine;
-  const engine = make(new OffscreenCanvas(width, height), args.shaders, width, height);
+  let engine: ReturnType<typeof pictureEngine>;
+  try {
+    engine = make(new OffscreenCanvas(width, height), args.shaders, width, height);
+  } catch (error) {
+    return `no-engine ${String((error as Error)?.message).slice(0, 300)}`;
+  }
   if (!engine) return "no-webgl";
   const last: Array<Uint8Array | null> = [null, null];
   const get = async (k: number, side: number): Promise<Uint8Array | null> => {
@@ -275,6 +280,7 @@ export async function drawTreated(options: TreatedOptions): Promise<{ files: Tre
           throw failed?.reason ?? error;
         });
         if (outcome === "no-webgl") throw new RenderFailure("configuration", "picture_engine_missing", "this computer's Chromium cannot draw transitions and effects (WebGL 2 is not available)");
+        if (outcome.startsWith("no-engine ")) throw new RenderFailure("configuration", "picture_engine_missing", `this computer's Chromium cannot draw transitions and effects (${outcome.slice("no-engine ".length)})`);
         (sink as Writable | null)?.end();
         await Promise.all(tools);
       } finally {

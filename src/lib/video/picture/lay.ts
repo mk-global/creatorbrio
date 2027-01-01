@@ -6,7 +6,7 @@
 import type { EffectEdit, PictureEdit } from "@/types/picture";
 import type { Production } from "@/types/production";
 import { placeTransition } from "./place";
-import { findEdits } from "./resolve";
+import { besideCut, findEdits, shotsOf } from "./resolve";
 
 type Doc = Pick<Production, "timeline" | "storyboard" | "format">;
 
@@ -18,7 +18,7 @@ export function layEdit(doc: Doc, edits: readonly PictureEdit[], edit: PictureEd
   let same: (e: PictureEdit) => boolean;
   if (t) {
     const frames = Math.max(1, Math.round((t.edit.seconds ?? t.edit.recipe.seconds) * doc.format.fps));
-    if (!placeTransition(t.edit.recipe, frames, { out: t.after ? t.after.clip.duration : null, in: t.into.clip.duration }, { out: Infinity, in: Infinity })) return { ok: false, why: "the shots on either side are too short" };
+    if (!placeTransition(t.edit.recipe, frames, { out: t.after ? t.after.clip.duration : null, in: t.into.clip.duration }, { out: Infinity, in: Infinity }, besideCut(shotsOf(doc), t))) return { ok: false, why: "the shots on either side are too short" };
     same = (e) => e.kind === "transition" && findEdits(doc, [e]).transitions[0]?.into.clip.id === t.into.clip.id;
   } else {
     const over = JSON.stringify((edit as EffectEdit).over);

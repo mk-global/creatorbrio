@@ -11,7 +11,7 @@ import { useMemo, useState } from "react";
 import { ChevronRight, Clapperboard, Loader2, RefreshCw, Search, Star, Telescope } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
-import { CATEGORIES } from "@/lib/video/motion/library-types";
+import { CATEGORIES, TECHNIQUES_A_CALL } from "@/lib/video/motion/library-types";
 import { AREAS } from "@/lib/video/motion/reference-types";
 import { AREA_LABELS, areaOf, CATEGORY_LABELS, collectionsOf, matching, matchingTechniques, NO_FILTER, usageSaid } from "@/lib/video/studio/motion-library";
 import { cn } from "@/lib/utils";
@@ -102,6 +102,9 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
       setSending(false);
     }
   };
+
+  const unread = techniques.filter((t) => !t.works).length;
+  const calls = Math.ceil(unread / TECHNIQUES_A_CALL);
 
   return (
     <SectionPage>
@@ -241,9 +244,14 @@ function Overview({ library, filter, setFilter, words, setWords, brandId, setBra
           </h3>
           <p className="mt-1 max-w-[80ch] text-[14px] text-graphite">How they work, when to use them and what can be set. They treat the footage itself or are ways of cutting; each says what the editor can do with it.</p>
           {techniques.some((t) => !t.works) && !jobs.some((j) => j.kind === "techniques" && j.status === "running") && (
-            <button type="button" className="btn btn-quiet btn-sm mt-3" onClick={() => void ask({ kind: "techniques", instruction: "" })}>
-              Find out which can be used in your videos
-            </button>
+            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
+              <button type="button" className="btn btn-quiet btn-sm" aria-describedby="techniques-sent" onClick={() => void ask({ kind: "techniques", instruction: "" })}>
+                Find out which can be used in your videos
+              </button>
+              <p id="techniques-sent" className="text-[13px] text-graphite">
+                Sends only what is written here about {unread === 1 ? "one technique" : `${unread} techniques`} to Claude, on your subscription: about {calls === 1 ? "one call" : `${calls} calls`}, and no more than twice that.
+              </p>
+            </div>
           )}
           <ul className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {described.map((t) => (
