@@ -6,12 +6,14 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import type { Answer, Block } from "@/lib/claude-session/tool";
 import { readPage } from "@/lib/workspace/page";
+import { Addresses } from "@/lib/workspace/projects/addresses";
 
 let server: Server;
 let routes: Record<string, { status?: number; type?: string; body: string | Buffer; to?: string }>;
 let options: Parameters<typeof readPage>[3];
 const signal = new AbortController().signal;
-const read = (address: string, links = false) => readPage(address, { links }, signal, options);
+let given = "";
+const read = (address: string, links = false) => readPage(address, { links, found: (page) => void (given = page) }, signal, options);
 const blocks = (a: Answer): Block[] => (typeof a === "string" ? [{ type: "text", text: a }] : a);
 const words = (a: Answer) => blocks(a).flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
 const pictures = (a: Answer) => blocks(a).filter((b) => b.type === "image").length;
@@ -52,6 +54,16 @@ describe("a page", () => {
     expect(words(answer)).toContain("A post about tides");
     expect(words(answer)).toContain("Say what you could and could not see");
     expect(pictures(answer)).toBe(1);
+  });
+
+  it("gives every address in it, also of its pictures and in its data, however it is written", async () => {
+    const signed = "s".repeat(400);
+    routes["social.example/p/1"] = { body: `<html><head><meta property="og:image" content="https://cdn.example/one.jpg?a=1&amp;s=${signed}"></head><body><img src="/two.jpg?s=${signed}"><p>${LONG}</p><script>{"display_url":"https:\\/\\/cdn.example\\/three.jpg?a=1\\u0026s=${signed}"}</script></body></html>` };
+    await read("http://social.example/p/1");
+    const addresses = new Addresses();
+    addresses.given(given);
+    for (const at of [`https://cdn.example/one.jpg?a=1&s=${signed}`, `http://social.example/two.jpg?s=${signed}`, `https://cdn.example/three.jpg?a=1&s=${signed}`]) expect(() => addresses.check(at)).not.toThrow();
+    expect(() => addresses.check(`https://cdn.example/four.jpg?s=${signed}`)).toThrow();
   });
 
   it("cannot pass its words off as the workspace's", async () => {
@@ -97,7 +109,7 @@ describe("what stands in the way", () => {
     expect(words(await read("http://nowhere.example/"))).toContain("no such site");
     expect(words(await read("http://inside.example/"))).toContain("private network");
     expect(words(await read("http://hop.example/"))).toContain("private network");
-    expect(words(await read("http://127.0.0.1:3000/api/status"))).toContain("a port of its own");
+    expect(words(await read("http://127.0.0.1:3000/api/status"))).toContain("private");
     expect(words(await read("http://someone:secret@news.example/"))).toContain("a name or password");
     routes["empty.example/"] = { body: "" };
     expect(words(await read("http://empty.example/"))).toContain("answered with nothing in it");

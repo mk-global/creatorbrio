@@ -14,7 +14,7 @@ import { appendFile, link, mkdir, readdir, readFile, rm, writeFile } from "node:
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
-import { removeAgentWritable } from "@/lib/agent-workspace";
+import { purgeQuarantined, QUARANTINE, removeAgentWritable } from "@/lib/agent-workspace";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { readJson, replaceFile, writeJson } from "./files";
@@ -75,7 +75,8 @@ export class SessionStore<R extends SessionRecord> {
       const unheard = record.messages.findIndex((m) => m.waiting);
       const over = Math.min(record.messages.length - SESSION_LIMITS.messages, unheard < 0 ? Infinity : unheard);
       if (over > 0) {
-        await appendFile(this.dir(id, "earlier.jsonl"), record.messages.slice(0, over).map((m) => `${JSON.stringify(m)}\n`).join(""), { mode: 0o600 });
+        // Each begins a line of its own: one that was cut short before, as by a full disk, takes no other with it.
+        await appendFile(this.dir(id, "earlier.jsonl"), record.messages.slice(0, over).map((m) => `\n${JSON.stringify(m)}`).join(""), { mode: 0o600 });
         record.messages.splice(0, over);
         record.earlier = (record.earlier ?? 0) + over;
       }
@@ -99,6 +100,13 @@ export class SessionStore<R extends SessionRecord> {
     // Claude wrote in it, and something of Claude's may still: it is moved away whole, and then deleted whatever its permissions.
     await this.lock(id).runExclusive(() => removeAgentWritable(this.dir(id), this.root));
     this.lines.delete(id);
+    await this.sweep();
+  }
+
+  /** Tries again what an earlier deletion moved away and could not finish, as when the server ended meanwhile. */
+  async sweep(): Promise<void> {
+    const gone = path.join(/*turbopackIgnore: true*/ this.root, QUARANTINE);
+    for (const name of await readdir(gone).catch(() => [])) await purgeQuarantined(path.join(/*turbopackIgnore: true*/ gone, name));
   }
 
   async list(): Promise<string[]> {

@@ -48,7 +48,9 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
   const shared = sharedCliTempFolders(uid);
   const mac = process.platform === "darwin";
   const ofOthers = privateReadDirs({ env: process.env, platform: process.platform, workspaceRoot: serverTempRoot(), userTempDir: os.tmpdir() });
-  const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/tmp", "/private/tmp", "/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
+  // Where other programs leave things for a while: for everybody, and on macOS the person's own beside their temporary folder.
+  const passing = ["/tmp", "/var/tmp", ...(mac ? ["/private/tmp", "/private/var/tmp", ...(/^(\/private)?\/var\/folders\//.test(os.tmpdir()) ? [path.dirname(path.resolve(/*turbopackIgnore: true*/ os.tmpdir()))] : [])] : [])];
+  const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...passing, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
   return {
     tools: ["Bash", ...FILE_TOOLS],
     // The leading slash plus an absolute path is the CLI's absolute-path form; an Edit rule stands for every way of writing.
@@ -66,7 +68,7 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
     },
     env: { CLAUDE_CODE_TMPDIR: tmp, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" },
     close: async () => {
-      // One that took itself out of the CLI's reach would go on after the person pressed Stop. Nobody else works in these two folders.
+      // One that took itself out of the CLI's reach would go on after the person pressed Stop. Told by its folder, for nothing else says whose it is; no program of the person's has reason to work in these two.
       const within = (cwd: string) => [work, tmp].some((at) => cwd === at || cwd.startsWith(`${at}${path.sep}`));
       const { left, probeFailures } = await stopStrayProcesses({ belongs: within });
       if (left > 0 || probeFailures.length > 0) console.warn("[claude session] left_running", { left, probeFailures });

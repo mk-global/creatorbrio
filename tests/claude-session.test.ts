@@ -6,7 +6,7 @@
  */
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -282,6 +282,21 @@ describe("the record", () => {
     expect([(await now()).messages[0].id, (await now()).messages.length]).toEqual(["m4", many + 1]);
   });
 
+  it("loses no message to a line that was cut short", async () => {
+    await begin(sessions([]));
+    const message = (n: number) => ({ id: `m${n}`, from: "person" as const, text: `Word ${n}`, at: new Date(n).toISOString() });
+    await appendFile(store.dir(ID, "earlier.jsonl"), '{"id":"m0","from":"per');
+    await store.update(ID, (r) => void r.messages.push(...Array.from({ length: SESSION_LIMITS.messages + 2 }, (_, n) => message(n))));
+    expect((await store.earlier(ID)).map((m) => m.id)).toEqual(["m0", "m1"]);
+  });
+
+  it("finishes a deletion that was cut short", async () => {
+    await mkdir(path.join(root, ".removed", "left", "files"), { recursive: true });
+    await writeFile(path.join(root, ".removed", "left", "files", "a.txt"), "x");
+    await store.sweep();
+    expect(await readdir(path.join(root, ".removed"))).toEqual([]);
+  });
+
   it.runIf(process.platform !== "win32")("is deleted whole, whatever Claude's scripts left in the folder", async () => {
     const all = sessions([]);
     await begin(all);
@@ -299,7 +314,10 @@ describe("the record", () => {
 describe("what Claude is started with", () => {
   it("has of the server's environment what it needs to run, and no name nobody thought of", () => {
     const env = { PATH: "/bin", HOME: "/home/x", HTTPS_PROXY: "http://proxy.example", GH_TOKEN: "synthetic", DATABASE_URL: "synthetic", ANTHROPIC_API_KEY: "synthetic", NODE_OPTIONS: "--inspect" };
-    expect(stretchEnv(env as unknown as NodeJS.ProcessEnv)).toEqual({ PATH: "/bin", HOME: "/home/x", HTTPS_PROXY: "http://proxy.example" });
+    expect(stretchEnv(env as unknown as NodeJS.ProcessEnv)).toEqual({ PATH: "/bin", HOME: "/home/x", HTTPS_PROXY: "http://proxy.example", NO_PROXY: "127.0.0.1,localhost,::1", no_proxy: "127.0.0.1,localhost,::1" });
+    // What goes to this server never passes through the person's proxy; what they exempt stays exempt.
+    expect(stretchEnv({ http_proxy: "http://proxy.example", no_proxy: "intranet.example" } as unknown as NodeJS.ProcessEnv).NO_PROXY).toBe("intranet.example,127.0.0.1,localhost,::1");
+    expect(stretchEnv({ PATH: "/bin" } as unknown as NodeJS.ProcessEnv)).toEqual({ PATH: "/bin" });
   });
 
   it.runIf(process.platform === "darwin" || process.platform === "linux")("leaves nothing running in its folder when it closes", async () => {
@@ -329,7 +347,7 @@ describe("what Claude is started with", () => {
     try {
       const { sandbox } = confined.settings as { sandbox: { network: unknown; filesystem: { denyRead: string[]; allowRead: string[] }; [k: string]: unknown } };
       expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { strictAllowlist: true, allowedDomains: [] } });
-      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())]), ...(process.platform === "darwin" ? ["/tmp", "/private/tmp"] : [])]));
+      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())]), "/tmp", "/var/tmp", ...(process.platform === "darwin" ? ["/private/tmp", "/private/var/tmp"] : [])]));
       expect(sandbox.filesystem.allowRead).toEqual([await realpath(folder), confined.env.CLAUDE_CODE_TMPDIR]);
       expect(confined.allowed).toEqual(["Bash", `Read(/${await realpath(folder)}/**)`, `Edit(/${await realpath(folder)}/**)`]);
     } finally {

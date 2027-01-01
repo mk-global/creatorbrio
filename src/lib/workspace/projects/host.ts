@@ -84,6 +84,7 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
         folder,
         file: (name) => fileIn(folder, name),
         address: (address) => addresses.check(address),
+        found: (page) => addresses.given(page),
         record: async () => {
           const r = (await store.read(id))!;
           ({ brandId } = r);
@@ -129,7 +130,6 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
           };
         },
         async made(tool, args, answer) {
-          if (typeof answer.content === "string" || answer.content.some((b) => b.type === "text")) if (tool.name === "read_page" && !answer.refused) addresses.given(typeof answer.content === "string" ? answer.content : answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"), typeof args.address === "string" ? args.address : "");
           if (answer.refused) return;
           const made = tool.changes ? savedId(answer.content) : null;
           const about = made ?? (tool.name === "open" && typeof args.id === "string" ? args.id : null);
@@ -143,11 +143,11 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
           if (made) await store.note(id, "changed", `Saved "${state.name}"`, made);
         },
         // What the shell prints is Claude's own doing, and gives no address.
-        found: (tool, words, input) => void (tool === WEB_SEARCH_TOOL && addresses.given(words, JSON.stringify(input))),
+        found: (tool, words, input) => void (tool === WEB_SEARCH_TOOL && addresses.given(words, Object.values(input).filter((v) => typeof v === "string").join("\n"))),
         said: (words) => addresses.given(words),
         async close() {
           const { long } = addresses;
-          if (long.length !== before.length) await writeJson(given, long).catch(() => undefined);
+          if (JSON.stringify(long) !== JSON.stringify(before)) await writeJson(given, long).catch(() => undefined);
           await shell?.close();
         },
       };
@@ -170,6 +170,7 @@ export function projects(ctx: ApiContext = apiContext()): Projects {
     const store = new SessionStore<ProjectRecord>(path.join(/*turbopackIgnore: true*/ ctx.dataDir, "workspace", "projects"), "project");
     sessions = new Sessions(store, projectHost(store, ctx, ctx.now), { now: ctx.now, ...standIns });
     all.set(ctx.dataDir, sessions);
+    void store.sweep();
   }
   return sessions;
 }

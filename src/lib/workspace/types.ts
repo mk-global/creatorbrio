@@ -44,6 +44,8 @@ export interface Desk {
   file(name: string): Promise<string>;
   /** Whether an address may be read, or a refusal. */
   address(address: string): void;
+  /** What was read from outside, for the addresses in it. */
+  found?(page: string): void;
 }
 
 export interface Opened {

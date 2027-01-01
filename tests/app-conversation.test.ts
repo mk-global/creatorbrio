@@ -226,10 +226,24 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await press("From CreatorBrio");
     await says("so some things may be missing here: Picture.");
     await rm(pictures);
-    await press("Close");
+    // Something of another brand that only goes along changes nothing of that.
+    await page.type('input[type="search"]', "Why the sea leaves");
+    await page.locator('[role="dialog"] li button').setTimeout(WAIT.timeout).click();
     await write("What is this?");
     await says("I see lighthouses.");
     expect(await page.$eval("#conversation-brand", (s) => (s as HTMLSelectElement).value)).toBe(brand);
+  }, 60_000);
+
+  it("is for the chosen brand when something of another one only goes along", async () => {
+    await script({ text: "I see them too." });
+    await page.goto(`${app.url}/claude`, { waitUntil: "networkidle0" });
+    await press("From CreatorBrio");
+    await page.type('input[type="search"]', "Lighthouses");
+    await page.waitForFunction(() => document.querySelectorAll('[role="dialog"] li button').length === 1, WAIT);
+    await page.click('[role="dialog"] li button');
+    await write("And this?");
+    await says("I see them too.");
+    expect(await page.$eval("#conversation-brand", (s) => (s as HTMLSelectElement).selectedOptions[0].textContent)).not.toBe("Harbour Press");
   }, 60_000);
 
   it("fits every width, with one navigation, and no page failed on the way", async () => {

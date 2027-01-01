@@ -6,7 +6,7 @@
  */
 import { picture, text, type Answer } from "@/lib/claude-session/tool";
 import { readPublic, type RetrievalOptions, type SourceUnavailableReason } from "@/lib/source-retrieval";
-import { extractPlainText, extractText, linksOf, pageCard, untrustedPageContent } from "@/lib/source-text";
+import { extractPlainText, extractText, linksOf, pageCard, untrustedPageContent, withAddressesWhole } from "@/lib/source-text";
 import { imageTypeOf } from "@/lib/upload-files";
 import sharp from "sharp";
 
@@ -36,7 +36,7 @@ async function seen(bytes: Buffer) {
   return picture(await sharp(bytes).rotate().resize(1_200, 1_200, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer());
 }
 
-export async function readPage(address: string, { links = false }: { links?: boolean }, signal: AbortSignal, options: Pick<RetrievalOptions, "resolve" | "dial"> = {}): Promise<Answer> {
+export async function readPage(address: string, { links = false, found: give }: { links?: boolean; found?: (page: string) => void }, signal: AbortSignal, options: Pick<RetrievalOptions, "resolve" | "dial"> = {}): Promise<Answer> {
   const read = await readPublic(address, { types: [...PAGES, ...PICTURES], maxBytes: MAX_BYTES, timeoutMs: TIMEOUT_MS, anyStatus: true }, signal, options);
   if (!read.ok) return `${address} could not be read: ${WHY[read.reason] ?? "it is not a public http or https address"}.`;
   const { file } = read;
@@ -48,6 +48,7 @@ export async function readPage(address: string, { links = false }: { links?: boo
     return shown ? [text(status || `The picture at ${file.url}. Save it as a picture with this address to use it.`), shown] : `What is at ${file.url} is called a picture and cannot be read as one.`;
   }
   const html = file.text();
+  give?.(withAddressesWhole(html, file.url));
   const marked = file.contentType.includes("html");
   const card = marked ? pageCard(html) : null;
   const page = marked ? extractText(html) : extractPlainText(html);

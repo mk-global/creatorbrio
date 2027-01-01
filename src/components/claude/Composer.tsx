@@ -18,8 +18,6 @@ import { readDraft, writeDraft } from "@/components/workspace/drafts";
 export interface Along {
   id: string;
   name: string;
-  /** The brand it is for, when it has one. */
-  brandId?: string | null;
 }
 export interface Words {
   text: string;

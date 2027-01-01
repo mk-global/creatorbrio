@@ -200,7 +200,7 @@ export class Sessions<R extends SessionRecord, Desk> {
     await this.stop(id);
     // Taken first, so no other server begins on it meanwhile.
     if (!(await this.store.claim(id, { ...currentProcess(), instance: this.instance }))) throw new SessionRefused("elsewhere", ELSEWHERE);
-    // The conversation itself goes last: when something of it cannot be taken away, it is still there to be deleted again.
+    // The conversation itself goes last: when what is elsewhere cannot be taken away, it is still there to be deleted again.
     await forgetTranscripts(id);
     await this.store.remove(id);
   }

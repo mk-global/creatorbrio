@@ -117,7 +117,7 @@ export async function resolvedRoot(root: string, repoDir: string): Promise<strin
   return realRoot;
 }
 
-const QUARANTINE = ".removed";
+export const QUARANTINE = ".removed";
 const STAGING = ".staged";
 
 /**

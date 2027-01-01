@@ -12,21 +12,27 @@ import { findSourceLinks } from "@/lib/source-retrieval";
 const LONGEST = 300;
 const MADE_UP = 150;
 const KNOWN = 20_000;
-/** Of the long ones, so many are kept with the conversation. */
-const KEPT = 1_000;
+/** One page does not take the place of everything that was given before it. */
+const AT_ONCE = 2_000;
+/** Of the long ones, so many of the latest are kept with the conversation. */
+const KEPT = 2_000;
+/** No tool takes a longer one. */
+const ANY = 2_000;
 
 const plain = (address: string): string => (URL.canParse(address) ? new URL(address).href.replace(/#.*$/, "") : address);
 
 /** The same words however they are escaped or written large, to tell whether one stands in the other. */
-const bare = (text: string): string => {
-  let words = text;
-  try {
-    words = decodeURIComponent(text);
-  } catch {
-    // Not every sign of a percent is an escape.
-  }
-  return words.toLowerCase().replace(/[\s"'\\]/g, "");
-};
+const bare = (text: string): string =>
+  text
+    .replace(/(?:%[0-9a-f]{2})+/gi, (escaped) => {
+      try {
+        return decodeURIComponent(escaped);
+      } catch {
+        return escaped;
+      }
+    })
+    .toLowerCase()
+    .replace(/[\s"'\\]/g, "");
 
 export class Addresses {
   private readonly known: Set<string>;
@@ -40,7 +46,14 @@ export class Addresses {
   /** Addresses in something Claude was given, rather than wrote. `asked`: Claude's own words, which the answer may repeat. */
   given(text: string, asked = ""): void {
     const own = bare(asked);
-    for (const link of findSourceLinks(text)) if (this.known.size < KNOWN && !own.includes(bare(link.replace(/^https?:\/\/(?:www\.)?/i, "")))) this.known.add(plain(link));
+    for (const link of findSourceLinks(text).slice(0, AT_ONCE)) {
+      const at = plain(link);
+      if (at.length > ANY || (own && own.includes(bare(link.replace(/^https?:\/\/(?:www\.)?/i, ""))))) continue;
+      // The latest last, and the oldest makes room.
+      this.known.delete(at);
+      if (this.known.size >= KNOWN) this.known.delete(this.known.values().next().value!);
+      this.known.add(at);
+    }
   }
 
   /** Those that are refused when nothing gave them, for the next stretch. */
@@ -51,7 +64,7 @@ export class Addresses {
   check(address: string): void {
     const at = plain(address);
     if (this.known.has(at) || this.madeUp.has(at)) return;
-    if (at.length > LONGEST) throw new ToolRefusal("This address is long and came neither from the person nor from a search or a page that was read. Search for what you need, or read the page that links to it with links true; then it can be read. Otherwise ask the person to send the address in a message.");
+    if (at.length > LONGEST) throw new ToolRefusal("This address is long and came neither from the person nor from a search or a page that was read. Search for what you need, or read the page it stands on; then it can be read. Otherwise ask the person to send the address in a message.");
     if (this.madeUp.size >= MADE_UP) throw new ToolRefusal("Many addresses that nothing gave were tried already. Search for what you need, and read what the search finds.");
     this.madeUp.add(at);
   }

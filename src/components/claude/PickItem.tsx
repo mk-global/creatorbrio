@@ -9,7 +9,7 @@ import { workspaceApi, type FoundItem } from "@/lib/workspace/client";
 import type { Kind } from "@/lib/workspace/types";
 import { KIND_WORDS } from "@/lib/workspace/words";
 
-export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (item: { id: string; name: string; brandId: string | null }) => void }) {
+export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (item: { id: string; name: string }) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -23,7 +23,7 @@ export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpen
           </div>
           <Search
             onPick={(i) => {
-              onPick({ id: i.id, name: i.name, brandId: i.brandId });
+              onPick({ id: i.id, name: i.name });
               onOpenChange(false);
             }}
           />

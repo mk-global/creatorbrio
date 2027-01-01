@@ -33,7 +33,16 @@ const SILENT_MS = 20 * 60_000;
  * of Claude's may read it, and a server holds keys nobody here knows of.
  */
 const PASSES = new Set([...INHERITED_ENV, "CLAUDE_CODE_GIT_BASH_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP"].map((n) => n.toUpperCase()));
-export const stretchEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([name]) => PASSES.has(name.toUpperCase()))) as NodeJS.ProcessEnv;
+const HERE = ["127.0.0.1", "localhost", "::1"];
+export function stretchEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const passed = Object.fromEntries(Object.entries(env).filter(([name]) => PASSES.has(name.toUpperCase())));
+  // The person's proxy is for the network: what goes to this server, with its token, does not pass through it.
+  if (Object.keys(passed).some((name) => /^https?_proxy$/i.test(name))) {
+    const direct = [...new Set([...(passed.NO_PROXY ?? "").split(","), ...(passed.no_proxy ?? "").split(",").map((h) => h.trim()), ...HERE])].filter(Boolean).join(",");
+    Object.assign(passed, { NO_PROXY: direct, no_proxy: direct });
+  }
+  return passed as NodeJS.ProcessEnv;
+}
 
 /** How the CLI is started for a sort of conversation. */
 export interface Spec {

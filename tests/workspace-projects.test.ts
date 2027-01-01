@@ -259,6 +259,9 @@ describe("a conversation", () => {
         // The same in other clothes.
         ["own", { name: "WebSearch", input: { query: own.slice(8).toUpperCase() }, gives: heading(own) }],
         ["read_page", { address: own }],
+        // One sign of a percent that is no escape.
+        ["own", { name: "WebSearch", input: { query: `100% sure ${own.replaceAll("+", "%20")}` }, gives: heading(`100% sure ${own.replaceAll("+", "%20")}`) }],
+        ["read_page", { address: own.replaceAll("+", "%20") }],
       ],
       text: "Done.",
     });
@@ -373,6 +376,14 @@ describe("who and what reaches it", () => {
     await rested(id);
     expect((await lines<{ input: string }>("started.jsonl"))[0].input).toContain(`carousel:${carousel.id} "Harbours"`);
     expect(await work(id)).toMatchObject([{ how: "given", drawn: true, editor: `/carousel/${carousel.id}` }]);
+  });
+
+  it("keeps the latest of very many long addresses", () => {
+    const long = (n: number) => `https://a.example/${n}?q=${"x".repeat(400)}`;
+    const addresses = new Addresses(Array.from({ length: 2_000 }, (_, n) => long(n)));
+    addresses.given(long(0));
+    addresses.given(`new: ${long(5_000)}`);
+    expect([addresses.long.length, addresses.long.at(-1), addresses.long.at(-2)]).toEqual([2_000, long(5_000), long(0)]);
   });
 
   it("lets Claude read any site, and only bounds addresses it made up itself", () => {

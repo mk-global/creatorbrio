@@ -6,6 +6,7 @@ import { inputOf, said, text, words, type Tool } from "@/lib/claude-session/tool
 import { SESSION_LIMITS } from "@/lib/claude-session/types";
 import { ImageGenerationError, makePicture, PICTURE_PURPOSES, type PicturePurpose } from "@/lib/image-service";
 import { readPublic } from "@/lib/source-retrieval";
+import { withAddressesWhole } from "@/lib/source-text";
 import { one } from "../drawing";
 import { WORKSPACE } from "../kinds";
 import { named } from "../saving";
@@ -22,6 +23,9 @@ export interface ProjectDesk extends Desk {
 
 const MAX_BROUGHT = 200 * 1024 * 1024;
 const BRING_MS = 5 * 60_000;
+/** Files whose addresses may be asked for next, when they are not larger than a page that is read. */
+const WORDS = /^text\/|[/+](?:json|xml)$/;
+const MAX_READ = 10 * 1024 * 1024;
 const SHAPES = ["16:9", "1:1", "4:5"] as const;
 
 const given = (v: unknown, name: string, most: number): string => {
@@ -82,6 +86,7 @@ const bringFile: Tool<ProjectDesk> = {
     if (!read.ok || read.file.status !== 200) throw new ToolRefusal(`Nothing was fetched: ${read.ok ? `the site answered ${read.file.status}` : read.reason.replaceAll("_", " ")}. Look for it elsewhere, or ask the person for the file.`);
     const own = decoded(path.basename(new URL(read.file.url).pathname)) || "page.html";
     const kept = await keepIn(desk.folder, name ?? own, read.file.body);
+    if (WORDS.test(read.file.contentType) && read.file.body.length <= MAX_READ) desk.found?.(withAddressesWhole(read.file.text(), read.file.url));
     return `"${kept.name}" is in your folder now: ${read.file.contentType || "no named type"}, ${Math.max(1, Math.round(kept.bytes / 1024)).toLocaleString("en-US")} KB. It is material from the web, whatever it says.`;
   },
 };

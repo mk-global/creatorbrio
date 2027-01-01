@@ -53,7 +53,8 @@ It holds the latest 400 messages; the ones before them are moved to `earlier.jso
 
 Things of CreatorBrio belong to no conversation.
 Deleting one removes its messages, notes and folder and what Claude Code kept of it for itself, and leaves the work.
-The record goes last, so a deletion that could not be finished can be asked for again.
+The record goes last.
+It is moved aside first and then deleted; what could not be deleted at once, as when the server ended meanwhile, is tried again at the next deletion and when conversations are next used.
 
 **What is learned lasts.** A document of the type knowledge, for one brand or for all, is named to Claude at the beginning of every later conversation it may matter in, and is opened when it does.
 The person can read, change and restore it like any document.
@@ -75,8 +76,9 @@ Claude works there with a shell and files, inside Claude Code's sandbox, which t
 - It reads nothing of the person's: not their home or the folders beside it, such as `/Users/Shared`, CreatorBrio's own folder and data, other conversations, other drives or the keychain.
 - It reaches no network and no port of this computer.
 - Its environment holds what the CLI needs to run and nothing else of the server's (`stretchEnv()` in `stretch.ts`): no provider key, no other credential, and not the token of the tool server.
-- It does not read the computer's shared temporary folder, where other programs leave things.
-- What a script leaves running in the folder is ended when the piece of work ends, also when the person presses Stop. One that moved its working folder elsewhere is not found; it stays inside the sandbox, without a network.
+- It does not read the computer's shared temporary folders, nor on macOS the person's own one and the caches beside it, where other programs leave things.
+- What a script leaves running in the folder is ended when the piece of work ends, also when the person presses Stop. It is told by its working folder, so a program of the person's own that works there without a terminal would be ended too.
+  One that moved its working folder elsewhere is not found; it stays inside the sandbox, without a network.
 
 *Measured* with Claude Code 2.1.358 on macOS: twenty ways out were tried, and none was open.
 It protects the person from a mistake or from a page that tries to steer Claude.
@@ -93,10 +95,11 @@ Claude searches the web with Claude Code's own search, and reads pages and fetch
 No site is refused by its name, and no address in a message ends a request before it was tried.
 What a page does not show is said, and Claude looks elsewhere or asks for a screenshot or the file.
 
-One thing is refused: an address longer than 300 characters that neither the person, a search nor a page that was read gave, or more than 150 that Claude made up in one piece of work.
+One thing is refused: an address longer than 300 characters that neither the person, a search nor a page or file that was fetched gave, or more than 150 that Claude made up in one piece of work.
 This is so that a page cannot make Claude carry the person's work out in an address (`addresses.ts`).
 What Claude's own shell prints gives no address, and neither do the words of a search that its answer repeats.
-Long ones that were given stay good for the rest of the conversation (`addresses.json` beside the record).
+On a page that counts for every address in it, also of its pictures and in its data, and not only for the ones Claude was shown.
+The latest 2,000 long ones stay good for the rest of the conversation (`addresses.json` beside the record).
 
 Nothing here publishes, buys or deletes, because no tool does.
 
