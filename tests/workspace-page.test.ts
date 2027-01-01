@@ -12,8 +12,8 @@ let server: Server;
 let routes: Record<string, { status?: number; type?: string; body: string | Buffer; to?: string }>;
 let options: Parameters<typeof readPage>[3];
 const signal = new AbortController().signal;
-let given = "";
-const read = (address: string, links = false) => readPage(address, { links, found: (page) => void (given = page) }, signal, options);
+let given: readonly string[] = [];
+const read = (address: string, links = false) => readPage(address, { links, found: (addresses) => void (given = addresses) }, signal, options);
 const blocks = (a: Answer): Block[] => (typeof a === "string" ? [{ type: "text", text: a }] : a);
 const words = (a: Answer) => blocks(a).flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
 const pictures = (a: Answer) => blocks(a).filter((b) => b.type === "image").length;
@@ -58,11 +58,11 @@ describe("a page", () => {
 
   it("gives every address in it, also of its pictures and in its data, however it is written", async () => {
     const signed = "s".repeat(400);
-    routes["social.example/p/1"] = { body: `<html><head><meta property="og:image" content="https://cdn.example/one.jpg?a=1&amp;s=${signed}"></head><body><img src="/two.jpg?s=${signed}"><p>${LONG}</p><script>{"display_url":"https:\\/\\/cdn.example\\/three.jpg?a=1\\u0026s=${signed}"}</script></body></html>` };
+    routes["social.example/p/1"] = { body: `<html><head><meta property="og:image" content="https://cdn.example/one.jpg?a=1&amp;s=${signed}"></head><body><img src="/two.jpg?s=${signed}"><a href="/five?a=1&#038;s=${signed}">Five</a><img srcset="/six.jpg?s=${signed} 1x, /seven.jpg?s=${signed} 2x"><p>${LONG}</p><script>{"display_url":"https:\\/\\/cdn.example\\/three.jpg?a=1\\u0026s=${signed}"}</script></body></html>` };
     await read("http://social.example/p/1");
     const addresses = new Addresses();
-    addresses.given(given);
-    for (const at of [`https://cdn.example/one.jpg?a=1&s=${signed}`, `http://social.example/two.jpg?s=${signed}`, `https://cdn.example/three.jpg?a=1&s=${signed}`]) expect(() => addresses.check(at)).not.toThrow();
+    addresses.found(given);
+    for (const at of [`https://cdn.example/one.jpg?a=1&s=${signed}`, `http://social.example/two.jpg?s=${signed}`, `https://cdn.example/three.jpg?a=1&s=${signed}`, `http://social.example/five?a=1&s=${signed}`, `http://social.example/seven.jpg?s=${signed}`]) expect(() => addresses.check(at)).not.toThrow();
     expect(() => addresses.check(`https://cdn.example/four.jpg?s=${signed}`)).toThrow();
   });
 
@@ -77,7 +77,7 @@ describe("a page", () => {
 describe("a page that means harm", () => {
   it("is read in the time any page takes, whatever its markup", async () => {
     const big = (piece: string) => piece.repeat(Math.ceil(1_000_000 / piece.length));
-    const pages = [big("<"), big("<p"), big("<p>x"), big("<!--"), big("<script>"), big("<meta "), big('<meta content="'), big('<a href="/'), `<script>${big("</script ")}`, big("<title>"), `<p>${big(" ")}`, `<meta ${big("a = ")}`];
+    const pages = [big("<"), big("<p"), big("<p>x"), big("<!--"), big("<script>"), big("<meta "), big('<meta content="'), big('<a href="/'), `<script>${big("</script ")}`, big("<title>"), `<p>${big(" ")}`, Array.from({ length: 50_000 }, (_, n) => `<loc>https://slow.example/page/${n}</loc>`).join(""), `https://slow.example/${big("(")}`, big("\\"), `<img srcset="${big("a, ")}">`, Array.from({ length: 50_000 }, (_, n) => `<a href="${n}">`).join(""), `<meta ${big("a = ")}`];
     for (const [i, body] of pages.entries()) routes[`slow.example/${i}`] = { body: `<html><body>${body}</body></html>` };
     const began = performance.now();
     for (const i of pages.keys()) expect(words(await read(`http://slow.example/${i}`, true))).toContain("slow.example");

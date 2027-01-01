@@ -260,7 +260,7 @@ const readPageTool: WorkspaceTool = {
   async run(desk, a): Promise<Answer> {
     const address = needed(a.address, "address", 2_000);
     desk.address(address);
-    return readPage(address, { links: a.links === true, found: (page) => desk.found?.(page) }, desk.signal);
+    return readPage(address, { links: a.links === true, found: (addresses) => desk.found?.(addresses) }, desk.signal);
   },
 };
 

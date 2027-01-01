@@ -54,6 +54,17 @@ export async function openIn(folder: string, name: string): Promise<{ handle: Fi
   return { handle, bytes: info.size };
 }
 
+/** All of a file of the folder, when it is not larger than `most`. */
+export async function bytesIn(folder: string, name: string, most: number): Promise<Buffer> {
+  const { handle, bytes } = await openIn(folder, name);
+  try {
+    if (bytes > most) throw new ToolRefusal(`"${name}" is larger than ${Math.round(most / 1024 ** 2).toLocaleString("en-US")} MB, which is too large for this.`);
+    return await handle.readFile();
+  } finally {
+    await handle.close();
+  }
+}
+
 /** Keeps a file under its name, or the next free one; nothing there is ever replaced. */
 export async function keepIn(folder: string, given: string, body: ReadableStream | Buffer, most = MAX_FILE_BYTES): Promise<ProjectFile> {
   await mkdir(folder, { recursive: true });

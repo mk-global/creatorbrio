@@ -7,7 +7,7 @@ import { isIP } from "node:net";
 import type { Duplex } from "node:stream";
 import zlib from "node:zlib";
 import { bareHost, isPublicAddress, parseSourceUrl, type SourceUrlRefusal } from "./source-address";
-import { extractPlainText, extractText } from "./source-text";
+import { extractPlainText, extractText, namedAddresses } from "./source-text";
 
 /**
  * Bounded retrieval of the pages a user linked to, as planning material for
@@ -83,16 +83,31 @@ const defaultDial: Dial = ({ address, port, tls: secure, servername }) =>
 
 const URL_IN_TEXT = /\bhttps?:\/\/[^\s<>"'`]+/gi;
 
-/** The distinct http(s) links in a message, in order, without trailing punctuation. */
-export function findSourceLinks(message: string): string[] {
-  const links: string[] = [];
+const ENDS_A_SENTENCE = new Set(".,;:!?'\")]}>");
+
+/** The distinct http(s) links in a message, in order, without trailing punctuation, at most `most` read. In one pass: what it reads may be a stranger's page of many megabytes. */
+export function findSourceLinks(message: string, most = Infinity): string[] {
+  const links = new Set<string>();
+  let read = 0;
   for (const match of message.matchAll(URL_IN_TEXT)) {
-    let link = match[0].replace(/[.,;:!?'")\]}>]+$/, "");
+    if (++read > most) break;
+    let end = match[0].length;
+    while (end > 0 && ENDS_A_SENTENCE.has(match[0][end - 1])) end--;
+    const link = match[0].slice(0, end);
     // Keep a closing parenthesis that belongs to the URL itself.
-    if (match[0].length > link.length && link.includes("(") && match[0][link.length] === ")") link += ")";
-    if (!links.includes(link)) links.push(link);
+    links.add(match[0][end] === ")" && link.includes("(") ? `${link})` : link);
   }
-  return links;
+  return [...links];
+}
+
+/** So many are read out of one page: more than any page shows. */
+const IN_A_PAGE = 20_000;
+
+/** Every address in a page that was read, also of its pictures and in its scripts and data, whole. */
+export function addressesIn(body: string, base: string): string[] {
+  // Each run of backslashes is looked at once, from its beginning.
+  const written = body.replace(/(?<!\\)\\+(?:u0026|u002f|[/"])/gi, (m) => (m.endsWith("6") ? "&" : m.endsWith('"') ? '"' : "/")).replaceAll("&amp;", "&");
+  return [base, ...namedAddresses(body, base, IN_A_PAGE), ...findSourceLinks(written, IN_A_PAGE)];
 }
 
 /**

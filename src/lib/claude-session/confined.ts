@@ -49,7 +49,7 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
   const mac = process.platform === "darwin";
   const ofOthers = privateReadDirs({ env: process.env, platform: process.platform, workspaceRoot: serverTempRoot(), userTempDir: os.tmpdir() });
   // Where other programs leave things for a while: for everybody, and on macOS the person's own beside their temporary folder.
-  const passing = ["/tmp", "/var/tmp", ...(mac ? ["/private/tmp", "/private/var/tmp", ...(/^(\/private)?\/var\/folders\//.test(os.tmpdir()) ? [path.dirname(path.resolve(/*turbopackIgnore: true*/ os.tmpdir()))] : [])] : [])];
+  const passing = ["/tmp", "/var/tmp", ...(mac ? ["/private/tmp", "/private/var/tmp", "/var/folders", "/private/var/folders"] : [])];
   const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...passing, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
   return {
     tools: ["Bash", ...FILE_TOOLS],

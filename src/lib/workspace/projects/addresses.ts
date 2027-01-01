@@ -46,9 +46,14 @@ export class Addresses {
   /** Addresses in something Claude was given, rather than wrote. `asked`: Claude's own words, which the answer may repeat. */
   given(text: string, asked = ""): void {
     const own = bare(asked);
-    for (const link of findSourceLinks(text).slice(0, AT_ONCE)) {
-      const at = plain(link);
-      if (at.length > ANY || (own && own.includes(bare(link.replace(/^https?:\/\/(?:www\.)?/i, ""))))) continue;
+    this.found(findSourceLinks(text, KNOWN).filter((link) => !own || !own.includes(bare(link.replace(/^https?:\/\/(?:www\.)?/i, "")))));
+  }
+
+  /** Addresses that stand in a page or file that was fetched. */
+  found(links: readonly string[]): void {
+    const whole = links.filter((l) => l.length <= ANY).map(plain);
+    // The short ones only count for how many were made up; they never take the place of a long one.
+    for (const at of [...whole.filter((a) => a.length <= LONGEST).slice(0, AT_ONCE), ...whole.filter((a) => a.length > LONGEST).slice(0, AT_ONCE)]) {
       // The latest last, and the oldest makes room.
       this.known.delete(at);
       if (this.known.size >= KNOWN) this.known.delete(this.known.values().next().value!);

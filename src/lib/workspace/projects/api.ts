@@ -217,7 +217,7 @@ export const projectItems = (request: Request, id: string): Promise<Response> =>
         const kind = parts && WORKSPACE.get(parts.kind);
         if (!kind) return [];
         const listed = await workspaceIndex().item(ctx, i.id, kind.kind);
-        const state = await kind.save?.state({ ctx, by: "you", brandId: null, signal: request.signal, file: async () => "", address: () => undefined }, parts.own).catch(() => null);
+        const state = await kind.save?.state({ ctx, by: "you", brandId: null, signal: request.signal, file: async () => Buffer.alloc(0), address: () => undefined }, parts.own).catch(() => null);
         return [{ ...i, name: state?.name ?? listed?.name ?? i.name, kind: kind.kind, note: listed?.note ?? "", version: state?.version ?? (listed ? "1" : null), drawn: kind.look !== undefined, kept: kind.save !== undefined, editor: editorOf(i.id) }];
       })
     );

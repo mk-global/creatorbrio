@@ -347,7 +347,7 @@ describe("what Claude is started with", () => {
     try {
       const { sandbox } = confined.settings as { sandbox: { network: unknown; filesystem: { denyRead: string[]; allowRead: string[] }; [k: string]: unknown } };
       expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { strictAllowlist: true, allowedDomains: [] } });
-      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())]), "/tmp", "/var/tmp", ...(process.platform === "darwin" ? ["/private/tmp", "/private/var/tmp"] : [])]));
+      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())]), "/tmp", "/var/tmp", ...(process.platform === "darwin" ? ["/private/tmp", "/private/var/tmp", "/private/var/folders"] : [])]));
       expect(sandbox.filesystem.allowRead).toEqual([await realpath(folder), confined.env.CLAUDE_CODE_TMPDIR]);
       expect(confined.allowed).toEqual(["Bash", `Read(/${await realpath(folder)}/**)`, `Edit(/${await realpath(folder)}/**)`]);
     } finally {

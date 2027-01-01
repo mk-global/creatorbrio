@@ -129,21 +129,25 @@ export function pageCard(html: string): PageCard {
 }
 
 /** Where a page names an address in an attribute. */
-const ADDRESSED = ["href", "src", "content", "poster", "data-src"];
+const ADDRESSED = ["href", "src", "data-src", "poster", "content", "srcset"] as const;
+const MAY_NAME = new RegExp(`\\b(?:${ADDRESSED.join("|")})\\b`, "i");
 
-/** A page as the addresses in it can be read out of it: as it stands, also in its scripts and data, and each that is written short, whole. */
-export function withAddressesWhole(body: string, base: string): string {
-  const whole: string[] = [];
-  for (const part of partsOf(body)) {
-    if (!("tag" in part) || part.closes) continue;
+/** The addresses in a page's attributes, whole, in order, each as the page gives it and at most `most` of them. */
+export function* namedAddresses(html: string, base: string, most: number): Generator<string> {
+  let read = 0;
+  for (const part of partsOf(html)) {
+    if (!("tag" in part) || !MAY_NAME.test(part.attributes)) continue;
     const of = attributesOf(part.attributes);
     for (const name of ADDRESSED) {
-      const value = of.get(name)?.trim();
+      const value = decodeEntities(of.get(name) ?? "").trim();
       // What stands in "content" is mostly words.
-      if (value && !/\s/.test(value) && (name !== "content" || /^(?:https?:|\/)/i.test(value)) && URL.canParse(value, base)) whole.push(new URL(value, base).href);
+      if (value === "" || (name === "content" && !/^(?:https?:|\/)/i.test(value))) continue;
+      for (const one of name === "srcset" ? value.split(/,\s+/).map((v) => v.trim().split(/\s/)[0]) : [value]) {
+        if (++read > most) return;
+        if (URL.canParse(one, base)) yield new URL(one, base).href;
+      }
     }
   }
-  return `${base}\n${whole.join("\n")}\n${body.replace(/\\u0026/gi, "&").replace(/\\u002f/gi, "/").replaceAll("\\/", "/").replaceAll('\\"', '"').replaceAll("&amp;", "&")}`;
 }
 
 const BLOCK = /^(h[1-6]|p|li)$/;

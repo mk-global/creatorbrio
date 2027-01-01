@@ -17,7 +17,7 @@ import { WORKSPACE } from "../kinds";
 import { savedId, WORKSPACE_TOOLS } from "../tools";
 import { partsOf, type Item } from "../types";
 import { Addresses } from "./addresses";
-import { fileIn, filesIn } from "./folder";
+import { bytesIn, filesIn } from "./folder";
 import { brandInWords, GO_ON, messageInWords, opening, projectPrompt } from "./prompt";
 import { ownTool, projectTools, type ProjectDesk } from "./tools";
 import { PROJECT_LIMITS, type ProjectItem, type ProjectRecord } from "./types";
@@ -82,9 +82,9 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
         },
         signal,
         folder,
-        file: (name) => fileIn(folder, name),
+        file: (name, mostBytes) => bytesIn(folder, name, mostBytes),
         address: (address) => addresses.check(address),
-        found: (page) => addresses.given(page),
+        found: (links) => addresses.found(links),
         record: async () => {
           const r = (await store.read(id))!;
           ({ brandId } = r);
