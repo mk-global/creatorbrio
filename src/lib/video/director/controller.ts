@@ -346,6 +346,11 @@ export class Directors {
       }
       if (ended.how === "refused") return this.end(productionId, "held", ended.code);
       if (ended.how === "plan_limit") return this.end(productionId, "held", "plan_limit", ended.until);
+      if (ended.how === "lost") {
+        // A new one cannot be lost before it began, so this does not go round.
+        await this.replaceSession(productionId);
+        continue;
+      }
       if (ended.how === "broke") {
         const { generation } = await desk.loaded();
         if (generation !== brokeAt) broken = 0;

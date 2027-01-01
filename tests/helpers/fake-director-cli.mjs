@@ -30,6 +30,11 @@ async function rpc(method, params) {
   return message.result;
 }
 
+// Exactly what the CLI (2.1.358) answers when it has no such session, before it asked anything.
+if (existsSync(new URL("./forgotten", import.meta.url)) && args.includes("--resume")) {
+  say({ type: "result", subtype: "error_during_execution", duration_ms: 0, duration_api_ms: 0, is_error: true, num_turns: 0, stop_reason: null, session_id: session, total_cost_usd: 0, modelUsage: {}, permission_denials: [], errors: [`No conversation found with session ID: ${session}`], startup_failure_reason: "resume_target_not_found" });
+  process.exit(1);
+}
 say({ type: "system", subtype: "init", session_id: session, apiKeySource: "none" });
 await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "fake", version: "1" } });
 const { tools } = await rpc("tools/list", {});

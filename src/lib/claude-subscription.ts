@@ -106,12 +106,14 @@ export async function runOnSubscription(args: string[], cwd: string, input: stri
   if (extraUsageNext()) return { refused: "paid_usage", started: false };
   let refused: SubscriptionRefusal | null = null;
   let introduced = false;
+  let answered = false;
   let out = false;
   const outcome = await runStructuredClaude(args, cwd, input, timeoutMs, signal, own, (message, stop) => {
     if (message.type === "system" && message.subtype === "init") {
       introduced = true;
       if (message.apiKeySource !== "none") refused = "no_subscription";
     }
+    if (message.type === "assistant") answered = true;
     const limit = limitOf(message);
     if (limit) {
       last = limit;
@@ -121,10 +123,11 @@ export async function runOnSubscription(args: string[], cwd: string, input: stri
     if (refused) stop();
     else onMessage?.(message, stop);
   });
-  // An answer that never said what it ran on is not taken for one on the plan.
-  if (!refused && outcome.stdout !== "" && !introduced) refused = "no_subscription";
-  if (refused) return { refused, started: true };
   const result = parseStructuredResult(outcome.stdout);
+  // An answer that never said what it ran on is not taken for one on the plan. One that failed before it asked anything ran on nothing.
+  const nothing = result?.is_error === true && !answered && (result as { total_cost_usd?: unknown }).total_cost_usd === 0;
+  if (!refused && outcome.stdout !== "" && !introduced && !nothing) refused = "no_subscription";
+  if (refused) return { refused, started: true };
   return { refused: null, outcome, atLimit: out && (outcome.exitCode !== 0 || !result || result.is_error === true) };
 }
 

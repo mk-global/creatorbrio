@@ -82,7 +82,8 @@ export class Toolbox {
       this.at = generation;
       this.asked = new Map();
     }
-    const key = `${name} ${JSON.stringify(input)}`;
+    // Another render is another thing to look at, also of a video that stayed the same.
+    const key = `${(await this.desk.record()).render?.renderId ?? ""} ${name} ${JSON.stringify(input)}`;
     const n = (this.asked.get(key) ?? 0) + 1;
     this.asked.set(key, n);
     if (n >= HELD_AT) throw new Repeating();

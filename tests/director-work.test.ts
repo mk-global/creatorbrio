@@ -325,6 +325,19 @@ describe("stopping and going on", () => {
     expect(last.input).toContain("The idea: the door.");
   });
 
+  it("goes on at once in a new session that knows what was done when the old one is not there any more", async () => {
+    const claude = await start([async ({ call }) => (await call("notes", { text: "The idea: the door." }), "WAIT"), async () => ({ how: "lost", usd: null, begun: false }) as StretchEnd, async () => "WAIT"]);
+    await ws.begin();
+    await settled("waiting");
+    await ws.directors.say(ID, "Shorter, please.", {}, ORIGIN);
+    await vi.waitFor(() => expect(claude.requests).toHaveLength(3));
+    expect((await settled("waiting")).held).toBeNull();
+    expect(claude.requests.map((r) => r.resume)).toEqual([false, true, false]);
+    expect(claude.requests[2].sessionId).not.toBe(claude.requests[1].sessionId);
+    expect(claude.requests[2].input).toContain("The idea: the door.");
+    expect(claude.requests[2].input).toContain("Shorter, please.");
+  });
+
   it("gives what the person said again when nobody heard it", async () => {
     const claude = await start([async () => "WAIT", async () => ({ how: "broke", usd: null, begun: false }) as StretchEnd, async () => "WAIT"]);
     await ws.begin();

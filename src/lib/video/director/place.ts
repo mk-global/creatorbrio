@@ -338,7 +338,8 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
       if (thing && (pairs[on].back.has(thing) || !theirs)) continue;
       if (!theirs && (whole || !was)) continue;
       const what = marksOf(clip).what;
-      const cut = thing ? undefined : was?.things.find((t) => ofWords(t.key) && t.track === track.id && t.marks.what === what && pairs[on].back.has(t) && clip.start >= places[on].was.start + t.at && clip.start < places[on].was.start + t.at + t.duration);
+      // A piece of a recording is known by it wherever it is, or its words would be heard twice.
+      const cut = thing ? undefined : was?.things.find((t) => ofWords(t.key) && t.track === track.id && t.marks.what === what && pairs[on].back.has(t) && (isVoice(t.key) || (clip.start >= places[on].was.start + t.at && clip.start < places[on].was.start + t.at + t.duration)));
       if (cut) cutUp.add(cut);
       if (cut || (thing && ofWords(thing.key))) {
         if (theirs) guard.went.add(clip.id);
@@ -474,6 +475,17 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
   return { ops, spans, across, kept, laidAs, back, ...guard };
 }
 
+/** Each part with all the room it takes: where its pictures or sounds were moved later, as by a held frame, that counts, up to where the next begins. */
+function roomOf(slots: ReadonlyMap<string, { start: number; end: number }>, since: ReadonlyMap<string, SinceLaid> | undefined): Map<string, { start: number; end: number }> {
+  return new Map(
+    [...slots].map(([id, { start, end }]) => {
+      const later = (since?.get(id)?.things ?? []).flatMap((t) => (t.now && t.now.moved > 0 && t.now.clip.kind !== "graphics" ? [endOf(t.now.clip)] : []));
+      const next = Math.min(...[...slots.values()].filter((s) => s.start > start).map((s) => s.start));
+      return [id, { start, end: Math.max(end, Math.min(next, Math.max(end, ...later))) }];
+    })
+  );
+}
+
 export interface Arranged extends Theirs {
   ops: ProductionOp[];
   /** What reaches over several parts and stays where it is. */
@@ -489,7 +501,7 @@ export function arrangeOps(doc: Production, order: readonly string[], since?: Re
   const unknown = order.filter((id) => !scenes.some((s) => s.id === id));
   if (unknown.length > 0 || new Set(order).size !== order.length) throw new ToolRefusal(`Nothing was changed. ${unknown.length > 0 ? `There is no part ${unknown.join(", ")}` : "A part is named twice"}; the parts are ${scenes.map((s) => s.id).join(", ")}.`);
   const { fps } = doc.format;
-  const slots = slotsOf(doc, since);
+  const slots = roomOf(slotsOf(doc, since), since);
   const starts = new Map<string, number>();
   let at = Math.min(...[...slots.values()].map((s) => s.start), Number.MAX_SAFE_INTEGER);
   for (const id of order) {

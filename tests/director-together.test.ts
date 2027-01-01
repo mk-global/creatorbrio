@@ -505,6 +505,56 @@ describe("what the person did to one thing", () => {
     expect(await call("edit_timeline", { why: "Shorter", ops: [{ op: "trimClip", clipId: "two-p2", edge: "out", toFrame: end((await clip("two-p2"))!) - 5 }] })).toContain("Done");
   });
 
+  it("is theirs when they moved most of a part and something of it stayed, also where nothing else says so any more", async () => {
+    const { call, film } = await begin();
+    const beats = [0, 6, 12].map((from) => ({ film, from, to: from + 2, sound: "silent" }));
+    await call("write_part", { part: { id: "open", title: "open", beats } });
+    const first = (await clip("open-p1"))!;
+    for (const id of ["open-p3", "open-p2"]) await hand({ op: "moveClip", clipId: id, start: (await clip(id))!.start + 45 });
+    const placed = (await clip("open-p2"))!.start;
+    const out = { why: "x", ops: [{ op: "removeClip", clipId: "open-p2", ripple: false }] };
+    expect([...(await theirs()).keys()].sort()).toEqual(["open-p2", "open-p3"]);
+    expect(await call("edit_timeline", out)).toContain("Nothing was changed");
+    // Laid again, what stayed is where it was and so is what they moved.
+    expect(await call("revise_part", { part: "open", title: "Other" })).not.toContain("what you had adjusted");
+    expect([(await clip("open-p1"))!.start, (await clip("open-p2"))!.start]).toEqual([first.start, placed]);
+    // Theirs altogether: nothing tells then that the two only moved along.
+    await hand({ op: "setClipFades", clipId: "open-p1", fadeInFrames: 3 }).catch(() => hand({ op: "trimClip", clipId: "open-p1", edge: "out", toFrame: end(first) - 5 }));
+    expect([...(await theirs()).keys()].sort()).toEqual(["open-p1", "open-p2", "open-p3"]);
+    expect(await call("edit_timeline", out)).toContain("Nothing was changed");
+  });
+
+  it("keeps the part where it begins when they hold a frame in its first shot, and what comes after the hold where it is", async () => {
+    const { film } = await begin();
+    const media = await heardFilm();
+    ws.restart();
+    const beats = [[0, 4], [6, 8], [12, 14]].map(([from, to]) => ({ film, from, to, sound: 0 }));
+    await ws.tools().call("write_part", { part: { id: "open", title: "open", beats } });
+    await studio((d) => {
+      const made = planFreeze(d, "open-p1", 60, media);
+      return made.ok ? made.edit : null;
+    });
+    const held = (await clips()).filter((c) => c.kind !== "graphics").map((c) => [c.id, c.start, c.duration]);
+    expect(await ws.tools().call("revise_part", { part: "open", title: "Opening" })).toContain('"open" is at 0.00-');
+    expect((await clips()).filter((c) => c.kind !== "graphics").map((c) => [c.id, c.start, c.duration])).toEqual(held);
+  });
+
+  it("stays Claude's where its whole part moved along, also after Claude moved one thing of it", async () => {
+    const { call, film } = await begin();
+    const beats = [0, 6, 12].map((from) => ({ film, from, to: from + 2, sound: "silent" }));
+    for (const id of ["one", "two"]) await call("write_part", { part: { id, title: id, beats } });
+    const two = (await clips()).filter((c) => c.id.startsWith("two-")).sort((a, b) => b.start - a.start);
+    await hand(...two.map((c) => ({ op: "moveClip", clipId: c.id, start: c.start + 90 })));
+    expect((await theirs()).size).toBe(0);
+    const move = async (id: string, by: number) => call("edit_timeline", { why: "x", ops: [{ op: "moveClip", clipId: id, start: (await clip(id))!.start + by }] });
+    expect(await move("two-p3", 30)).toContain("Done");
+    expect((await theirs()).size).toBe(0);
+    expect(await move("two-p2", 20)).toContain("Done");
+    // One they move now is theirs, and only that.
+    await hand({ op: "moveClip", clipId: "two-p3", start: (await clip("two-p3"))!.start + 15 });
+    expect([...(await theirs()).keys()]).toEqual(["two-p3"]);
+  });
+
   it("has less room for as long as its part is shorter, which is told, and its own length again after", async () => {
     const { call, film } = await begin();
     await call("write_part", part(film, "open"));
@@ -589,6 +639,114 @@ describe("what had no room in a part", () => {
   });
 });
 
+describe("where a part is and how often its words are heard", () => {
+  const PARTS = ["zero", "one", "two"];
+  const places = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].map(([id, p]) => [id, p.slot!]));
+  /** Every line of the narration once and whole, and over nothing else that is heard. */
+  async function heardOnce(lines: number) {
+    const takes = (await voices()) as unknown as Array<Cut & { source: { inUs: number; outUs: number } }>;
+    expect(takes.map((t) => t.id)).toHaveLength(lines);
+    for (const t of takes) {
+      expect(t.source.inUs, t.id).toBeLessThan(40_000);
+      expect(Math.abs(((t.source.outUs - t.source.inUs) * 30) / 1e6 - t.duration), t.id).toBeLessThanOrEqual(1);
+    }
+    const heard = [...takes, ...(await clips()).filter((c) => c.track === "t-footage")].sort((x, y) => x.start - y.start);
+    for (const [i, c] of heard.entries()) if (i > 0) expect(c.start, `${heard[i - 1].id} and ${c.id}`).toBeGreaterThanOrEqual(end(heard[i - 1]));
+  }
+
+  it.each(["record_final_voice", "revise_part", "arrange_parts"])("is kept when they change the order of two lines, in the first part too (%s)", async (name) => {
+    const { call, film } = await begin();
+    for (const id of PARTS) await call("write_part", part(film, id));
+    for (const id of ["zero", "one"]) for (const of of ["v1-1", "c1"]) await studio((d) => planReorder(d, `${id}-${of}`, "later"));
+    const was = await places();
+    expect([was.get("zero")!.start, was.get("one")!.start]).toEqual([0, was.get("zero")!.end]);
+    const told = await call(name, name === "arrange_parts" ? { parts: PARTS } : name === "revise_part" ? { part: "zero", title: "New" } : {});
+    expect(told).not.toMatch(/Nothing was changed|rejected/);
+    expect((await places()).get("zero")!.start).toBe(0);
+    for (const id of ["zero", "one"]) expect((await clip(`${id}-v2-1`))!.start).toBeLessThan((await clip(`${id}-v1-1`))!.start);
+    await heardOnce(6);
+  });
+
+  it.each(["record_final_voice", "revise_part", "arrange_parts"])("leaves the room of a frame they hold inside the heard film that begins a part (%s)", async (name) => {
+    const { film } = await begin();
+    const media = await heardFilm();
+    ws.restart();
+    const call: ReturnType<typeof ws.tools>["call"] = (tool, args) => ws.tools().call(tool, args);
+    const quote = { film, from: 2, to: 5, sound: 0 };
+    for (const id of PARTS) await call("write_part", part(film, id, id === "one" ? { beats: [quote, ...beatsOf(film, [ONE, TWO])] } : {}));
+    const held = (await clips()).find((c) => c.track === "t-footage")!;
+    await studio((d) => {
+      const made = planFreeze(d, held.id, held.start + 45, media);
+      return made.ok ? made.edit : null;
+    });
+    const told = await call(name, name === "arrange_parts" ? { parts: PARTS } : name === "revise_part" ? { part: "one", title: "New" } : {});
+    expect(told).not.toMatch(/Nothing was changed|rejected/);
+    const film2 = (await clips()).filter((c) => c.track === "t-footage").sort((x, y) => x.start - y.start);
+    expect(film2.map((c) => [c.kind, c.duration])).toEqual([["video", 45], ["still", 90], ["video", 45]]);
+    expect(film2[0].start).toBe((await places()).get("one")!.start);
+    await heardOnce(6);
+    // No picture of the part is cut by the next one.
+    const pictures = (await clips()).filter((c) => c.sceneId === "one" && c.track !== "t-footage" && c.kind === "video");
+    expect(Math.max(...pictures.map(end))).toBe(Math.min(...(await clips()).filter((c) => c.sceneId === "two").map((c) => c.start)));
+  });
+
+  it("leaves no black behind a part when only its words on the picture were moved past its end", async () => {
+    const { call, film } = await begin();
+    for (const id of ["one", "two"]) await call("write_part", part(film, id));
+    await hand({ op: "moveClip", clipId: "two-c2", start: (await clip("two-c2"))!.start + 40 });
+    await call("arrange_parts", { parts: ["two", "one"] });
+    expect((await clip("one-p1"))!.start).toBe(end((await clip("two-p2"))!));
+  });
+
+  it.each(["record_final_voice", "revise_part"])("says the last words of a take once when they had moved them past its end (%s)", async (name) => {
+    const { call, film } = await begin();
+    await call("write_part", part(film, "open", { beats: beatsOf(film, [TWO, ONE]) }));
+    const take = (await voices()).at(-1)!;
+    await studio((d) => planSplit(d, take.id, take.start + 95));
+    const piece = (await voices()).at(-1)!;
+    await hand({ op: "moveClip", clipId: piece.id, start: end(take) + 10 });
+    expect(await call(name, name === "revise_part" ? { part: "open", title: "New" } : {})).toMatch(new RegExp(`${piece.id}.*tell them`));
+    await heardOnce(2);
+  });
+
+  it("is theirs when they move the narrator and its words of a part of one line", async () => {
+    const { call, film } = await begin();
+    await call("write_part", part(film, "open", { beats: beatsOf(film, [ONE]) }));
+    await hand({ op: "moveClip", clipId: "open-v1-1", start: 30 }, { op: "moveClip", clipId: "open-c1", start: 30 });
+    expect([...(await theirs()).keys()].sort()).toEqual(["open-c1", "open-v1-1"]);
+    expect(await call("edit_timeline", { why: "x", ops: [{ op: "moveClip", clipId: "open-v1-1", start: 0 }] })).toContain("Nothing was changed");
+    await call("revise_part", { part: "open", title: "New" });
+    expect((await clip("open-v1-1"))!.start).toBe(30);
+  });
+
+  it.each(Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 12) }, (_, i) => i + 1))("holds after any cuts of the narration (%i)", async (seed) => {
+    const { call, film } = await begin([1.15, 0.85, 1][seed % 3]);
+    const any = numbers(seed);
+    const quote = { film, from: 2, to: 5, sound: 0 };
+    await call("write_part", part(film, "one", { beats: [beatsOf(film, [ONE])[0], quote, beatsOf(film, [TWO])[0]] }));
+    await call("write_part", part(film, "two", { beats: beatsOf(film, [THREE, ONE]) }));
+    for (let n = 0; n < 3 + any(3); n++) {
+      const takes = await voices();
+      const c = takes[any(takes.length)];
+      const inside = c.start + 1 + any(Math.max(1, c.duration - 1));
+      const doc = await ws.doc();
+      const made = [
+        planSplit(doc, c.id, inside),
+        planTrim(doc, c.id, any(2) ? "in" : "out", inside),
+        planMove(doc, c.id, c.start + any(121) - 60),
+        planMove(doc, c.id, c.start + any(61) - 30),
+        { ops: [quieter(c.id, -any(9))] as ProductionOp[] },
+      ][any(5)];
+      const was = await places();
+      // What the document has no room for is refused, and nothing is then different.
+      if (made) await byHand(...made.ops);
+      expect([...(await places())].map(([id, slot]) => [id, slot.start])).toEqual([...was].map(([id, slot]) => [id, slot.start]));
+    }
+    expect(await call("record_final_voice", {})).not.toMatch(/Nothing was changed|rejected|overlap/);
+    await heardOnce(4);
+  });
+});
+
 describe("any cut of a person's", () => {
   it.each([...Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 12) }, (_, i) => i + 1), 26])("never stops the parts being laid again, and none of it goes untold (%i)", async (seed) => {
     const { film } = await begin([1.15, 0.85, 1][seed % 3]);
@@ -605,10 +763,16 @@ describe("any cut of a person's", () => {
     /** What each thing says or shows that a step of the person's took out of a part. */
     const removed = new Set<string>();
     const there = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].flatMap(([id, p]) => p.things.map((t) => [`${id} ${t.key.replace(/ [#/]\d+$/, "")} ${t.id}`, t.now !== null] as const)));
+    /** Where each part begins, and what of it nobody has moved. */
+    const starts = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].flatMap(([id, p]) => (p.slot ? [[id, { start: p.slot.start, still: p.things.filter((t) => t.now?.moved === 0).map((t) => t.id) }] as const] : [])));
     const byPerson = async (step: () => Promise<{ status: string }>) => {
       const before = await there();
+      const [stood, where] = [await starts(), new Map((await clips()).map((c) => [c.id, c.start]))];
       if ((await step()).status === "applied") edits++;
       const after = await there();
+      // Where a part begins is not moved by what they moved in it.
+      const now = new Map((await clips()).map((c) => [c.id, c.start]));
+      for (const [id, { start, still }] of await starts()) if (stood.has(id) && still.some((c) => where.get(c) === now.get(c) && stood.get(id)!.still.includes(c))) expect(start, id).toBe(stood.get(id)!.start);
       for (const [key, was] of before) if (was && !after.get(key)) removed.add(key.slice(0, key.lastIndexOf(" ")));
     };
     for (let round = 0; round < 5; round++) {

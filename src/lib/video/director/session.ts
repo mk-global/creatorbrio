@@ -54,6 +54,8 @@ export type StretchEnd = { begun: boolean; usd: number | null } & (
   | { how: "plan_limit"; until: number | null }
   | { how: "refused"; code: Exclude<SubscriptionRefusal, "cancelled"> }
   | { how: "stopped" }
+  /** The CLI does not have this session any more. */
+  | { how: "lost" }
   | { how: "broke" }
 );
 
@@ -120,6 +122,12 @@ const textOf = (message: Record<string, unknown>): string => {
   return Array.isArray(content) ? content.flatMap((b: { type?: unknown; text?: unknown }) => (b?.type === "text" && typeof b.text === "string" ? [b.text] : [])).join("\n").trim() : "";
 };
 
+/** What the CLI says when it is to go on with a session it has not, which it forgets after some weeks (2.1.358, and older ones without the reason). */
+const isLost = (result: { is_error?: boolean } | null): boolean => {
+  const { startup_failure_reason: reason, errors } = (result ?? {}) as { startup_failure_reason?: unknown; errors?: unknown };
+  return result?.is_error === true && (reason === "resume_target_not_found" || (Array.isArray(errors) && errors.some((e) => typeof e === "string" && e.startsWith("No conversation found"))));
+};
+
 export const runStretch: RunStretch = async (r) => {
   await mkdir(r.workDir, { recursive: true });
   const config = path.join(/*turbopackIgnore: true*/ path.dirname(r.workDir), `mcp-${randomUUID()}.json`);
@@ -165,6 +173,7 @@ export const runStretch: RunStretch = async (r) => {
     const usd = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd > 0 ? result.total_cost_usd : null;
     if (made.atLimit) return { how: "plan_limit", usd, begun, until: planResetsAt() };
     if (r.signal.aborted) return { how: "stopped", usd, begun };
+    if (r.resume && !begun && isLost(result)) return { how: "lost", usd: null, begun };
     if (result?.subtype === "error_max_budget_usd") return { how: "cap", usd, begun };
     if (result?.subtype === "success" && result.is_error !== true && typeof result.result === "string") return { how: "turn", text: result.result.trim(), usd, begun };
     return { how: "broke", usd, begun };

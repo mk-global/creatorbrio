@@ -148,6 +148,25 @@ describe("the whole way through the CLI", () => {
     vi.unstubAllEnvs();
   });
 
+  it("goes on with a video whose session the CLI has forgotten, and never says that nobody is signed in", async () => {
+    ws = await directorWorkspace({ run: runStretch });
+    await writeFile(path.join(dir, "script.json"), JSON.stringify([{ calls: [["notes", { text: "The idea: the door." }]], text: "WAIT", usd: 1 }, {}, { calls: [["read_video", {}]], text: "Here again.", usd: 1 }]));
+    await ws.create();
+    await ws.directors.begin(ID, { task: "help", instruction: "Help.", format: "youtube", length: null, narrated: true, source: null, rules: [] }, { allowanceUsd: 30, narrationCharacters: 0, origin });
+    await ws.directors.say(ID, "Hello.", {}, origin);
+    await vi.waitFor(async () => expect((await ws.files.read(ID))!.state).toBe("waiting"), { timeout: 20_000 });
+    await ws.directors.settled(ID);
+    await writeFile(path.join(dir, "forgotten"), "");
+    await ws.directors.say(ID, "Are you there?", {}, origin);
+    await vi.waitFor(async () => expect((await ws.files.read(ID))!.messages.at(-1)?.text).toBe("Here again."), { timeout: 20_000 });
+    await ws.directors.settled(ID);
+    expect(await ws.files.read(ID)).toMatchObject({ held: null, state: "waiting" });
+    const started = (await lines("started.jsonl")) as { args: string[]; input: string }[];
+    expect(started.map((s) => s.args.includes("--resume"))).toEqual([false, true, false]);
+    expect(started[2].input).toContain("The idea: the door.");
+    expect(started[2].input).toContain("Are you there?");
+  });
+
   it("ends a stretch under way when the plan is nearly used and paid usage would follow, before the next answer", async () => {
     ws = await directorWorkspace({ run: runStretch });
     await writeFile(path.join(dir, "script.json"), JSON.stringify([{ calls: [["studio_overview", {}], ["limit", { status: "allowed_warning", overageStatus: "allowed", isUsingOverage: false, resetsAt: Date.now() / 1000 + 3600 }], ["read_video", {}]], text: "WAIT", usd: 1 }]));

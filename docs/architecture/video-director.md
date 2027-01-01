@@ -40,7 +40,7 @@ A video opens, edits and exports without it.
 - It has the studio's tools and a web search. It has no shell, no files, no personal settings, memory or connections of the person's.
 - It runs on the person's Claude subscription or not at all (`runOnSubscription`): never on paid extra usage, never with an API key.
 - It works in stretches. A stretch ends when Claude ends its turn, the person stops it, the allowance or the plan is used up, six hours have passed, or nothing was heard for twenty minutes with no tool at work. The next one goes on with the same session.
-- A session that cannot be gone on with is replaced. The new one is given the brief, the notebook, what was said and the video as it is.
+- A session that cannot be gone on with is replaced, and one the CLI has no more, as after some weeks, at once. The new one is given the brief, the notebook, what was said and the video as it is.
 - `CREATORBRIO_DIRECTOR_MODEL` and `CREATORBRIO_DIRECTOR_EFFORT` choose the model and how hard it thinks; `claude-opus-5-6` and `high` when unset.
 
 ### When its turn ends
@@ -103,7 +103,7 @@ Each clip is known by what it says or shows, so when a part is revised, written 
 | They took a clip out | It stays out, whatever moves in the part, and is known by what it said or showed and not by a name another clip may have by now |
 | They put something else in a clip's place | That is what is shown there |
 | They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in. Where its part is shorter than it is, it is shorter for as long as that is so, which is told, and has the length they gave it again when there is room |
-| Everything after a place moved, because they held a frame there | The parts that moved whole are as they were laid, and Claude's |
+| Everything after a place moved, because they held a frame there | The parts that moved whole are as they were laid, and Claude's. Where something of a part stayed, what moved in it is theirs |
 | Claude changed a clip of theirs because they asked | It is laid again as theirs, as if they had changed it themselves |
 | They renamed the part, or made it by hand | The name stays |
 | They wrote down differently what the film says | Their words stay for as long as that is what is played |
@@ -114,7 +114,7 @@ When everything has its place, `settle` makes room: of two clips of a track that
 Narration is never cut for anything else: a take that would be said over another is where its line belongs again.
 What had no room left was taken out by nobody, and is laid again with its part.
 So no edit of theirs can make a part, or the narration of a whole video, impossible to lay again.
-`tests/director-together.test.ts` cuts parts at random with the Studio's own edits, undoes and redoes, while lines are added and change places, and holds it to that (`CREATORBRIO_TEST_CUTS` sets how many videos).
+`tests/director-together.test.ts` cuts parts at random with the Studio's own edits, undoes and redoes, while lines are added and change places, and holds it to that, to parts beginning where they did, and to every line being heard once, whole and over nothing else (`CREATORBRIO_TEST_CUTS` sets how many videos).
 
 How a part was laid and whose its things are is written down before the change itself is kept, so a stop in between forgets nothing.
 
@@ -132,7 +132,7 @@ There is no limit to the number of parts and no structure they have to follow.
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
 - The video's name is theirs when they gave it, and Claude's to better when it was only taken from what they asked for.
-- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards, and so is what is as Claude laid it and only moved together with its part.
+- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards, and so is what is as Claude laid it and only moved together with its whole part.
 - A transition or an effect of theirs that is drawn on nothing after a change of Claude's is named in the answer.
 - It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo, also where that was an undo of Claude's own change.
   That holds for clips, lines, markers, transitions and effects, for the name of a part that would be taken out, and for what they took out.
@@ -187,8 +187,9 @@ A person only; agents are refused. The same rules for the page's own requests ho
 ## Limits
 
 - A clip that Claude laid outside any part, or alone in one, and that moved because the person held a frame before it, counts as moved by them. Claude then needs their words to change it.
+  So does what comes after a held frame in the same part, where that film is heard: it stays where the hold put it.
 - That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
-- A session the CLI lost is replaced only with the last try, about twelve minutes after the first.
+- A session that breaks for a reason the CLI does not name is replaced only with the last try, about twelve minutes after the first.
 - Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.
 - US$100 is the most one video may use, and what a video of open or the longest length starts with. Claude cannot go on with one that used it ([#628](https://github.com/mk-global/creatorbrio/issues/628)).
 - A long video can use much of a Claude plan. That is the price of one session that looks at its own work.

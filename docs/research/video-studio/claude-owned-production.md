@@ -134,6 +134,20 @@ Ours found two more once it could do the same: a line said over another because 
 Three things had been taken for each other: what the person changed, what only moved along with it, and what had given way for want of room.
 Each is told apart now, and the final narration is paid for only after laying it was tried.
 
+The fourth audit refused it too, for the same place.
+Where a part begins had been taken from where most of its clips had moved, so a person who swapped two lines, or held a frame, moved the whole part: three seconds of black, or a line spoken over their quotation.
+A narrator they had moved counted as Claude's again, and the last words of a recording they had cut were heard twice.
+A part now begins where what nobody moved says it does, and a piece of a recording is known by the recording.
+Our random test had passed all of it, because it asked whether anything was refused or untold and never where things were.
+It asks that now: no step of the person's moves the beginning of a part, and every line is heard once, whole, and over nobody else.
+Five hundred videos hold to it.
+
+Four audits in a row found their serious faults in one place, the laying of a part again after a person changed it, and none of them in how Claude decides or works.
+The next simplification is therefore likely to be to do without it: once a person has changed a part, Claude edits its clips and does not lay it again.
+Another session measured that on six small timelines with one request each, and all six came out right.
+It was not done here, because those timelines had no pictures cut on words and no recording cut in two, which is what failed here, and because laying the final voice would have to be made anew.
+Measure both first, and the final voice over a video of fifteen minutes.
+
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
 A random test is as good as what it may do: ask what it never does before believing that it finds nothing.
