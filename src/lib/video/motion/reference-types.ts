@@ -181,6 +181,9 @@ export interface LearnedFrom {
  */
 export const learnCalls = (techniques: number, lookSeconds: number | null = null): number => (lookSeconds === null ? 0 : Math.ceil(lookSeconds / 252) + 1) + Math.ceil((techniques * 2) / 3);
 
+/** The most calls a search makes by itself to find what videos can use the described techniques for (#615); the rest waits for the button. */
+export const SEARCH_WORKS_CALLS = 12;
+
 /** The most requests to Gemini: one to look through a public video, and one for each graphic found. An overloaded Gemini may be asked each of them again. */
 export const watchCalls = (count: number, looked = false): number => count + (looked ? 0 : 1);
 /** The most calls to Claude that making this many graphics takes. */
@@ -202,7 +205,7 @@ export function foundReport({ ask, count, found = [], missed = [] }: Pick<Refere
   const problem = (a: Reported) => (a.graphicId || a.covered || a.techniqueId ? null : (a.problem?.code ?? null));
   const parts = [
     ...n(sum((a) => a.graphicId !== null), "is ready to use", "are ready to use"),
-    ...n(sum((a) => !a.graphicId && a.techniqueId !== undefined), "is described in your library (a change to the footage or the edit, which cannot be a template yet)", "are described in your library (changes to the footage or the edit, which cannot be templates yet)"),
+    ...n(sum((a) => !a.graphicId && a.techniqueId !== undefined), "is a technique for your footage or your cut", "are techniques for your footage and your cut"),
     ...n(sum((a) => !a.graphicId && !a.techniqueId && a.covered !== undefined), "is something you already have", "are something you already have"),
     ...n(sum((a) => problem(a) === "no_graphic"), "was not there on a closer look", "were not there on a closer look"),
     ...n(sum((a) => problem(a) !== null && problem(a) !== "no_graphic"), "could not be made and says why", "could not be made and say why"),

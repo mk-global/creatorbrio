@@ -42,6 +42,7 @@ Research (#343) runs first in a `narrated` run, and within a narration budget th
 | `layout` | deterministic | scene order and lengths | whole scenes moved so they follow one another from frame 0, with the clips a person placed outside the scenes keeping their place in the film (#556) |
 | `check-scene` (per scene) | verification | the scene, its clips relative to the scene's first frame, the validator, policy, profile and usage intent | findings; a ripple that only moves the scene keeps this evidence |
 | `check-narration` (per narrated scene) | verification | the take, the scene's text, the check's version, the transcriber and the threshold | a finding when whisper.cpp hears words that differ by more than a fifth; not run, never passed, where whisper.cpp cannot run |
+| `direct` (narrated runs started since #615) | model (`DIRECT_PROMPT`, the assistant's review without a file) | the whole cut in writing, the brand's Video Playbook, what the Creative Library can do and, for an effect on one thing, three stills of its shot | transitions, effects, wishes for graphics, pauses and film by itself, and graphics taken away, each with its reason, once and before the first render; see [Creative direction](video-creative-direction.md#the-direction-of-a-new-video) |
 | `render` | render job | the compiled plan without its revision, the profile | the MP4, through the render jobs of [video-rendering.md](video-rendering.md) |
 | `watch-draft` (runs started since #584) | model (`WATCHED_REVIEW_PROMPT`, the assistant's review) | the finished file, as contact sheets, loudness and silences, with the script, the timing and what can be counted in the cut | improvements made as automatic production, or the problems left open; see [Watching the draft](#watching-the-draft) |
 | `check-render` | verification | the video's own bytes, the plan, the validator and policy | findings from the render's profile verification, ffprobe's canvas and duration, a picture in every stretch of film ([Film without a picture](#film-without-a-picture)), one non-black frame in the middle of each scene's clips as the production holds them where that is not film, and sound heard wherever the plan mixes a narration take in at -30 dB or louder (a peak of at least -50 dBFS, lowered by as much as the person turned the take down), or a material `narration_silent` for that scene (#366; any sound passes, so music under a missing take would hide it); sound FFmpeg cannot measure there (`narration_unmeasured`) and a picture it cannot read through (`picture_unmeasured`), like missing tools, is checked again on the next pass |
@@ -754,6 +755,10 @@ A `film_blank_avoided` information finding says how many were changed.
 Every stretch of film without a picture is a `black_frame` finding with its time, its scene and what clears it.
 A stretch goes on over a cut between two clips: each clip with 0.2 seconds of it is named, or, where none has that much, each clip it lies in.
 Frames that show an image, a card or a graphic that hides the film, and the closing fade, are not judged as film.
+Nor are the frames whose picture a transition hides on purpose (#615), such as a dip to black or a bloom to white, and the middle of a scene is not looked at in them.
+They are told by what is drawn at each frame (`hiddenByTransitions` in `checks.ts`), not by a look's name: anywhere the transition darkens, flashes or lights both pictures, or moves, enlarges, blurs, dims, bars, tints or re-exposes one of them.
+A transition into the first shot has no picture to come from, so it is left out while it comes up from black.
+Any other plain dissolve or wipe is read through, and so is a shot that an effect blacks out.
 The finding is material, and is an information finding while the person holds the scene or placed the clip: that is decided each time the finding is read, so it follows the person's decision without checking the video again.
 A picture that cannot be read through in a minute and twice the video's length is `picture_unmeasured`: it never passes, and is tried again on the next pass.
 A video checked before this existed (version 2 of the check) stays checked, and keeps its film.
@@ -862,6 +867,7 @@ There it is the gain of the footage's own clip (`film-sound.ts`), so the preview
 It is low under the voice, comes up where the narrator is quiet, and is silent around anything said in the film while the narrator speaks, so two people are never heard at once.
 A silence of 1.2 seconds or more is left to the film with all its sound: a song's words are in a transcript too, and muting them there would be a hole.
 A held frame such a silence begins over is let go there: the film moves on from that very frame, with its sound, so the silence is the film's and not a stopped picture without any.
+In a run with `directs` (#615) it is let go no longer than its own shot lasts: a picture chosen to end on would otherwise cut to whoever the film shows next.
 It is held longer where the film ahead has no picture, so that what plays ends before that ([Film without a picture](#film-without-a-picture)), and it stays held when its shot or its picture ends too soon to be worth it.
 
 **Film that plays with its own sound** is cut and levelled by what is heard in it, in a run made by the rules of #600 (`source.craft`; `film-edges.ts`, `film-cut.ts`).

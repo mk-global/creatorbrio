@@ -7,7 +7,7 @@
 import { CATEGORIES, type MotionCategory } from "@/lib/video/motion/library-types";
 
 /** The playbook's written parts, in the order they are shown and read. */
-export const PLAYBOOK_KEYS = ["audience", "personality", "language", "structure", "tone", "hooks", "humor", "ending", "dialogue", "pacing", "visuals", "captions", "avoid", "examples"] as const;
+export const PLAYBOOK_KEYS = ["audience", "personality", "language", "structure", "tone", "hooks", "humor", "ending", "dialogue", "pacing", "visuals", "editing", "captions", "avoid", "examples"] as const;
 export type PlaybookKey = (typeof PLAYBOOK_KEYS)[number];
 
 /** The kinds of picture a video made from footage shares its time between (#514), in the order they are shown. */

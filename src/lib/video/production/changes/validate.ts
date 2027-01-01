@@ -196,6 +196,7 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   setGraphicParams: { required: { clipId: idC, params: jsonC } },
   setClipScene: { required: { clipId: idC, sceneId: idOrNull } },
   keepCaptionWords: { required: { clipId: idC } },
+  setPictureEdits: { required: { edits: arrayC } },
   addMarker: { required: { marker: entity(["by"]) } },
   removeMarker: { required: { markerId: idC } },
   addComment: { required: { comment: entity(["by", "at", "revision", "resolution"]) } },

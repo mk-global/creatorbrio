@@ -28,6 +28,8 @@ import { stepLabel } from "@/lib/video/studio/history-labels";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { graphicBasis } from "@/lib/video/production/planned-graphics";
 import { STARTERS } from "@/lib/video/motion/starters";
+import { starterOf } from "@/lib/video/picture/starters";
+import type { EffectRecipe, TransitionRecipe } from "@/types/picture";
 import type { Production, Scene } from "@/types/production";
 
 const ID = "prod-bakery";
@@ -60,6 +62,7 @@ let beforeUndo: (() => unknown) | null;
 let warning: { accepted: boolean } | undefined;
 let shorter: RunRecord["shorter"];
 let craft: boolean;
+let directs: boolean;
 let film: Finder;
 let workdir: string;
 let assistant: VideoAssistant;
@@ -113,6 +116,7 @@ beforeEach(async () => {
   warning = undefined;
   shorter = undefined;
   craft = false;
+  directs = false;
   edit([
     { op: "addMedia", media: { mediaId: FILM, role: "b-roll", label: "Film" } } as ProductionOp,
     { op: "initScript", origin: "generated" },
@@ -165,7 +169,7 @@ beforeEach(async () => {
       },
     } as never,
     autopilot: {
-      status: async () => ({ run: { state, ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
+      status: async () => ({ run: { state, ...(directs ? { directs: true } : {}), ...(warning ? { lengthWarning: warning } : {}), ...(shorter ? { shorter } : {}), source: { collectionId: "films", ...(craft ? { craft: true } : {}) }, budget: { narrationCapCharacters: cap, narrationCharacters: 0 } }, active: false, report: null, progress: null }),
       notify: (_id: string, cause: string) => void notified.push(cause),
       acceptLength: async (_id: string, words: Record<string, string>) => void accepted.push(words),
     } as never,
@@ -1352,7 +1356,7 @@ describe("watching a finished draft for automatic production (#584)", () => {
     generation++;
     return "applied" as const;
   };
-  const watch = async (look: { free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string>; limits?: LookLimits }, ...said: unknown[]) => {
+  const watch = async (look: { file?: null; free?: boolean; standIn?: boolean; seriousOnly?: boolean; keep?: ReadonlySet<string>; limits?: LookLimits }, ...said: unknown[]) => {
     answers = said;
     const review = await assistant.improveDraft(ID, { file: "/films/draft.mp4", revision: doc().revision, free: true, seriousOnly: false, keep: new Set<string>(), commit, ...look }, new AbortController().signal);
     return { review, turn: (await assistant.view(ID)).turns.at(-1)! };
@@ -1397,6 +1401,121 @@ describe("watching a finished draft for automatic production (#584)", () => {
     // Its instructions are what was asked of it before: a word of them changed would ask an older video something new.
     expect(createHash("sha256").update(WATCHED_REVIEW_PROMPT_BEFORE + REVIEW_PROMPT_BEFORE).digest("hex")).toBe("b1b51aba99966c35f7517af7948db1b909a6303e64c5ea1599b40abc7d05de4b");
     for (const rule of ["measured in this cut: believe it", "corrected twice already", '"do":"caption_words"', '"do":"graphic"']) expect(WATCHED_REVIEW_PROMPT).toContain(rule);
+  });
+
+  it("directs a cut nobody has seen yet, from what is written of it, without touching a word (#615)", async () => {
+    followsRunning();
+    directs = true;
+    const LOOK = { title: "Let it land", scene: "S1", problem: "It is over before it is felt.", fix: "Leave silence after it.", changes: [{ do: "pause", line: "L2", seconds: 2 }] };
+    const { review, turn } = await watch({ file: null, free: false }, { works: "It is left alone where it is strong.", ideas: [LOOK, SAY] }, { works: "", ideas: [] });
+    expect(heard[0]).not.toContain("SHEETS OF");
+    expect(heard[1]).toContain("rewrite is not for a direction");
+    expect(review).toMatchObject({ failed: null, open: [] });
+    expect(doc().storyboard!.scenes[0].cut?.pauses).toEqual([{ lineId: "line-2", ms: 2_000 }]);
+    expect(line("line-3")!.text).not.toContain("Anna");
+    // Each decision is told with its reason, as any review is.
+    expect(turn).toMatchObject({ automatic: true, state: "changed", review: { ideas: [{ title: "Let it land", problem: "It is over before it is felt.", made: true }] } });
+    expect(turn.review!.watched).toBeUndefined();
+  });
+
+  /** The first scene's film, two shots of it, as automatic production laid it. */
+  const twoShots = () => {
+    const shown = structuredClone(doc());
+    const { fps } = shown.format;
+    shown.timeline.tracks.find((t) => t.kind === "video")!.clips = [0, 1].map((i) => ({ kind: "video", id: `shot-${i}`, start: i * 3 * fps, duration: 3 * fps, sceneId: "scene-1", source: { mediaId: FILM, inUs: i * 60_000_000, outUs: i * 60_000_000 + 3_000_000 }, provenance: { by: "system", changeSetId: "cs-laid" } })) as never;
+    history = { ...history, current: shown };
+  };
+
+  it.each([
+    ["changes", { do: "adjust", treatment: "T1", seconds: 0.5 }],
+    ["removes", { do: "remove_treatment", treatment: "T1" }],
+    ["puts another in the place of", { do: "transition", into: "P2", look: "starter-iris", seconds: null, why: "A new look." }],
+  ])("refuses by itself an idea that %s a transition the creator made, and keeps the rest of the direction (#615)", async (_, change) => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    edit([{ op: "setPictureEdits", edits: [{ id: "look-mine", kind: "transition", into: { clip: { clipId: "shot-1", sceneId: "scene-1" } }, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe, by: "user" }] }]);
+    const mine = doc().timeline.picture;
+    const THEIRS = { title: "Touch theirs", scene: "S1", problem: "It is slow.", fix: "Change it.", changes: [change] };
+    const OLDER = { title: "An older picture", scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [{ do: "effect", over: "P1", look: "starter-old-film", strength: null, why: "It was long ago." }] };
+    const { review, turn } = await watch({ file: null, free: false }, { works: "", ideas: [THEIRS, OLDER] }, { works: "", ideas: [] });
+    expect(heard[1]).toContain('"Touch theirs": it would change or take away T1, which the creator made, so it stays');
+    expect(review.failed).toBeNull();
+    expect(turn).toMatchObject({ state: "changed", review: { ideas: [{ title: "An older picture", made: true }] } });
+    expect(turn.review!.ideas).toHaveLength(1);
+    expect(doc().timeline.picture).toMatchObject([...mine!, { kind: "effect", by: "system" }]);
+    expect(doc().timeline.picture![0]).toEqual(mine![0]);
+  });
+
+  it("makes what it decides about one shot, and changes or takes away what lies there already (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    const idea = (title: string, change: object) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [change] });
+    const first = await watch({ file: null, free: false }, { works: "", ideas: [idea("An older picture", { do: "effect", over: "P1", look: "starter-old-film", strength: null, why: "It was long ago." }), idea("Time passes", { do: "transition", into: "P2", look: "starter-dissolve", seconds: null, why: "Hours have passed." })] }, { works: "", ideas: [] });
+    expect(first.turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["An older picture", true], ["Time passes", true]]);
+    expect(doc().timeline.picture!.map((e) => [e.kind, e.by])).toEqual([["effect", "system"], ["transition", "system"]]);
+    const then = await watch({ file: null, free: false }, { works: "", ideas: [idea("Nothing here", { do: "remove_treatment", treatment: "T1" })] }, { works: "", ideas: [] });
+    expect(then.review.changed).toHaveLength(1);
+    expect(doc().timeline.picture).toHaveLength(1);
+  });
+
+  it("takes away and changes after its own look what its direction put on the picture, and leaves the creator's beside it (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    edit([{ op: "setPictureEdits", edits: [{ id: "look-mine", kind: "effect", over: { video: true }, recipe: starterOf("starter-old-film")!.recipe as EffectRecipe, by: "user" }] }]);
+    const mine = doc().timeline.picture![0];
+    const idea = (title: string, change: object) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [change] });
+    await watch({ file: null, free: false }, { works: "", ideas: [idea("A warm memory", { do: "effect", over: "P1", look: "starter-warm-memory", strength: null, why: "It was long ago." }), idea("Time passes", { do: "transition", into: "P2", look: "starter-dissolve", seconds: null, why: "Hours have passed." })] }, { works: "", ideas: [] });
+    // The direction is committed by automatic production, and that is who its treatments are by.
+    expect(doc().timeline.picture!.map((e) => [e.kind, e.by])).toEqual([["effect", "user"], ["effect", "system"], ["transition", "system"]]);
+    const { turn } = await watch({}, { works: "", ideas: [idea("Too much", { do: "remove_treatment", treatment: "T2" }), idea("Too quick", { do: "adjust", treatment: "T3", look: null, seconds: 1.5, strength: null, at: null, why: null })], open: [] }, { works: "", ideas: [] });
+    expect(turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["Too much", true], ["Too quick", true]]);
+    expect(heard.join()).not.toContain("which the creator made");
+    expect(doc().timeline.picture).toMatchObject([{ id: "look-mine" }, { kind: "transition", by: "system", seconds: 1.5 }]);
+    expect(doc().timeline.picture![0]).toEqual(mine);
+  });
+
+  /** Gives the looks at a shot their pictures, and notes what each call was asked to find. */
+  const findingPlaces = () => {
+    const sent: string[][] = [];
+    const caller = deps().caller!;
+    deps().frame = async () => Buffer.from("jpeg");
+    deps().caller = (request, signal) => {
+      const text = request.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+      if (!text.includes("Find them.")) return caller(request, signal);
+      const things = [...text.matchAll(/^THING \d+: (.+?)(?=Find them\.|$)/gm)].map((m) => m[1]);
+      sent.push(things);
+      return Promise.resolve({ status: "succeeded", costUsd: 0.01, output: JSON.stringify({ places: Object.fromEntries(things.map((_, i) => [i + 1, { x: (i + 1) / 20, y: 0.5 }])) }) });
+    };
+    return sent;
+  };
+  const spot = (at: string, look = "starter-spotlight", over = "P1") => ({ do: "effect", over, look, strength: null, at, why: "It matters." });
+
+  it("sends the footage for no more than eight things in one request, and for none twice (#615)", async () => {
+    state = "idle";
+    twoShots();
+    const sent = findingPlaces();
+    const things = (n: number) => Array.from({ length: n }, (_, i) => spot(`thing ${i + 1}`));
+    // Refused for a look there is not, for which nothing is sent, then for those past the limit, which have no place: asked three times in all.
+    const turn = await ask("Point at things", reply(...things(6), spot("the door", "no-such-look")), reply(...things(10)), reply(...things(10)));
+    expect(turn.state).toBe("changed");
+    expect(sent).toEqual([["thing 1", "thing 2", "thing 3", "thing 4", "thing 5", "thing 6"], ["thing 7", "thing 8"]]);
+    // What was past the limit is not said to be missing from the shot: nobody looked.
+    expect(turn.missed.map((m) => m.split(";")[0])).toEqual([9, 10].map((n) => `"thing ${n}" was not looked for, as one request looks for at most eight things`));
+  });
+
+  it("does not look for a thing again when a review's idea is put right (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    const sent = findingPlaces();
+    const idea = (title: string, ...changes: object[]) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes });
+    const right = idea("The cup", spot("the cup", "starter-spotlight", "P2"));
+    await watch({ file: null, free: false }, { works: "", ideas: [idea("The letter", spot("the letter")), idea("The cup", spot("the cup", "starter-spotlight", "P2"), spot("the door", "no-such-look", "P2"))] }, { works: "", ideas: [right] });
+    expect(sent).toEqual([["the letter", "the cup"]]);
+    expect(doc().timeline.picture!.map((e) => e.point?.x)).toEqual([0.05, 0.1]);
   });
 
   it("leaves a motion graphic in a scene the creator holds, and still makes its other ideas (#603)", async () => {

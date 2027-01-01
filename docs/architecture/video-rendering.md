@@ -40,7 +40,9 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 | `media_kind_mismatch` | A video clip on media without a picture, a still on media that is not an image, a held frame on media that is not a video, or picture facts missing |
 | `no_audio_stream` | An audio clip on media without sound |
 
-**Not drawn yet, and refused rather than ignored:** transitions, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
+**Transitions and effects (#615)** are not on clips but in `timeline.picture`, compiled into the plan's `picture` and drawn as [Creative direction](video-creative-direction.md) says; one that lies on nothing is a notice (`picture_edit_idle`) and never stops a render.
+
+**Not drawn yet, and refused rather than ignored:** a clip's own `transitionIn`, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
 A still's `framing` is drawn ([Held frames and still motion](#held-frames-and-still-motion)), and refused with the same code when a crop leaves the picture by more than half a source pixel or is closer than 8 times (`MAX_FRAMING_ZOOM`).
 `renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId`, for a captions clip `provenance`, and for an audio clip whether its media is a narration take, do only as the next paragraph says.
@@ -200,11 +202,18 @@ Frames outside the plan's active graphics ranges are known to be transparent and
 A frame on which no animation of the document has moved since the frame before it is that frame again, and is written without being drawn (#603): a caption is active for as long as it is shown and moves for only a moment of it.
 The output is the same to the byte, which `tests/overlay-frames-kept.test.ts` holds for the first-party capabilities.
 Chromium does not draw a motion graphic the same twice, so while one is shown an export draws every frame, as it always did (`overlayDrawAlways`).
-Frames are captured in chunks of 15, each on a freshly loaded document with the page's animation timeline paused, and written in order; the output is byte-identical at any worker count and across runs.
+Frames are captured in chunks of 15, each on a freshly loaded document with the page's animation timeline paused, and written in order; the captured overlay frames are byte-identical at any worker count and across runs, but for those of a motion graphic, as above.
 The pause was needed because Chromium otherwise advanced animations while a document sat loaded, and it is measured behaviour rather than a documented Chromium guarantee, so it must be checked again whenever Chromium is upgraded.
 
+**Transitions and effects** (#615, `treated.ts`, [video-creative-direction.md](video-creative-direction.md)).
+Only the frames they change are drawn, before the picture is put together, by a second Chromium, sandboxed like the overlay's, into files the FFmpeg graph reads in their place.
+This browser may use the graphics chip, which the overlay's never does: measured at 1080p, drawing in software took about five times as long.
+Its frames repeat on one machine and may differ slightly between graphics chips (about 50 dB PSNR between a chip and software).
+`pictureChromeArgsSha256` in the manifest records its flags, only for a render that has such frames.
+
 **Picture and sound.** One FFmpeg graph cuts, rotates, scales and crops the originals, holds and moves over stills, converts HLG and PQ to BT.709, composites at 4:4:4 with the overlay converted explicitly to BT.709, and subsamples once to 4:2:0.
-It encodes with libx264 at the profile's settings, bitexact flags and fixed threads, so the same plan encodes identically.
+It encodes with libx264 at the profile's settings, bitexact flags and fixed threads.
+The delivery file of the same plan is the same from run to run only while the film stays under the profile's bitrate cap (`-maxrate`, `-bufsize`): once the cap is reached, x264 on several threads does not repeat itself, although the frames it is given do.
 A track made of several clips, or with gaps, is put back on the frame grid after its pieces are joined, because joining them leaves microsecond timestamps that made the track end a frame early.
 The final pass must deliver exactly the plan's frame count.
 
@@ -240,7 +249,7 @@ Cancelling kills every browser and FFmpeg process of the render.
 Each check records what was expected and what was found.
 A file that fails any check fails the render permanently as `verification_failed`; its files and `verification.json` stay for inspection but are never served.
 
-`manifest.json` (`manifest.ts`, schema version 2) records the render and production ids, revision, profile and its version, plan and compiler versions, canvas, frame count, the input media hashes, fonts with their hashes, the overlay document's hash and captured-frame digest, the tool versions, the Chromium flags hash, worker count, loudness measurements, the verification outcome, the collections it credits and whether it is internal-only, and the size and SHA-256 of the video, both caption files and `credits.txt` when there is one.
+`manifest.json` (`manifest.ts`, schema version 2) records the render and production ids, revision, profile and its version, plan and compiler versions, canvas, frame count, the input media hashes, fonts with their hashes, the overlay document's hash and captured-frame digest, the tool versions, the Chromium flags hash (and that of the browser that drew transitions and effects, when there were any), worker count, loudness measurements, the verification outcome, the collections it credits and whether it is internal-only, and the size and SHA-256 of the video, both caption files and `credits.txt` when there is one.
 It never holds a path, a media file name or any text from the production.
 The one published text it carries is the collections' credits (below), exactly as the person stated them.
 Schema 2 added `collections` and `internalOnly` (#430); a schema 1 manifest, which every earlier render wrote, stays valid and is never rewritten, and says nothing about credits.
@@ -352,6 +361,6 @@ The preview compiles with it, and a render request without a `profile` uses it; 
 ## Not built yet
 
 - Deleting renders, a bound on their disk use, and sweeping `.staging/` after a crash: [#147](https://github.com/mk-global/creatorbrio/issues/147).
-- Transitions, reframing of moving clips, speed changes, effects, overlay tracks and behind-subject graphics.
+- Reframing of moving clips, speed changes, overlay tracks and behind-subject graphics.
 - Export profiles other than Instagram and YouTube 16:9.
 - FFmpeg 6.x paths are written but tested only on 9.0.2.

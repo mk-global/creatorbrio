@@ -85,6 +85,11 @@ process.stdin.on("end", () => {
     process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.3, result: JSON.stringify(answer) }) + "\\n");
     return;
   }
+  // The finished cut is read whole before it is rendered (#615), and stands as it is.
+  if (argv.includes("You are the director of a video whose script")) {
+    process.stdout.write(JSON.stringify({ type: "system", subtype: "init", apiKeySource: "none" }) + "\\n" + JSON.stringify({ type: "result", is_error: false, total_cost_usd: 0.1, result: JSON.stringify({ works: "It says one thing and says it plainly.", ideas: [] }) }) + "\\n");
+    return;
+  }
   if (argv.includes("You are the editor sitting beside a video creator")) {
     const calm = !input.includes("Add some music");
     const answer = calm
@@ -343,6 +348,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       });
       await (await tab.waitForSelector('[role="tab"][data-tab="assistant"]', { timeout: 30_000 }))!.click();
       await shows("What would you like to change?");
+      // Beside the field is what leaves the computer, the stills an effect on one thing takes among it (#615).
+      await shows("three small still pictures of that shot from your own footage are sent to find it, for at most eight things in a request");
       await shows(scene.title);
       await press("Leave out the highlighted words");
       const field = (await tab.waitForSelector('::-p-aria([name="Ask for a change"][role="textbox"])', { timeout: 30_000 }))!;

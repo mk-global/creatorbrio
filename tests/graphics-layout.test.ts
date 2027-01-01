@@ -121,6 +121,22 @@ describe("when a graphic is shown", () => {
     expect(placed([planned("g", gone, 2)], scene(said))).toEqual({ at: [], left: [NO_TIME] });
   });
 
+  it("holds one that fills the picture until the next line begins where graphics are all there is to see, and never one over film (#615)", () => {
+    const said = lines(LONG, LONG, LONG, LONG).map((l, i) => ({ ...l, from: l.from + i * 20, to: l.to + i * 20, words: l.words.map((w) => w + i * 20) }));
+    const shown = [planned("a", STATISTIC, 1), planned("b", STATISTIC, 2, 2, { landsOn: "h" }), planned("c", STATISTIC, 4)];
+    const usual = placed(shown, scene(said)).at as Array<[string, number, number]>;
+    const held = placed(shown, scene(said, { stay: true })).at as Array<[string, number, number]>;
+    expect(held.map(([id, start]) => [id, start])).toEqual(usual.map(([id, start]) => [id, start]));
+    // The first until the second begins, a little into its line; the second until the line that has none; the last to the end of the scene.
+    expect(held.map(([, start, length]) => start + length)).toEqual([held[1][1], said[2].from, scene(said).frames]);
+    expect(usual.every(([, , length], i) => length <= held[i][2])).toBe(true);
+    const over = [planned("n", LABEL, 1)];
+    expect(placed(over, scene(said, { stay: true })).at).toEqual(placed(over, scene(said)).at);
+    // One whose length a person set keeps it.
+    const theirs = [planned("a", STATISTIC, 1, 1, { changed: { duration: 150 } }), shown[1]];
+    expect(placed(theirs, scene(said, { stay: true })).at[0]).toEqual(["a", 0, 150]);
+  });
+
   it("stays inside its scene: cut at its end, and earlier when it could not be read there", () => {
     const short = lines("one two three four five six", "seven eight nine ten");
     expect(placed([planned("g", STATISTIC, 1, 2, { landsOn: "seven" })], scene(short, { frames: 125 })).at).toEqual([["g", 0, 120]]);

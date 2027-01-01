@@ -613,8 +613,11 @@ describe("the creative direction screen's production panel (#498)", () => {
 
   it("says that pictures of the draft go to Claude for a video from footage, which is watched, and not for one about a topic (#593)", () => {
     const said = "small still pictures of it go to Claude";
-    expect(render({ footage: { status: "ready", title: "Films", films: 1, minutes: 44 } })).toContain(said);
+    const footage = render({ footage: { status: "ready", title: "Films", films: 1, minutes: 44 } });
+    expect(footage).toContain(said);
     expect(render({ footage: null })).not.toContain(said);
+    // And of the stills an effect on one thing takes while the video is directed (#615).
+    expect(footage).toContain("three small still pictures of that shot from your own footage are sent to find it, for at most eight things at a time, by itself while the video is directed");
   });
 
   it("states the model spending limit the video starts with beside Generate: the Studio's, or a valid amount typed under Advanced settings", () => {

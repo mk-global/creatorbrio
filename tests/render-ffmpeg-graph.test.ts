@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { gainAt } from "@/lib/video/render/audio-envelope";
 import { chromeExecutable, OVERLAY_CHROME_ARGS, sandboxDisablingFlags } from "@/lib/video/render/chrome";
-import { RenderFailure, type OverlayDocument } from "@/lib/video/render/execute-types";
+import { RenderFailure, type ExecuteResult, type OverlayDocument } from "@/lib/video/render/execute-types";
+import { buildManifest, type ManifestInput } from "@/lib/video/render/manifest";
 import { toRenderFailure } from "@/lib/video/render/execute";
 import {
   encodedCheckArgs,
@@ -33,6 +34,7 @@ import {
   audioEncoderArgs,
   graphOptions,
   GraphError,
+  keepRun,
   MAX_INLINE_GRAPH_BYTES,
   num,
   PREROLL_US,
@@ -590,6 +592,23 @@ describe("video run", () => {
   });
 });
 
+describe("treated pictures (#615)", () => {
+  it("are kept by an encoder with fixed threads, whatever the computer has", () => {
+    for (const long of [false, true]) {
+      const args = keepRun(plan(), "/w/picture.mkv", long).outputs;
+      expect(args[args.indexOf("-threads") + 1]).toBe("4");
+    }
+  });
+
+  it("have their browser's flags in the manifest only when there were any, so a render without them reads as before", () => {
+    const execution: ExecuteResult = { videoFile: "/w/r.mp4", overlayFramesCaptured: 0, overlayDigest: "0".repeat(64), loudness: { measured: null, normalisation: "no-audio" }, tools: { ffmpeg: "8", chrome: "Chrome/1", puppeteer: "1.0.0" }, chromeArgsSha256: "0".repeat(64), workers: 1, timings: { overlayMs: 0, videoMs: 0, audioMs: 0, totalMs: 0 } };
+    const input = (over: Partial<ExecuteResult>): ManifestInput => ({ renderId: "render-1", plan: plan(), profile: INSTAGRAM_PROFILE, compilerVersion: 1, fonts: [], overlay: { sha256: "0".repeat(64) } as OverlayDocument & { sha256: string }, execution: { ...execution, ...over }, verification: { ok: true, checks: [] } as never, outputs: [], credits: { collections: [], internalOnly: false }, verifyMs: 0, createdAt: "2027-01-01T00:00:00.000Z", node: "24.0.0" });
+    expect(buildManifest(input({})).chromeArgsSha256).toBe("0".repeat(64));
+    expect(buildManifest(input({}))).not.toHaveProperty("pictureChromeArgsSha256");
+    expect(buildManifest(input({ pictureChromeArgsSha256: "a".repeat(64) })).pictureChromeArgsSha256).toBe("a".repeat(64));
+  });
+});
+
 describe("filter graph delivery", () => {
   it("passes small graphs inline and large ones from a file, by FFmpeg release", () => {
     expect(graphOptions("[a]null[b]", "/w/g.graph", { major: 9 })).toEqual({ options: ["-filter_complex", "[a]null[b]"], script: null });
@@ -690,9 +709,18 @@ function readRgba(png: Buffer): { width: number; height: number; colourType: num
   }
   const raw = inflateSync(Buffer.concat(idat));
   const pixels = Buffer.alloc(width * height * 4);
+  // Every row filter undone as the PNG specification says, on its own and not through the code under test.
+  const stride = width * 4;
   for (let y = 0; y < height; y++) {
-    expect(raw[y * (width * 4 + 1)]).toBe(0);
-    raw.copy(pixels, y * width * 4, y * (width * 4 + 1) + 1, (y + 1) * (width * 4 + 1));
+    const filter = raw[y * (stride + 1)];
+    for (let x = 0; x < stride; x++) {
+      const left = x >= 4 ? pixels[y * stride + x - 4] : 0;
+      const up = y > 0 ? pixels[(y - 1) * stride + x] : 0;
+      const corner = x >= 4 && y > 0 ? pixels[(y - 1) * stride + x - 4] : 0;
+      const p = left + up - corner;
+      const nearest = [left, up, corner].reduce((best, v) => (Math.abs(p - v) < Math.abs(p - best) ? v : best));
+      pixels[y * stride + x] = raw[y * (stride + 1) + 1 + x] + [0, left, up, (left + up) >> 1, nearest][filter];
+    }
   }
   return { width, height, colourType, pixels, chunks };
 }

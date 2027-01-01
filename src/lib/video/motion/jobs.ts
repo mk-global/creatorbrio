@@ -37,7 +37,8 @@ import type { JobKind, JobStage, LibraryGraphic, MakeKind, MonthUsage, MotionCon
 import { choose, compare, learnAll, understand, type Learner } from "./learning";
 import { comparisonSheet, ReferenceFailure } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, getReference, newAnimation, ReferenceNotFound, webReference, type StoredReference } from "./reference-store";
-import { foundReport, REFERENCE_LIMITS } from "./reference-types";
+import { makeUsable, unreadReport, usableReport } from "./technique-works";
+import { foundReport, REFERENCE_LIMITS, SEARCH_WORKS_CALLS } from "./reference-types";
 import { chooseTechniques, findVideos } from "./research";
 import { changeResearch, getResearch, ResearchNotFound, type StoredResearch } from "./research-store";
 import { nothingMade, type ResearchPick } from "./research-types";
@@ -168,7 +169,7 @@ export class MotionJobs {
   async start(request: JobRequest, prepare?: () => Promise<unknown>): Promise<MotionJob> {
     // Its place is taken before anything is awaited, so requests sent together are counted too.
     if (this.live.size >= AT_ONCE + WAITING) throw new TooManyJobs();
-    const searched = request.kind === "search" ? request.reference!.id : request.kind === "research" ? request.researchId! : null;
+    const searched = request.kind === "search" ? request.reference!.id : request.kind === "research" ? request.researchId! : request.kind === "techniques" ? "techniques" : null;
     if (searched && [...this.searches.values()].includes(searched)) throw new BeingSearched();
     const at = new Date().toISOString();
     const job: StoredJob = { id: `job-${randomUUID()}`, ...request, status: "running", stage: "waiting", resultId: null, error: null, note: null, createdAt: at, updatedAt: at, pid: process.pid };
@@ -260,6 +261,12 @@ export class MotionJobs {
       if (job.kind === "research") {
         const note = await this.research(job, job.researchId!, signal);
         await this.update(id, { status: "done", note });
+        console.info("[video motion] job_done", { jobId: id, kind: job.kind, ms: Date.now() - started });
+        return;
+      }
+      if (job.kind === "techniques") {
+        const read = await this.usable(job, signal);
+        await this.update(id, { status: "done", note: read });
         console.info("[video motion] job_done", { jobId: id, kind: job.kind, ms: Date.now() - started });
         return;
       }
@@ -376,7 +383,21 @@ export class MotionJobs {
     await compare(referenceId, chosen, job.brandId, learner);
     await learnAll(referenceId, chosen, job.brandId, learner);
     const { search, animations } = await getReference(referenceId);
-    return foundReport(search!, animations);
+    // What was learned is in the library whatever comes of this; it is taken up again with the next search, or when asked for.
+    const described = new Set(animations.flatMap((a) => (chosen.includes(a.id) && a.techniqueId ? [a.techniqueId] : [])));
+    await makeUsable(this.looking(job.id), signal, undefined, { calls: SEARCH_WORKS_CALLS, first: described }).catch((error: unknown) => {
+      if (signal.aborted) throw error;
+      console.warn("[video motion] techniques_unread", { jobId: job.id, code: (error as { code?: string })?.code ?? (error as Error)?.name });
+    });
+    return [foundReport(search!, animations), await unreadReport()].filter(Boolean).join(" ");
+  }
+
+  /** Finds out what the editor can do with the techniques it was not read for yet (#615). */
+  private async usable(job: StoredJob, signal: AbortSignal): Promise<string> {
+    await makeUsable(this.looking(job.id), signal, (done, total) => {
+      if (total > 0) void this.update(job.id, { stage: "applying", progress: { done, total } }).catch(() => undefined);
+    });
+    return usableReport();
   }
 
   /** Researches a subject, a step at a time. What is done already is not done again. */

@@ -41,15 +41,18 @@ let clip: string;
 let long: string;
 
 const calls: MotionCall[] = [];
-type Kind = "look" | "sort" | "choose" | "study" | "design" | "repair" | "correct";
+type Kind = "look" | "sort" | "choose" | "study" | "design" | "repair" | "correct" | "works";
 const kindOf = (c: MotionCall): Kind =>
-  c.input.startsWith("NOTES ON THE VIDEO") ? "sort"
+  c.input.startsWith("TECHNIQUE 1 [") ? "works"
+  : c.input.startsWith("NOTES ON THE VIDEO") ? "sort"
   : c.input.startsWith("WHAT THE PERSON WANTS") ? "choose"
   : c.input.includes("WHAT IS WRONG WITH IT:") ? "repair"
   : c.input.includes("ITS DESIGN:") ? "correct"
   : c.input.includes("===== GRAPHIC") ? "design"
   : c.input.startsWith("MOMENT 1") ? "study"
   : "look";
+/** What was asked, in order; what the editor can do with what was learned is asked last, and proved in a test of its own. */
+const kinds = () => calls.map(kindOf).filter((k) => k !== "works");
 const made = (kind: Kind) => calls.filter((c) => kindOf(c) === kind);
 const sheets = (c: MotionCall) => Promise.all([...c.files.values()].map(codeOn));
 /** The numbers of the things a call is about, and what stands behind each. */
@@ -169,6 +172,7 @@ beforeEach(async () => {
     design: (c) => ({ graphics: listed(c, ORDERED).map(({ n, said }) => designed(n, `Made ${said}`)) }),
     repair: () => ({ graphics: [{ n: 1, problems: [], edits: [] }] }),
     correct: (c) => ({ graphics: listed(c, ORDERED).map(({ n }) => ({ n, problems: [], edits: [] })) }),
+    works: (c) => ({ techniques: listed(c, /^TECHNIQUE (\d+) \[\w+\] ([^,\n]+)/gm).map(({ n }) => ({ n, is: "how", how: "Leave silence after the line." })) }),
   };
   await fresh();
 });
@@ -177,9 +181,12 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
   it("looks once, makes several in each call, and keeps apart what is a template and what is only described", async () => {
     const id = await video();
     const job = await learn(id);
-    expect(job).toMatchObject({ kind: "search", all: true, status: "done", progress: { done: 5, total: 5, of: "techniques" }, usage: { calls: 5 } });
-    expect(calls.map(kindOf)).toEqual(["look", "sort", "study", "design", "correct"]);
-    expect(job.note).toBe("5 techniques: 3 are ready to use and 2 are described in your library (changes to the footage or the edit, which cannot be templates yet).");
+    expect(job).toMatchObject({ kind: "search", all: true, status: "done", progress: { done: 5, total: 5, of: "techniques" }, usage: { calls: 6 } });
+    expect(kinds()).toEqual(["look", "sort", "study", "design", "correct"]);
+    // Last, what the editor can do with those that are no graphics, so that they are usable without anybody asking.
+    expect(calls.at(-1)!.input).toMatch(/^TECHNIQUE 1 \[/);
+    expect((await techniques()).map((t) => t.works)).toEqual([{ version: 1, how: "Leave silence after the line." }, { version: 1, how: "Leave silence after the line." }]);
+    expect(job.note).toBe("5 techniques: 3 are ready to use and 2 are techniques for your footage and your cut.");
     const { animations, film, search } = await stored(id);
     // Every note is in one technique, and what was taken together can be read.
     expect(animations.map((a) => [a.found!.name, a.found!.area, a.found!.same.length])).toEqual([["Label", "graphic", 1], ["Map", "graphic", 0], ["Zoom", "transition", 0], ["Glow", "effect", 0], ["Pause", "editing", 0]]);
@@ -200,6 +207,30 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
     expect(calls.map((c) => c.input + c.system).join()).not.toMatch(/Secret Channel|creatorbrio-learning/);
   });
 
+  it("reads what is only described in at most twelve calls of a search, and says what waits for the button, which has no bound (#615)", async () => {
+    const { createTechnique, listTechniques, deleteTechnique } = await import("@/lib/video/motion/technique-store");
+    const clear = async () => {
+      for (const t of await listTechniques()) await deleteTechnique(t.id);
+    };
+    await clear();
+    for (let i = 0; i < 80; i++) await createTechnique({ area: "editing", name: `Older ${i}`, summary: "s", purpose: "p", steps: ["0.0 s: x"], look: "", notes: [], seconds: 2, use: { settings: [], useWhen: "", avoidWhen: "", mood: [], energy: "calm" }, seenIn: [] });
+    const usable = answers.works;
+    // No answer is of any use, so each call is made twice, and both count.
+    answers.works = () => ({ techniques: [] });
+    const job = await learn(await video());
+    expect(made("works")).toHaveLength(12);
+    // Those it has just described are the first it asks about.
+    expect(made("works")[0].input).toMatch(/TECHNIQUE 1 \[(transition\] Zoom|editing\] Pause),/);
+    expect(job.note).toMatch(/^5 techniques: .* 82 techniques are not read yet for what your videos can use them for\. "Find out which can be used in your videos", in the library, does that\.$/);
+    calls.length = 0;
+    answers.works = usable;
+    expect((await send({ kind: "techniques" })).status).toBe(202);
+    await settled();
+    expect(made("works")).toHaveLength(14);
+    expect((await listTechniques()).filter((t) => !t.works)).toEqual([]);
+    await clear();
+  });
+
   it("answers later questions from what it knows, without looking again or making anything twice", async () => {
     const id = await video();
     await learn(id, { count: 1, areas: ["graphic"] });
@@ -208,18 +239,18 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
     calls.length = 0;
     // A kind of technique is chosen by the server alone.
     expect((await learn(id, { count: "all", areas: ["graphic"] })).note).toBe("2 techniques: 2 are ready to use.");
-    expect(calls.map(kindOf)).toEqual(["study", "design", "correct"]);
+    expect(kinds()).toEqual(["study", "design", "correct"]);
     calls.length = 0;
     answers.choose = (c) => ({ chosen: listed(c, /^(\d+)\. \[\w+\] (\w+)/gm).filter((t) => t.said === "Zoom" || t.said === "Map").map((t) => t.n) });
     const job = await learn(id, { count: "all", instruction: "what would suit a documentary" });
-    expect(calls.map(kindOf)).toEqual(["choose", "study"]);
+    expect(kinds()).toEqual(["choose", "study"]);
     expect(calls[0].input).toContain("what would suit a documentary");
-    expect(job.note).toBe("2 techniques that fit what you asked for: 1 is ready to use and 1 is described in your library (a change to the footage or the edit, which cannot be a template yet).");
+    expect(job.note).toBe("2 techniques that fit what you asked for: 1 is ready to use and 1 is a technique for your footage or your cut.");
     // One that was found and not asked for can be made by itself.
     calls.length = 0;
     const glow = (await stored(id)).animations.find((a) => a.found!.name === "Glow")!;
     expect((await learn(id, { animationIds: [glow.id] })).note).toBe("One technique: 1 is ready to use.");
-    expect(calls.map(kindOf)).toEqual(["study", "design", "correct"]);
+    expect(kinds()).toEqual(["study", "design", "correct"]);
     expect((await send({ referenceId: id, animationIds: ["animation-x"] })).status).toBe(400);
   });
 
@@ -231,8 +262,8 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
     have = (name, c) => (name === "Pause" ? "" : new RegExp(`^(k\\d+) \\[\\w+\\] (?:Made )?${name}\\.`, "m").exec(c.input)?.[1] ?? "");
     const second = await video();
     const job = await learn(second);
-    expect(calls.map(kindOf)).toEqual(["look", "sort", "study"]);
-    expect(job.note).toBe("5 techniques: 1 is described in your library (a change to the footage or the edit, which cannot be a template yet) and 4 are something you already have.");
+    expect(kinds()).toEqual(["look", "sort", "study"]);
+    expect(job.note).toBe("5 techniques: 1 is a technique for your footage or your cut and 4 are something you already have.");
     expect((await stored(second)).animations.find((a) => a.found!.name === "Zoom")!.covered).toEqual({ techniqueId: zoom.id, name: "Zoom" });
     expect((await techniques()).find((t) => t.id === zoom.id)!.seenIn.map((s) => s.referenceId)).toEqual([first, second]);
     // What was read of a graphic in a video says more of it than its own few words.
@@ -251,7 +282,7 @@ describe.skipIf(FFMPEG_MISSING)("what the library got since a video was looked t
     have = (name, c) => new RegExp(`^(k\\d+) \\[\\w+\\] (?:Made )?${name}\\.`, "m").exec(c.input)?.[1] ?? "";
     // Everything that is left came into the library with the second video.
     expect((await learn(first)).note).toBe("3 techniques: 1 is ready to use and 2 are something you already have.");
-    expect(calls.map(kindOf)).toEqual(["sort"]);
+    expect(kinds()).toEqual(["sort"]);
     // What it made itself is not put to it again.
     const own = (await graphics()).find((g) => g.learnedFrom!.referenceId === first)!;
     expect(own.name).toBe("Made Map");
@@ -266,7 +297,7 @@ describe.skipIf(FFMPEG_MISSING)("what the library got since a video was looked t
     // Named by the person it is made, though the library has it.
     const label = (await stored(first)).animations.find((a) => a.found!.name === "Label")!;
     expect((await learn(first, { animationIds: [label.id] })).note).toBe("One technique: 1 is ready to use.");
-    expect(calls.map(kindOf)).toEqual(["study", "design", "correct"]);
+    expect(kinds()).toEqual(["study", "design", "correct"]);
     expect((await stored(first)).animations.find((a) => a.id === label.id)!.covered).toBeUndefined();
   });
 
@@ -278,7 +309,7 @@ describe.skipIf(FFMPEG_MISSING)("what the library got since a video was looked t
     answers.sort = fails;
     calls.length = 0;
     expect((await learn(first)).note).toBe("2 techniques: 2 are ready to use.");
-    expect(calls.map(kindOf)).toEqual(["sort", "sort", "study", "design", "correct"]);
+    expect(kinds()).toEqual(["sort", "sort", "study", "design", "correct"]);
   });
 });
 
@@ -292,8 +323,8 @@ describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
     expect(zoom.problem).toEqual({ code: "no_graphic", message: "Only a cut." });
     answers.study = study;
     calls.length = 0;
-    expect((await learn(id, { animationIds: [zoom.id] })).note).toMatch(/^One technique: 1 is described in your library/);
-    expect(calls.map(kindOf)).toEqual(["study"]);
+    expect((await learn(id, { animationIds: [zoom.id] })).note).toMatch(/^One technique: 1 is a technique for your footage or your cut/);
+    expect(kinds()).toEqual(["study"]);
     expect(calls[0].input).toContain("[transition] Zoom.");
   });
 
@@ -467,7 +498,7 @@ describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
     const id = await video();
     const job = await learn(id);
     expect(job.status).toBe("done");
-    expect(job.note).toMatch(/2 are ready to use, 2 are described .* and 1 could not be made and says why\.$/);
+    expect(job.note).toMatch(/2 are ready to use, 2 are techniques .* and 1 could not be made and says why\.$/);
     expect((await stored(id)).animations.find((a) => a.problem)!.found!.name).toBe("Map");
   });
 
@@ -480,8 +511,8 @@ describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
     calls.length = 0;
     answers.design = (c) => ({ graphics: listed(c, ORDERED).map(({ n, said }) => designed(n, `Made ${said}`)) });
     await fresh();
-    expect((await learn(id, { resume: true })).note).toMatch(/^5 techniques: 3 are ready to use and 2 are described/);
-    expect(calls.map(kindOf)).toEqual(["design", "correct"]);
+    expect((await learn(id, { resume: true })).note).toMatch(/^5 techniques: 3 are ready to use and 2 are techniques/);
+    expect(kinds()).toEqual(["design", "correct"]);
     expect((await techniques()).filter((t) => t.seenIn[0].referenceId === id)).toHaveLength(2);
   });
 
@@ -508,7 +539,7 @@ describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
     calls.length = 0;
     answers.correct = (c) => ({ graphics: listed(c, ORDERED).map(({ n }) => ({ n, problems: ["too long"], edits: [{ at: "duration", to: "4" }] })) });
     await learn(id, { resume: true });
-    expect(calls.map(kindOf)).toEqual(["correct"]);
+    expect(kinds()).toEqual(["correct"]);
     expect((await getGraphic(before[0].graphicId!)).content.design.duration).toBe(DESIGN.duration);
     expect((await getGraphic(before[1].graphicId!)).content.design.duration).toBe(4);
   });
@@ -528,7 +559,7 @@ describe.skipIf(FFMPEG_MISSING)("when something goes wrong", () => {
     answers.design = design;
     await fresh();
     await learn(id, { resume: true });
-    expect(calls.map(kindOf)).toEqual(["design", "correct"]);
+    expect(kinds()).toEqual(["design", "correct"]);
   });
 });
 
@@ -661,7 +692,7 @@ describe("reading a video before anybody is asked", () => {
 
 it("says what came of a request, and never calls a description ready", () => {
   const a = (id: string, more = {}) => ({ id, graphicId: null, problem: null, ...more });
-  expect(foundReport({ ask: "", count: 3, found: ["a", "b"], missed: [] }, [a("a", { graphicId: "g", unseen: true }), a("b", { techniqueId: "t" })])).toBe("2 techniques: 1 is ready to use and 1 is described in your library (a change to the footage or the edit, which cannot be a template yet). The video holds no more of that. One could not be looked at after being made, so check it yourself.");
+  expect(foundReport({ ask: "", count: 3, found: ["a", "b"], missed: [] }, [a("a", { graphicId: "g", unseen: true }), a("b", { techniqueId: "t" })])).toBe("2 techniques: 1 is ready to use and 1 is a technique for your footage or your cut. The video holds no more of that. One could not be looked at after being made, so check it yourself.");
   expect(foundReport({ ask: "maps", found: [] }, [])).toContain("Nothing in this video answers");
   expect(foundReport({ ask: "", found: [] }, [])).toBe("There is nothing new of this kind to learn from this video.");
 });

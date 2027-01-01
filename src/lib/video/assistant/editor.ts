@@ -22,8 +22,9 @@
  *   video as it was is kept by name before any is made.
  */
 import { mutateData, readDataSafe } from "@/lib/data";
-import { applyChangeSet, changedSceneIds, heldBy, keptLabel, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, changedSceneIds, heldBy, keptLabel, personsEditsLost, type HistoryStep, type ProductionOp } from "@/lib/video/production/changes";
 import type { ProductionStore } from "@/lib/video/production/store";
+import type { ClipAnchor } from "@/types/picture";
 import type { Clip, Production } from "@/types/production";
 import type { SourceLibrary } from "@/types/source-library";
 import type { TakeWords } from "@/lib/video/production/narration";
@@ -31,6 +32,7 @@ import type { FilmHearing, HeardFilm } from "@/lib/video/media/film-hearing";
 import { momentOf } from "../autopilot/scene-cut";
 import type { MediaUnderstanding } from "@/types/understanding";
 import type { AutopilotController } from "../autopilot/controller";
+import type { RunRecord } from "../autopilot/types";
 import { narratedWords } from "../autopilot/narration";
 import { lengthsAllowed, madeTo } from "../autopilot/narration-length";
 import { speechMs } from "../autopilot/scene-length";
@@ -47,9 +49,11 @@ import { deliveredFacts, type Delivered } from "./delivered";
 import { changesGone, oftenCorrected, type Correction } from "./lasted";
 import { changedScenes, draftOf, draftOps, flat, handmade, keptByHand, linesOf, relaid, titleOf, typedLines, typedLost, typedTitles, type Draft } from "./draft";
 import { measuresOf } from "./measures";
-import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, REVIEW_ASK, REVIEW_PICK_PROMPT, REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, reviewRepairInput, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE } from "./prompt";
-import { ASSISTANT_LIMITS, ASSISTANT_MODEL, REVIEW_CAP_USD, REVIEW_LIMITS, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type LookLimits, type AssistantContext, type DraftReview, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
+import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, DIRECT_ASK, DIRECT_PROMPT, DIRECTS_WITH, REVIEW_ASK, REVIEW_PICK_PROMPT, REVIEW_PROMPT, REVIEW_PROMPT_BEFORE, reviewRepairInput, REVIEW_PROMPT_DIRECTED, WATCHED_REVIEW_PROMPT, WATCHED_REVIEW_PROMPT_BEFORE, WATCHED_REVIEW_PROMPT_DIRECTED } from "./prompt";
+import { ASSISTANT_LIMITS, ASSISTANT_MODEL, DIRECT_CAP_USD, REVIEW_CAP_USD, REVIEW_LIMITS, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type LookLimits, type AssistantContext, type DraftReview, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
 import { replacedBy, unchanged } from "./unchanged";
+import { creativeLibraryOf, libraryInWords, type CreativeLibrary } from "./looks";
+import { findPlacesFor, placesShown, placesWanted, PLACES_PROMPT, type FrameReader, type Looked } from "./places";
 
 export { ASSISTANT_MODEL };
 export const ASSISTANT_EFFORT = "low";
@@ -77,7 +81,7 @@ const LENGTH_TOLERANCE = 0.05;
 interface Proposal {
   changes: Change[];
   picks: Array<[number, FoundFilm]>;
-  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]> ; graphics?: Array<[string, string]>};
+  refs: { scenes: Array<[string, string]>; lines: Array<[string, string]>; clips: Array<[string, string]>; music?: Array<[string, MusicFile]>; graphics?: Array<[string, string]>; shots?: Array<[string, ClipAnchor]>; treatments?: Array<[string, string]> };
   /** The scenes edited by hand when the question was put: a yes is to these being made again, and to no others. */
   byHand: string[];
   /** What each change would replace as it was when it was thought of, so a yes never puts it over newer work. */
@@ -96,10 +100,10 @@ interface ReviewWork {
   ideas: Array<{ id: string; changes: Change[]; picks: Array<[number, FoundFilm]>; was: Array<string | null>; asks?: true }>;
 }
 
-/** A finished draft automatic production asks to have watched and improved (#584). */
+/** A finished draft automatic production asks to have watched and improved (#584), or a finished cut to have directed (#615). */
 export interface DraftLook {
-  /** The finished video. */
-  file: string;
+  /** The finished video; null when there is none yet, and the cut is directed from what is written of it. */
+  file: string | null;
   /** The revision of the production it was made from. */
   revision: number;
   /** Its narration costs nothing to make again. */
@@ -156,8 +160,8 @@ function viewOf(stored: StoredTurn, all: readonly StoredTurn[] = []): AssistantT
   return turn as AssistantTurn;
 }
 const titleIn = (review: StoredTurn, ideaId: string) => review.review?.ideas.find((i) => i.id === ideaId)?.title ?? "One improvement";
-const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []), graphics: new Map(stored.graphics ?? []) });
-const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music], graphics: [...(refs.graphics ?? [])] });
+const refsIn = (stored: Proposal["refs"]): Refs => ({ scenes: new Map(stored.scenes), lines: new Map(stored.lines), clips: new Map(stored.clips), music: new Map(stored.music ?? []), graphics: new Map(stored.graphics ?? []), shots: new Map(stored.shots ?? []), treatments: new Map(stored.treatments ?? []) });
+const refsOut = (refs: Refs): Proposal["refs"] => ({ scenes: [...refs.scenes], lines: [...refs.lines], clips: [...refs.clips], music: [...refs.music], graphics: [...(refs.graphics ?? [])], shots: [...(refs.shots ?? [])], treatments: [...(refs.treatments ?? [])] });
 const UNDO = /^(please\s+)?((undo|revert)(\s+(that|it|this))?|take(\s+(that|it|this))?\s+back)(\s+(that|it|this|the|my|your|last|change|edit|previous))*(,?\s*please)?[.!]?$/i;
 /** The assistant's own change is meant, not whatever was done last. */
 const YOURS = /\byour\b/i;
@@ -221,6 +225,9 @@ function without(asked: OfReview, out: (i: number) => boolean): { live: OfReview
 /** What a change puts something in the place of: two ideas that do so for the same thing cannot both be made. Null for one that only adds. */
 function placeOf(change: Change): string | null {
   if (change.do === "add_line" || change.do === "moment" || change.do === "quote") return null;
+  if (change.do === "adjust" || change.do === "remove_treatment") return `treatment ${change.treatment}`;
+  if (change.do === "transition") return `transition ${change.into}`;
+  if (change.do === "effect") return `effect ${change.over} ${change.look}`;
   if ("line" in change) return `${change.do === "remove_line" ? "rewrite" : change.do === "card" || change.do === "plain_picture" ? "footage" : change.do} ${change.line}`;
   return `${change.do} ${"clip" in change ? change.clip : "graphic" in change ? change.graphic : "scene" in change ? change.scene : ""}`;
 }
@@ -271,6 +278,10 @@ export interface AssistantDeps {
   hearing?: Pick<FilmHearing, "heard" | "cues">;
   /** How loud a finished video is, in dB, one number for every `everyS` seconds. */
   loudness?(file: string, signal: AbortSignal): Promise<{ db: number[]; everyS: number }>;
+  /** What can be put on the picture, and the editing techniques the library knows (#615). */
+  creative?(): Promise<CreativeLibrary>;
+  /** One picture of a film, to find something in it (#615). */
+  frame?: FrameReader;
   /** A finished video as pictures and sound levels (#584). */
   watch(file: string, signal: AbortSignal): Promise<ContentBlock[]>;
   now(): string;
@@ -398,13 +409,13 @@ export class VideoAssistant {
   async improveDraft(productionId: string, look: DraftLook, signal: AbortSignal): Promise<DraftReview> {
     const review: DraftReview = { failed: null, stopped: false, changed: [], open: [], costUsd: 0 };
     let stopped = false;
-    const allowance: Allowance = { usd: WATCH_CAP_USD, known: true, refused: false };
+    const allowance: Allowance = { usd: look.file === null ? DIRECT_CAP_USD : WATCH_CAP_USD, known: true, refused: false };
     const changedSince = async () => (await this.read(productionId)).doc.revision !== look.revision;
     const work = async (turn: StoredTurn, own: AbortSignal) => {
       this.allowances.set(productionId, allowance);
       try {
-        await this.update(productionId, turn.id, { stage: "watching" });
-        const sheets = await this.deps.watch(look.file, own);
+        await this.update(productionId, turn.id, { stage: look.file === null ? "directing" : "watching" });
+        const sheets = look.file === null ? null : await this.deps.watch(look.file, own);
         if (await changedSince()) {
           review.uncounted = "outdated";
           throw new Unable("The video was changed before I looked at it, so I look once it is made again.");
@@ -442,7 +453,7 @@ export class VideoAssistant {
       if (signal.aborted) return { ...review, failed: "stopped" };
       try {
         if (await changedSince()) return { ...review, failed: "the video was changed since it was made", uncounted: "outdated" };
-        await this.open(productionId, "Watch the finished draft and improve it", {}, work, true);
+        await this.open(productionId, look.file === null ? "Direct the finished cut" : "Watch the finished draft and improve it", {}, work, true);
         made = this.working.get(productionId);
         break;
       } catch (error) {
@@ -628,6 +639,7 @@ export class VideoAssistant {
     const { doc, refs, input } = await this.written(productionId, turn, context, false, null, signal);
 
     let ask = input;
+    const looked: Looked = new Map();
     for (let attempt = 0; ; attempt++) {
       const said = await this.call(productionId, turn, ask, signal);
       let answer: Record<string, unknown>;
@@ -650,7 +662,7 @@ export class VideoAssistant {
       const changes = read.flatMap((r) => (r.ok ? [r.change] : []));
       const giveUp = attempt >= REPAIRS;
       if (problems.length === 0 || giveUp) {
-        const picked = await this.pick(productionId, turn, doc, changes, reply, signal);
+        const [picked] = await Promise.all([this.pick(productionId, turn, doc, changes, reply, signal), this.findPlaces(productionId, turn, doc, changes, refs, looked, signal)]);
         problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, was: changes.map((c) => replacedBy(doc, c, refs)), reply: picked.reply, lesson, words: context.words, at: sceneOf(doc, context) }, null, signal, giveUp ? problems : null)));
       }
       if (problems.length === 0 || giveUp) return;
@@ -676,7 +688,9 @@ export class VideoAssistant {
     const music = [...(await this.deps.music().catch(() => []))].sort((a, b) => Number(b.mediaId === playing) - Number(a.mediaId === playing));
     // A look at a video started before #603 reads what it always read; whoever asks in the conversation reads what is true now.
     const facts = !turn.automatic || status.run.source?.craft === true;
-    const refs: Refs = { ...refsOf(doc, context, music.slice(0, MUSIC_READ)), ...(facts ? {} : { graphics: new Map() }) };
+    // Nor does one at a video that was not directed (#615) put anything on its picture.
+    const treats = !turn.automatic || status.run.directs === true;
+    const refs: Refs = { ...refsOf(doc, context, music.slice(0, MUSIC_READ)), ...(facts ? {} : { graphics: new Map() }), ...(treats ? {} : { shots: undefined, treatments: undefined }) };
     const used = [...new Set(filmShown(doc).map((r) => r.mediaId))];
     const watched = await this.deps.understood(used).catch(() => []);
     const theirs = notTheirs(turns, turn);
@@ -684,8 +698,28 @@ export class VideoAssistant {
     const label = (lineId: string) => [...refs.lines].find(([, id]) => id === lineId)?.[0] ?? null;
     const gone = facts ? changesGone(doc, history.undo, turns, look?.corrections ?? [], label) : [];
     if (delivered && whole) delivered.counted.push(...oftenCorrected(doc, history.undo, turns, label));
-    const input = digest({ ...(delivered ? { delivered } : {}), gone, doc: madeTo(doc, status.run), askedMs: doc.brief.targetDurationMs, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, theirs), ...typedTitles(history.undo, theirs), ...keep]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
+    const creative = treats ? await this.creative() : null;
+    const about = [whole ? "" : turn.asked, doc.brief.objective?.value ?? "", ...(doc.storyboard?.scenes ?? []).map((s) => s.title)].join(" ");
+    const library = creative ? libraryInWords(creative, about, new Set((doc.timeline.picture ?? []).flatMap((e) => e.from?.id ?? []))) : null;
+    const input = digest({ ...(library ? { library } : {}), ...(delivered ? { delivered } : {}), gone, doc: madeTo(doc, status.run), askedMs: doc.brief.targetDurationMs, context, refs, watched, turns: turns.filter((t) => t.id !== turn.id).map((t) => viewOf(t, turns)), findings: status.report?.findings ?? [], asked: look?.file === null ? DIRECT_ASK : whole ? REVIEW_ASK : turn.asked, footage: status.run.source !== undefined, tones: saysTones(doc), typed: new Set([...typedLines(doc, theirs), ...typedTitles(history.undo, theirs), ...keep]), last: whole ? null : last, ...(whole ? { measured: measuresOf(doc) } : {}) });
     return { doc, refs, input };
+  }
+
+  /** What can be put on the picture; the looks every library begins with when the person's own cannot be read. */
+  private creative(): Promise<CreativeLibrary> {
+    return (this.deps.creative?.() ?? Promise.resolve(creativeLibraryOf([]))).catch(() => creativeLibraryOf([]));
+  }
+
+  /** Finds in their shots what effects are to lie on, and notes it on the changes; one that is not found has no place. */
+  private async findPlaces(productionId: string, turn: StoredTurn, doc: Production, changes: readonly Change[], refs: Refs, looked: Looked, signal: AbortSignal): Promise<void> {
+    if (!changes.some((c) => (c.do === "effect" || c.do === "adjust") && c.at !== null)) return;
+    await findPlacesFor(doc, placesWanted(doc, changes, refs, (await this.creative()).looks), looked, async (things) => {
+      const shown = this.deps.frame ? await placesShown(doc, things, this.deps.frame, signal).catch(() => []) : [];
+      return shown.length > 0 ? this.call(productionId, turn, "Find them.", signal, PLACES_PROMPT, { shown }).then((text) => jsonObject(text, "places")).catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return null;
+      }) : null;
+    });
   }
 
   /** What a viewer really gets of the plan (#603); null when nothing of it could be read, which never stops an answer. */
@@ -696,7 +730,7 @@ export class VideoAssistant {
       const [library, takes, levels] = await Promise.all([
         source && this.deps.library ? this.deps.library({ productionId: doc.id, ...(source.craft ? { craft: true as const } : {}), collectionId: source.collectionId, mediaIds: source.mediaIds ?? null }).catch(none) : null,
         this.deps.takes?.(doc).catch(none) ?? null,
-        look && this.deps.loudness ? this.deps.loudness(look.file, signal).catch(none) : null,
+        look?.file && this.deps.loudness ? this.deps.loudness(look.file, signal).catch(none) : null,
       ]);
       const heard = new Map<string, HeardFilm>();
       for (const scene of doc.storyboard?.scenes ?? []) {
@@ -717,23 +751,25 @@ export class VideoAssistant {
     const { status, history } = await this.read(productionId);
     const own = notTheirs(await this.stored(productionId), turn);
     const theirs = new Set([...typedLines(doc, own), ...typedTitles(history.undo, own), ...(look?.keep ?? [])]);
-    const most = watched ? REVIEW_LIMITS.watched : REVIEW_LIMITS.ideas;
+    const directing = look?.file === null;
+    const most = directing ? REVIEW_LIMITS.directed : watched ? REVIEW_LIMITS.watched : REVIEW_LIMITS.ideas;
     /** What was called serious when it was first said: a repair may leave that out. */
     const serious = new Set<string>();
     let open: string[] = [];
     const { source } = status.run;
-    const prompts = watched && source?.craft !== true ? { watched: WATCHED_REVIEW_PROMPT_BEFORE, review: REVIEW_PROMPT_BEFORE } : { watched: WATCHED_REVIEW_PROMPT, review: REVIEW_PROMPT };
+    const prompts = !watched || status.run.directs ? { watched: WATCHED_REVIEW_PROMPT_DIRECTED, review: REVIEW_PROMPT_DIRECTED } : source?.craft === true ? { watched: WATCHED_REVIEW_PROMPT, review: REVIEW_PROMPT } : { watched: WATCHED_REVIEW_PROMPT_BEFORE, review: REVIEW_PROMPT_BEFORE };
     const finder = source ? this.deps.finder({ productionId, ...(source.craft ? { craft: true as const } : {}), collectionId: source.collectionId, mediaIds: source.mediaIds ?? null, canvas: doc.format }) : NO_FILM;
     const ideas: ReviewIdea[] = [];
     const kept: ReviewWork["ideas"] = [];
     let works = "";
     let ask = input;
+    const looked: Looked = new Map();
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0 && (this.allowances.get(productionId)?.usd ?? CAP_USD) < CAP_USD) break;
       let said: string;
       try {
         // The pictures are shown once: a repair is about how a change is written.
-        said = await this.call(productionId, turn, ask, signal, watched && attempt === 0 ? prompts.watched : prompts.review, attempt === 0 ? { ...REVIEW_CALL, ...(look?.limits ? { timeoutMs: look.limits.callMs } : {}), ...(watched ? { shown: watched } : {}) } : {});
+        said = await this.call(productionId, turn, ask, signal, directing ? DIRECT_PROMPT : watched && attempt === 0 ? prompts.watched : prompts.review, attempt === 0 ? { ...REVIEW_CALL, ...(look?.limits ? { timeoutMs: look.limits.callMs } : {}), ...(watched ? { shown: watched } : {}) } : {});
       } catch (error) {
         // The ideas there are already stay when the rest could not be asked for again.
         if (signal.aborted || ideas.length === 0) throw error;
@@ -753,20 +789,24 @@ export class VideoAssistant {
         const list = (Array.isArray(idea.changes) ? idea.changes : []).slice(0, REVIEW_LIMITS.changes).map(readChange);
         return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: [...(Array.isArray(idea.changes) && idea.changes.length > REVIEW_LIMITS.changes ? [`an idea has at most ${REVIEW_LIMITS.changes} changes, and this one has ${idea.changes.length}`] : []), ...list.flatMap((r) => (r.ok ? [] : [r.message]))] };
       });
+      await this.findPlaces(productionId, turn, doc, read.flatMap((i) => i.changes), refs, looked, signal);
       const chosen = await this.chooseForReview(productionId, turn, doc, read, signal);
       const refused: Array<{ idea: unknown; why: string[] }> = [];
       for (const [i, idea] of read.entries()) {
         const { picks, fix } = chosen[i];
         if (watched && raw[i].serious === true) serious.add(idea.title);
-        const made = await this.make(doc, idea.changes, picks, refs, finder, "all", source?.craft === true, true);
+        const made = await this.make(doc, idea.changes, picks, refs, finder, "all", status.run, true);
         const why = [...idea.problems, ...made.problems, ...made.idle.map(({ at }) => `${told(idea.changes[at])} leaves the video as it already is: leave it out, or ask for something a viewer would notice`)];
         if (made.blocked.length > 0) why.push(`${clipInWords(made.blocked[0])}, which the creator placed by hand, would then lie on something else on its track`);
         if (idea.title === "" || idea.problem === "") why.push("an idea has a title and a problem");
+        if (directing) for (const c of idea.changes) if (!DIRECTS_WITH.has(c.do)) why.push(`${c.do} is not for a direction: the words and the narration stand`);
         // What a person placed is theirs to take away; a review clears only what nobody wrote.
         for (const c of idea.changes) if (c.do === "remove_clip" && !doc.timeline.tracks.some((t) => (t.clips as Clip[]).some((clip) => clip.id === refs.clips.get(c.clip) && neverWrittenOver(clip)))) why.push(`${c.clip} was placed by the creator, so it stays`);
         // Automatic production never changes the graphics of a scene the creator holds.
         if (look) for (const c of idea.changes) if (c.do === "graphic" && doc.storyboard!.scenes.some((s) => heldBy(doc, s) !== null && s.id === graphicScene(doc, refs.graphics?.get(c.graphic)))) why.push(`${c.graphic} lies in a scene the creator made or changed by hand, so it stays`);
         if (idea.changes.some((c) => c.do === "music") && musicByHand(doc)) why.push("the creator placed or changed the music by hand, so it stays");
+        // Nor what the creator put on the picture. Tried below as theirs it would pass, and the whole look would then be refused as automatic production's (#615).
+        if (look) for (const op of made.ops) if (op.op === "setPictureEdits") for (const kept of personsEditsLost(doc.timeline.picture ?? [], op.edits)) why.push(`it would change or take away ${[...(refs.treatments ?? [])].find(([, editId]) => editId === kept.id)?.[0] ?? kept.recipe.name}, which the creator made, so it stays`);
         // Nobody asked for this look (#584), so what the creator set for the whole channel stays.
         if (watched && idea.changes.some((c) => c.do === "episode_labels")) why.push("whether episodes are named on screen is the creator's to decide");
         if (why.length === 0 && made.ops.length === 0) why.push("its changes leave the video exactly as it is");
@@ -790,7 +830,7 @@ export class VideoAssistant {
       console.info("[video assistant] ideas that could not be made", { productionId, turnId: turn.id, attempt, ideas: refused.length });
       ask = reviewRepairInput(input, JSON.stringify({ ideas: refused.map((r) => r.idea) }), refused.flatMap((r) => r.why));
     }
-    const reply = works || (ideas.length === 0 ? "I found nothing that would clearly make this video better." : "Here is what I would change.");
+    const reply = works || (ideas.length === 0 ? (directing ? "This cut needs nothing more on its picture." : "I found nothing that would clearly make this video better.") : "Here is what I would change.");
     // With its ideas to be made at once, the request is still being worked on.
     const next = improve && ideas.length > 0 ? ({ state: "working", stage: "changing" } as const) : ({ state: "answered", stage: null } as const);
     const found = { reply, review: { works, ideas, ...(watched ? { watched: true as const } : {}), ...(open.length > 0 ? { open } : {}) }, work: { refs: refsOut(refs), ideas: kept } };
@@ -943,9 +983,10 @@ export class VideoAssistant {
   }
 
   /** Works the changes into the plan as it is now. */
-  private async make(doc: Production, changes: readonly Change[], picks: Picks, refs: Refs, finder: Finder, agreed: ReadonlySet<string> | "all" | null, momentSound: boolean, review: boolean): Promise<Made> {
+  private async make(doc: Production, changes: readonly Change[], picks: Picks, refs: Refs, finder: Finder, agreed: ReadonlySet<string> | "all" | null, run: Pick<RunRecord, "source" | "choosesGraphics">, review: boolean): Promise<Made> {
     const draft = draftOf(doc);
-    const worked = await work(draft, changes, refs, picks, finder, { newId: this.deps.newId, usedFilm: filmShown(doc), speechMs: (text) => speechMs(text, WPM), tones: saysTones(doc), momentSound, review });
+    const { looks } = await this.creative();
+    const worked = await work(draft, changes, refs, picks, finder, { newId: this.deps.newId, usedFilm: filmShown(doc), speechMs: (text) => speechMs(text, WPM), tones: saysTones(doc), momentSound: run.source?.craft === true, review, looks, graphics: run.choosesGraphics === true });
     const replace = new Set(handmade(draft).map((h) => h.scene.id).filter((id) => agreed === "all" || agreed?.has(id)));
     const layout = relaid(draft);
     const kept = new Set(draft.scenes.map((s) => s.id));
@@ -988,7 +1029,7 @@ export class VideoAssistant {
       if (stale.length > 0 && live.changes.length === 0) throw new Unable("That part of the video was changed since this review, so nothing changed. Review the video again.");
       if (!asked.owners && !holds.every(Boolean)) throw new Unable("That part of the video was changed since you asked, so nothing was put over it. Ask again.");
       // What is tried before a question is what a yes to it would do, so no yes is asked for that could not be kept.
-      const make = (of: Asked) => this.make(doc, of.changes, of.picks, of.refs, finder, agreed ?? "all", source?.craft === true, turn.review !== undefined || turn.from !== undefined);
+      const make = (of: Asked) => this.make(doc, of.changes, of.picks, of.refs, finder, agreed ?? "all", now.run, turn.review !== undefined || turn.from !== undefined);
       const unfitting: string[] = [];
       if (live.owners) {
         const { live: apart, left } = without({ ...live, owners: live.owners }, taken({ ...live, owners: live.owners }));

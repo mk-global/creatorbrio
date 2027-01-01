@@ -119,9 +119,11 @@ export function filmGain(sound: FilmSound, source: SourceRange, frames: number, 
  * picture, which no frame is let go into (#581): it is held longer, so that the
  * film ends where its picture does, or for good. Film that goes on from the
  * frame is part of what it is let go into, or the same moment would play twice.
- * Null keeps its frames held.
+ * Null keeps its frames held. `within` its own shot (#615), a frame is let go
+ * no longer than that shot lasts: whoever chose it chose what is seen in it,
+ * and a silence is no reason to cut to somebody else.
  */
-export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[]; blank?: readonly SourceRange[] } | null): SceneShot[] {
+export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[], fps: FrameRate, film: (mediaId: string) => { durationUs: number; shots: readonly Shot[]; blank?: readonly SourceRange[] } | null, { within = false }: { within?: boolean } = {}): SceneShot[] {
   const total = shots.reduce((sum, s) => sum + s.frames, 0) / fps;
   const silences = outside(voice, total, FILMS_OWN);
   const out: SceneShot[] = [];
@@ -147,6 +149,8 @@ export function releaseHolds(shots: readonly SceneShot[], voice: readonly Span[]
     const after = goesOn(shots[i + 1], shot.mediaId, shot.frameUs) ? shots[i + 1].frames : 0;
     const until = after > 0 ? Math.min(video.durationUs, pictureUntil(shot.mediaId, shot.frameUs)) : pictureUntil(shot.mediaId, shot.frameUs);
     let frames = Math.min(shot.frames, Math.round((at / fps - quiet.from) * fps), Math.floor(((until - shot.frameUs) * fps) / 1e6) - after);
+    const own = within ? video.shots.map((s) => s.endUs).filter((c) => c > shot.frameUs) : [];
+    if (own.length > 0) frames = Math.min(frames, Math.floor(((Math.min(...own) - shot.frameUs) * fps) / 1e6) - after);
     if (frames < LEAST_RELEASED * fps) {
       out.push(shot);
       continue;

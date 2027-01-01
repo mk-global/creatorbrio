@@ -21,6 +21,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { framingFor, type PictureSize, type StillMotion } from "@/lib/video/still-motion";
 import type { AudioClip, Clip, Keyframe, Production, StillClip, Track, VideoClip } from "@/types/production";
 import { captionCues, clipEnd, documentIds, findClip, gainOf, keepGain, neighbours, newClipId, sourceLimits, trimRange, type Edit } from "./edits";
+import { looksOnHold, looksWithoutHold } from "./hold-looks";
 import { isLaidMusic, mediaLabel, mediaName, musicByHand } from "./media-placement";
 import { sceneRanges } from "./story";
 import type { MediaView, ProductionOp } from "./types";
@@ -188,7 +189,7 @@ export function planFreeze(production: Production, clipId: string | null, playhe
   // Motion after the hold is the clip's right half, or the clip itself when its first frame is held.
   const rightId = cut === 0 ? clip.id : newClipId(production, clip.id);
   const holdId = whole ? clip.id : newHoldId(production, clip.id, rightId);
-  const ops: ProductionOp[] = [];
+  const ops: ProductionOp[] = looksOnHold(production, clip, holdId, cut, resumes);
   if (whole) ops.push({ op: "removeClip", clipId: clip.id, ripple: false });
   else if (cut > 0) ops.push(resumes ? { op: "splitClip", clipId: clip.id, atFrame: at, newClipId: rightId } : { op: "trimClip", clipId: clip.id, edge: "out", toFrame: at }, ...keepGain(clip, clip.id, 0, cut));
   if (resumes) {
@@ -343,7 +344,7 @@ export function planReturnToMotion(production: Production, clipId: string, media
   const { hold, before, after, joins } = near;
   if (mediaOf(media, hold.mediaId)?.facts.durationUs === undefined) return cannot(NOT_READ);
   const end = clipEnd(hold);
-  const remove: ProductionOp = { op: "removeClip", clipId: hold.id, ripple: false };
+  const remove: ProductionOp[] = [...looksWithoutHold(production, hold, before, after, joins), { op: "removeClip", clipId: hold.id, ripple: false }];
   const heard = [joins ? before : null, after].some((c) => c && isSilent(c, media) !== true);
 
   if (after && heard) {
@@ -352,15 +353,15 @@ export function planReturnToMotion(production: Production, clipId: string, media
     if (block) return { plan: refuse(block), how: "join", moves: true };
     const back = shiftFrom(production, end, -hold.duration, own);
     const motion: ProductionOp[] = joins ? merge(before!, after, clipEnd(before!) + after.duration) : [{ op: "moveClip", clipId: after.id, start: hold.start }];
-    return { plan: planned(SUMMARY, [remove, ...motion, ...back], joins ? before!.id : after.id), how: "join", moves: true };
+    return { plan: planned(SUMMARY, [...remove, ...motion, ...back], joins ? before!.id : after.id), how: "join", moves: true };
   }
-  if (after && joins) return { plan: planned(SUMMARY, [remove, ...merge(before!, after, Math.min(clipEnd(after), reach(production, before!, media)))], before!.id), how: "join", moves: false };
+  if (after && joins) return { plan: planned(SUMMARY, [...remove, ...merge(before!, after, Math.min(clipEnd(after), reach(production, before!, media)))], before!.id), how: "join", moves: false };
   if (after) {
     const to = Math.min(clipEnd(after), reach(production, after, media) - hold.duration);
-    return { plan: planned(SUMMARY, [remove, { op: "moveClip", clipId: after.id, start: hold.start }, { op: "trimClip", clipId: after.id, edge: "out", toFrame: to }], after.id), how: "join", moves: false };
+    return { plan: planned(SUMMARY, [...remove, { op: "moveClip", clipId: after.id, start: hold.start }, { op: "trimClip", clipId: after.id, edge: "out", toFrame: to }], after.id), how: "join", moves: false };
   }
   if (before && isSilent(before, media) === true && reach(production, before, media) >= end) {
-    return { plan: planned(SUMMARY, [remove, { op: "trimClip", clipId: before.id, edge: "out", toFrame: end }], before.id), how: "join", moves: false };
+    return { plan: planned(SUMMARY, [...remove, { op: "trimClip", clipId: before.id, edge: "out", toFrame: end }], before.id), how: "join", moves: false };
   }
   return { plan: playFrom(production, near.track, hold, media), how: "play", moves: false };
 }

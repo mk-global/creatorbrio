@@ -13,6 +13,9 @@
  * Schema 2 added `collections` and `internalOnly`. A schema 1 manifest, which
  * every render before it wrote, is still valid and is never rewritten: it
  * predates collections' credits and says nothing about them.
+ *
+ * `pictureChromeArgsSha256` (#615) is there only for a render with transitions
+ * or effects, so a manifest without it stays as valid as it was.
  */
 import type { CreditedCollection, RenderCredits } from "./credits";
 import type { ExecuteResult, FontAsset, LoudnessResult, OverlayDocument } from "./execute-types";
@@ -52,6 +55,8 @@ export interface RenderManifest {
   tools: { ffmpeg: string; chrome: string; puppeteer: string; node: string };
   /** SHA-256 of the Chromium raster flags, so a change of flags shows in the manifest. */
   chromeArgsSha256: string;
+  /** The same for the browser that drew transitions and effects (#615), which may use the graphics chip; absent when there were none. */
+  pictureChromeArgsSha256?: string;
   workers: number;
   loudness: LoudnessResult & { targetLufs: number; truePeakCeilingDb: number };
   verification: VerificationReport;
@@ -61,12 +66,12 @@ export interface RenderManifest {
   internalOnly: boolean;
   /** The video, caption sidecars and `credits.txt` when there is one; the manifest cannot carry its own hash. */
   outputs: RenderOutput[];
-  timings: { overlayMs: number; videoMs: number; audioMs: number; executeMs: number; verifyMs: number };
+  timings: { /** Drawing transitions and effects (#615). */ picturesMs?: number; overlayMs: number; videoMs: number; audioMs: number; executeMs: number; verifyMs: number };
   createdAt: string;
 }
 
 /** A manifest a render wrote before schema 2: the same record without credits or internal use. */
-export type RenderManifestV1 = Omit<RenderManifest, "schemaVersion" | "collections" | "internalOnly"> & { schemaVersion: 1 };
+export type RenderManifestV1 = Omit<RenderManifest, "schemaVersion" | "collections" | "internalOnly" | "pictureChromeArgsSha256"> & { schemaVersion: 1 };
 
 export interface ManifestInput {
   renderId: string;
@@ -106,6 +111,7 @@ export function buildManifest(input: ManifestInput): RenderManifest {
     overlay: { sha256: input.overlay.sha256, framesCaptured: execution.overlayFramesCaptured, digest: execution.overlayDigest },
     tools: { ...execution.tools, node: input.node ?? process.versions.node },
     chromeArgsSha256: execution.chromeArgsSha256,
+    ...(execution.pictureChromeArgsSha256 === undefined ? {} : { pictureChromeArgsSha256: execution.pictureChromeArgsSha256 }),
     workers: execution.workers,
     loudness: { targetLufs: plan.loudness.targetLufs, truePeakCeilingDb: profile.loudness.truePeakDb, ...execution.loudness },
     verification: input.verification,
@@ -113,6 +119,7 @@ export function buildManifest(input: ManifestInput): RenderManifest {
     internalOnly: input.credits.internalOnly,
     outputs: input.outputs.map((o) => ({ name: o.name, sha256: o.sha256, bytes: o.bytes })),
     timings: {
+      ...(execution.timings.picturesMs === undefined ? {} : { picturesMs: execution.timings.picturesMs }),
       overlayMs: execution.timings.overlayMs,
       videoMs: execution.timings.videoMs,
       audioMs: execution.timings.audioMs,

@@ -442,7 +442,14 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     for (const told of [leaves, await readFile("README.md", "utf8")]) {
       expect(told).toMatch(/learn from a video you choose, small still pictures of that video/);
       expect(told).toMatch(/Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video again/);
+      expect(told).toMatch(/After a search, the descriptions of the techniques it did not make into templates (are sent|go to Claude) once more, to find out what your videos can use them for, in at most 12 calls/);
+      // And about the stills of their footage an effect on one thing takes, and the direction nobody asks for (#615).
+      expect(told).toMatch(/[Ww]hen an effect is to lie on one thing in a shot, three small still pictures of that shot from your own footage are sent to find it, for at most eight things in a request/);
+      expect(told).toMatch(/This also happens when a review is made and by itself when a new video is directed/);
+      expect(told).toMatch(/new automatic video is( also)? directed once, without being asked: that sends what a review sends, with the names and descriptions of the looks and editing techniques of your Creative Library, of its graphics when one is asked for, and the brand.s Video Playbook, and it costs at most US\$3/);
+      expect(told).toMatch(/the names and descriptions of the transitions,\s+effects and editing techniques of your Creative Library/);
     }
+    expect(await readFile("README.md", "utf8")).not.toMatch(/sends no picture or sound/);
     expect(unauthorized).toEqual([]);
     await page.close();
   }, 60_000);

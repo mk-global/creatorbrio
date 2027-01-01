@@ -28,8 +28,9 @@
  * yuv420p once and tagged BT.709 tv on every frame and on the stream.
  *
  * Encoding follows the export profile with fixed encoder threads, no
- * metadata and bitexact muxing, so one plan encodes to the same bytes on the
- * same machine and FFmpeg build.
+ * metadata and bitexact muxing. One plan encodes to the same bytes on the same
+ * machine and FFmpeg build only while the film stays under the profile's
+ * bitrate cap: at the cap x264 on several threads does not repeat itself.
  */
 import type { FrameWindow, PlanInput, RenderPlan, VideoLayer } from "./plan";
 import type { ExportProfile } from "./profile";
@@ -115,7 +116,8 @@ function travel(windows: readonly FrameWindow[], of: (w: FrameWindow) => number)
   for (let i = 1; i < windows.length; i++) {
     const a = windows[i - 1];
     const b = windows[i];
-    const u = `((on-${a.frame + 1})/${b.frame - a.frame})`;
+    const from_ = a.frame + 1;
+    const u = `((on${from_ < 0 ? "+" : "-"}${Math.abs(from_)})/${b.frame - a.frame})`;
     const eased = { linear: u, "ease-in": `(${u}*${u})`, "ease-out": `(1-(1-${u})*(1-${u}))`, "ease-in-out": `(${u}*${u}*(3-2*${u}))`, hold: "0" }[b.ease ?? "linear"];
     const from = num(of(a), 6);
     const delta = num(of(b) - of(a), 6);
@@ -232,6 +234,71 @@ function layerChain(plan: RenderPlan, layer: VideoLayer, index: number, input: P
   return { options, chain: [`[${index}:v:0]${steps.join(",")}`, ...place].join(",") };
 }
 
+/**
+ * Some frames of a layer as a layer of its own (#615), counted from its start.
+ * They may lie before it or past its end, where a moving clip shows more of
+ * its film and a still goes on.
+ */
+export function sliceLayer(layer: VideoLayer, from: number, to: number, fps: number): VideoLayer {
+  const { framing, sourceInUs } = layer;
+  return {
+    ...layer,
+    startFrame: layer.startFrame + from,
+    durationFrames: to - from,
+    ...(layer.kind === "video" && sourceInUs !== undefined ? { sourceInUs: Math.max(0, sourceInUs + Math.round((from * 1_000_000) / fps)) } : {}),
+    ...(framing ? { framing: framing.map((w) => ({ ...w, frame: w.frame - from })) } : {}),
+  };
+}
+
+/** The run that decodes a layer to plain RGBA frames at the canvas size on stdout (#615). */
+export function framesRun(plan: RenderPlan, layer: VideoLayer, file: VideoSourceFile): FfmpegRun {
+  const { options, chain } = layerChain(plan, layer, 0, file.input);
+  return {
+    inputs: [...options, "-i", fileUrl(file.path)],
+    graph: `${chain},scale=in_color_matrix=bt709:in_range=tv:out_range=pc:${SCALE_FLAGS},format=rgba[out]`,
+    outputs: ["-map", "[out]", "-an", "-sn", "-dn", "-fps_mode", "passthrough", "-frames:v", String(layer.durationFrames), "-f", "rawvideo", "pipe:1"],
+  };
+}
+
+/** Encoder threads of the treated files, fixed so that they do not follow the number of processors. */
+const KEEP_THREADS = "4";
+
+/** The run that keeps treated frames, given as RGBA on stdin, for the final one (#615). */
+export function keepRun(plan: RenderPlan, output: string, long: boolean): FfmpegRun {
+  const { width, height, fps } = plan.canvas;
+  return {
+    inputs: ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-framerate", String(fps), "-i", "pipe:0"],
+    graph: `[0:v:0]scale=${SCALE_FLAGS}:in_range=pc:${BT709},format=yuv444p[out]`,
+    outputs: ["-map", "[out]", "-c:v", "libx264", "-preset", "superfast", "-crf", long ? "19" : "14", "-g", String(fps), "-threads", KEEP_THREADS, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", ...BITEXACT, "-f", "matroska", fileUrl(output)],
+  };
+}
+
+/** Frames of a track that were treated beforehand (#615), in a file of their own. */
+export interface TreatedFile {
+  trackIndex: number;
+  startFrame: number;
+  durationFrames: number;
+  path: string;
+}
+
+/** The parts of the plan's layers that are shown as they are. */
+function untreated(plan: RenderPlan, treated: readonly TreatedFile[]): VideoLayer[] {
+  return plan.video.flatMap((layer) => {
+    const own = treated.filter((t) => t.trackIndex === layer.trackIndex).sort((a, b) => a.startFrame - b.startFrame);
+    const parts: VideoLayer[] = [];
+    let at = 0;
+    for (const t of own) {
+      const [from, to] = [t.startFrame - layer.startFrame, t.startFrame + t.durationFrames - layer.startFrame];
+      if (to <= at || from >= layer.durationFrames) continue;
+      if (from > at) parts.push(sliceLayer(layer, at, from, plan.canvas.fps));
+      at = Math.max(at, to);
+    }
+    if (at === 0) return [layer];
+    if (at < layer.durationFrames) parts.push(sliceLayer(layer, at, layer.durationFrames, plan.canvas.fps));
+    return parts;
+  });
+}
+
 /** Indexes of the fixed inputs of the video run. */
 export const OVERLAY_INPUT = 0;
 export const AUDIO_INPUT = 1;
@@ -240,16 +307,18 @@ const FIRST_LAYER_INPUT = 2;
 /**
  * Pass 3: the picture, composited and encoded with the normalised sound.
  * Input 0 is the overlay as an image2pipe PNG stream on stdin, input 1 the
- * normalised WAV, then one input per video layer in plan order.
+ * normalised WAV, then one input per video layer in plan order, then the
+ * treated files, which stand in their track in place of the frames they are of.
  */
-export function videoRun(plan: RenderPlan, profile: ExportProfile, files: ReadonlyMap<string, VideoSourceFile>, audio: string, output: string): FfmpegRun {
+export function videoRun(plan: RenderPlan, profile: ExportProfile, files: ReadonlyMap<string, VideoSourceFile>, audio: string, output: string, treated: readonly TreatedFile[] = []): FfmpegRun {
   const { width, height, fps } = plan.canvas;
   const total = plan.durationFrames;
   if (!Number.isSafeInteger(total) || total < 1) throw new GraphError("the render has no frames");
   const inputs = ["-f", "image2pipe", "-framerate", String(fps), "-c:v", "png", "-i", "pipe:0", "-i", fileUrl(audio)];
   const chains: string[] = [];
-  const tracks = new Map<number, { layer: VideoLayer; label: string }[]>();
-  plan.video.forEach((layer, i) => {
+  const tracks = new Map<number, { layer: Pick<VideoLayer, "startFrame" | "durationFrames">; label: string }[]>();
+  const layers = untreated(plan, treated);
+  layers.forEach((layer, i) => {
     const file = files.get(layer.mediaId);
     if (!file) throw new GraphError("a picture layer's media is not available");
     const { options, chain } = layerChain(plan, layer, FIRST_LAYER_INPUT + i, file.input);
@@ -258,6 +327,11 @@ export function videoRun(plan: RenderPlan, profile: ExportProfile, files: Readon
     const track = tracks.get(layer.trackIndex) ?? [];
     track.push({ layer, label: `l${i}` });
     tracks.set(layer.trackIndex, track);
+  });
+  treated.forEach((t, i) => {
+    inputs.push("-i", fileUrl(t.path));
+    chains.push(`[${FIRST_LAYER_INPUT + layers.length + i}:v:0]settb=1/${fps},setpts=N,trim=end_frame=${t.durationFrames},format=yuva444p,setsar=1[p${i}]`);
+    tracks.set(t.trackIndex, [...(tracks.get(t.trackIndex) ?? []), { layer: t, label: `p${i}` }]);
   });
   const gap = (frames: number, label: string) => chains.push(`color=c=black@0:s=${width}x${height}:r=${fps},format=yuva444p,trim=end_frame=${frames},setsar=1[${label}]`);
   chains.push(`color=c=black:s=${width}x${height}:r=${fps},format=yuv444p,trim=end_frame=${total},setsar=1[base]`);

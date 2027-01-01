@@ -11,6 +11,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import { captionBox } from "@/lib/video/capabilities/captions";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
+import { groundOf } from "@/lib/video/autopilot/materialize";
 import { brandStyle, contrast, inBrandOf } from "@/lib/video/motion/brand";
 import { coverage } from "@/lib/video/motion/coverage";
 import { NO_PLACEMENT } from "@/lib/video/motion/design";
@@ -159,6 +160,8 @@ describe("a look the words can be read in", () => {
   it.each([["a dark brand", DARK, 1.3], ["a yellow one", LIGHT, 1.6]] as const)("moves the block of %s until its words read, and nothing the look stands on", (_, brand, before) => {
     const d = block();
     const g = inBrand(d, brand);
+    // The brand's own colour as a person may set it, which the brand's look no longer draws unseen (#615).
+    g.style = { ...g.style, palette: { ...g.style.palette, primary: brand.colors.primary } };
     const [from, unchanged] = [g.style.palette!, structuredClone(d)];
     expect(contrast(from.background!, from.primary!)).toBeCloseTo(before, 1);
     expect(worst(g, g.style)).toBeLessThan(2);
@@ -277,5 +280,24 @@ describe("starters put right in a library that has them", () => {
       process.chdir(cwd);
       await rm(workdir, { recursive: true, force: true });
     }
+  });
+
+  it("keeps a shape visible when a brand's own colour is its background, with words still readable on it (#615)", () => {
+    const brand = (colors: Partial<typeof DARK.colors>) => brandStyle({ ...DARK, colors: { ...DARK.colors, ...colors } }).palette;
+    for (const [background, text] of [["#171b22", "#f5f1e9"], ["#ffffff", "#111318"]]) {
+      const look = brand({ background, primary: background, secondary: text });
+      expect(look.background).toBe(background);
+      expect(contrast(look.primary, background)).toBeGreaterThan(1.5);
+      expect(contrast(look.text, look.primary)).toBeGreaterThan(4);
+      expect(look.secondary).toBe(text);
+    }
+    // Told apart already: the brand's own colours, exactly.
+    expect(brand({ background: "#171b22", primary: "#2b6fff", secondary: "#f5f1e9" })).toMatchObject({ primary: "#2b6fff", secondary: "#f5f1e9" });
+  });
+
+  it("lays a video of graphics on the ground they are drawn on, unless the captions could not be read there (#615)", () => {
+    const brand = (background: string, surface: string) => ({ ...DARK, colors: { ...DARK.colors, background, surface, primary: "#123456", secondary: "#654321" } });
+    expect(groundOf(brand("#171b22", "#252b34"))).toEqual({ primary: "#171b22", secondary: "#252b34" });
+    expect(groundOf(brand("#ffffff", "#f2f2f2"))).toMatchObject({ primary: "#123456", secondary: "#654321" });
   });
 });

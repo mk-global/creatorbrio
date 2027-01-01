@@ -278,7 +278,7 @@ export class AutopilotController {
   }
 
   /** Creates the run for a production that has none and starts its first pass. */
-  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; watches?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; treats?: true; correctsOnly?: true; steadySound?: true; craft?: true } } = {}): Promise<ControlResult> {
+  async start(productionId: string, capUsd = DEFAULT_BUDGET_USD, options: { pipeline?: "narrated"; choosesGraphics?: true; directs?: true; watches?: true; narrationCapCharacters?: number; source?: { collectionId: string; mediaIds?: string[]; choosesFootage?: true; readsSeen?: true; treats?: true; correctsOnly?: true; steadySound?: true; craft?: true } } = {}): Promise<ControlResult> {
     if (!validBudget(capUsd)) return { ok: false, code: "invalid_budget", message: `the budget must be more than $0 and at most $${MAX_BUDGET_USD}` };
     const narrationCap = options.narrationCapCharacters;
     if (narrationCap !== undefined && !validNarrationCap(narrationCap)) return { ok: false, code: "invalid_budget", message: NARRATION_CAP_RULE };
@@ -291,6 +291,7 @@ export class AutopilotController {
     run.state = "running";
     if (options.pipeline === "narrated") run.pipeline = "narrated";
     if (options.choosesGraphics) run.choosesGraphics = true;
+    if (options.directs) run.directs = true;
     if (options.watches) run.watches = true;
     // Kept for the run's life, like the pipeline (#471).
     if (options.source) run.source = { collectionId: options.source.collectionId, ...(options.source.mediaIds ? { mediaIds: [...options.source.mediaIds] } : {}), ...(options.source.choosesFootage ? { choosesFootage: true } : {}), ...(options.source.readsSeen ? { readsSeen: true } : {}), ...(options.source.treats ? { treats: true } : {}), ...(options.source.correctsOnly ? { correctsOnly: true } : {}), ...(options.source.steadySound ? { steadySound: true } : {}), ...(options.source.craft ? { craft: true } : {}) };

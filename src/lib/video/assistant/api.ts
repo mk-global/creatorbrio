@@ -26,6 +26,8 @@ import { scopeLibrary } from "../library/scoped";
 import { takeWordsOf } from "@/lib/video/narration/transcripts";
 import { AssistantRefused, VideoAssistant, type AssistantDeps } from "./editor";
 import { filmFinder } from "./film";
+import { frameReader } from "./film-frame";
+import { readCreativeLibrary } from "./looks";
 import { loudnessOf, watchVideo } from "./watch";
 import { ASSISTANT_LIMITS, REVIEW_LIMITS, type AssistantContext } from "./types";
 
@@ -72,6 +74,8 @@ export function assistantFor(ctx: ApiContext): VideoAssistant {
       watch: watchVideo,
       library: ({ productionId, collectionId, mediaIds, craft }) => filmLibrary(productionId, collectionId, mediaIds, craft),
       hearing,
+      creative: readCreativeLibrary,
+      frame: frameReader(ctx.media),
       takes: (doc) => takeWordsOf(ctx.store.root, doc),
       loudness: loudnessOf,
       now: ctx.now,
@@ -150,7 +154,7 @@ export function answerAssistant(request: Request, productionId: string, turnId: 
     const { action, ideas } = selectFields(await readJsonObject(request), ["action"], ["ideas"]);
     const assistant = assistantFor(ctx);
     if (action === "apply") {
-      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.watched || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
+      if (!Array.isArray(ideas) || ideas.length === 0 || ideas.length > REVIEW_LIMITS.directed || !ideas.every((i) => typeof i === "string" && ID_PATTERN.test(i))) throw invalid("ideas must name improvements of the review");
       await assistant.apply(productionId, turnId, ideas);
       return okResponse({ assistant: await assistant.view(productionId) }, 202);
     }

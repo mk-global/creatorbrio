@@ -89,8 +89,10 @@ export interface ExecuteResult {
   tools: { ffmpeg: string; chrome: string; puppeteer: string };
   /** SHA-256 hex of the joined Chromium raster flags used. */
   chromeArgsSha256: string;
+  /** The same for the browser that drew the treated pictures (#615); absent when there were none. */
+  pictureChromeArgsSha256?: string;
   workers: number;
-  timings: { overlayMs: number; videoMs: number; audioMs: number; totalMs: number };
+  timings: { /** Drawing treated pictures (#615); absent when there were none. */ picturesMs?: number; overlayMs: number; videoMs: number; audioMs: number; totalMs: number };
 }
 
 export type RenderFailureClass = "transient" | "permanent" | "configuration";

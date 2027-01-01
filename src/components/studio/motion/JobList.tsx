@@ -10,7 +10,7 @@ import { RESEARCH_LIMITS } from "@/lib/video/motion/research-types";
 import { cn } from "@/lib/utils";
 import { COMPARED_IF_THERE, LEARNED_AGAIN, researched, watchedAgain } from "./learn/sent";
 
-const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Learning from a video", research: "Research" };
+const KIND: Record<MotionJob["kind"], string> = { create: "New graphic", change: "Change", variation: "Variation", study: "Study", search: "Learning from a video", research: "Research", techniques: "Techniques" };
 
 export function JobList({ jobs, onCancel, onDismiss, onAgain, onOpen, onOpenVideo, onOpenResearch, goingOn }: { jobs: readonly MotionJob[]; onCancel: (job: MotionJob) => void; onDismiss: (job: MotionJob) => void; onAgain: (job: MotionJob) => Promise<unknown>; onOpen?: (graphicId: string) => void; onOpenVideo?: (referenceId: string) => void; onOpenResearch?: (researchId: string) => void; /** What going on with a search sends, where that is known. */ goingOn?: string }) {
   // A second click while the first is on its way would ask, and use the plan, twice.

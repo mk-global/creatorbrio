@@ -268,14 +268,16 @@ export default function SettingsPage() {
             Videos in your Media Library are worked on by themselves: what is said in them and still pictures from them go to Claude through Claude Code, to summarise
             their scenes and understand what happens. Media Library can pause the watching. When you describe a moment to find, your
             words and the notes of the moments that may answer it go to Claude too, and when you ask the Assistant for a change to a video, or to review or improve it, your words, the video&apos;s script and
-            the words on its screen, what it was asked to be, the brand&apos;s Video Playbook, the notes of its footage and the names and lengths of the music
-            files in your library do; searching for a line of dialogue sends nothing. Your video files and their sound
-            are never uploaded.
+            the words on its screen, what it was asked to be, the brand&apos;s Video Playbook, the notes of its footage, the names and descriptions of the transitions,
+            effects and editing techniques of your Creative Library and the names and lengths of the music files in your library do; searching for a line of dialogue sends
+            nothing. No sound goes with what you ask of the Assistant, and no picture but these: when an effect is to lie on one thing in a shot, three small still pictures of that
+            shot from your own footage are sent to find it, for at most eight things in a request. This also happens when a review is made and by itself when a new video is
+            directed. Your video files and their sound are never uploaded.
           </p>
           <p>
             When you describe or change a motion graphic, your words, the graphic, drawings of it, and the name, style words, colours and fonts of the brand you
             chose go to Claude through Claude Code. When you ask it to learn from a video you choose, small still pictures of that video, of the whole of it once when you ask for more than a moment, what you asked for, the times of its cuts and the description you may have
-            corrected go to Claude too, with the names and descriptions of what your library has, so that nothing is made twice. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
+            corrected go to Claude too, with the names and descriptions of what your library has, so that nothing is made twice. After a search, the descriptions of the techniques it did not make into templates go to Claude once more, to find out what your videos can use them for, in at most 12 calls; any left over wait for your button. Changing or varying a graphic that was learned from a video sends that description and very small grey pictures of the video
             again, to compare the two. The video file, its sound, its name and its place on this computer are never sent.
           </p>
           <p>
@@ -298,7 +300,7 @@ export default function SettingsPage() {
           </p>
           <p>
             Making a video automatically sends your instruction, your brand&apos;s name and Video Playbook, the pages or transcripts it works from, what is noted about
-            the film on screen, and the names, descriptions and example words of graphics in your library to Claude through Claude Code; for a video about a topic, the web is searched as it is for research. A video made from your own footage is also watched by CreatorBrio before it is finished: small still pictures of the draft, how loud it is and what a review sends, the names and lengths of music files in your library included, go to Claude, up to three times for each video and again each time a look, or a request it makes, fails, or an edit, an undo or a stop of yours overtakes it, whether or not the watching in Media Library is paused. Narration text goes to ElevenLabs only when you choose an
+            the film on screen, and the names, descriptions and example words of graphics in your library to Claude through Claude Code; for a video about a topic, the web is searched as it is for research. Each new automatic video is also directed once, without being asked: that sends what a review sends, with the names and descriptions of the looks and editing techniques of your Creative Library, of its graphics when one is asked for, and the brand&apos;s Video Playbook, and it costs at most US$3 of the video&apos;s budget. It is done again only if an edit or a stop of yours overtakes it before it is done. A video made from your own footage is also watched by CreatorBrio before it is finished: small still pictures of the draft, how loud it is and what a review sends, the names and lengths of music files in your library included, go to Claude, up to three times for each video and again each time a look, or a request it makes, fails, or an edit, an undo or a stop of yours overtakes it, whether or not the watching in Media Library is paused. Narration text goes to ElevenLabs only when you choose an
             ElevenLabs voice, for a video or for a sample you prepare in Brands.
           </p>
           <p>Fonts for slides load from Google Fonts.</p>

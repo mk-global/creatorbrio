@@ -52,6 +52,7 @@ Text is measured on the server with the bundled fonts' own metrics, wrapped, mad
 
 **A brand needs nothing new.**
 `brandStyle()` works a style out from the colours and fonts a brand already stores, so brand files ([brand-file.md](brand-file.md)) are unchanged and stay compatible.
+A primary or secondary colour that cannot be told from the background becomes a tone between the background and the text there (#615), because a bar or a card drawn in it would not be seen.
 The style is copied into the graphic or the clip: changing a brand changes nothing already made.
 Two of a brand's colours can meet in a design and not read on each other; `readable()` moves the one that is not the brand's ground or text until its words have a contrast of 3, in the style only, never in the design.
 
@@ -149,6 +150,7 @@ What cost the time was not finding them, which took four minutes, but that nothi
 3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself. An answer that sorts nothing is asked for again.
 4. **Choosing** (`choose` in `learning.ts`): a kind of technique, or a number of them, is chosen by the server from what is known, by how much a technique is worth and how often it is used. Only words of the person need a call, one, that reads the list and not the video.
 5. **Making** (`learnAll`): what was chosen is studied up to eight in one call, designed up to three in one, and looked at up to five in one, six calls side by side at most, and what is furthest along goes first, so finished templates appear from the beginning.
+6. **Reading what is only described** (`technique-works.ts`, #615): the techniques that are no templates are read from their descriptions, six in a call, to find what a video can use them for ([video-creative-direction.md](video-creative-direction.md#what-a-described-technique-can-be-used-for)). A search makes at most 12 such calls, repairs among them (`SEARCH_WORKS_CALLS`), beginning with those it has just described and then older unread ones. What it does not reach is told in the search's note and waits for **Find out which can be used in your videos**, which has no such bound.
 
 The understanding is kept with the video (`film` in the stored reference): the notes of every part, and the techniques with their purpose, their worth and every moment they are used.
 A later question starts at step 4, and one about techniques that were made already ends there.
@@ -218,7 +220,8 @@ Asking for all has no total, by the owner's decision for #606; the page says so 
 
 A **template** is an ordinary graphic of the library: it can be drawn, previewed, edited and placed in a video today.
 A **described technique** (`LibraryTechnique`, `technique-store.ts`) is knowledge and not a template: how it works step by step, what it does for a viewer, when to use it and when not, and what can be set with the value it had and a sensible range.
-It changes the footage or the edit itself, which the editor cannot draw yet, and every card, dialog and report says so.
+It changes the footage or the edit itself, so it is no template.
+What the editor can do with it is read once after it is learned, and every card says which: put on footage, done by cutting, or not possible yet and why (#615, [Creative direction](video-creative-direction.md#what-a-described-technique-can-be-used-for)).
 It is watched on the source video, at its moments.
 Which of the two a transition or an effect is, is read while it is studied (`drawn`).
 
@@ -254,6 +257,7 @@ One the browser cannot play is shown as pictures and studied all the same.
 
 **What it may cost in calls.** A study of a moment is one call, and a graphic made from it at most five.
 A whole video takes about one call for every four minutes of it and one to sort, once, and then about two for every three techniques; the page says the number before it starts.
+A search then makes at most 12 more to read what is only described, which the page says too.
 They run on the subscription, under the rules above.
 One search looks through a video at a time, and a request that is refused changes nothing that was there.
 A video that holds fewer than were asked for is told as that.
@@ -381,23 +385,15 @@ What dims the film is tinted with that dark, and a design with a light half has 
 Only the video's copies are made this way: the library, the brand and every video made before stay as they are.
 What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
 
+### Fitted to where it is shown (#615)
+
+In a run that directs its cut, a graphic that cannot be read as it was designed may be smaller or on a ground of its own in the video, and of a library too large to be read whole those are offered that answer the script: [Creative direction](video-creative-direction.md#the-direction-of-a-new-video).
+
 ## In the usage report
 
 A graphic whose ground hides the film counts as original work, and as still frames of the film when it shows a frame of it ([video-usage-report.md](video-usage-report.md)).
 A label over footage changes nothing: the film under it is still what is seen.
 The media a graphic shows are inputs of the render plan like any clip's, so their collection's credits and internal-only marking reach the export.
-
-## What the next assignment starts from
-
-#608 is the first of two: it learns and keeps techniques.
-Applying them by itself in a production is the second, and nothing of it is built.
-
-- **What there is to read.** `listLibrary()` gives templates and described techniques together. A template says what it is for in `editorial`; a described technique in `purpose`, `use.useWhen`, `use.avoidWhen`, `use.mood` and `use.energy`. Both are sentences and not a closed list, on purpose: match them by meaning.
-- **What can be set** of a described technique is `use.settings`: a name, the value it had and a range, in words. They are what a renderer's parameters are to be made from, once for each kind of technique the editor learns to draw, and not a format to be run as it is.
-- **How often and where** a technique was used is in `seenIn`, and a video's own pace in `film.rhythm`: the evidence for how sparingly to use it.
-- **Not chosen automatically yet.** Graphics of the kinds `transition` and `effect` are kept out of the automatic choice (`graphics-rules.ts`), because placing them needs the cut they belong to.
-- **What drawing them takes.** A transition needs two clips to overlap in the timeline and in the render plan; an effect needs a clip to carry a treatment of its own over time. Both belong in one rule that preview and export share, as a still's framing does ([video-rendering.md](video-rendering.md)).
-- **When the editor can draw one**, a described technique can become a template by the way it was learned: its description and settings are kept, and its source moment is there to compare with.
 
 ## Known limits
 

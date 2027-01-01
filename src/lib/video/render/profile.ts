@@ -28,7 +28,7 @@ export interface ExportProfile {
     bufsizeKbps: number;
     /** Keyframe interval in seconds; the GOP is this times the frame rate. */
     keyframeSeconds: number;
-    /** Encoder threads are fixed so two renders of one revision encode identically. */
+    /** Encoder threads are fixed, so the encode does not follow the number of processors. Two renders of one revision are still the same bytes only while the bitrate cap is not reached. */
     threads: number;
     /** BT.709 limited range, written as frame tags and stream tags. */
     color: { primaries: "bt709"; transfer: "bt709"; matrix: "bt709"; range: "tv" };

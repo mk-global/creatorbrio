@@ -9,6 +9,7 @@ import type { RenderPlan } from "@/lib/video/render/plan";
 import type { Clip, Production, Track } from "@/types/production";
 import { formatTimecode } from "./frames";
 import { clipEnd, laneClips } from "./edits";
+import { treatedClips } from "./picture-edits";
 import type { MediaView } from "./types";
 
 /** How a clip is drawn and named: one colour per kind. */
@@ -147,6 +148,8 @@ export interface LaneClipView {
   tone: ClipTone;
   label: string;
   name: string;
+  /** The transition into it and its own effects, in words (#615). */
+  treated?: string;
 }
 
 export interface LaneView {
@@ -158,6 +161,7 @@ export interface LaneView {
 
 export function laneViews(production: Production, media: readonly MediaView[], shown?: ReadonlyMap<string, string>): LaneView[] {
   const fps = production.format.fps;
+  const treated = treatedClips(production);
   return displayTracks(production).map((track) => {
     const label = trackLabel(track);
     return {
@@ -165,7 +169,9 @@ export function laneViews(production: Production, media: readonly MediaView[], s
       label,
       clips: laneClips(track).map((clip) => {
         const text = clipLabel(clip, production, media, shown);
-        return { clip, tone: clipTone(clip), label: text, name: clipAccessibleName(clip, text, label, fps) };
+        const name = clipAccessibleName(clip, text, label, fps);
+        const looks = treated.get(clip.id);
+        return { clip, tone: clipTone(clip), label: text, name: looks ? `${name}, with ${looks}` : name, ...(looks ? { treated: looks } : {}) };
       }),
     };
   });

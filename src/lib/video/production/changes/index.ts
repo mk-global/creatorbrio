@@ -15,5 +15,5 @@ export type { ScopeTarget } from "./targets";
 export { isGoingBack, keptLabel } from "./kept-labels";
 export type { ActiveRun, HistoryOutcome, HistoryResult, HistoryStep, ProductionHistory } from "./history";
 export { MAX_OPS_PER_CHANGE_SET, OP_NAMES, SCENE_PATCH_FIELDS, validateChangeSet } from "./validate";
-export { AUTOPILOT_TRANSITIONS, SCENE_TRANSITIONS } from "./apply";
+export { AUTOPILOT_TRANSITIONS, personsEditsLost, SCENE_TRANSITIONS } from "./apply";
 export type * from "./types";

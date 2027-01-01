@@ -27,7 +27,7 @@ What it remembers is never put over what a brand says now (`startingChoices` in 
 `src/types/playbook.ts` is the shape and `src/lib/video-playbook.ts` its rules, one set for the form, the brand's routes and the production's admission.
 Every part is optional.
 
-- **Written parts**, at most 600 characters each (2,000 for the lines the creator likes): audience, personality, language, story, openings, tone, humor, endings, original dialogue, pacing, pictures, captions, what to avoid, and example lines.
+- **Written parts**, at most 600 characters each (2,000 for the lines the creator likes): audience, personality, language, story, openings, tone, humor, endings, original dialogue, pacing, pictures, transitions and effects (`editing`, #615), captions, what to avoid, and example lines.
 - **Mix**: seconds of dialogue and of breathing room in a five-minute video, the rest being narration, scaled to each video's length (`mixFor`).
   With it, optionally, what is on screen (`mix.pictures`, #514): five whole percents that add up to 100, for the film with its own words (`dialogue`), the film moving with the sound off (`moving`), still frames of the film (`stills`), original cards and drawings (`graphics`) and other original or licensed pictures (`other`).
   Both are preferences, never quotas.

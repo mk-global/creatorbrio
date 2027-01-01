@@ -17,9 +17,17 @@ import { readMotionGraphic } from "@/lib/video/motion/design";
 import { roomInWords, type RoomLeft } from "./delivered";
 import { clipInWords } from "./digest";
 import { changedScenes, flat, linesOf, type Draft } from "./draft";
+import { heldBy } from "@/lib/video/production/changes";
+import { needsPlace, wantsPlace, type Looks } from "@/lib/video/picture/catalogue";
+import { findEdits, type FoundEdits } from "@/lib/video/picture/resolve";
+import { layEdit } from "@/lib/video/picture/lay";
+import type { ClipAnchor, EffectEdit, EffectOver, PictureEdit, TransitionEdit } from "@/types/picture";
 
 /** Lengths a change may ask for, in seconds. */
-export const SECONDS = { pause: { min: 0, max: 8 }, room: { min: 0, max: 3 }, moment: { min: 1.5, max: 20 }, hold: { min: 0, max: 8 }, fade: { min: 0, max: 4 } } as const;
+export const SECONDS = { pause: { min: 0, max: 8 }, room: { min: 0, max: 3 }, moment: { min: 1.5, max: 20 }, hold: { min: 0, max: 8 }, fade: { min: 0, max: 4 }, transition: { min: 0.15, max: 3 } } as const;
+export const STRENGTH = { min: 0.1, max: 1.5 } as const;
+/** The most a motion graphic is asked for with (#615). */
+export const WISH_CHARS = 400;
 export const VOICE_LEVELS = { quieter: -5, normal: 0, louder: 3 } as const;
 export type VoiceLevel = keyof typeof VOICE_LEVELS;
 export const MAX_CHANGES = 40;
@@ -34,6 +42,11 @@ export type Change =
   | { do: "footage"; line: string; find: string; still: boolean }
   | { do: "caption_words"; line: string; text: string }
   | { do: "graphic"; graphic: string }
+  | { do: "add_graphic"; line: string; to: string | null; what: string }
+  | { do: "transition"; into: string; look: string; seconds: number | null; why: string }
+  | { do: "effect"; over: string; to: string | null; look: string; strength: number | null; at: string | null; why: string; /** Where `at` was found in the picture, by the server. */ point?: Point | null; /** `at` was past what one request looks for (#615). */ unsought?: true }
+  | { do: "adjust"; treatment: string; look: string | null; seconds: number | null; strength: number | null; at: string | null; /** Why the other look, when there is one. */ why: string; point?: Point | null; unsought?: true }
+  | { do: "remove_treatment"; treatment: string }
   | { do: "card"; line: string; text: string }
   | { do: "plain_picture"; line: string }
   | { do: "moment"; scene: string | null; find: string; seconds: number }
@@ -49,6 +62,11 @@ export type Change =
   | { do: "music"; file: string | null; level: MusicLevel; scenes: string[] | null }
   | { do: "remove_clip"; clip: string };
 
+export interface Point {
+  x: number;
+  y: number;
+}
+
 const FIELDS: Record<Change["do"], readonly string[]> = {
   pause: ["line", "seconds"],
   room: ["scene", "before", "after"],
@@ -59,6 +77,11 @@ const FIELDS: Record<Change["do"], readonly string[]> = {
   footage: ["line", "find", "still"],
   caption_words: ["line", "text"],
   graphic: ["graphic"],
+  add_graphic: ["line", "to", "what"],
+  transition: ["into", "look", "seconds", "why"],
+  effect: ["over", "to", "look", "strength", "at", "why"],
+  adjust: ["treatment", "look", "seconds", "strength", "at", "why"],
+  remove_treatment: ["treatment"],
   card: ["line", "text"],
   plain_picture: ["line"],
   moment: ["scene", "find", "seconds"],
@@ -108,6 +131,37 @@ export function readChange(value: unknown): { ok: true; change: Change } | { ok:
         else if ((v === null || v === undefined) && (field === "after" || (field === "scene" && WHOLE.has(kind)))) out[field] = null;
         else return wrong("names a part of the video by its label");
         break;
+      case "into":
+      case "over":
+      case "treatment":
+        if (typeof v !== "string" || v.trim() === "") return wrong("names a part of the video by its label");
+        out[field] = v.trim();
+        break;
+      case "to":
+        out.to = typeof v === "string" && v.trim() !== "" ? v.trim() : null;
+        break;
+      case "look":
+        if (typeof v === "string" && v.trim() !== "") out.look = v.trim();
+        else if (kind === "adjust") out.look = null;
+        else return wrong("names one of the looks printed, exactly as it is");
+        break;
+      case "strength":
+        if (v !== null && v !== undefined && !(typeof v === "number" && v >= STRENGTH.min && v <= STRENGTH.max)) return wrong(`is a number from ${STRENGTH.min} to ${STRENGTH.max}, 1 being as designed, or null`);
+        out.strength = v ?? null;
+        break;
+      case "at":
+        out.at = v === null || v === undefined || v === "" ? null : spoken(v, 200);
+        if (out.at === null && typeof v === "string" && v !== "") return wrong("says in a few words what in the picture it is about, or is null");
+        break;
+      case "why":
+        out.why = spoken(v, 300) ?? "";
+        break;
+      case "what": {
+        const what = spoken(v, WISH_CHARS);
+        if (!what) return wrong(`says in up to ${WISH_CHARS} characters what the graphic shows and what for`);
+        out.what = what;
+        break;
+      }
       case "before":
         if (v !== undefined && v !== null && !(typeof v === "number" && v >= SECONDS.room.min && v <= SECONDS.room.max)) return wrong(`is seconds from ${SECONDS.room.min} to ${SECONDS.room.max}, or null`);
         out.before = v ?? null;
@@ -115,6 +169,12 @@ export function readChange(value: unknown): { ok: true; change: Change } | { ok:
       case "seconds":
       case "hold":
       case "fade": {
+        if (kind === "transition" || kind === "adjust") {
+          const { min, max } = SECONDS.transition;
+          if (v !== null && v !== undefined && !(typeof v === "number" && v >= min && v <= max)) return wrong(`is a number of seconds from ${min} to ${max}, or null for as it was designed`);
+          out.seconds = v ?? null;
+          break;
+        }
         const { min, max } = SECONDS[field === "seconds" ? (kind as "pause" | "moment") : field];
         if (typeof v !== "number" || !(v >= min && v <= max)) return wrong(`is a number of seconds from ${min} to ${max}`);
         out[field] = v;
@@ -183,6 +243,10 @@ export interface Refs {
   music: ReadonlyMap<string, MusicFile>;
   /** The motion graphics of the plan that are on screen (#603), by the id of their entry and clip. */
   graphics?: ReadonlyMap<string, string>;
+  /** The shots a viewer sees (#615), each found again by the film it shows. */
+  shots?: ReadonlyMap<string, ClipAnchor>;
+  /** The transitions and effects the video has, by their id. */
+  treatments?: ReadonlyMap<string, string>;
 }
 
 export interface MusicFile {
@@ -243,6 +307,9 @@ const short = (text: string, max = 60): string => {
   const chars = Array.from(flat(text));
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
 };
+
+/** Why a thing in a shot has no place. */
+const noPlace = (at: string, unsought?: true): string => `"${short(at)}" ${unsought ? "was not looked for, as one request looks for at most eight things" : "could not be found in that shot, or does not stay in one place"}`;
 const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
 const quoted = (text: string) => `“${short(text)}”`;
 /** A line before and after, from where it first differs when its beginning is the same. */
@@ -263,7 +330,7 @@ const SAME_PICTURE_US = 500_000;
 /** A graphic that hides the film for at least this much of a line leaves no picture under it to choose. */
 const HIDES = 0.6;
 
-const stateOf = ({ sections, chapters, scenes, structure, clips, media }: Draft): string => JSON.stringify([sections, chapters, scenes, structure, [...clips], [...media]]);
+const stateOf = ({ sections, chapters, scenes, structure, clips, media, picture }: Draft): string => JSON.stringify([sections, chapters, scenes, structure, [...clips], [...media], picture]);
 const label = (refs: ReadonlyMap<string, string> | undefined, id: string): string => [...(refs ?? [])].find(([, v]) => v === id)?.[0] ?? "there";
 
 /** The motion graphic of the plan that hides the film for most of the time a line is said, `lineMs`, by its id; null when none does. */
@@ -293,7 +360,7 @@ const filmOf = (doc: Production, scene: Scene): SourceRange[] => [
 export type Picks = ReadonlyMap<number, FoundFilm>;
 
 /** Works the changes into the draft, in order. `usedFilm` is what the video shows now. */
-export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs, tones, momentSound = false, review = false }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number; /** Whether the video's voice says a line in a tone. */ tones: boolean; /** Whether a moment of film has a sound of its own to set, as in a run made by the rules of #603. */ momentSound?: boolean; /** Whether these are a review's own ideas, and not what a person asked for. */ review?: boolean }): Promise<Worked> {
+export async function work(draft: Draft, changes: readonly Change[], refs: Refs, picks: Picks, finder: Finder, { newId, usedFilm, speechMs, tones, momentSound = false, review = false, looks, graphics = false }: { newId(prefix: string): string; usedFilm: readonly SourceRange[]; speechMs(text: string): number; /** Whether the video's voice says a line in a tone. */ tones: boolean; /** Whether a moment of film has a sound of its own to set, as in a run made by the rules of #603. */ momentSound?: boolean; /** Whether these are a review's own ideas, and not what a person asked for. */ review?: boolean; /** The transitions and effects that can be used (#615). */ looks?: Looks; /** Whether automatic production chooses motion graphics for this video, so one can be asked for (#615). */ graphics?: boolean }): Promise<Worked> {
   const done: string[] = [];
   const problems: string[] = [];
   const failed: number[] = [];
@@ -371,6 +438,23 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
     if (tone && tones) line.delivery = { ...(line.delivery ?? { rate: 1 }), tone };
   };
 
+  /** The timeline as it is, with some treatments on it. */
+  const found = (edits: readonly PictureEdit[]): FoundEdits => findEdits(draft.doc, edits);
+  /** Puts a transition or an effect in the video; why it cannot lie there, or null. */
+  const lays = (edit: PictureEdit): string | null => {
+    const laid = layEdit(draft.doc, draft.picture, edit);
+    if (!laid.ok) return laid.why;
+    draft.picture = laid.edits;
+    return null;
+  };
+  /** The words said where a treatment lies, to tell a person which one is meant. */
+  const nearLine = (edit: PictureEdit): string | null => {
+    const at = found([edit]);
+    const sceneId = at.transitions[0]?.into.clip.sceneId ?? at.effects[0]?.shot?.clip.sceneId;
+    const scene = draft.scenes.find((s) => s.id === sceneId);
+    return scene ? (linesOf(draft.sections).get(scene.scriptLineIds[0])?.text ?? scene.title) : null;
+  };
+
   /** Notes what the change before took away of what those before it were made on. */
   const tookAway = (by: number) => {
     const there = new Set([...linesOf(draft.sections).keys(), ...draft.scenes.map((s) => s.id)]);
@@ -392,6 +476,10 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
       scene = line && holder(line.id);
       if (!line || !scene) {
         bad(`there is no line ${change.line} in the video`);
+        continue;
+      }
+      if (!narrates(line) && change.do === "add_graphic") {
+        bad(`${change.line} is the film's own words, and nothing is drawn over them; put it on a line of the narrator's`);
         continue;
       }
       if (!narrates(line) && change.do !== "remove_line" && change.do !== "pause" && change.do !== "caption_words") {
@@ -545,6 +633,156 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         draft.structure!.graphics = draft.structure!.graphics!.map((g) => (g === entry ? { ...g, removed: true as const } : g));
         draft.clips.add(id);
         done.push(`The motion graphic under ${quoted(lines.get(entry.fromLineId)?.text ?? "a line that is gone")} is gone`);
+        break;
+      }
+      case "add_graphic": {
+        const last = change.to === null ? line! : (lines.get(refs.lines.get(change.to) ?? "") ?? null);
+        const ids = scene!.scriptLineIds;
+        const [from, to] = [ids.indexOf(line!.id), last ? ids.indexOf(last.id) : -1];
+        if (!last || to < from) {
+          bad(`"to" is a later line of the same scene as ${change.line}, or null`);
+          break;
+        }
+        if (!draft.structure || !graphics) {
+          bad("this video was made before motion graphics were chosen for videos, so none can be asked for; the creator can add one by hand from Motion Graphics");
+          break;
+        }
+        const held = heldBy(draft.doc, scene!);
+        if (held) {
+          bad("the creator made or changed this scene by hand, so nothing is put in it by itself; they can add a graphic there from Motion Graphics");
+          break;
+        }
+        const over = new Set(ids.slice(from, to + 1));
+        if ([...over].some((id) => lines.get(id)?.spoken)) {
+          bad("the film's own words lie between those lines, and nothing is drawn over them");
+          break;
+        }
+        // What was there gives way: two graphics never share a line. It is remembered, for when no design can show what is asked.
+        const instead: string[] = [];
+        draft.structure.graphics = draft.structure.graphics?.map((g) => {
+          const at = [ids.indexOf(g.fromLineId), ids.indexOf(g.toLineId)];
+          if (g.removed || at[0] < 0 || at[1] < from || at[0] > to) return g;
+          draft.clips.add(g.id);
+          instead.push(g.id);
+          return { ...g, removed: true as const };
+        });
+        if (!draft.structure.graphics) delete draft.structure.graphics;
+        const asked = draft.structure.wishes ?? [];
+        const [before, others] = [asked.filter((w) => over.has(w.fromLineId) || over.has(w.toLineId)), asked.filter((w) => !over.has(w.fromLineId) && !over.has(w.toLineId))];
+        // A request that was not answered yet may itself stand for a graphic: that one is remembered by the request after it.
+        const spanOf = (id: string) => draft.structure!.graphics?.filter((g) => g.id === id).map((g) => [ids.indexOf(g.fromLineId), ids.indexOf(g.toLineId)])[0];
+        for (const id of before.flatMap((w) => w.instead ?? [])) {
+          const span = spanOf(id);
+          const meets = (other: string) => spanOf(other)![0] <= span![1] && spanOf(other)![1] >= span![0];
+          if (span && !instead.some(meets) && !draft.structure.graphics?.some((g) => !g.removed && meets(g.id))) instead.push(id);
+        }
+        draft.structure.wishes = [...others, { id: newId("wish"), fromLineId: line!.id, toLineId: last.id, what: change.what, ...(instead.length > 0 ? { instead } : {}) }];
+        done.push(`A motion graphic is asked for under ${quoted(line!.text)}: ${short(change.what, 120)}`);
+        break;
+      }
+      case "transition": {
+        const look = looks?.get(change.look);
+        if (!look || look.recipe.kind !== "transition") {
+          bad(`there is no transition ${change.look}; use one that is printed, or leave the cut`);
+          break;
+        }
+        const target = refs.scenes.get(change.into) !== undefined ? sceneOf(change.into) : null;
+        const shot = refs.shots?.get(change.into);
+        if (!target && !shot) {
+          bad(`there is no scene or shot ${change.into} in the video`);
+          break;
+        }
+        const edit: TransitionEdit = { id: newId("look"), kind: "transition", into: target ? { scene: target.id } : { clip: shot! }, recipe: structuredClone(look.recipe), ...(change.seconds !== null && change.seconds !== look.recipe.seconds ? { seconds: change.seconds } : {}), by: "agent", ...(change.why ? { why: change.why } : {}), from: { id: look.id, name: look.name } };
+        const why = lays(edit);
+        if (why) {
+          bad(`${why}, so there is no transition there`);
+          break;
+        }
+        done.push(`${look.name} into ${quoted(target ? (lines.get(target.scriptLineIds[0])?.text ?? target.title) : (nearLine(edit) ?? "that shot"))}`);
+        break;
+      }
+      case "effect": {
+        const look = looks?.get(change.look);
+        if (!look || look.recipe.kind !== "effect") {
+          bad(`there is no effect ${change.look}; use one that is printed, or leave the film as it is`);
+          break;
+        }
+        const shot = refs.shots?.get(change.over);
+        const [first, last] = [sceneOf(change.over), change.to === null ? null : sceneOf(change.to)];
+        if (change.over !== "all" && !shot && (!first || (change.to !== null && !last))) {
+          bad(`"over" is a shot, a scene (with "to" for the last of several) or "all"`);
+          break;
+        }
+        if (needsPlace(look.recipe) && (!shot || !change.point)) {
+          bad(shot ? `${change.at ? noPlace(change.at, change.unsought) : `${look.name} is about one thing in the picture: say what with "at"`}; choose another shot or another look, or leave it` : `${look.name} is about one thing in one shot, so it goes over a shot`);
+          break;
+        }
+        const over: EffectOver = change.over === "all" ? { video: true } : shot ? { clip: shot } : { scenes: { from: first!.id, to: (last ?? first!).id } };
+        const edit: EffectEdit = { id: newId("look"), kind: "effect", over, recipe: structuredClone(look.recipe), ...(change.strength !== null && change.strength !== 1 ? { strength: change.strength } : {}), ...(shot && change.point ? { point: change.point } : {}), by: "agent", ...(change.why ? { why: change.why } : {}), from: { id: look.id, name: look.name } };
+        const why = lays(edit);
+        if (why) {
+          bad(`${why}, so there is nothing to put it on`);
+          break;
+        }
+        done.push(`${look.name} over ${change.over === "all" ? "the whole video" : shot ? `the shot at ${quoted(nearLine(edit) ?? "that moment")}` : last && last !== first ? `${draft.scenes.indexOf(last) - draft.scenes.indexOf(first!) + 1} scenes from ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}` : `the scene that begins ${quoted(lines.get(first!.scriptLineIds[0])?.text ?? first!.title)}`}`);
+        break;
+      }
+      case "adjust":
+      case "remove_treatment": {
+        const id = refs.treatments?.get(change.treatment);
+        const was = draft.picture.find((e) => e.id === id);
+        if (!was) {
+          bad(`there is no treatment ${change.treatment} in the video`);
+          break;
+        }
+        const name = was.from?.name ?? was.recipe.name;
+        const where = nearLine(was);
+        const placed = where ? ` at ${quoted(where)}` : "";
+        if (change.do === "remove_treatment") {
+          draft.picture = draft.picture.filter((e) => e !== was);
+          done.push(`${name}${placed} is gone`);
+          break;
+        }
+        const look = change.look === null ? null : looks?.get(change.look);
+        if (look === undefined || (look && look.recipe.kind !== was.kind)) {
+          bad(`there is no ${was.kind} ${change.look}; use one that is printed`);
+          break;
+        }
+        const next = structuredClone(was) as PictureEdit;
+        if (look) {
+          next.recipe = structuredClone(look.recipe) as typeof next.recipe;
+          next.from = { id: look.id, name: look.name };
+          delete next.strength;
+          if (next.kind === "transition") delete next.seconds;
+          // The reason was the other look's, and the editor shows it as why this one is there.
+          delete next.why;
+          if (change.why) next.why = change.why;
+        }
+        if (change.seconds !== null) {
+          if (next.kind !== "transition") {
+            bad("an effect lasts as long as what it lies on; its strength can be changed");
+            break;
+          }
+          next.seconds = change.seconds;
+        }
+        if (change.strength !== null) next.strength = change.strength;
+        if (change.at !== null) {
+          if (!wantsPlace(next.recipe)) {
+            bad(`${next.from?.name ?? next.recipe.name} is about the whole picture, so "at" changes nothing; leave "at" null`);
+            break;
+          }
+          if (!change.point) {
+            bad(noPlace(change.at, change.unsought));
+            break;
+          }
+          next.point = change.point;
+        }
+        if (needsPlace(next.recipe) && !next.point) {
+          bad(`${next.from?.name ?? next.recipe.name} is about one thing in the picture: say what with "at"`);
+          break;
+        }
+        draft.picture = draft.picture.map((e) => (e === was ? next : e));
+        done.push(look ? `${look.name} in place of ${name}${placed}` : `${name}${placed} is ${[change.seconds !== null ? `${secs(change.seconds)} long` : null, change.strength !== null ? (change.strength > (was.strength ?? 1) ? "stronger" : "gentler") : null, change.at !== null ? `on ${short(change.at)}` : null].filter(Boolean).join(" and ") || "as it was"}`);
         break;
       }
       case "card":

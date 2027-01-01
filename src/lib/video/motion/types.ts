@@ -290,6 +290,9 @@ export interface MotionGraphic {
   from?: { id: string; name: string };
 }
 
+/** The layer a video puts under its own copy of a graphic that cannot be read over film (#615). The library's graphic has none. */
+export const OWN_GROUND = "Ground in this video";
+
 export const MOTION_LIMITS = {
   duration: { min: 0.5, max: 60 },
   speed: { min: 0.25, max: 4 },

@@ -9,6 +9,7 @@
  * The rules keep the numbers they are counted under: R4 to R15, and for what is
  * offered in the first place F1 to F8.
  */
+import { shortlisted } from "@/lib/video/shortlist";
 import { PACE_SPEED } from "@/lib/video-playbook";
 import { captionBox } from "@/lib/video/capabilities/captions";
 import { unit } from "@/lib/video/capabilities/emit";
@@ -21,7 +22,7 @@ import { layOut, layoutFor, READABLE, type LaidNode } from "@/lib/video/motion/l
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
 import { captionsThrough, dimWords, drawnBox, drawnWords, fillsCanvas, keepsTo, wordArea } from "@/lib/video/motion/measure";
 import { readable } from "@/lib/video/motion/readable";
-import { MOTION_LIMITS, type FieldInput, type ImageValue, type Layer, type MotionDesign, type MotionFieldValue, type MotionGraphic, type MotionInput, type MotionValue, type MotionValues, type StyleOverride } from "@/lib/video/motion/types";
+import { MOTION_LIMITS, type FieldInput, type ImageValue, type Layer, type MotionDesign, type MotionFieldValue, type MotionGraphic, type MotionInput, type MotionValue, type MotionValues, OWN_GROUND, type StyleOverride } from "@/lib/video/motion/types";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
 import type { PlaybookGraphics } from "@/types/playbook";
@@ -54,6 +55,8 @@ export interface GraphicUse {
   size?: PlaybookGraphics["size"];
   /** From where its first line begins to the end of the scene or the next graphic. */
   seconds: number;
+  /** One that cannot be read as it was designed may be drawn smaller or on a ground of its own (#615). */
+  suits?: boolean;
 }
 
 /** A graphic as it can be shown, or the rule it breaks and why, in words for a report. */
@@ -380,7 +383,8 @@ function atPace(graphic: LibraryGraphic, pace: PlaybookGraphics["pace"] = "as-de
 
 /** A graphic over the film at the size a brand likes, on the edges of the picture it stands nearest to; as designed when it covers or dims the whole film, or would no longer fit or be read. */
 function inSize(graphic: MotionGraphic, format: Format, seconds: number, size: PlaybookGraphics["size"] = "as-designed"): MotionGraphic {
-  const box = size === "as-designed" || fillsCanvas(graphic, format) || covers(graphic, format) ? null : drawnBox(graphic, format);
+  // One made smaller to be read at all keeps that size.
+  const box = size === "as-designed" || graphic.place.scale !== 1 || fillsCanvas(graphic, format) || covers(graphic, format) ? null : drawnBox(graphic, format);
   if (!box) return graphic;
   const scale = SIZE[size];
   /** How far it moves, in percent, for the edge it is nearest to, or its middle, to stay where it is. */
@@ -395,8 +399,35 @@ function inSize(graphic: MotionGraphic, format: Format, seconds: number, size: P
   return small || misfit(sized, format) || unreadable(sized, format, seconds) ? graphic : sized;
 }
 
+/** How much smaller one is drawn, at most, to keep its words where they are always seen. */
+const SMALLER = [0.9, 0.8, 0.7] as const;
+
+/** The graphic on a ground of its own, so that it is a card and no longer lies over film. */
+function grounded(graphic: MotionGraphic): MotionGraphic {
+  const { design } = graphic;
+  const [come, go] = [Math.min(0.3, design.duration / 8), design.duration];
+  const ground: Layer = { type: "rect", name: OWN_GROUND, bleed: true, fill: "$background", tracks: [{ prop: "opacity", keys: [[0, 0], [come, 1, "out"], [go - come, 1], [go, 0, "in"]] }] };
+  return { ...graphic, design: { ...design, layers: [ground, ...design.layers] } };
+}
+
+/**
+ * The graphic as it can be read in this video (#615): as it was designed, or a little smaller, or on a ground of its
+ * own, whichever comes first. One nothing helps is as it was, and refused for what is wrong with it. What it says is
+ * never touched, so every rule about its sources holds for it as for any other.
+ */
+function suited(graphic: MotionGraphic, format: Format, seconds: number): MotionGraphic {
+  const reads = (g: MotionGraphic) => misfit(g, format) === null && unreadable(g, format, seconds) === null;
+  if (reads(graphic)) return graphic;
+  // One that hides the film is not made smaller: its ground would leave the edges open.
+  if (covers(graphic, format)) return graphic;
+  const small = drawnLayers(graphic, format).filter((d) => d.size > 0).reduce((least, d) => Math.min(least, d.size), Infinity);
+  const smaller = SMALLER.filter((scale) => small * scale >= READABLE).map((scale) => ({ ...graphic, place: { ...graphic.place, scale } }));
+  const ways = [...smaller, ...(graphic.design.layers.length < MOTION_LIMITS.layers ? [grounded(graphic)] : [])];
+  return ways.find(reads) ?? graphic;
+}
+
 /** A library graphic filled for its lines and in the video's look and size, or the first of R4 to R15 it breaks. */
-export function judgeGraphic({ graphic: chosen, values: given, sources, pictures = NO_PICTURES, format, brand, size, seconds }: GraphicUse): Judged {
+export function judgeGraphic({ graphic: chosen, values: given, sources, pictures = NO_PICTURES, format, brand, size, seconds, suits }: GraphicUse): Judged {
   const { design, style, speed } = chosen.content;
   const full = filled(design, given, pictures);
   if ("why" in full) return no(4, full.why);
@@ -405,7 +436,8 @@ export function judgeGraphic({ graphic: chosen, values: given, sources, pictures
   // Looked at before anything is measured, because the look decides the typeface.
   const heavy = undrawable(read.value)[0];
   if (heavy) return no(7, `it cannot be drawn: ${heavy.message}`);
-  const graphic = inLook(read.value, format, style);
+  const asMade = inLook(read.value, format, style);
+  const graphic = suits ? suited(asMade, format, seconds) : asMade;
   return misfit(graphic, format) ?? unfounded(graphic, chosen, sources, format) ?? unreadable(graphic, format, seconds) ?? { ok: true, graphic: inSize(graphic, format, seconds, size) };
 }
 
@@ -426,6 +458,10 @@ export interface OfferedFor {
   /** How many pictures of the film there are for one that shows a picture. */
   pictures?: number;
   format: Format;
+  /** As for `judgeGraphic`. */
+  suits?: boolean;
+  /** What the video says (#615): of a library too large to be read whole, the ones that answer it are offered. Without it, the newest are. */
+  about?: string;
 }
 
 /** How many different pictures a design cannot do without. */
@@ -433,13 +469,16 @@ const picturesNeeded = ({ inputs }: MotionDesign): number =>
   inputs.reduce((sum, i) => sum + (i.type === "list" ? Math.max(1, i.min) * i.item.filter((f) => f.type === "image" && !f.optional).length : Number(i.type === "image" && !i.optional)), 0);
 
 /** The library's graphics a video may be offered, F1 to F8, at its pace, the most wanted first. */
-export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], pace, footage, pictures = 0, format }: OfferedFor): LibraryGraphic[] {
-  const fits = (g: LibraryGraphic): boolean => {
+export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, brand, never = [], pace, footage, pictures = 0, format, suits, about }: OfferedFor): LibraryGraphic[] {
+  /** The graphic as it is shown here, which may have a ground of its own; null when it cannot be. */
+  const fitted = (g: LibraryGraphic): LibraryGraphic | null => {
     const { design, values, speed, style } = g.content;
     const read = readMotionGraphic({ design, values, style: inBrandOf(g, brand).style, speed });
-    if (!read.ok || undrawable(read.value).length > 0) return false;
-    const graphic = inLook(read.value, format, style);
-    return (footage || covers(graphic, format)) && misfit(graphic, format) === null && unreadable(graphic, format, Number.MAX_VALUE) === null;
+    if (!read.ok || undrawable(read.value).length > 0) return null;
+    const asMade = inLook(read.value, format, style);
+    const graphic = suits ? suited(asMade, format, Number.MAX_VALUE) : asMade;
+    if (!((footage || covers(graphic, format)) && misfit(graphic, format) === null && unreadable(graphic, format, Number.MAX_VALUE) === null)) return null;
+    return graphic.design === asMade.design ? g : { ...g, content: { ...g.content, design: { ...design, layers: [graphic.design.layers[0], ...design.layers] } } };
   };
   const wanted = (g: LibraryGraphic): boolean =>
     // Read here, so one without them is dropped.
@@ -448,19 +487,19 @@ export function offeredGraphics(library: readonly LibraryGraphic[], { brandId, b
     Boolean(g.editorial?.purpose && g.editorial.useWhen) &&
     picturesNeeded(g.content.design) <= pictures &&
     g.category !== "transition" && g.category !== "effect" &&
-    !never.includes(g.category) &&
-    fits(g);
+    !never.includes(g.category);
   const rank = (g: LibraryGraphic) => (g.favourite ? 0 : g.brandId === brandId ? 1 : 2);
-  return library
+  const fitting = library
     .flatMap((g) => {
       try {
         const own = atPace(g, pace);
-        return wanted(own) ? [own] : [];
+        return (wanted(own) && fitted(own)) || [];
       } catch {
         // A damaged file is left out alone, as in the library.
         return [];
       }
     })
-    .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id))
-    .slice(0, MOST_OFFERED);
+    .sort((a, b) => rank(a) - rank(b) || b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
+  if (about === undefined) return fitting.slice(0, MOST_OFFERED);
+  return shortlisted(fitting, about, { most: MOST_OFFERED, says: (g) => [g.name, g.editorial?.purpose, g.editorial?.useWhen].join(" "), kind: (g) => g.category, worth: (g) => (g.favourite || g.brandId === brandId ? 2 : 0) });
 }

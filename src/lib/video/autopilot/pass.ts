@@ -24,12 +24,12 @@ import { createReadStream } from "node:fs";
 import { readFile } from "node:fs/promises";
 
 import type { DraftLook } from "@/lib/video/assistant/editor";
-import { ASSISTANT_MODEL, lookLimits, WATCH_CAP_USD, type DraftReview, type LookLimits } from "@/lib/video/assistant/types";
+import { ASSISTANT_MODEL, lookLimits, DIRECT_CAP_USD, WATCH_CAP_USD, type DraftReview, type LookLimits } from "@/lib/video/assistant/types";
 import { loudnessOf, picturesShown } from "@/lib/video/assistant/watch";
 import { DRAFT_VERSION } from "@/lib/video/render/draft";
 import { LAST_FILE, lastFacts, MEASURED_BY, takenBack, type LastFact, type Unmeasured } from "./last-file";
 import { AUTO_LABEL_PREFIX, heldBy, isGoingBack, type ProductionOp, type ScopeTarget } from "@/lib/video/production/changes";
-import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
+import { CAPTIONS as CAPTION_CAP, BACKGROUND_GENERATOR, BACKGROUND_LABEL, TITLE_CARD, backgroundInput, backgroundMediaId, inTheWay, inTheWayFinding, layoutOps, ownedClips, realizeBlockers, realizeOps, realizedAsDesired, MOMENT_EDGE_MS, sceneMs, strayGraphics, clipsTakenFirst, writeBackground, desiredClips, FOOTAGE_PIECE_MS, footagePieces, framesFor, groundOf, roomForLabel, shownLabel, type SceneFootage } from "./materialize";
 import { playbookFacts, withPlaybookJudgeRule, withPlaybookRule } from "@/lib/video-playbook";
 import { footageCandidates, snapRange } from "@/lib/video/library/composition";
 import { DEFAULT_FOCUS, framingFor, type PictureSize, type StillMove } from "@/lib/video/still-motion";
@@ -43,8 +43,8 @@ import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import { eventsOffered, picturesIn, picturesOffered, type AloneIn, type OfferedPicture } from "./graphics-pictures";
 import { aloneAmong, shotsOnScreen, shotsSeen, timesAlone } from "./people-on-screen";
 import { notShownFinding, placeGraphics, plannedIn, reachOf, shownGraphics, type GraphicsLayout, type PeopleSeen, type SaidLine } from "./graphics-layout";
-import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
-import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withTheirChanges, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
+import { asOfferedAll, graphicsCheckInput, GRAPHICS_CHECK_BY_SHOT_PROMPT, GRAPHICS_CHECK_SCHEMA, GRAPHICS_CHECK_SYSTEM_PROMPT, GRAPHICS_CHOICE_VERSION, GRAPHICS_EDITOR_BY_SHOT_PROMPT, GRAPHICS_EDITOR_SCHEMA, GRAPHICS_ONLY_ADDENDUM, WISHED_GRAPHICS_ADDENDUM, GRAPHICS_EDITOR_SYSTEM_PROMPT, graphicsEditorInput, graphicsInReach, onScreen, parseGraphicsCheck, parseGraphicsChoice, type CitedClaim, type GraphicsRequest, type GraphicsScene, type GraphicVerdict, type OfferedGraphic, type ProposedGraphic } from "./graphics-choice";
+import { filmChangedFinding, isGraphicsRecord, leftBehind, notPassed, plannedEntry, planGraphics, withChosen, withGivenBack, withTheirChanges, wishesOn, wishesRefused, wishRefusedFinding, wordsKeptFinding, type GraphicsPlan, type GraphicsRecord } from "./graphics-plan";
 import { judgeGraphic, offeredGraphics, shapesShown } from "./graphics-rules";
 import { imagesOf } from "@/lib/video/motion/design";
 import { besideFilm, filmStyle, type FilmStyle, lookBesideFilm } from "@/lib/video/motion/film-look";
@@ -54,7 +54,7 @@ import { twoEvents } from "@/lib/video/motion/starters/two-events";
 import { canonicalJson } from "@/lib/video/production/changes/realization";
 import { fillTime, layoutPictures, lineTimes, shotRanges, wordTimes, type PictureLayout, type SceneShot, type ShownPicture } from "./picture-layout";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
-import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_VALIDATOR, RENDER_VERSION_ACCEPTED, SCENE_VALIDATOR, settledByPerson, type RenderEvidence } from "./checks";
+import { captionSpans, CHECK_POLICY, checkRender, checkScene, filmSpans, RENDER_VALIDATOR, RENDER_VERSION_ACCEPTED, SCENE_VALIDATOR, sceneMiddles, settledByPerson, type RenderEvidence } from "./checks";
 import { changedInputs, clipSlice, digest, fingerprint, productionSlice, sceneSlice } from "./fingerprint";
 import { remainingNarrationCharacters, remainingUsd, type KeptTake, type Ledger } from "./ledger";
 import { expectedCharacters, FAINT_FILM_SOUND, FILM_SOUND_NOT_READ, hasQuotedLine, isNarratorLine, earlierNarrateInputs, JOIN_HEARD_MS, joinOf, joinTailMs, narrateInputs, narrationFile, narrationLabel, narratedWords, narrationText, NARRATION_GENERATOR, NO_FILM_SHOWN, NO_FILM_SOUND, sectionDirection, spokenLines, takeTranscript, textSent, voiceToFix, writeNarration, type SceneNarration } from "./narration";
@@ -506,6 +506,7 @@ export class Pass {
       await this.enter("realize", () => this.realize());
       await this.enter("check-scene", () => this.verifyScenes());
       await this.enter("check-narration", () => this.checkNarration());
+      if (this.run.directs && !this.run.directed) await this.enter("direct", () => this.direct());
       await this.enter("render", () => this.renderAndCheck());
       if (this.run.watches) await this.enter("watch-draft", () => this.watchDraft());
       if (!this.run.renderDue) delete this.run.editOpen;
@@ -522,6 +523,9 @@ export class Pass {
       }
     }
     if (this.deps.signal.aborted && this.run.state !== "stopped") await this.setState("stopped", null);
+    // Told with every report, not only by the pass that tried to direct (#615): the person reads the last one.
+    const undirected = this.run.directed?.failed;
+    if (undirected) this.findings.push({ code: "not_directed", severity: "info", message: `No transitions or effects were added for the whole video: ${undirected}. Ask the assistant for them when you like` });
     this.run.passes += 1;
     await this.save();
     const chosen = this.footageChoice.size > 0 ? this.sceneIds().flatMap((sceneId) => (this.footageChoice.has(sceneId) ? [{ sceneId, lines: this.footageChoice.get(sceneId)! }] : [])) : [];
@@ -3554,6 +3558,50 @@ export class Pass {
     this.tellOpen({ told: review.open });
   }
 
+  /**
+   * Has the finished cut directed once (#615), before it is rendered for anyone to look at: one reading of the whole of it
+   * decides where a transition, an effect, a graphic, a silence or nothing serves the viewer. What it decides is stored as
+   * automatic production's own, each decision with its reason in the conversation, and is laid out by the pass after it;
+   * a look at the draft then judges it like everything else. It never holds a video up: one that could not be directed is
+   * made as it is cut.
+   */
+  private async direct(): Promise<void> {
+    if (!this.deps.watchDraft || this.sceneIds().length === 0) return;
+    const started = Date.now();
+    const unit = this.productionId;
+    // An edit is waiting: the cut it leaves is the one to direct.
+    if (this.deps.superseded?.() || (await this.differsFrom(this.doc))) return this.report("direct", unit, "skipped", "the video was edited meanwhile", started);
+    const over = async (directed: NonNullable<RunRecord["directed"]>, outcome: "ran" | "skipped" | "failed", why: string) => {
+      this.run.directed = directed;
+      await this.save();
+      this.report("direct", unit, outcome, why, started);
+    };
+    if (!this.affords(DIRECT_CAP_USD)) return over({ changed: 0, failed: "too little of this video's budget is left" }, "skipped", "too little budget is left");
+    const fp = fingerprint({ kind: "direct", unit, inputs: { cut: String(this.doc.revision) } });
+    if ((await this.attemptsMade(fp.fingerprint, "director")) >= MAX_ATTEMPTS) return over({ changed: 0, failed: "it could not be done, after several tries" }, "failed", "could not be directed after several tries");
+    const attempt = await this.reserve({ fingerprint: fp.fingerprint, role: "director", model: ASSISTANT_MODEL, effort: "high", capUsd: DIRECT_CAP_USD, exhausted: "the cut could not be directed" });
+    const keep = new Set((await Promise.all((await this.editorialState()).views.map((v) => this.broughtBack(v)))).flatMap((ids) => [...ids]));
+    this.lookRefused = false;
+    const review = await this.deps.watchDraft({ file: null, revision: this.doc.revision, free: false, seriousOnly: false, keep, commit: (change) => this.commitImprovements(change) }, this.deps.signal);
+    const uncounted = this.deps.signal.aborted || this.lookHeld !== null || review.uncounted !== undefined;
+    await this.settle(attempt, { status: uncounted ? "cancelled" : review.failed ? "failed" : "succeeded", costUsd: review.costUsd, model: ASSISTANT_MODEL });
+    this.checkAbort();
+    if (this.lookHeld) throw this.lookHeld;
+    // What a look at the draft did last is told from its own change.
+    this.lookChange = null;
+    // A refused change is this direction's alone, never taken for the look at the draft that may follow in this pass.
+    const unstored = this.lookRefused;
+    this.lookRefused = false;
+    // The next pass directs what the edit left.
+    if (review.uncounted === "outdated") return this.report("direct", unit, "skipped", "the video was edited meanwhile", started);
+    if (review.stopped) return over({ changed: 0 }, "skipped", "you stopped it");
+    if (review.failed) return over({ changed: 0, failed: review.failed.replace(/[.\s]+$/, "") }, "failed", review.failed);
+    if (unstored) return over({ changed: 0, failed: "what was chosen could not be stored" }, "failed", "what was chosen could not be stored");
+    await over({ changed: review.changed.length }, "ran", review.changed.length > 0 ? `${review.changed.length} ${review.changed.length === 1 ? "change" : "changes"} made` : "the cut stands as it is");
+    // Its scenes are laid out, and the graphics it asked for chosen, before anything is rendered.
+    if (review.changed.length > 0) throw new Again();
+  }
+
   private tellOpen({ told, unwatched }: { told: readonly string[]; unwatched?: string }): void {
     for (const message of told) this.findings.push({ code: "watched_open", severity: "info", message });
     if (unwatched) this.findings.push({ code: "draft_not_watched", severity: "info", message: unwatched });
@@ -4012,7 +4060,7 @@ export class Pass {
 
   private async background(): Promise<void> {
     const started = Date.now();
-    const input = backgroundInput(this.doc, this.deps.brand.colors);
+    const input = backgroundInput(this.doc, this.graphicsOnly && this.deps.brand.look ? groundOf(this.deps.brand.look) : this.deps.brand.colors);
     const fp = fingerprint({ kind: "background", unit: this.productionId, inputs: { generator: BACKGROUND_GENERATOR, background: input } });
     const current = backgroundMediaId(this.doc);
     const record = await this.deps.ledger.readStep(fp.fingerprint);
@@ -4433,13 +4481,28 @@ export class Pass {
       if (chosen) [graphics, bought] = [chosen, true];
     }
     graphics = await this.checkedOverFilm(graphics, buy);
-    if (canonicalJson(graphics) === canonicalJson(structure.graphics ?? [])) {
+    let wishes = structure.wishes ?? [];
+    if (wishes.length > 0) {
+      const answered = new Map(records);
+      if (bought) {
+        for (const { sceneId } of plan.asks) {
+          const kept = await this.deps.ledger.readStep(this.graphicsFingerprint(sceneId).fingerprint);
+          if (kept?.status === "succeeded" && isGraphicsRecord(kept.proposal)) answered.set(sceneId, kept.proposal);
+        }
+      }
+      const { doc } = this;
+      const then = { ...doc, storyboard: { ...doc.storyboard!, structure: { ...structure, graphics } } };
+      const refused = wishesRefused(then, answered);
+      this.findings.push(...refused.map((w) => wishRefusedFinding(doc, w)));
+      ({ graphics, wishes } = withGivenBack(graphics, wishes, refused));
+    }
+    if (canonicalJson([graphics, wishes]) === canonicalJson([structure.graphics ?? [], structure.wishes ?? []])) {
       if (!bought && plan.asks.length === 0 && records.size > 0) this.report("choose-graphics", this.productionId, "reused", "unchanged", started);
       return;
     }
     const { graphics: before = [], ...rest } = structure;
     try {
-      await this.commit("Motion graphics", [{ id: `cs-graphics-${digest([this.doc.revision, graphics]).slice(0, 16)}`, ops: [{ op: "setStoryStructure", structure: { ...rest, ...(graphics.length > 0 ? { graphics } : {}) } }] }]);
+      await this.commit("Motion graphics", [{ id: `cs-graphics-${digest([this.doc.revision, graphics, ...(structure.wishes ? [wishes] : [])]).slice(0, 16)}`, ops: [{ op: "setStoryStructure", structure: { ...rest, ...(structure.wishes ? { wishes } : {}), ...(graphics.length > 0 ? { graphics } : {}) } }] }]);
     } catch (error) {
       if (!(error instanceof Stop) || error.state !== "failed") throw error;
       this.findings.push({ code: "graphics_not_chosen", severity: "info", message: "the motion graphics chosen for this video could not be put in its plan, so it is made without them" });
@@ -4514,7 +4577,7 @@ export class Pass {
     }
     let offered: OfferedGraphic[];
     try {
-      offered = asOfferedAll(offeredGraphics(this.asGraphicsHere((await this.deps.graphics?.()) ?? []), { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, pictures: pictures.length, format }), format, look ?? undefined);
+      offered = asOfferedAll(offeredGraphics(this.asGraphicsHere((await this.deps.graphics?.()) ?? []), { brandId, ...(look ? { brand: look } : {}), never, ...(pace ? { pace } : {}), footage: fromFootage, pictures: pictures.length, format, ...(this.run.directs ? { suits: true, about: `${brief.objective?.value ?? ""} ${about.map((l) => l.text).join(" ")}` } : {}) }), format, look ?? undefined);
     } catch (error) {
       this.deps.log("graphics_unreadable", { productionId: this.productionId, name: (error as Error)?.name });
       this.report("choose-graphics", this.productionId, "skipped", "the motion graphics library could not be read", started);
@@ -4530,7 +4593,7 @@ export class Pass {
     const paid = kept?.status === "succeeded" ? { output: kept.proposal, costUsd: 0, model: kept.model ?? "" } : null;
     this.covered((paid ? 0 : this.deps.runtime.route("footage.editor").capUsd) + this.deps.runtime.route("verifier").capUsd);
     const call = { fingerprint: tries, step: { kind: "choose-graphics" as const, unit: this.productionId, started }, exhausted: GRAPHICS_EXHAUSTED, optional: { fromUsd: this.cost } };
-    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
+    const editor = paid ?? (await this.callModel({ ...call, what: "the choice of motion graphics", role: "footage.editor", systemPrompt: `${this.craft ? GRAPHICS_EDITOR_BY_SHOT_PROMPT : GRAPHICS_EDITOR_SYSTEM_PROMPT}${this.treatment ? `\n\n${this.craft ? LISTENER_GRAPHICS_ADDENDUM : TREATMENT_GRAPHICS_ADDENDUM}` : ""}${scenes.some((s) => s.kind === "narrator" && s.lines.some((l) => l.wish)) ? `\n\n${WISHED_GRAPHICS_ADDENDUM}` : ""}${this.graphicsOnly ? `\n\n${GRAPHICS_ONLY_ADDENDUM}` : ""}`, schema: GRAPHICS_EDITOR_SCHEMA, input }));
     const answer = parseGraphicsChoice(editor.output, inReach);
     if (!answer) {
       this.report("choose-graphics", this.productionId, "skipped", "the answer was not in the requested shape", started, editor.costUsd, editor.model);
@@ -4713,7 +4776,7 @@ export class Pass {
       for (const p of own.sort((a, b) => from(b.lines[0].id) - from(a.lines[0].id))) {
         const at = from(p.lines[0].id);
         const seconds = (Math.min(frames, ...begins.filter((b) => b > at)) - at) / format.fps;
-        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, pictures: new Map(pictures.filter((o) => !o.lineIds || p.lines.some((l) => o.lineIds!.includes(l.id))).map((o) => [o.label, o.value])), format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds });
+        const verdict = judgeGraphic({ graphic: p.offered.graphic, values: p.values, sources: { lines: p.lines.map((l) => l.text), claims: p.lines.flatMap((l) => l.claims) }, pictures: new Map(pictures.filter((o) => !o.lineIds || p.lines.some((l) => o.lineIds!.includes(l.id))).map((o) => [o.label, o.value])), format, ...(look ? { brand: look } : {}), ...(size ? { size } : {}), seconds, ...(this.run.directs ? { suits: true } : {}) });
         if (!verdict.ok) {
           refused.push(verdict.rule);
           this.deps.log("graphic_refused", { productionId: this.productionId, graphic: p.offered.graphic.id, rule: verdict.rule });
@@ -4793,6 +4856,7 @@ export class Pass {
     const text = new Map(this.scriptLines().map((l) => [l.id, l]));
     const asked = new Set(plan.asks.flatMap((a) => a.lines.map((l) => l.lineId)));
     const lapsed = new Set(plan.asks.flatMap((a) => a.lapsed));
+    const wishes = wishesOn(this.doc);
     return (this.doc.storyboard?.scenes ?? []).map((scene): GraphicsScene => {
       const { id: sceneId, title } = scene;
       if (hasQuotedLine(this.doc, scene) || momentOf(scene)) return { kind: "dialogue", sceneId, title, lines: scene.scriptLineIds.map((id) => ({ text: text.get(id)?.text ?? "" })) };
@@ -4801,7 +4865,7 @@ export class Pass {
         kind: "narrator", sceneId, title, lineIds: scene.scriptLineIds,
         lines: this.saidLines(scene).lines.map(({ lineId, text: words, from, to }) => {
           const shows = film.get(sceneId)?.over(from, to);
-          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(shows ? { shows } : {}) };
+          return { id: lineId, text: words, seconds: (to - from) / this.doc.format.fps, claims: this.citedClaims(text.get(lineId)?.claimIds ?? []), asked: asked.has(lineId), ...(asked.has(lineId) && wishes.has(lineId) ? { wish: wishes.get(lineId)!.what } : {}), ...(shows ? { shows } : {}) };
         }),
         has: [
           ...(this.run.source ? [] : [`a card with the title "${title}" on a plain ground, no film`]),
@@ -4857,6 +4921,11 @@ export class Pass {
     });
   }
 
+  /** Whether the graphics are the only pictures of this video: a cut that is directed and has no film (#615). */
+  private get graphicsOnly(): boolean {
+    return this.run.directs === true && this.run.source === undefined;
+  }
+
   /** Where a scene's motion graphics go now (#531): none in one that narrates nothing, and none that `working` still has in a scene the person keeps. */
   private sceneGraphics(scene: Scene, backgroundId: string, footage: SceneFootage | null, working: Production): GraphicsLayout {
     const kept = new Set(working.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId !== scene.id).map((c) => c.id)));
@@ -4864,7 +4933,7 @@ export class Pass {
     if (shown.length === 0) return { placed: [], left: [] };
     const { frames, lines } = this.saidLines(scene);
     const shots = this.craft && footage ? this.shotsShown(scene, footage) : null;
-    return placeGraphics(shown, { ...(shots ? this.peopleSeen(shots) : {}), format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage, [], null, this.filmStyle), backgroundId });
+    return placeGraphics(shown, { ...(shots ? this.peopleSeen(shots) : {}), ...(this.graphicsOnly ? { stay: true as const } : {}), format: this.doc.format, frames, said: lines, clips: desiredClips(this.doc, scene, backgroundId, 0, this.narration.get(scene.id) ?? null, footage, [], null, this.filmStyle), backgroundId });
   }
 
   /**
@@ -5244,7 +5313,7 @@ export class Pass {
       const analysis = library.analysis(mediaId);
       return analysis && { durationUs: analysis.durationUs, shots: this.shotsIn(library, blank)(mediaId), blank: blank.filter((b) => b.mediaId === mediaId) };
     };
-    const released = releaseHolds(shots, voice, fps, film);
+    const released = releaseHolds(shots, voice, fps, film, { within: this.run.directs === true });
     if (this.steadySound) return released;
     let at = 0;
     return released.map((shot) => {
@@ -5783,11 +5852,6 @@ export class Pass {
       this.report("check-render", this.productionId, "reused", "the video is unchanged", checkStarted);
     } else {
       const job = await this.deps.service.readRender(this.productionId, video.renderId);
-      // The middle of each scene's clips as they are: a scene the person kept may not be its target length.
-      const sceneFrames = scenes.flatMap((s) => {
-        const span = sceneSpan(this.doc, s.id);
-        return span ? [{ sceneId: s.id, frame: span.start + Math.floor((span.end - span.start) / 2) }] : [];
-      });
       // Where the plan mixes a take in, its sound must be heard in the video (#366), as much quieter as the person turned it down,
       // unless they turned it down until it is hardly heard.
       const clipScene = new Map((this.doc.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.narration)?.clips ?? []).map((c) => [c.id, c.sceneId]));
@@ -5797,7 +5861,7 @@ export class Pass {
         const sceneId = clipScene.get(a.clipId);
         return [{ ...(sceneId ? { sceneId } : {}), startFrame: a.startFrame, durationFrames: a.durationFrames, gainDb: Math.round(20 * Math.log10(loudest) * 10) / 10 || 0 }];
       });
-      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames, narration, film: filmSpans(this.doc, compiled.plan), captions: captionSpans(compiled.plan) }, this.deps.signal);
+      findings = await (this.deps.checkRender ?? checkRender)({ state: job?.state ?? "missing", verificationOk: !!job?.verification?.ok, videoPath: video.path, canvas: compiled.plan.canvas, durationFrames: compiled.plan.durationFrames, sceneFrames: sceneMiddles(this.doc, compiled.plan), narration, film: filmSpans(this.doc, compiled.plan), captions: captionSpans(compiled.plan) }, this.deps.signal);
       this.checkAbort();
       // A check the environment prevented (no FFmpeg, a timeout) is not evidence about the video: it runs again next pass.
       const environmental = findings.some((f) => ENVIRONMENT_FINDINGS.has(f.code));

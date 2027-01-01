@@ -22,7 +22,10 @@ import { probeFile } from "@/lib/video/media/facts";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { toolPath } from "@/lib/video/media/tools";
 import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome";
+import { checkRender, filmSpans, sceneMiddles } from "@/lib/video/autopilot/checks";
+import { starterOf } from "@/lib/video/picture/starters";
 import { executeRender, type RenderLimits } from "@/lib/video/render/execute";
+import { PICTURE_CHROME_ARGS } from "@/lib/video/render/treated";
 import { RenderFailure, type ExecuteOptions, type FontAsset, type OverlayDocument, type RenderProgress } from "@/lib/video/render/execute-types";
 import { bundledFonts, OVERLAY_FONT_FAMILY } from "@/lib/video/render/fonts";
 import { OverlayRenderer } from "@/lib/video/render/overlay-renderer";
@@ -31,6 +34,7 @@ import type { AudioSource, PlanInput, RenderPlan, VideoLayer } from "@/lib/video
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
 import { FFMPEG_MISSING, HDR_MISSING, makeMedia } from "./helpers/media-fixtures";
 import { FILM_HZ, toneOf, twoTrackFilm } from "./helpers/two-track-film";
+import type { TransitionRecipe } from "@/types/picture";
 
 const run = promisify(execFile);
 const CHROME_MISSING = chromeExecutable() ? null : "no Chromium is installed for Puppeteer (npx puppeteer browsers install chrome)";
@@ -277,6 +281,8 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     expect(result.tools.chrome).toMatch(/Chrome\/\d+/);
     expect(result.tools.puppeteer).toMatch(/^\d+\.\d+\.\d+$/);
     expect(result.chromeArgsSha256).toBe(createHash("sha256").update(OVERLAY_CHROME_ARGS.join("\n")).digest("hex"));
+    // No picture was treated, so no second browser is recorded.
+    expect(result).not.toHaveProperty("pictureChromeArgsSha256");
     for (const stage of ["overlay", "audio", "video", "mux"]) expect(progress.some((p) => p.stage === stage)).toBe(true);
     expect(progress.filter((p) => p.stage === "video").at(-1)).toEqual({ stage: "video", done: 180, total: 180 });
 
@@ -300,6 +306,30 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     expect(await pixel(result.videoFile, 160, 100, 500)).not.toEqual([r, g, b]);
     first = { file: result.videoFile, digest: result.overlayDigest, captured: result.overlayFramesCaptured };
   }, 120_000);
+
+  it("reads a dip to black in the finished file as meant, and still finds black film at a dissolve (#615)", { timeout: 120_000 }, async () => {
+    // Six seconds of picture, then four of really black film.
+    const file = path.join(root, "footage", "night.mp4");
+    await ffmpeg(["-v", "error", "-y", "-filter_complex", `testsrc2=s=${W}x${H}:r=${FPS}:d=6[a];color=black:s=${W}x${H}:r=${FPS}:d=4[b];[a][b]concat=n=2:v=1:a=0[v]`, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", file]);
+    await register("night", file, "video");
+    // Four shots of three seconds, the last of the black film, with a dip of 1.2 s, one of 2 s and a dissolve between them.
+    const shots = [500_000, 1_000_000, 2_000_000, 6_500_000].map((sourceInUs, i) => layer("night", i * 90, 90, sourceInUs));
+    const into = (i: number, starter: string, frames: number) => ({ id: `look-${i}`, trackIndex: 0, startFrame: i * 90 - frames / 2, durationFrames: frames, recipe: starterOf(starter)!.recipe as TransitionRecipe, strength: 1, from: { clipId: shots[i - 1].clipId, until: 89 + frames / 2 }, to: { clipId: shots[i].clipId, since: -frames / 2 } });
+    // And one into the first shot, which comes up from black.
+    const opening = { id: "look-0", trackIndex: 0, startFrame: 0, durationFrames: 60, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe, strength: 1, from: null, to: { clipId: shots[0].clipId, since: 0 } };
+    const treated: RenderPlan = { ...plan(360, shots, []), picture: { transitions: [opening, into(1, "starter-dip-to-black", 36), into(2, "starter-dip-to-black", 60), into(3, "starter-dissolve", 30)], effects: [] } };
+    // The first scene holds two shots, so its middle is the first dip.
+    const sceneOf = ["scene-1", "scene-1", "scene-2", "scene-3"];
+    const doc = { timeline: { tracks: [{ id: "track-0", clips: shots.map((s, i) => ({ id: s.clipId, kind: "video", start: s.startFrame, duration: 90, sceneId: sceneOf[i] })) }] }, storyboard: { scenes: ["scene-1", "scene-2", "scene-3"].map((id) => ({ id, scriptLineIds: [] })) } } as never;
+    const { videoFile, pictureChromeArgsSha256 } = await executeRender(options(await scratch("dips"), treated, overlayDoc("", "", [])));
+    expect(pictureChromeArgsSha256).toBe(createHash("sha256").update(PICTURE_CHROME_ARGS.join("\n")).digest("hex"));
+    const check = (film: ReturnType<typeof filmSpans>, sceneFrames: ReturnType<typeof sceneMiddles>) =>
+      checkRender({ state: "succeeded", verificationOk: true, videoPath: videoFile, canvas: treated.canvas, durationFrames: treated.durationFrames, sceneFrames, film });
+    expect((await check(filmSpans(doc, treated), sceneMiddles(doc, treated))).map((f) => [f.code, f.clipId, f.sceneId])).toEqual([["black_frame", shots[3].clipId, "scene-3"]]);
+    expect(sceneMiddles(doc, treated).map((s) => s.sceneId)).toEqual(["scene-2", "scene-3"]);
+    // The opening and the dips are really in the file: read as ordinary film, each is a stretch without a picture.
+    expect((await check([{ startFrame: 0, endFrame: 360 }], [])).length).toBe(4);
+  });
 
   it("keeps picture and sound within one frame after trimming and reordering", async () => {
     expect(first).not.toBeNull();

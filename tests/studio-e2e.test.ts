@@ -107,7 +107,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     // The human key is created on the first request that presents one.
     await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
     key = (await readFile(path.join(app.dataDir, "video-studio.key"), "utf8")).trim();
-    browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--enable-unsafe-swiftshader"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
   }, 120_000);
@@ -390,6 +390,72 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     const back = await revisionAfter(id, frozen.revision);
     const plain = (clips: Clip[]) => clips.map(({ id: clipId, kind, start, duration }) => ({ clipId, kind, start, duration }));
     expect(plain(track(back, "t-footage"))).toEqual(plain(footage));
+  });
+
+  it("puts a transition and an effect on the film, keeps them after a reload, and changes and removes them (#615)", { timeout: 180_000 }, async () => {
+    const id = "treated-film";
+    const { media } = await api<{ media: MediaView }>("POST", "/api/video/media", { path: await makeMedia(app.scratch, "video", "treated.mp4") });
+    await api("POST", "/api/video/productions", { production: newEditProduction({ id, name: "Treated film", at: new Date().toISOString() }) });
+    for (const clip of ["first-shot", "second-shot"]) {
+      const { revision, production } = await api<{ revision: number; production: Production }>("GET", `/api/video/productions/${id}`);
+      const placed = placeMedia(production, media, clip);
+      if (!placed.ok) throw new Error(placed.reason);
+      await api("POST", `/api/video/productions/${id}/changes`, { baseRevision: revision, summary: placed.summary, ops: placed.ops });
+    }
+    type Picture = { kind: string; by: string; strength?: number; from?: { name: string } };
+    const picture = (view: View) => ((view.production.timeline as { picture?: Picture[] }).picture ?? []).map((e) => [e.from?.name, e.by]);
+    const section = 'section[aria-label="Transitions and effects"]';
+    const open = async () => {
+      await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+      await (await timelineClip("Video", 1)).click();
+      await page.waitForSelector(section, { timeout: 30_000 });
+    };
+    /** The look by its own name: another's description may hold the same words. */
+    const pick = async (list: string, look: string) =>
+      (await until(`${look} among the ${list}`, async () => (await page.$$(`::-p-xpath(//ul[@aria-label="${list}"]//button[.//span[text()="${look}"]])`))[0] ?? null)).click();
+    const choose = async (button: string, list: string, look: string) => {
+      const before = (await stored(id)).revision;
+      await (await page.waitForSelector(`${section} button ::-p-text(${button})`))!.click();
+      await pick(list, look);
+      return revisionAfter(id, before);
+    };
+    await open();
+    const plain = track(await stored(id), "t-footage");
+    await choose("Transition into it", "Transitions", "Dissolve");
+    const both = await choose("Effect", "Effects", "Black and white");
+    expect(picture(both)).toEqual([["Dissolve", "user"], ["Black and white", "user"]]);
+    // They lie on the film: no clip moved, and none got shorter.
+    expect(track(both, "t-footage")).toEqual(plain);
+
+    await open();
+    await byName("Play Dissolve");
+    await clickName("Play Black and white");
+    await page.waitForFunction(() => [...document.querySelectorAll<HTMLCanvasElement>("[data-studio-preview] canvas")].some((c) => c.checkVisibility({ opacityProperty: true, visibilityProperty: true })), { timeout: 30_000 });
+
+    // A browser that cannot draw them says so, and never lets the plain film pass for the finished one.
+    const told = "This browser cannot show transitions and effects";
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain(told);
+    const plainBrowser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--disable-3d-apis"] });
+    try {
+      const other = await plainBrowser.newPage();
+      await other.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "load" });
+      await other.waitForFunction((t) => document.body.innerText.includes(t), { timeout: 30_000 }, told);
+    } finally {
+      await plainBrowser.close();
+    }
+
+    let view = await stored(id);
+    await clickName("Replace Dissolve");
+    await pick("Transitions", "Dip to black");
+    view = await revisionAfter(id, view.revision);
+    expect(picture(view).map(([name]) => name).sort()).toEqual(["Black and white", "Dip to black"]);
+    await clickName("Remove Black and white");
+    view = await revisionAfter(id, view.revision);
+    await clickName("Remove Dip to black");
+    view = await revisionAfter(id, view.revision);
+    expect(picture(view)).toEqual([]);
+    await page.waitForSelector(`${section} ::-p-text(A plain cut to the film as it is.)`);
+    expect(track(view, "t-footage")).toEqual(plain);
   });
 
   it("draws a graphic only from its first frame, though it is loaded before (#499)", { timeout: 120_000 }, async () => {

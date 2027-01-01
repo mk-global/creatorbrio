@@ -479,6 +479,33 @@ describe("a choice that was made", { timeout: 120_000 }, () => {
     expect([planned(await doc()), entries(await doc())[0].removed, asked(CHOOSING)]).toEqual([[], true, 1]);
   });
 
+  it("gives way to one that is asked for in words, and comes back, once, when no design can show that (#615)", async () => {
+    await pass();
+    const first = entries(await doc())[0];
+    const wish = async (id: string, what: string) => {
+      const { structure } = (await doc()).storyboard!;
+      const [clip] = planned(await doc());
+      await edit({ op: "removeClip", clipId: clip.id, ripple: false }, { op: "setStoryStructure", structure: { ...structure, graphics: structure!.graphics!.map((g) => (g.id === clip.id ? { ...g, removed: true } : g)), wishes: [...(structure!.wishes ?? []).filter((w) => w.id === "none"), { id, fromLineId: first.fromLineId, toLineId: first.toLineId, what, instead: [clip.id] }] } });
+    };
+    await answer("graphics-editor", { graphics: [] });
+    await wish("wish-1", "A map of every door in the street");
+    const report = await pass();
+    expect(report.findings.filter((f) => f.code === "graphic_wish_refused")).toHaveLength(1);
+    expect(entries(await doc())).toEqual([first]);
+    expect(planned(await doc()).map((c) => c.id)).toEqual([first.id]);
+    // Asked once, and what a person takes away now stays away.
+    await edit({ op: "removeClip", clipId: first.id, ripple: false });
+    await pass();
+    expect([planned(await doc()), asked(CHOOSING)]).toEqual([[], 2]);
+    await undo();
+
+    await answer("graphics-editor", { graphics: [chooses("statistic", "L2", { value: 40, label: "open the door anyway" }, { lands: "forty percent" })] });
+    await wish("wish-2", "The share who open the door");
+    await pass();
+    expect(entries(await doc()).filter((g) => !g.removed).map((g) => g.graphic.values)).toEqual([{ value: 40, label: "open the door anyway" }]);
+    expect(planned(await doc())).toHaveLength(1);
+  });
+
   it("never asks about a scene the person holds, and has it read all the same", async () => {
     await pass({ choosing: false });
     const captions = (await doc()).timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c): c is GraphicsClip => c.kind === "graphics" && c.sceneId === "scene-2" && c.capability.id === "captions.timed")!;

@@ -43,6 +43,7 @@ const STAGE_OF: Record<StepKind, StageId> = {
   "check-narration": "check",
   render: "render",
   "check-render": "render",
+  direct: "assemble",
   "watch-draft": "watch",
 };
 

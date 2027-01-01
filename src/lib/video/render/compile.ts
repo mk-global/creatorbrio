@@ -76,6 +76,8 @@ import { graphicShown } from "@/lib/video/production/planned-graphics";
 import { isPlanned } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { AudioClip, FrameRate, GraphicsClip, Keyframe, LaidTake, MediaKind, Production, StillClip, Track, VideoClip } from "@/types/production";
+import { backgroundClips, findEdits, handleKey, type FilmHandles, type FoundEdits, type PictureClip } from "@/lib/video/picture/resolve";
+import { placeTransition } from "@/lib/video/picture/place";
 import { buildEnvelope, type Interval } from "./audio-envelope";
 import { coverPlacement, displaySize, framingWindows } from "./placement";
 import {
@@ -87,7 +89,9 @@ import {
   type CompileIssueCode,
   type CompileResult,
   type GraphicPlacement,
+  type PlanEffect,
   type PlanInput,
+  type PlanPicture,
   type VideoLayer,
 } from "./plan";
 import type { ExportProfile } from "./profile";
@@ -97,13 +101,15 @@ import type { ExportProfile } from "./profile";
  * profile would change (placement, sound, envelope sampling, refusals), and
  * recorded in the render manifest. `PLAN_VERSION` is the plan's shape.
  */
-export const COMPILER_VERSION = 5;
+export const COMPILER_VERSION = 6;
 
 export interface CompileOptions {
   profile: ExportProfile;
   catalog: CapabilityCatalog;
   /** What each narration take says, by media id (`takeWordsOf`); a take with no words here is not heard (#348). */
   narration?: TakeWords;
+  /** How far film can be shown beyond the cuts that have a transition (`filmHandles`, #615); where it is not known, a picture stands still there. */
+  handles?: FilmHandles;
 }
 
 type VideoTrack = Extract<Track, { kind: "video" }>;
@@ -130,6 +136,7 @@ export function compile(production: Production, media: ReadonlyMap<string, Media
   c.captionsGiveWay();
 
   const { width, height, fps } = production.format;
+  const picture = c.picture();
   const notices = c.notices();
   return {
     ok: true,
@@ -142,6 +149,7 @@ export function compile(production: Production, media: ReadonlyMap<string, Media
       canvas: { width, height, fps },
       durationFrames: c.durationFrames,
       video: c.video,
+      ...(picture ? { picture } : {}),
       audio: c.mix(),
       graphics: c.graphics,
       captions: c.captions.sort((a, b) => a.startFrame - b.startFrame || a.endFrame - b.endFrame),
@@ -211,6 +219,7 @@ class Compilation {
   private captionClips: ReadonlyMap<string, number> | undefined;
   /** What each scene's heard takes say, and the take clips left out of the mix with why, worked out the first time one is needed (#348). */
   private takes: { heard: ReadonlyMap<string, SceneSpeech>; silent: ReadonlyMap<string, CompileNotice> } | undefined;
+  private idleEdits: FoundEdits["idle"] = [];
   private readonly sounds: Sound[] = [];
   private readonly fps: FrameRate;
 
@@ -324,6 +333,52 @@ class Compilation {
         fadeOutFrames: clip.audio?.fadeOutFrames,
       });
     }
+  }
+
+  /** The video's transitions and effects where they lie now (#615). */
+  picture(): PlanPicture | null {
+    const found = findEdits(this.production);
+    this.idleEdits = found.idle;
+    const layers = new Map(this.video.map((l) => [l.clipId, l]));
+    const frames = (us: number) => Math.floor((us * this.fps) / 1_000_000 + 1e-6);
+    /** How many more frames of a clip's film can be shown beyond a cut. */
+    const room = (clip: PictureClip, side: "after" | "before"): number => {
+      if (clip.kind === "still") return Infinity;
+      return frames(this.options.handles?.get(handleKey(clip.source.mediaId, side, side === "after" ? clip.source.outUs : clip.source.inUs)) ?? 0);
+    };
+    const transitions = found.transitions.flatMap(({ edit, into, after }): PlanPicture["transitions"] => {
+      const wanted = Math.max(1, Math.round((edit.seconds ?? edit.recipe.seconds) * this.fps));
+      const free = { out: after ? room(after.clip, "after") : 0, in: room(into.clip, "before") };
+      const placed = placeTransition(edit.recipe, wanted, { out: after?.clip.duration ?? null, in: into.clip.duration }, free);
+      if (!placed) {
+        this.idleEdits.push({ edit, why: "the shots beside this cut are too short for it" });
+        return [];
+      }
+      return [
+        {
+          id: edit.id,
+          trackIndex: Math.max(into.trackIndex, after?.trackIndex ?? 0),
+          startFrame: into.clip.start - placed.before,
+          durationFrames: placed.before + placed.after,
+          recipe: edit.recipe,
+          strength: edit.strength ?? 1,
+          ...(edit.point ? { point: edit.point } : {}),
+          from: after ? { clipId: after.clip.id, until: after.clip.duration - 1 + Math.min(free.out, placed.after) } : null,
+          to: { clipId: into.clip.id, since: 0 - Math.min(free.in, placed.before) },
+        },
+      ];
+    });
+    const plain = backgroundClips(this.production);
+    const tracks = [...new Set(this.video.map((l) => l.trackIndex))];
+    const effects = found.effects.flatMap(({ edit, shot, startFrame, durationFrames }): PlanEffect[] => {
+      const base = { id: edit.id, startFrame, durationFrames, recipe: edit.recipe, strength: edit.strength ?? 1, ...(edit.point ? { point: edit.point } : {}) };
+      if (shot) return layers.has(shot.clip.id) ? [{ ...base, trackIndex: shot.trackIndex, clipId: shot.clip.id }] : [];
+      return tracks.map((trackIndex) => {
+        const not = this.video.filter((l) => l.trackIndex === trackIndex && plain.has(l.clipId)).map((l) => l.clipId);
+        return { ...base, trackIndex, ...(not.length > 0 ? { not } : {}) };
+      });
+    });
+    return transitions.length + effects.length > 0 ? { transitions, effects } : null;
   }
 
   private graphic(trackId: string, trackIndex: number, clip: GraphicsClip, path: string): void {
@@ -526,7 +581,9 @@ class Compilation {
 
   /** What the plan leaves out that does not stop the export: the narration takes not heard (#348) and the graphics not shown (#531), with why. */
   notices(): CompileNotice[] {
-    return [...this.narrationTakes().silent.values(), ...this.withheld];
+    const picture = this.production.timeline.picture ?? [];
+    const idle = this.idleEdits.map(({ edit, why }): CompileNotice => ({ code: "picture_edit_idle", path: pointer("timeline", "picture", picture.indexOf(edit)), message: `"${edit.recipe.name}" is not drawn: ${why}`, clipId: edit.id }));
+    return [...this.narrationTakes().silent.values(), ...this.withheld, ...idle];
   }
 
   private countCaptionClips(): ReadonlyMap<string, number> {

@@ -9,7 +9,7 @@ import { CATEGORIES } from "./library-types";
 import { MOTION_FONTS } from "./fonts";
 import { MOTION_LIMITS } from "./types";
 
-export const PROMPT_VERSION = "motion-5";
+export const PROMPT_VERSION = "motion-6";
 
 const fonts = Object.entries(MOTION_FONTS).map(([id, f]) => `  ${id}: ${f.label}, ${f.feel} (weights ${f.weights.join(", ")})`).join("\n");
 
@@ -47,7 +47,7 @@ LAYERS are drawn bottom to top. Every layer may have:
   { "type": "text", "text": "{{name}}", "font": "heading" | "body", "weight", "size": R px, "minSize", "color": F, "align": R "left"|"center"|"right", "valign": "top"|"middle"|"bottom", "lineHeight", "tracking": em, "caps": true, "maxLines": R n, "shadow", "reveal": M, "exit": M }
     Text is wrapped and shrunk to fit its box for you. Always give it a box wide enough and a sensible maxLines. In a row it is as wide as its words; in a column it is as tall as its lines.
     M is { "by": "block"|"line"|"word"|"letter", "effect": "fade"|"rise"|"drop"|"slide"|"mask"|"blur"|"scale"|"pop"|"type", "at": s, "over": s from the first part starting to the last part starting, "duration": s for each part, "ease" }
-  { "type": "number", "input": id, "prefix", "suffix", "decimals", "count": { "at", "duration", "from" }, ...text styling }   counts up
+  { "type": "number", "input": id, "prefix", "suffix", "decimals", "count": { "at", "duration", "from" }, ...text styling }   counts up; prefix and suffix are fixed text, never {{...}}
   { "type": "image", "input": id, "fit": "cover"|"contain", "radius", "stroke", "shadow", "filter": { "brightness","contrast","saturate": 1 is unchanged, "grayscale","sepia": 0 is unchanged } }   may also have "zoom" (1 to 5), "panX", "panY" (percent) tracks, for a camera move inside its frame
   { "type": "group", "layout": R "free"|"row"|"column", "gap": R, "padding": R, "justify": R "start"|"center"|"end"|"between", "align": R "start"|"center"|"end", "clip": true, "fill", "stroke", "radius", "shadow", "children": [...] }   its tracks move everything in it together
   { "type": "repeat", "input": list id, "layout": R "row"|"column"|"free", "gap", "justify", "align", "stagger": s, "children": [...] }   draws its children once for each item; inside, use {{item.field}}, "input": "item.field", {{n}} for the item's number, and "when": "first"|"last"|"notFirst"|"notLast"|"odd"|"even". Each item's times run "stagger" later than the one before. Items share the row or column equally, so never position items by hand.

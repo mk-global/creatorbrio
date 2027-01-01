@@ -16,6 +16,7 @@ import { activeAt, mountedAt, previewElements } from "@/lib/video/studio/preview
 import { mediaReadiness } from "@/lib/video/studio/preview-status";
 import type { MediaView } from "@/lib/video/studio/types";
 import { PreviewMedia } from "./PreviewMedia";
+import { PreviewPictures } from "./PreviewPictures";
 import { PreviewOverlay } from "./PreviewOverlay";
 import { usePreviewSync } from "./PreviewSync";
 
@@ -25,6 +26,8 @@ interface Props {
   playhead: Playhead;
   playheadState: PlayheadState;
   media: MediaView[];
+  /** Told when this browser cannot draw the plan's transitions and effects. */
+  onUndrawn: () => void;
 }
 
 /** Space kept around the canvas inside the panel, in CSS pixels. */
@@ -46,7 +49,7 @@ function usePanelSize() {
   return { ref, size };
 }
 
-export function PreviewStage({ plan, overlay, playhead, playheadState, media }: Props) {
+export function PreviewStage({ plan, overlay, playhead, playheadState, media, onUndrawn }: Props) {
   const { ref, size } = usePanelSize();
   const { canvas } = plan;
   const fit = fitCanvas({ width: Math.max(0, size.width - 2 * GUTTER), height: Math.max(0, size.height - 2 * GUTTER) }, canvas);
@@ -77,6 +80,7 @@ export function PreviewStage({ plan, overlay, playhead, playheadState, media }: 
               register={register}
             />
           ))}
+          <PreviewPictures plan={plan} playhead={playhead} onUndrawn={onUndrawn} />
           <PreviewOverlay overlay={overlay} fps={canvas.fps} canvas={canvas} scale={fit.scale} playhead={playhead} frame={frame} playing={playheadState.playing} />
         </div>
       )}

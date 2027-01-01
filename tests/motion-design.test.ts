@@ -16,7 +16,7 @@ import { closestFont } from "@/lib/video/motion/fonts";
 import { layOut, type LaidNode } from "@/lib/video/motion/layout";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { TimeMap } from "@/lib/video/motion/timing";
-import { MOTION_LIMITS, REFERENCE, type MotionDesign, type MotionGraphic } from "@/lib/video/motion/types";
+import { MOTION_LIMITS, REFERENCE, type Layer, type MotionDesign, type MotionGraphic } from "@/lib/video/motion/types";
 import { safeZoneFor } from "@/lib/video/capabilities/safe-zone";
 
 const design = (id: string): MotionDesign => structuredClone(STARTERS.find((s) => s.id === `starter-${id}`)!.design);
@@ -53,6 +53,15 @@ describe("reading a design", () => {
   ])("refuses %s", (_, change) => {
     expect(layer({}).ok).toBe(true);
     expect(layer(change).ok).toBe(false);
+  });
+
+  it("sends a model back that puts a binding where a figure's fixed text goes, and leaves a stored design readable (#615)", () => {
+    const d = structuredClone(STARTERS.find((x) => x.id === "starter-statistic")!.design);
+    const figure = (layers: Layer[]): Extract<Layer, { type: "number" }> | undefined => layers.flatMap((l) => (l.type === "number" ? [l] : "children" in l ? [figure(l.children)] : [])).find(Boolean) as never;
+    figure(d.layers)!.prefix = "{{unit}}";
+    const read = readMotionDesign(d, { lenient: true });
+    expect(read.ok ? [] : read.issues.map((i) => i.message)).toEqual([expect.stringContaining("fixed text")]);
+    expect(readMotionDesign(d).ok).toBe(true);
   });
 
   it("brings a model's slips into range when lenient, and still refuses what it cannot understand", () => {

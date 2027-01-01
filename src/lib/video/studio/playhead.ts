@@ -34,6 +34,7 @@ export class Playhead {
   private state: PlayheadState = { frame: 0, playing: false };
   private readonly listeners = new Set<Listener>();
   private anchor = { atMs: 0, frame: 0 };
+  private until: number | null = null;
   private handle: number | null = null;
 
   constructor(
@@ -81,7 +82,16 @@ export class Playhead {
     this.tick();
   }
 
+  /** Plays from `from` and stops at `to`, to look at one thing. */
+  playStretch(from: number, to: number): void {
+    this.pause();
+    this.seek(from);
+    this.play();
+    this.until = this.state.playing ? this.clamp(to) : null;
+  }
+
   pause(): void {
+    this.until = null;
     if (!this.state.playing) return;
     const frame = this.frameAt(this.scheduler.now());
     if (this.handle !== null) this.scheduler.cancel(this.handle);
@@ -96,6 +106,7 @@ export class Playhead {
 
   /** Shows `frame`, clamped to the timeline; playing continues from there. */
   seek(frame: number): void {
+    this.until = null;
     const clamped = this.clamp(frame);
     this.anchor = { atMs: this.scheduler.now(), frame: clamped };
     if (clamped !== this.state.frame) this.set({ frame: clamped });
@@ -113,9 +124,11 @@ export class Playhead {
     this.handle = null;
     if (!this.state.playing) return;
     const frame = this.frameAt(this.scheduler.now());
-    if (frame >= this.lastFrame()) {
-      // The end: stop on the last frame.
-      this.set({ frame: this.lastFrame(), playing: false });
+    const last = this.until ?? this.lastFrame();
+    if (frame >= last) {
+      // The end, or that of the stretch being looked at: stop on its last frame.
+      this.until = null;
+      this.set({ frame: last, playing: false });
       return;
     }
     if (frame !== this.state.frame) this.set({ frame });

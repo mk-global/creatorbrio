@@ -79,6 +79,8 @@ it("says what learning sends, and that a video already looked through is not loo
   expect(learnSends(false, null, null)).toMatch(/^The video is not looked through again\..*in one call\. What is made takes about two calls for every three techniques\..*no total/);
   expect(learnSends(false, null, 3)).toMatch(/^The video is not looked through again\..*About 2 calls in all/);
   expect(learnSends(true, null, 3)).toMatch(/Gemini watches the seconds of each technique.*in one request for each/);
+  // And what a search then spends by itself on what is only described (#615).
+  expect(learnSends(false, null, 3)).toContain("Up to 12 more calls then find out what your videos can use the described techniques for.");
   expect([20, 60, 3_600, 10_800].map((s) => lookEveryForAll(s * S))).toEqual([0.5, 0.5, 1, 1]);
   expect(jobStage({ stage: "finding", resultId: null, progress: { done: 1, total: 10, of: "parts" } })).toMatch(/of 10/);
 });

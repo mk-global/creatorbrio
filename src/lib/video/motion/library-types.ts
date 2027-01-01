@@ -1,4 +1,5 @@
 /** What the Motion Graphics Library keeps of a graphic, and what the page and the server exchange about it (#528). */
+import type { PictureRecipe } from "@/types/picture";
 import type { LayoutWarning } from "./layout";
 import type { Area, LearnedFrom, TechniqueUse } from "./reference-types";
 import type { MotionDesign, MotionValues, StyleOverride } from "./types";
@@ -87,10 +88,10 @@ export interface MotionPreviewView {
 }
 
 /** `study` reads one animation in a reference video; `search` finds the best ones in a whole video and makes each (#529). */
-export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research";
+export type JobKind = "create" | "change" | "variation" | "study" | "search" | "research" | "techniques";
 /** The kinds that make one graphic. */
-export type MakeKind = Exclude<JobKind, "study" | "search" | "research">;
-export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "comparing" | "finding" | "designing" | "checking" | "looking" | "saving";
+export type MakeKind = Exclude<JobKind, "study" | "search" | "research" | "techniques">;
+export type JobStage = "waiting" | "searching" | "watching" | "overloaded" | "choosing" | "studying" | "comparing" | "finding" | "designing" | "checking" | "looking" | "saving" | "applying";
 export interface MotionJob {
   id: string;
   kind: JobKind;
@@ -141,6 +142,21 @@ export interface MonthUsage extends MotionUsage {
 }
 
 /**
+ * What a described technique came to in the editor (#615): a recipe the
+ * picture is drawn with, or how it is done with the editor's ordinary
+ * changes, or why it cannot be done here yet. `misses` says what of the
+ * technique a recipe leaves out.
+ */
+export interface TechniqueWorks {
+  /** The version of what was asked for it (`RECIPE_VERSION`). */
+  version: number;
+  recipe?: PictureRecipe;
+  misses?: string;
+  how?: string;
+  cannot?: string;
+}
+
+/**
  * A technique the library knows but has no template of (#608): it changes the
  * footage itself, or is a decision of the editor. It says exactly how it works
  * and what can be set, and is never offered as something that can be rendered.
@@ -161,6 +177,8 @@ export interface LibraryTechnique {
   /** How long it took where it was read. */
   seconds: number;
   use: Omit<TechniqueUse, "drawn">;
+  /** What the editor can do with it (#615); absent while nobody has looked. */
+  works?: TechniqueWorks;
   /** Where it was seen, the first one being where it was read; the videos stay where they are. */
   seenIn: LearnedFrom[];
   favourite: boolean;

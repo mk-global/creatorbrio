@@ -17,7 +17,11 @@ import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-pro
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { compile } from "@/lib/video/render/compile";
 import { INSTAGRAM_PROFILE } from "@/lib/video/render/profile";
+import { channelAt } from "@/lib/video/picture/recipe";
+import { findEdits } from "@/lib/video/picture/resolve";
+import { starterOf } from "@/lib/video/picture/starters";
 import { framingFor, motionOf } from "@/lib/video/still-motion";
+import type { EffectRecipe, TransitionRecipe } from "@/types/picture";
 import { planSplit, planTrim, type Edit } from "@/lib/video/studio/edits";
 import {
   FREEZE_SECONDS,
@@ -630,5 +634,58 @@ describe("a source video's own frames", () => {
 
   it("writes a moment as a time", () => {
     expect([0, 1_234_567, 61_500_000, 3_723_040_000].map(momentLabel)).toEqual(["0:00.00", "0:01.23", "1:01.50", "1:02:03.04"]);
+  });
+});
+
+describe("a held frame in a shot that is treated (#615)", () => {
+  const push = starterOf("starter-push-in")!.recipe as EffectRecipe;
+  const dissolve = starterOf("starter-dissolve")!.recipe as TransitionRecipe;
+  const treated = (lanes: Lanes = NARRATED): Production => {
+    const p = production(lanes);
+    p.timeline.picture = [
+      { id: "look-1", kind: "effect", by: "user", over: { clip: { clipId: "shot", sceneId: "scene-1" } }, recipe: push },
+      { id: "look-2", kind: "transition", by: "user", into: { clip: { clipId: "shot", sceneId: "scene-1" } }, recipe: dissolve },
+    ];
+    return p;
+  };
+  const looks = (p: Production) => {
+    const found = findEdits(p);
+    return { into: found.transitions.map((t) => t.into.clip.id), effects: found.effects.map((e) => [e.startFrame, e.durationFrames]).sort((a, b) => a[0] - b[0]), idle: found.idle.length };
+  };
+  const zoom = (r: EffectRecipe, t: number) => channelAt(r.layer.channels.zoom, 1, t);
+
+  it("keeps the look its moment had for as long as it is held, and has the whole look back when motion returns", () => {
+    const p = treated();
+    const held = apply(p, planFreeze(p, "shot", 130, LIBRARY));
+    const at = (id: string) => clipOf(held, id);
+    const hold = lane(held, "footage").find((c) => c.kind === "still")!;
+    expect(looks(held)).toEqual({ into: ["shot"], effects: [[30, 100], [130, HOLD], [130 + HOLD, 200 - HOLD]], idle: 0 });
+    const still = findEdits(held).effects.find((e) => e.shot!.clip.id === hold.id)!.edit.recipe;
+    expect([still.comes, still.leaves, zoom(still, 0), zoom(still, 1)]).toEqual([0, 0, expect.closeTo(zoom(push, 100 / 299), 5), expect.closeTo(zoom(push, 100 / 299), 5)]);
+    expect(at("shot").duration).toBe(100);
+    const back = apply(held, planReturnToMotion(held, hold.id, LIBRARY).plan);
+    expect(looks(back)).toMatchObject({ into: ["shot"], idle: 0 });
+    expect(back.timeline.picture).toHaveLength(2);
+    expect(findEdits(back).effects).toHaveLength(1);
+    const again = findEdits(back).effects[0].edit.recipe;
+    expect([again.comes, again.leaves]).toEqual([push.comes, push.leaves]);
+    expect([zoom(again, 0), zoom(again, 1)]).toEqual([expect.closeTo(zoom(push, 0), 5), expect.closeTo(zoom(push, 1), 5)]);
+  });
+
+  it("begins with the transition and the look of its shot when its first frame is held", () => {
+    const p = treated();
+    const held = apply(p, planFreeze(p, "shot", 30, LIBRARY));
+    const hold = lane(held, "footage").find((c) => c.kind === "still")!;
+    expect(looks(held)).toMatchObject({ into: [hold.id], idle: 0 });
+    expect(looks(held).effects.map(([start]) => start)).toEqual([30, 30 + HOLD]);
+    const back = apply(held, planReturnToMotion(held, hold.id, LIBRARY).plan);
+    expect(looks(back)).toMatchObject({ into: ["shot"], idle: 0 });
+    expect(back.timeline.picture).toHaveLength(2);
+  });
+
+  it("goes on into a hold that lasts to the end of its shot", () => {
+    const p = treated();
+    const held = apply(p, planFreeze(p, "shot", 325, LIBRARY));
+    expect(looks(held)).toEqual({ into: ["shot"], effects: [[30, 295], [325, 5]], idle: 0 });
   });
 });

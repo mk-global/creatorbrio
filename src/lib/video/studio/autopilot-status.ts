@@ -143,6 +143,7 @@ const STEP_LABEL: Record<string, string> = {
   "check-narration": "Check narration",
   render: "Render",
   "check-render": "Check video",
+  direct: "Direct the cut",
   "watch-draft": "Watch the draft",
 };
 

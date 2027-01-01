@@ -19,6 +19,7 @@ The Brands screen fills a playbook's empty parts with these words ("Fill the gap
 | **Mix** | For five minutes, about 255 seconds of narration, 30 of dialogue and 15 of breathing room. A preference, not a quota. |
 | **On screen** | 10% the film with its own words, 25% the film moving with the sound off, 30% still frames of the film, 20% original cards and drawings, 15% other original or licensed pictures. A preference, not a quota. |
 | **Pictures and stills** | Show the person being talked about. Hold a still only when there is something in it to notice. |
+| **Transitions and effects** | Plain cuts inside a scene. A soft dissolve when years pass. Memories slightly faded, the same way each time. |
 | **Ending** | Answer the opening question in one sentence a viewer could repeat. Then, if anything, leave one new question open. |
 | **Avoid** | Questions that fit any series. Repeating a quote in other words. Listing possibilities instead of deciding. "Maybe... maybe..." endings. Saving the best moment for the last minute. |
 

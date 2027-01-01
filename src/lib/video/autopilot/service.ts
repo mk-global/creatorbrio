@@ -47,6 +47,7 @@ import { measureLevels } from "./film-levels";
 import { levelAt } from "./last-file";
 import type { Heard } from "./room-tone";
 import { measureLoudness, SHORTEST_MUSIC_US, type MusicPiece } from "./music";
+import { filmHandles } from "@/lib/video/picture/handles";
 import { readTranscript, takeWordsOf, writeTranscript } from "@/lib/video/narration/transcripts";
 import type { MediaKind, Production, SourceRange, Transcript } from "@/types/production";
 
@@ -262,7 +263,7 @@ export class ProductionService {
   /** Compiles the production as a render request would, with what each narration take says. */
   async preview(production: Production): Promise<CompileResult> {
     const media = new Map((await this.#media.list()).map((record) => [record.mediaId, record]));
-    return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(this.#store.root, production) });
+    return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(this.#store.root, production), handles: await filmHandles(production, media, this.#media) });
   }
 
   /** `draft` asks for the small, quick one a review looks at (#603), which is never the video itself. */

@@ -63,6 +63,8 @@ export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
   { from: 14, to: 15, migrate: (doc) => ({ ...doc, schemaVersion: 15 }) },
   // Version 16 (#587) only adds the direction's optional episode labels.
   { from: 15, to: 16, migrate: (doc) => ({ ...doc, schemaVersion: 16 }) },
+  // Version 17 (#615) only adds the timeline's optional transitions and effects and the storyboard's optional wishes for motion graphics.
+  { from: 16, to: 17, migrate: (doc) => ({ ...doc, schemaVersion: 17 }) },
 ];
 
 export interface AdmissionOptions extends InvariantContext {

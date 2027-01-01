@@ -59,6 +59,8 @@ export const LIMITS = {
     clipsPerTrack: 10_000,
     keyframes: 10_000,
     effects: 16,
+    /** Transitions and effects of a video (#615): a safety bound, not a quota. */
+    pictureEdits: 400,
     markers: 2_000,
     comments: 10_000,
     realizationClips: 5_000,

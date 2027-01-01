@@ -23,6 +23,8 @@
  *   clips change there is not outside anything.
  */
 
+import type { ClipAnchor, PictureEdit } from "@/types/picture";
+import { findShot, shotsOf } from "@/lib/video/picture/resolve";
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
 import { captionIsTheirs } from "../caption-source";
 import type { ScopeTarget } from "./targets";
@@ -106,6 +108,17 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
   const cues = new Set(of("music-cue").map((t) => t.sceneId));
   const fields = new Set(of("package-field").map((t) => `${t.deliverableId}\n${t.field}`));
 
+  /** A transition into a scene of the scope, or an effect on nothing but such scenes, is part of it (#615). */
+  const shots = doc.timeline.picture ? shotsOf(doc) : [];
+  // The scene its shot is in now, whatever scene the edit names.
+  const sceneOf = (anchor: ClipAnchor) => {
+    const shot = findShot(shots, anchor);
+    return shot ? shot.clip.sceneId : anchor.sceneId;
+  };
+  const touches = (e: PictureEdit) => {
+    const about = e.kind === "transition" ? ("scene" in e.into ? e.into.scene : sceneOf(e.into.clip)) : "clip" in e.over ? sceneOf(e.over.clip) : "scenes" in e.over && e.over.scenes.from === e.over.scenes.to ? e.over.scenes.from : undefined;
+    return about !== undefined && scenes.has(about);
+  };
   const inScope = (s: { sceneId?: string }) => s.sceneId !== undefined && scenes.has(s.sceneId);
   const scopeScenes = doc.storyboard?.scenes.filter((s) => scenes.has(s.id)) ?? [];
   const otherScenes = doc.storyboard?.scenes.filter((s) => !scenes.has(s.id)) ?? [];
@@ -141,6 +154,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
     },
     timeline: {
       ...doc.timeline,
+      picture: (doc.timeline.picture ?? []).filter((e) => !touches(e)),
       tracks: doc.timeline.tracks.map((t) => ({
         ...t,
         clips: (t.clips as Clip[])

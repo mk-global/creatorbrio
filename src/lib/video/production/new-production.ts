@@ -34,6 +34,9 @@ export const STUDIO_TRACKS = {
   beside: "t-beside",
 } as const;
 
+/** What the brand background automatic production lays under title cards is listed as among a production's media. */
+export const BACKGROUND_LABEL = "Brand background";
+
 /**
  * The longest YouTube video a person may ask for, in seconds (#558): half
  * an hour (#586). Raise it only once a longer script has been written for real. Every bound and message follows from this figure.

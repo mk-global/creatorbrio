@@ -25,6 +25,10 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
+import type { PictureEdit } from "@/types/picture";
+import { editsOn, followSplit, followTrim } from "@/lib/video/picture/follow";
+import { isPlainObject } from "../primitives";
+import { canonicalJson } from "./realization";
 import { splitFraming, stretchFraming } from "../framing";
 import { framesToSourceSpanUs } from "../time";
 import { captionTexts } from "../caption-source";
@@ -44,6 +48,16 @@ export class OpFailure extends Error {
 const fail = (code: ChangeIssueCode, path: string, message: string): never => {
   throw new OpFailure(code, path, message);
 };
+
+/**
+ * The transitions and effects a person made that a new list would change or take away (#615): one of theirs stays only
+ * exactly as it was, whoever the list says it is by. Automatic production may do neither.
+ * `setPictureEdits` stamps each edit it makes or changes with the change set's actor, so what automatic production's
+ * director put there is `system`, not theirs, and stays its own to take away.
+ */
+export function personsEditsLost(stored: readonly PictureEdit[], next: readonly PictureEdit[]): PictureEdit[] {
+  return stored.filter((was) => was.by !== "system" && !next.some((edit) => isPlainObject(edit) && edit.id === was.id && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was)));
+}
 
 /** Scene lifecycle (spec 04 §3). Editing a scene's plan returns it to `proposed`. */
 export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
@@ -485,6 +499,18 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       clip.provenance = stamp(state);
       return;
     }
+    case "setPictureEdits": {
+      const stored = new Map((doc.timeline.picture ?? []).map((e) => [e.id, e]));
+      const { by } = state.changeSet;
+      const edits = op.edits.map((edit) => {
+        const was = isPlainObject(edit) ? stored.get(edit.id) : undefined;
+        return was && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was) ? was : { ...copy(edit), by };
+      });
+      if (by === "system" && personsEditsLost([...stored.values()], op.edits).length > 0) fail("forbidden", `${path}.edits`, "automatic production does not change a transition or effect that is a person's");
+      if (edits.length > 0) doc.timeline.picture = edits;
+      else delete doc.timeline.picture;
+      return;
+    }
     case "addMarker":
       doc.timeline.markers.push({ ...copy(op.marker), by: commenter(state.changeSet.by) });
       return;
@@ -523,6 +549,7 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
   const fps = state.draft.format.fps;
   const end = clip.start + clip.duration;
   const before = clip.duration;
+  const treated = editsOn(state.draft, clip.id);
   const speed = clip.kind === "video" || clip.kind === "audio" ? clip.speed ?? 1 : 1;
   if (op.edge === "in") {
     if (op.toFrame >= end) fail("invalid_op", `${path}.toFrame`, "the new start must be before the clip's end");
@@ -545,6 +572,7 @@ function trim(state: ApplyState, op: Extract<ProductionOp, { op: "trimClip" }>, 
   }
   // A still has no source time to lose: its motion plays over whatever length it is given (#513).
   if (clip.kind === "still" && clip.framing) clip.framing = stretchFraming(clip.framing, before, clip.duration);
+  if (clip.kind === "video" || clip.kind === "still") followTrim(state.draft, treated, clip, op.edge === "in" ? before - clip.duration : 0);
   fitToDuration(clip);
   clip.provenance = stamp(state);
   sortClips(track);
@@ -558,6 +586,7 @@ function split(state: ApplyState, op: Extract<ProductionOp, { op: "splitClip" }>
   const left = clip;
   const right = copy(clip) as Clip;
   const leftDuration = op.atFrame - clip.start;
+  const treated = editsOn(state.draft, clip.id);
 
   right.id = op.newClipId;
   right.start = op.atFrame;
@@ -588,6 +617,7 @@ function split(state: ApplyState, op: Extract<ProductionOp, { op: "splitClip" }>
   }
   fitToDuration(left);
   fitToDuration(right);
+  if ((left.kind === "video" || left.kind === "still") && (right.kind === "video" || right.kind === "still")) followSplit(state.draft, treated, left, right);
   left.provenance = stamp(state);
   right.provenance = stamp(state);
   (track.clips as Clip[]).push(right);

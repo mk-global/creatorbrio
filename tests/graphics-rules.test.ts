@@ -12,7 +12,7 @@ import { readMotionGraphic } from "@/lib/video/motion/design";
 import type { LibraryGraphic, MotionCategory } from "@/lib/video/motion/library-types";
 import { drawnBox, drawnWords, keepsTo, wordArea } from "@/lib/video/motion/measure";
 import { STARTERS } from "@/lib/video/motion/starters";
-import { REFERENCE, type FieldInput, type Layer, type MotionDesign, type MotionInput, type MotionValues } from "@/lib/video/motion/types";
+import { OWN_GROUND, REFERENCE, type FieldInput, type Layer, type MotionDesign, type MotionInput, type MotionValues } from "@/lib/video/motion/types";
 
 const WIDE = { ...REFERENCE.wide, fps: 30 as const };
 const TALL = { ...REFERENCE.tall, fps: 30 as const };
@@ -673,6 +673,40 @@ describe("what is offered (F1 to F8)", () => {
     const veil = one("veil", {}, starter("lower-third"));
     veil.content.design.layers.unshift({ type: "rect", bleed: true, fill: "#ffffff/70" });
     expect(ids([dim, brief, held, veil])).toEqual(["held"]);
+  });
+
+  it("offers one that cannot be read as it was made on a ground of its own or a little smaller, when the run may, and never changes what it says (#615)", () => {
+    const words = (id: string, rest: Partial<Layer>) => graphic(made([text("words", { default: "The boats" })], [{ ...WORDS, text: "{{words}}", ...rest } as Layer]), "title", { id });
+    // Pale words with nothing under them, over film.
+    const bare = words("bare", {});
+    bare.content.design.layers = bare.content.design.layers.filter((l) => l.type === "text");
+    const hopeless = words("hopeless", { tracks: [{ prop: "opacity", keys: [[0, 1], [0.1, 0]] }] });
+    const before = structuredClone([bare, hopeless]);
+    const without = ids([bare, hopeless]);
+    const suited = ids([bare, hopeless], { suits: true });
+    expect([without, suited]).toEqual([[], ["bare"]]);
+    expect([bare, hopeless]).toEqual(before);
+    for (const g of [bare]) {
+      const use = { graphic: g, values: { words: "Four boats" }, sources: { lines: ["Four boats came."], claims: [] }, format: WIDE, seconds: 6 };
+      expect(judgeGraphic(use).ok).toBe(false);
+      const judged = judgeGraphic({ ...use, suits: true });
+      if (!judged.ok) throw new Error(judged.why);
+      expect(judged.graphic.values).toEqual({ words: "Four boats" });
+      expect(judged.graphic.design.layers[0].name).toBe(OWN_GROUND);
+      // What its sources do not say is refused as ever.
+      expect(judgeGraphic({ ...use, values: { words: "Nine boats" }, suits: true })).toMatchObject({ ok: false, rule: 9 });
+    }
+  });
+
+  it("reads of a large library those that answer the script, with some of every kind, and not the newest (#615)", () => {
+    const library = Array.from({ length: 90 }, (_, i) => one(`g${String(i).padStart(2, "0")}`, { updatedAt: `2026-12-${String(30 - Math.floor(i / 4)).padStart(2, "0")}T00:00:00.000Z`, category: i % 9 === 0 ? "timeline" : "title", name: i === 88 ? "Ledger of tides" : `Plain ${i}`, editorial: { ...starter("statistic").editorial!, purpose: i === 88 ? "Shows a tide table filling, hour by hour." : "Shows a thing.", useWhen: i === 88 ? "The tides are counted." : "A thing is shown." } }));
+    const newest = ids(library);
+    expect(newest).toHaveLength(40);
+    expect(newest).not.toContain("g88");
+    const asked = ids(library, { about: "At night the tide comes in, and the tides were written down hour by hour." });
+    expect(asked).toHaveLength(40);
+    expect(asked).toContain("g88");
+    expect(asked.filter((id) => library.find((g) => g.id === id)!.category === "timeline").length).toBeGreaterThan(3);
   });
 
   it("leaves a damaged one out alone", () => {

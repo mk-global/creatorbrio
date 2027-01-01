@@ -102,6 +102,7 @@ export const SYSTEM_OPS: ReadonlySet<ProductionOp["op"]> = new Set<ProductionOp[
   "setClipTransition",
   "setGraphicParams",
   "setClipScene",
+  "setPictureEdits",
   "setStage",
   "setSceneStatus",
   "setSceneRealization",

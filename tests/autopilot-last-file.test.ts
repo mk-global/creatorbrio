@@ -17,15 +17,19 @@ vi.mock("@/lib/video/media/facts", async (importOriginal) => {
 
 import type { DraftLook } from "@/lib/video/assistant/editor";
 import type { DraftReview } from "@/lib/video/assistant/types";
+import { fingerprint } from "@/lib/video/autopilot/fingerprint";
 import type { LastFact } from "@/lib/video/autopilot/last-file";
 import { Ledger } from "@/lib/video/autopilot/ledger";
 import { Pass, type PassDeps } from "@/lib/video/autopilot/pass";
+import type { AttemptRecord } from "@/lib/video/autopilot/types";
 import { DEFAULT_ROUTES, ModelRuntime } from "@/lib/video/autopilot/runtime";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { starterOf } from "@/lib/video/picture/starters";
+import type { TransitionRecipe } from "@/types/picture";
 import type { Production } from "@/types/production";
 import type { LibrarySnapshot } from "@/types/source-library";
 import type { MediaUnderstanding } from "@/types/understanding";
@@ -81,6 +85,8 @@ let ws: AutopilotWorkspace;
 let looks: DraftLook[];
 let told: string[][];
 let measured: number;
+/** The report of every pass of the run, in order. */
+let reports: Array<Awaited<ReturnType<Pass["execute"]>>["report"]>;
 const answer = (role: string, value: unknown) => writeFile(path.join(ws.fakeDir, `output-${role}.json`), JSON.stringify(value));
 const ledger = () => new Ledger(path.join(ws.workdir, "video"), ID, "test-instance");
 async function doc(): Promise<Production> {
@@ -94,7 +100,7 @@ const rendered = async () => (await ws.renders.list(ID)).reverse().map((j) => (j
 beforeEach(async () => {
   ws = await autopilotWorkspace();
   cli.path = ws.claudePath;
-  [looks, told, measured] = [[], [], 0];
+  [looks, told, measured, reports] = [[], [], 0, []];
   await answer("researcher", RESEARCH);
   await answer("director", SCRIPT);
   await answer("footage-search", SEARCH);
@@ -123,12 +129,20 @@ const pauses = (ms: number) => async (look: DraftLook): Promise<DraftReview> => 
   return { ...nothing, changed: ["A pause"] };
 };
 /** Runs until the run says it is done, as the controller does. */
-async function made({ said = [], facts = () => [], craft = true, capUsd = 40 }: { capUsd?: number; said?: Array<(look: DraftLook) => Promise<DraftReview>>; facts?: (doc: Production) => LastFact[]; craft?: boolean } = {}) {
+async function made({ said = [], facts = () => [], craft = true, directs = false, spent, capUsd = 40 }: { capUsd?: number; directs?: boolean; /** The cut was sent to be directed as often as it may be. */ spent?: true; said?: Array<(look: DraftLook) => Promise<DraftReview>>; facts?: (doc: Production) => LastFact[]; craft?: boolean } = {}) {
   const l = ledger();
   const first = l.newRun(capUsd, AT, 100_000);
   first.pipeline = "narrated";
   first.watches = true;
+  if (directs) first.directs = true;
   first.source = { collectionId: COLLECTION, choosesFootage: true, ...(craft ? { craft: true as const } : {}) };
+  if (spent) {
+    const list = l.listAttempts.bind(l);
+    l.listAttempts = async () => {
+      const fp = fingerprint({ kind: "direct", unit: ID, inputs: { cut: String((await doc()).revision) } });
+      return [...(await list()), ...[1, 2, 3].map((i): AttemptRecord => ({ attemptId: `cut-short-${i}`, role: "director", model: "stand-in", effort: "high", capUsd: 0, costUsd: null, status: "uncertain", fingerprint: fp.fingerprint, startedAt: AT, endedAt: AT }) as AttemptRecord)];
+    };
+  }
   const real = new ModelRuntime(DEFAULT_ROUTES);
   const engine = new StandInNarrationEngine({ plan: "creator" });
   const deps: PassDeps = {
@@ -144,6 +158,7 @@ async function made({ said = [], facts = () => [], craft = true, capUsd = 40 }: 
   for (let i = 0, run = first; ; i++) {
     if (i > 8) throw new Error("it never ends");
     const done = await new Pass(deps, run, ID, "test").execute();
+    reports.push(done.report);
     if (!done.again) return done;
     run = done.run;
   }
@@ -158,7 +173,7 @@ describe("the end of a run that is watched (#603)", { timeout: 120_000 }, () => 
     expect(looks).toHaveLength(1);
     const [draft, video] = (await ws.renders.list(ID)).reverse();
     expect(looks[0].file).toBe(ws.renders.filePath(ID, draft.renderId, "video.mp4"));
-    expect([looks[0].file.includes(video.renderId), looks[0].limits]).toEqual([false, { callMs: 600_000 }]);
+    expect([looks[0].file!.includes(video.renderId), looks[0].limits]).toEqual([false, { callMs: 600_000 }]);
     expect(report.findings.filter((f) => f.code === "watched_open").map((f) => [f.severity, f.sceneId, f.message])).toEqual([["info", "scene-2", fact.message]]);
     expect(told).toEqual([[fact.message]]);
     // It holds nothing: the video is finished.
@@ -214,5 +229,67 @@ describe("the end of a run that is watched (#603)", { timeout: 120_000 }, () => 
   it("leaves a change alone that found the fault there, and one that could not be bettered is not tried twice", async () => {
     const { run } = await made({ said: [pauses(500), pauses(900), pauses(1_600)], facts: (d) => joined(d, 0) });
     expect([await rendered(), await lasts(), run.draft!.last]).toEqual([["draft", "draft", "draft", "video"], 1_600, undefined]);
+  });
+});
+
+describe("a run that directs its cut (#615)", () => {
+  const dissolve = starterOf("starter-dissolve")!;
+  const directed = async (look: DraftLook): Promise<DraftReview> => {
+    const at = await doc();
+    const into = at.storyboard!.scenes[1].id;
+    expect(await look.commit({ id: "cs-direct", baseRevision: at.revision, summary: "A dissolve", scenes: [], ops: [{ op: "setPictureEdits", edits: [{ id: "look-1", kind: "transition", into: { scene: into }, recipe: dissolve.recipe as TransitionRecipe, by: "system", why: "Time passes" }] }] })).toBe("applied");
+    return { ...nothing, changed: ["Dissolve"] };
+  };
+
+  it("has it directed once, whole and before anything is rendered, and everything after sees what was decided", async () => {
+    const { run, report } = await made({ directs: true, said: [directed] });
+    expect(run.state, run.reason ?? "").toBe("idle");
+    // The cut first, from what is written of it; then the draft, with the transition in it.
+    expect(looks.map((l) => l.file === null)).toEqual([true, false]);
+    expect(run.directed).toEqual({ changed: 1 });
+    expect(await rendered()).toEqual(["draft", "video"]);
+    expect((await doc()).timeline.picture).toMatchObject([{ id: "look-1", by: "system", why: "Time passes" }]);
+    expect(report.findings.filter((f) => f.code === "not_directed")).toEqual([]);
+  });
+
+  it("makes the video as it is cut when it could not be directed, and says so", async () => {
+    const { run, report } = await made({ directs: true, said: [async () => ({ ...nothing, failed: "Claude did not answer." })] });
+    expect([run.state, run.directed]).toEqual(["idle", { changed: 0, failed: "Claude did not answer" }]);
+    expect(await rendered()).toEqual(["draft", "video"]);
+    expect((await doc()).timeline.picture ?? []).toEqual([]);
+    expect(report.steps.some((s) => s.kind === "direct")).toBe(false);
+    // The report the person reads is a later pass's than the one that tried: it says so too, once.
+    expect(report.findings.filter((f) => f.code === "not_directed").map((f) => f.message)).toEqual([expect.stringContaining("Claude did not answer")]);
+    expect(reports.length).toBeGreaterThan(1);
+    expect(reports.map((r) => r.findings.filter((f) => f.code === "not_directed").length)).toEqual(reports.map(() => 1));
+  });
+
+  it("says that a direction was not stored where the engine refused it, and never that the cut stands", async () => {
+    const refused = async (look: DraftLook): Promise<DraftReview> => {
+      const at = await doc();
+      // Something automatic production may not do, as changing what the creator made would be.
+      expect(await look.commit({ id: "cs-direct", baseRevision: at.revision, summary: "A lock", scenes: [], ops: [{ op: "setSceneStatus", sceneId: at.storyboard!.scenes[1].id, status: "locked" }] })).toBe("refused");
+      return nothing;
+    };
+    const { run, report } = await made({ directs: true, said: [refused] });
+    expect([run.state, run.directed]).toEqual(["idle", { changed: 0, failed: "what was chosen could not be stored" }]);
+    expect(await rendered()).toEqual(["draft", "video"]);
+    expect(report.findings.filter((f) => f.code === "not_directed").map((f) => f.message)).toEqual([expect.stringContaining("could not be stored")]);
+    const steps = reports.flatMap((r) => r.steps);
+    expect(steps.filter((s) => s.kind === "direct").map((s) => [s.outcome, s.why])).toEqual([["failed", "what was chosen could not be stored"]]);
+    // The look at the draft that follows in the same pass is not told the refusal as its own.
+    expect(steps.filter((s) => s.kind === "watch-draft").map((s) => s.why)).toEqual(["nothing to change"]);
+  });
+
+  it("is not held up for ever by a direction that was cut short every time", async () => {
+    // A server that ends in the middle leaves its call counted: three of them, and the video is made without one.
+    const { run } = await made({ directs: true, spent: true });
+    expect([run.state, run.reason, run.directed]).toEqual(["idle", null, { changed: 0, failed: "it could not be done, after several tries" }]);
+    expect(looks.every((l) => l.file !== null)).toBe(true);
+  });
+
+  it("never directs a video started before", async () => {
+    const { run } = await made();
+    expect([run.directed, looks.every((l) => l.file !== null)]).toEqual([undefined, true]);
   });
 });

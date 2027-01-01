@@ -66,6 +66,8 @@ export interface SceneShown {
   backgroundId: string;
   /** Who can be named over the film and when each is seen alone (#602): a label with one of these names goes with the shot that shows them. Absent where names go with their lines. */
   people?: PeopleSeen;
+  /** The graphics are the only pictures (#615): one that fills the canvas stays until the next line begins, so that a plain background never shows between two. */
+  stay?: true;
 }
 
 /** The people of the films a scene shows, by name, and the times one of them is alone on screen. */
@@ -75,6 +77,8 @@ export interface PeopleSeen {
 }
 /** The kinds of graphic that say who is seen, when they leave the film in view. */
 const NAMES: readonly string[] = ["lower-third", "character"];
+/** A plain background seen for less than this between two graphics reads as a flash, in seconds (#615). */
+const FLASH = 3;
 /** How long after its lines a name still introduces somebody, in seconds. Later the viewer knows who it is. */
 const INTRODUCES = 6;
 
@@ -165,7 +169,7 @@ function linesOf({ entry }: ShownGraphic, said: SceneShown["said"]): [number, nu
 }
 
 /** When a graphic is wanted, and how long, as it was chosen: how a person changed its look or words moves nothing. Null when its lines are not narrated in the scene, and for a name nobody is seen alone under for long enough soon after it is said. */
-function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas }, people }: Pick<SceneShown, "said" | "format" | "people">): Wanted | null {
+function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas }, people, stay, frames }: Pick<SceneShown, "said" | "format" | "people" | "stay"> & { frames?: number }): Wanted | null {
   const { entry } = shown;
   const { graphic } = entry;
   const lines = linesOf(shown, said);
@@ -186,11 +190,13 @@ function wantedAt(shown: ShownGraphic, { said, format: { fps, ...canvas }, peopl
   }
   // Never too short to be read, unless the person made it so.
   const least = duration === undefined ? shortest : Math.max(Math.ceil(MOTION_LIMITS.duration.min * fps), Math.min(duration, shortest));
+  const own = Math.round((design.duration / speed) * fps);
+  const stays = stay && coverage(graphic, { durationFrames: own, fps, canvas }) ? Math.min((said[last + 1]?.from ?? frames ?? said[last].to) - at, MOTION_LIMITS.duration.max * fps) : 0;
   return {
     shown,
     at,
     start: Math.max(0, at + (offset ?? 0)),
-    length: Math.max(least, duration ?? Math.min(said[last].to - from, Math.round((design.duration / speed) * fps))),
+    length: Math.max(least, duration ?? Math.max(stays, Math.min(said[last].to - from, own))),
     least,
     earliest: offset === undefined ? from : 0,
     theirs: entry.changed !== undefined,
@@ -280,7 +286,16 @@ export function placeGraphics(shown: readonly ShownGraphic[], scene: SceneShown)
       else if ("why" in over) left.push({ name: graphic.from?.name ?? "without a name", why: over.why });
     }
   }
-  return { placed: placed.sort((a, b) => a.start - b.start), left };
+  placed.sort((a, b) => a.start - b.start);
+  if (scene.stay) {
+    // One that begins a little into its line follows the one before it directly.
+    for (const [i, next] of placed.slice(1).entries()) {
+      const gap = next.start - placed[i].start - placed[i].duration;
+      const untouched = wanted.some((w) => w.shown.entry.id === placed[i].id && !w.theirs);
+      if (untouched && gap > 0 && gap <= FLASH * scene.format.fps && coverage(placed[i].graphic, { durationFrames: placed[i].duration, fps: scene.format.fps, canvas: scene.format })) placed[i].duration += gap;
+    }
+  }
+  return { placed, left };
 }
 
 /** What is said of a graphic that has no place in its scene now. */
