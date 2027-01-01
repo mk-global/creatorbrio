@@ -20,7 +20,7 @@ What follows from it is [#630](https://github.com/mk-global/creatorbrio/issues/6
 2. **One Claude, with the application as its memory and its hands.** One lasting conversation for each project, one index over everything kept, a few tools, and a folder of its own with a confined shell.
 3. **Do not build an agent framework.** The installed Claude CLI already has the loop, sessions, context management, a shell and its sandbox.
 4. **Begin with the connection and not with a chat.** Let the person's own Claude find, open and save everything CreatorBrio keeps ([#630](https://github.com/mk-global/creatorbrio/issues/630)). It is the smallest step that is useful the same day, and it tests whether an own chat is needed at all.
-5. **Delete only what has been replaced and used.** About 32,000 of 139,000 lines of source could go, in four steps.
+5. **Delete only what has been replaced and used.** About 32,000 of 139,000 lines of source could go, in four steps, and roughly 20,000 net of what replaces them.
 
 ## What CreatorBrio is today
 
@@ -33,7 +33,8 @@ The project record has a field for the session, which no screen ever fills.
 
 All others begin with nothing, get what code chose to send, answer in a prescribed form and forget.
 In automatic production, no call that plans, writes or chooses footage is shown a picture.
-No store knows of the others, and nothing searches across them.
+Some parts read one or two others: the video assistant is given the creative library, and the thumbnail maker reads videos and footage.
+Nothing knows of all of them or searches across them, and the slide designer knows of none.
 
 So it is several good libraries and editors, with a separate small Claude locked into each step between them.
 
@@ -59,13 +60,13 @@ The last row is why the application is worth having, and the others are why it i
 | Editing by conversation | Undo, preview, a real timeline | A list of 28 actions, and memory of eight turns. Position, colour and type are not on the list |
 | Applying a brand | Kept once | The slide designer gets colours, fonts and style words. The brand's playbook and lessons never reach it |
 | A carousel | Preview, versions, export | A planner that cannot see the conversation runs before the designer, and decides the number of slides |
-| Finding earlier work | Each library has its own list | There is no search across them, and no part tells Claude that the others exist |
+| Finding earlier work | Each library has its own list | There is no search across them. Each part shows Claude one or two others at most |
 
 ### The film of #620
 
 One session made a film from the brief of an automatic one, and the founder calls it the stronger result.
 **Supported:** it had a first version after 17 minutes against 63, and its last after 40 minutes against more than five hours.
-It used about 75 calls against 97, it looked at pictures before choosing them, it changed its argument after a fresh reader objected, and it wrote its own tools, about 850 lines.
+It used about 75 calls, and 15 more by its reader, against 97, it looked at pictures before choosing them, it changed its argument after a fresh reader objected, and it wrote its own tools, about 850 lines.
 **Not supported:** that it is better for viewers, or that it would happen again.
 It is one film, its maker had read the automatic script first, and more of it is the programme's own dialogue.
 Both films rest on the same index of the footage: without that, neither exists.
@@ -96,21 +97,21 @@ This is what matters, grouped by what a restriction is for.
 |---|---|---|
 | The fixed order of steps, and calls that start cold | Nobody owns the result; later insight cannot change earlier work | One session |
 | A separate planner before the slide designer; exactly eight slides when none are named; a stated count that binds; no answer without a design | A question becomes a design; "the 3 slides from my talk" makes three | The designer plans. The brief stays as the project's notes |
-| One planned picture that fails stops all slides; a plan with one mistake is thrown away | "Send the same message again" | The mistake goes back to Claude |
+| One planned picture that fails stops all slides when the plan marks it as required; a plan with one mistake is thrown away | "Send the same message again" | The mistake goes back to Claude |
 | An address from another platform ends the whole request | Nothing is tried | The request goes to Claude, which does what it can and asks for the file |
-| A repair may only reword or take out the named lines; no script is rewritten whole | Weak structure stays | Claude changes what it wants, and a person's lines stay protected |
+| A repair of a finished script may only reword or take out the named lines; only a draft can be rewritten whole, once | Weak structure stays | Claude changes what it wants, and a person's lines stay protected |
 | Code merges short shots, puts in film nobody chose, moves or drops a shot, and takes the first search result when a choice failed | The cut is not what was chosen, and nobody is told | Report it, and let Claude decide |
 | Films are left out as unfit, and refusals come back as counts | Claude does not know what it was not shown | Give the full reason |
-| Found techniques are ranked by code, a pattern needs two examples, unknown kinds are dropped | Good single examples are lost | Claude judges, and keeps its own words |
+| Found techniques are ranked by code, a pattern is written up only from two examples, unknown kinds are dropped | A good single example is kept, but not made usable | Claude judges, and keeps its own words |
 | A provider key for one feature blocks the slide designer | Setting up a voice ends carousels | Goes with the unconfined shell |
 | Pictures are reduced to fit 1080 by 1080 on upload | A tall photograph loses almost half its width | Keep the original |
-| The slide designer cannot see its slides | It cannot judge them | A look at any item as a picture |
+| The slide designer is given no picture of its slides (the record of #620 says otherwise; the code gives it none) | It cannot judge them | A look at any item as a picture |
 
 ### Taste written as law: make it advice
 
 Opening words, type sizes and two fonts for slides; number of chapters, lines and words a quotation must have; the place of the counter-argument; the narrator's manner of speaking; shots every three seconds; fixed sound levels; thumbnails without arrows or with at most four words; how fast a graphic may enter.
 Each was a fair lesson from one piece of work.
-As a rule in code it gives every brand the same voice.
+Some are checks in code and others are standing instructions, a few with an exception, and both push every brand towards the same voice.
 They belong in notes that Claude reads when it wants them and a person can edit, and in the brand's own rules.
 
 ### Numbers: make them settings, or let them go
@@ -121,7 +122,7 @@ Most others were the size of what one call could hold, and go with that call.
 
 ### Tests
 
-*Measured:* about 27,000 lines of tests exist only for the workflows below, two files of them only to keep old prompts from changing.
+*Measured:* about 27,000 lines of tests are mainly about the workflows below, counted by what each file imports, two files of them only to keep old prompts from changing.
 They go with what they test.
 Before that, the cases on spending, crash recovery and who may start something are carried over.
 
@@ -139,7 +140,7 @@ flowchart LR
     A --> M[Render, measure, media jobs]
 ```
 
-- **Claude** is the installed CLI on the person's plan, started and resumed by the server, as #622 does it in about 400 lines. The Agent SDK runs the same program. It is worth a change only when its finer control is needed.
+- **Claude** is the installed CLI on the person's plan, started and resumed by the server, as #622 does it: about 350 lines to launch it and connect its tools, and about 750 more to run, stop, resume and recover it. The Agent SDK runs the same program. It is worth a change only when its finer control is needed.
 - **Tools** do and measure, and do not decide: `find`, `open`, `look`, `save`, `history`, `restore`, `check`, `render`, `read page`, `bring in`, `ask`. Special ones, such as the timeline's, are loaded when they are wanted.
 - **Checks** answer with what they measured. Claude corrects it or says why not.
 - **Long work**, such as describing a season of footage, stays a background job that Claude starts and the server finishes.
@@ -163,7 +164,7 @@ Lines of source, by file; upper bounds, because a file holds more than one thing
 
 | | What | Lines |
 |---|---|---|
-| **Keep** | Media registry and footage index, with search | about 7,500 |
+| **Keep** | Media registry and footage index, with search | about 10,300 |
 | | Production model, change sets, store and API | 9,255 |
 | | Rendering, capabilities, picture effects, narration | 12,168 |
 | | Layout, sound and measuring now inside automatic production and the assistant | 9,270 |
@@ -177,6 +178,8 @@ Lines of source, by file; upper bounds, because a file holds more than one thing
 | **Do not add** | Agent roles, a plugin system, a second store, a database server | |
 
 Together about 32,000 lines of source, or 23%, and about 27,000 of tests, or 21%.
+That is before what replaces them: #622 alone adds about 7,900, so the net saving is, *judged*, nearer 20,000.
+The counts are of whole files: in `src/lib/video/autopilot` and `src/lib/video/assistant` without layout, sound, measuring and the list of changes; the parts of `library`, `motion` and `thumbnails` under `src/lib/video` that call Claude in a fixed order; and the planner, creative run and chat route of the slides.
 The saving is not chiefly in size: about sixty places where code decides what Claude may know become one.
 *Judged:* built new today, the application would have about half its present source, nearly all of it from the rows to keep.
 That is not a reason to build it new.
@@ -186,8 +189,10 @@ It is finished and must never be made again because of a version number.
 
 ## Experiments
 
-With CLI and SDK 2.1.358, Claude Opus 5.6 at medium effort, on the person's plan, without paid usage.
+With CLI 2.1.358 and Agent SDK 0.3.358, which carries the same program, Claude Opus 5.6 at medium effort, on the person's plan, without paid usage.
 The neutral data is a shop's box labels.
+The workspace had a page of instructions, as the product would: search first, keep what the person changed, and write a missing tool after looking for an earlier one.
+So the results show that Claude does this when told once, and not that it would untold.
 Everything together used US$3.70 at API prices.
 
 | Question | What was done | Result |
@@ -203,6 +208,8 @@ Everything together used US$3.70 at API prices.
 | Can it edit a timeline two people work on? | Six random timelines with a person's trim, held picture, removed caption and own clip. Make a line longer, swap two, add one | 6 of 6 passed all nine checks, with one or two edits each |
 
 **What they do not show.** That creative work made this way is good, how a conversation of days holds up, whether hostile text could misuse the tools, or editing at the size of a real video.
+The timeline experiment had no pictures timed to words, no take cut in two, no quotation beside a held picture, and no replacement of every take by one of another length.
+Those have to be measured, on 15 minutes or more, before anything rests on it.
 Whether the four answers were the best ones was not scored.
 
 **A correction on the way.** In the first try the shell did write outside its folder.
@@ -214,7 +221,8 @@ The project folders must not be there, or that place must be denied by name, as 
 By its own account, four audit rounds of #622 in a row found their serious faults in one place: laying a part of the video again and putting the person's changes back into it.
 In the experiment Claude edited the clips themselves, and the server only calculated and refused what cannot be.
 *Judged:* a part should be laid as a whole only while nobody else has touched it, and after that be edited clip by clip.
-That session has been told, and it is for it and the founder to decide.
+That session keeps its design for #622, whose repair was already written, and records this as the next simplification.
+If its last audit finds serious faults there again, it will put the choice to the founder.
 
 ## Security without a cage
 
@@ -249,7 +257,7 @@ Each step is useful alone, and each has a reason to stop.
 | 4 | Delete what was replaced, one area at a time, automatic production last ([#624](https://github.com/mk-global/creatorbrio/issues/624)) | Less to go wrong | An older project would no longer open | 2 to 3 hours an area |
 
 The times are estimates for a Claude session with this repository's tests, audits and reviews, which take most of it.
-They rest on #622, about 7,900 lines of source built and audited three times within a day.
+They rest on #622, about 7,900 lines of source built and audited four times within about a day.
 The founder's own time to try each step comes on top, and decides the pace.
 
 **Cost.** *Measured:* US$0.07 to 0.60 at API prices for each small task here; *read:* up to US$14 for the film of #620.
@@ -277,7 +285,7 @@ If that turns out to be enough, it is the product, and steps 2 and 3 should not 
 
 - The audit read the code by area. Parts of the video controller, the rendering internals and most screens were not read line by line. ([#629](https://github.com/mk-global/creatorbrio/issues/629))
 - The lines that can go are counted by file and are upper bounds. ([#624](https://github.com/mk-global/creatorbrio/issues/624))
-- How the founder gives a reference from another platform to Claude directly was not seen. This computer has a general downloader that the application does not use, and that may be how. Whether CreatorBrio may use one is the founder's decision, because platforms forbid it. ([#619](https://github.com/mk-global/creatorbrio/issues/619))
+- How the founder gives a reference from another platform to Claude directly was not seen. The [decision register](../../roadmap/content-platform/DECISION-REGISTER.md) proposes no downloaders (TD-08), and nothing here argues for changing that. ([#619](https://github.com/mk-global/creatorbrio/issues/619))
 - The tools were not tested against hostile text. ([#630](https://github.com/mk-global/creatorbrio/issues/630))
 - No film made with #622 exists yet. ([#621](https://github.com/mk-global/creatorbrio/issues/621))
 
@@ -287,7 +295,7 @@ If that turns out to be enough, it is the product, and steps 2 and 3 should not 
 - **Only giving today's calls more permissions.** They would still start cold, and own nothing.
 - **Several Claudes with roles.** That is today's design in another form.
 - **Anthropic's hosted agents.** The footage, the drive and the renderer are on this computer, and hosted agents are paid for as API use.
-- **Showing CreatorBrio inside Claude's own app.** Widgets there [exist](https://claude.com/docs/connectors/building/mcp-apps/getting-started), and a timeline editor does not fit in one. The tools of step 1 would serve it later at no extra cost.
+- **Showing CreatorBrio inside Claude's own app.** Widgets there [exist](https://claude.com/docs/connectors/building/mcp-apps/getting-started), and can be large or hold a whole editor. As read, holding an existing editor needs a connector reachable from the internet, and CreatorBrio answers only on this computer. It was not tried. The tools of step 1 would serve it later.
 
 ## Left out of this record
 
