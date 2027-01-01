@@ -703,6 +703,7 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
     expect(await page.$$eval('[role="alert"]', (els) => els.map((e) => e.textContent).filter(Boolean))).toEqual([]);
     expect(await page.$eval('section[aria-labelledby="one-piece"]', (e) => e.textContent)).toContain("The chat in the carousel editor is paused");
     await settled(page, "/settings");
+    await page.waitForFunction(() => document.body.innerText.includes("Conversations with Claude do not run on it: ask there instead."), { timeout: 10_000 });
     await page.waitForFunction(() => document.body.innerText.includes("Editor chat paused"), { timeout: 10_000 });
     const text = await page.evaluate(() => document.body.innerText);
     expect(text).toMatch(/Use the contained Design Agent,[\s\S]*cannot read those files/);

@@ -142,7 +142,7 @@ export default function Home() {
                 </Link>
               }
             >
-              {editorChatPaused} You can arrange, edit and export by hand, and ask Claude above for anything else.
+              {editorChatPaused} You can still open, arrange and export what you have, and ask Claude above for anything else.
             </PageNotice>
           </div>
         )}

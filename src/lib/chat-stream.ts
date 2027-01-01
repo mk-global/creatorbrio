@@ -82,6 +82,9 @@ export type BlockedCode = (typeof BLOCKED_CODES)[number];
 const BLOCKED_CODE_SET = new Set<string>(BLOCKED_CODES);
 const STAGE_SET = new Set<string>(CHAT_STAGES);
 
+/** Said where this chat refuses: a conversation with Claude does not run on the Design Agent (#640). */
+export const ASK_CLAUDE_INSTEAD = "You can ask Claude for this on the Claude page instead, which does not run on this agent.";
+
 /**
  * What the user is told for each failure. Diagnostics (stderr, paths, exit
  * codes) stay in the server log and never reach the stream.
@@ -110,11 +113,11 @@ export const CHAT_ERROR_MESSAGES: Record<ChatErrorCode, string> = {
   profile_setting_invalid:
     "The design agent's profile, CREATORBRIO_DESIGN_AGENT_PROFILE, is neither legacy nor contained. Nothing was changed; correct or remove it in .env.local, restart CreatorBrio and send your message again.",
   agent_unavailable:
-    "The contained design agent cannot run on this computer. Nothing was changed; ask Claude on the Claude page instead, or see Settings for what this chat needs.",
+    `The contained design agent cannot run on this computer. Nothing was changed; see Settings for what it needs. ${ASK_CLAUDE_INSTEAD}`,
   restart_required:
     "Node.js was updated on this computer while CreatorBrio was running, so CreatorBrio must be restarted before it can design again. Nothing was changed; stop CreatorBrio, start it again, then send your message again or select Continue.",
   legacy_with_provider_credentials:
-    `The default design agent cannot run while a provider key, such as ${PROVIDER_SECRET_ENV.join(" or ")}, is set, because it can read the files that key is kept in. Nothing was changed. Claude can do this on the Claude page, which a key does not affect. To keep the key and use this chat, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.`,
+    `The default design agent cannot run while a provider key, such as ${PROVIDER_SECRET_ENV.join(" or ")}, is set, because it can read the files that key is kept in. Nothing was changed. ${ASK_CLAUDE_INSTEAD} To keep the key and use this chat, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.`,
   session_not_found:
     "The previous conversation could not be resumed, so it has been reset. Send your message again, or select Continue, to carry on in a new conversation.",
   run_failed: "Something went wrong before the design started. Nothing was changed; send your message again.",
@@ -152,7 +155,8 @@ export function legacyWithProviderCredentialsMessage(found: {
   const readable = found.unreadable.length > 0 ? " Fix the file's permissions or contents, or remove it, so that it can be checked." : "";
   return (
     `${opening} ${outcome} ` +
-    "Claude can do this on the Claude page, which a key does not affect. To keep a key and use this chat, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. " +
+    `${ASK_CLAUDE_INSTEAD} ` +
+    "To keep a key and use this chat, use the contained design agent: set CREATORBRIO_DESIGN_AGENT_PROFILE=contained in .env.local, give it its separate sign-in as the README describes, restart CreatorBrio, then send your message again or select Continue. " +
     `Or remove the key from your environment and from the environment files in the app folder (${ENVIRONMENT_FILE_LIST}), restart CreatorBrio and send your message again.${readable}`
   );
 }

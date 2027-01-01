@@ -41,7 +41,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
       <>
         <p>
           A provider key, such as your ElevenLabs, Brave Search, Gemini or YouTube key, is set, and the default Design Agent, which answers the chat in the carousel editor, can read the files it is
-          kept in. So that chat is paused until you do one of these. Conversations with Claude are not affected: ask there instead.
+          kept in. So that chat is paused until you do one of these. Conversations with Claude do not run on it: ask there instead.
         </p>
         <div>
           <p>
@@ -58,7 +58,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   }
   if (status.profile !== "contained") {
     return status.profile === "invalid" ? (
-      <p>CREATORBRIO_DESIGN_AGENT_PROFILE in .env.local is neither legacy nor contained, so designs are refused until it is corrected.</p>
+      <p>CREATORBRIO_DESIGN_AGENT_PROFILE in .env.local is neither legacy nor contained, so the chat in the carousel editor is refused until it is corrected. Conversations with Claude do not run on it.</p>
     ) : (
       <p>The Design Agent runs with your own Claude Code configuration and without the sandbox. The contained profile is off by default, optional and not qualified.</p>
     );
@@ -66,7 +66,7 @@ function DesignAgentDetail({ status }: { status?: DesignAgentStatus }) {
   if (!status.available) {
     return (
       <>
-        <p>{status.reason} The chat in the carousel editor is unavailable until it is fixed. Conversations with Claude are not affected: ask there instead.</p>
+        <p>{status.reason} The chat in the carousel editor is unavailable until it is fixed. Conversations with Claude do not run on it: ask there instead.</p>
         <p>{status.guidance}</p>
       </>
     );

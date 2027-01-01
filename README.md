@@ -104,7 +104,8 @@ CreatorBrio is developed on macOS, and CI runs on Linux.
 Windows has code paths for starting the app but is not tested, and `/stop` does not work there.
 
 The contained Design Agent profile, which is off by default, opt-in and not qualified, has stricter requirements.
-It is also the only way to design while a provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
+It is also the only way to use the chat in the carousel editor while a provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
+Conversations with Claude do not run on it and go on.
 If it is ever activated, macOS is the first platform ([AD-48](docs/roadmap/content-platform/DECISION-REGISTER.md)).
 On Linux it runs with **bubblewrap and socat** installed (for example `sudo apt install bubblewrap socat`), but it is unsupported there, because Claude Code's sandbox leaves the shared temporary folders writable on Linux; Debian 12 is the only Linux it has been tested on.
 It is not available on native Windows or WSL2, which have not been tested.

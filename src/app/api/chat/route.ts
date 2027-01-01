@@ -13,6 +13,7 @@ import { resolveReferenceImages } from "@/lib/reference-images";
 import { dataErrorResponse } from "@/lib/api-errors";
 import { resolveAppOrigin } from "@/lib/request-origin";
 import {
+  ASK_CLAUDE_INSTEAD,
   CHAT_ERROR_MESSAGES,
   checkChatMessage,
   encodeChatEvent,
@@ -330,7 +331,7 @@ export async function POST(request: NextRequest) {
           const refusal = !profile.ok
             ? { code: "profile_setting_invalid" as const, message: CHAT_ERROR_MESSAGES.profile_setting_invalid }
             : ((await containedAvailability(claudePath).then((a) =>
-                a.available ? null : { code: "agent_unavailable" as const, message: `${a.reason} ${a.guidance} Nothing was changed.` }
+                a.available ? null : { code: "agent_unavailable" as const, message: `${a.reason} ${a.guidance} Nothing was changed. ${ASK_CLAUDE_INSTEAD}` }
               )) ?? (await sessionRefusal()));
           if (refusal) {
             console.warn("[chat] design run refused before it started", { carouselId: carouselId ?? null, stage: "design", failureCategory: refusal.code });
@@ -406,7 +407,7 @@ export async function POST(request: NextRequest) {
           const owner = await containedServerStatus();
           if (!owner.ok) {
             console.warn("[chat] contained design agent refused at launch: this server no longer owns the folders it would work in", { carouselId: carouselId ?? null, stage: "design", failureCategory: "agent_unavailable" });
-            fail("agent_unavailable", `${owner.reason} ${owner.guidance} The slides were not changed.`);
+            fail("agent_unavailable", `${owner.reason} ${owner.guidance} The slides were not changed. ${ASK_CLAUDE_INSTEAD}`);
             if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "failed");
             await endGeneration("not-started");
             send({ type: "done", sessionId: null });
@@ -439,7 +440,7 @@ export async function POST(request: NextRequest) {
               ...(err instanceof AgentWorkspaceError || err instanceof AgentSignInError || err instanceof ModelApiAddressError ? { detail: err.message } : {}),
             });
             // A sign-in token that went missing, or a model API setting that was changed, after the availability check says what to do, as that check would have (#246).
-            if (err instanceof AgentSignInError || err instanceof ModelApiAddressError) fail("agent_unavailable", `${err.reason} ${err.guidance} The slides were not changed.`);
+            if (err instanceof AgentSignInError || err instanceof ModelApiAddressError) fail("agent_unavailable", `${err.reason} ${err.guidance} The slides were not changed. ${ASK_CLAUDE_INSTEAD}`);
             else fail(gone ? "session_not_found" : "start_failed");
             if (creativeRun) await finishCreativeRun(carouselId!, creativeRun.runId, "failed");
             await endGeneration("not-started");
