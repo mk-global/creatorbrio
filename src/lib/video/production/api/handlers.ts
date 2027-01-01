@@ -92,6 +92,8 @@ export function apiContext(dataDir = path.resolve(/*turbopackIgnore: true*/ proc
       scenes.wake(mediaId);
       understanding.wake(mediaId);
     };
+    // A copy of its notes stays on this computer, for when its drive is away.
+    understanding.onMade = (mediaId) => void import("../../../workspace/film-notes").then((m) => m.keepNotes(apiContext(dataDir), mediaId)).catch((error) => console.error("[workspace] film_notes_not_copied", { mediaId, name: (error as Error)?.name }));
     scenes.wake();
     understanding.wake();
     // Loaded on the first render, so the browser and FFmpeg code stays out of every other route's module graph.

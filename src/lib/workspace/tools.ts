@@ -5,6 +5,7 @@
  * They do and measure; what to make, and whether it is good, is Claude's.
  */
 import { getBrandById } from "@/lib/brand";
+import { brandDisplayName } from "@/lib/brand-display";
 import { clock, isRecord, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { ANSWER_CHARS, inputOf, said, text, wordList, words, type Answer, type Tool } from "@/lib/claude-session/tool";
 import { readCollectionLibrary } from "@/lib/video/autopilot/controller";
@@ -12,8 +13,10 @@ import { CollectionStore } from "@/lib/video/media/collections";
 import { entriesOf } from "./history";
 import { workspaceIndex, type Found } from "./index-of";
 import { WORKSPACE } from "./kinds";
+import { brands } from "./kinds/brands";
 import { titleOf } from "./kinds/films";
 import { readPage } from "./page";
+import { whereIs } from "./places";
 import { history, named, restore, save, type Saved } from "./saving";
 import { idOf, KINDS, partsOf, type Desk, type Kind, type KindOf } from "./types";
 
@@ -134,7 +137,7 @@ const open: WorkspaceTool = {
     const made = from === 0 ? (await entriesOf(id)).at(-1) : undefined;
     const head = [
       `${id} "${opened.name}"`,
-      ...(state ? [`version ${state.version} (the base for a save)${state.brandId ? `, brand:${state.brandId}` : ", for every brand"}`] : []),
+      ...(state ? [`version ${state.version} (the base for a save)${state.brandId ? `, brand:${state.brandId} (guide with it gives its rules and lessons)` : ", for every brand"}`] : []),
       ...(made?.from.length ? [`made from ${made.from.join(", ")}`] : []),
     ];
     const rest = opened.text.length - from - part.length;
@@ -157,9 +160,15 @@ const look: WorkspaceTool = {
   },
 };
 
+/** Which brand a saved thing came under: some always have one, whatever was asked for. */
+async function under(brandId: string | null): Promise<string> {
+  const brand = brandId === null ? null : await getBrandById(brandId);
+  return brandId === null ? "for every brand" : `under brand:${brandId}${brand ? ` "${brandDisplayName(brand)}"` : ""}`;
+}
+
 const told = async (desk: Desk, kind: KindOf, { id, version, state, same }: Saved): Promise<string> => {
   const findings = (await kind.save?.findings?.(desk, state.content).catch(() => [])) ?? [];
-  return [same ? `${id} was like this already; nothing changed.` : `Saved ${id} "${state.name}", version ${version}. The person sees it in CreatorBrio now.`, ...(findings.length > 0 ? ["Measured in it:", ...findings] : [])].join("\n");
+  return [same ? `${id} was like this already; nothing changed.` : `Saved ${id} "${state.name}", version ${version}. It is ${await under(state.brandId)}; the person finds it in CreatorBrio under ${whereIs(kind.kind)}.`, ...(findings.length > 0 ? ["Measured in it:", ...findings] : [])].join("\n");
 };
 
 const saveTool: WorkspaceTool = {
@@ -255,7 +264,7 @@ const readPageTool: WorkspaceTool = {
 
 const guide: WorkspaceTool = {
   name: "guide",
-  description: "What kinds of things there are and how many, or, with a kind, how its content is written for save.",
+  description: "What kinds of things there are and how many, or, with a kind, how its content is written for save, with all that is settled for the brand it is for: its colours, type, rules and lessons.",
   input: inputOf({ kind: { type: "string", enum: [...KINDS] }, brand: words("The brand it will be for, when it is not the one being worked for.") }),
   doing: () => null,
   async run(desk, a) {
@@ -265,8 +274,11 @@ const guide: WorkspaceTool = {
     }
     const kind = kindOf(a.kind);
     if (!kind.save) return `${kind.what} It can be found${kind.look ? ", opened and looked at" : " and opened"}, and is not saved from here.`;
-    const brand = await brandOf(a.brand);
-    return `${kind.what}\n\n${await kind.save.guide(brand === undefined ? desk : { ...desk, brandId: brand })}`;
+    const named = await brandOf(a.brand);
+    const brandId = named === undefined ? desk.brandId : named;
+    const brand = brandId === null ? null : await brands.open(desk, brandId);
+    const rules = brand ? `\n\nThe brand it is for, "${brand.name}" (brand:${brandId}):\n${brand.text}` : "\n\nNo brand was named. When it is for one, ask again with that brand, for its colours, type, rules and lessons.";
+    return `${kind.what}\n\n${await kind.save.guide({ ...desk, brandId })}${rules}`;
   },
 };
 

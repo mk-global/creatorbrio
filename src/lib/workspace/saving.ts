@@ -6,7 +6,7 @@
  */
 import { Mutex } from "async-mutex";
 import { ToolRefusal, type Fields } from "@/lib/claude-session/read";
-import { entriesOf, note, stateOf, type Entry } from "./history";
+import { entriesOf, forget, note, stateOf, type Entry } from "./history";
 import { idOf, partsOf, Stale, type Desk, type KindOf, type Savable, type State } from "./types";
 
 /** What a stale save shows of the present content at most. */
@@ -86,8 +86,9 @@ export async function history(desk: Desk, kind: KindOf, own: string): Promise<{ 
   const now = await present(desk, kind, own);
   const id = idOf(kind.kind, own);
   const entries = await entriesOf(id);
-  const known = new Set(entries.map((e) => e.version));
-  const earlier = ((await savable(kind).earlier?.(desk, own)) ?? []).filter((e) => !known.has(e.version)).map(({ version, at, by, reason }): Entry => ({ version, at, by, reason, from: [] }));
+  // A version of its store is the beginning of the version it has here: "ver-…" of "ver-…-4f2a", "3" of "3.1-9c0e".
+  const known = (version: string) => entries.some((e) => e.version === version || e.version.startsWith(`${version}-`) || e.version.startsWith(`${version}.`));
+  const earlier = ((await savable(kind).earlier?.(desk, own)) ?? []).filter((e) => !known(e.version)).map(({ version, at, by, reason }): Entry => ({ version, at, by, reason, from: [] }));
   const all = [...earlier, ...entries].sort((a, b) => a.at.localeCompare(b.at));
   if (all.at(-1)?.version !== now.version) all.push({ version: now.version, at: "", by: entries.length > 0 ? "changed in the app" : "", reason: "", from: [] });
   return { now, entries: all };
@@ -101,6 +102,16 @@ export async function restore(desk: Desk, kind: KindOf, own: string, version: st
     const content = (await stateOf(id, version)) ?? (await savable(kind).earlier?.(desk, own))?.find((e) => e.version === version)?.content ?? null;
     if (content === null) throw new ToolRefusal(`There is no version "${version}" of ${id}. Ask for its history.`);
     return replace(desk, kind, own, now, content, { reason: reason || `Back to version ${version}`, from: [] });
+  });
+}
+
+/** The person deletes something the workspace itself keeps, with every version of it. Claude has no tool for this. */
+export async function remove(desk: Desk, kind: KindOf, own: string): Promise<void> {
+  const id = idOf(kind.kind, own);
+  await oneAtATime(id, async () => {
+    if (!kind.remove) throw new ToolRefusal(`A ${kind.kind} is not deleted from here.`);
+    if (!(await kind.remove(own))) throw new ToolRefusal("This is not there any more.");
+    await forget(id);
   });
 }
 

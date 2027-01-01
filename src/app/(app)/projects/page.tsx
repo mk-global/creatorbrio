@@ -7,6 +7,7 @@ import { useApp } from "@/components/app/AppContext";
 import { BrandsUnavailable, PageNotice } from "@/components/app/PageNotice";
 import { FormatTabs } from "@/components/library/FormatTabs";
 import { ProjectFrame } from "@/components/library/ProjectFrame";
+import { ProjectsSwitch } from "@/components/library/ProjectsSwitch";
 import { ProjectTile, SHEET_GRID } from "@/components/library/ProjectTile";
 import { useProjects } from "@/components/library/useLibrary";
 import { brandDisplayName } from "@/lib/brand-display";
@@ -53,6 +54,7 @@ export default function ProjectsPage() {
       <p className="mt-2 text-graphite">
         {scope === "brand" ? <>Everything made for {brandDisplayName(selectedBrand)}.</> : <>Everything, across all brands.</>}
       </p>
+      <ProjectsSwitch at="/projects" />
 
       <div className="mt-8 flex flex-col gap-3 lg:flex-row lg:items-center">
         <div className="relative flex-1 lg:max-w-[360px]">

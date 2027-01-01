@@ -187,6 +187,8 @@ interface KeptPart extends WatchedPart {
 
 export class Understandings {
   readonly enabled: boolean;
+  /** Called when a video was watched whole and what was understood of it is kept. */
+  onMade: ((mediaId: string) => void) | null = null;
   private readonly ledger: SceneSpendLedger;
   private readonly lock: SceneRunLock;
   private readonly caller: UnderstandingCaller;
@@ -595,6 +597,7 @@ export class Understandings {
       this.streak.clear();
       this.pauses = 0;
       this.log("understanding_made", { mediaId, moments: output.moments.length, parts: parts.length, corrected, costUsd: output.costUsd });
+      this.onMade?.(mediaId);
       return output.moments.length;
     } finally {
       await rm(scratch, { recursive: true, force: true }).catch(() => undefined);

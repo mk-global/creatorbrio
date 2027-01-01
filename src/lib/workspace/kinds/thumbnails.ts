@@ -1,18 +1,19 @@
 /** Thumbnails that were made, and what the Thumbnail Library learned. Their stores are in `src/lib/video/thumbnails/`. */
 import { isDeepStrictEqual } from "node:util";
 
-import { getBrandById } from "@/lib/brand";
 import { Reading, ToolRefusal, isRecord, type Fields } from "@/lib/claude-session/read";
 import { beginProject } from "@/lib/video/thumbnails/make/begin";
 import { CRAFT, describe, FORMAT } from "@/lib/video/thumbnails/make/compose";
 import { picturesIn, readDesign, type Design } from "@/lib/video/thumbnails/make/design";
 import { reader } from "@/lib/video/thumbnails/make/making";
+import { misread } from "@/lib/video/thumbnails/make/misread";
 import { fitWords, paint, PaintFailure } from "@/lib/video/thumbnails/make/paint";
 import { keepAsset, PictureFailure, takeFrom } from "@/lib/video/thumbnails/make/pictures";
 import { addVersion, currentOf, MAKE_LIMITS, type Asset, type Concept, type Part } from "@/lib/video/thumbnails/make/project";
 import { changeProject, listProjects, listTemplates, newId, readProject, type StoredProject } from "@/lib/video/thumbnails/make/store";
 import { all, keptPicture, NotInLibrary, resolved } from "@/lib/video/thumbnails/store";
 import { videoPicture } from "@/lib/video/thumbnails/youtube";
+import { imageTypeOf } from "@/lib/upload-files";
 import { one } from "../drawing";
 import { versionOf } from "../history";
 import { stampOf } from "../stamps";
@@ -41,8 +42,8 @@ async function conceptOf(own: string): Promise<{ project: StoredProject; concept
 }
 const EMPTY: Design = { ground: "#1b2230", layers: [] };
 const contentOf = (c: Concept): Content => ({ title: c.title, name: c.name, idea: c.idea, design: currentOf(c)?.design ?? EMPTY });
-/** Its design's version, its title and its words: a change to any is another state. */
-const versionOfConcept = (c: Concept): string => versionOf([c.current, c.title, c.name, c.idea]);
+/** Its design's version, and its title and words, which change without one: a change to any is another state. */
+const versionOfConcept = (c: Concept): string => `${c.current ?? "empty"}-${versionOf([c.title, c.name, c.idea]).slice(0, 8)}`;
 
 /** What a picture layer asks for, put in place of a picture: "picture:…", "film:…@12:34.5", "moment:…@2". */
 async function pictured(desk: Desk, kinds: ReadonlyMap<string, KindOf>, layers: unknown[], have: readonly Asset[]): Promise<{ layers: unknown[]; added: Asset[] }> {
@@ -91,9 +92,7 @@ function keepLocked(before: Design, next: Design): void {
 }
 
 const save = (kinds: ReadonlyMap<string, KindOf>): Savable<Content> => ({
-  async guide(desk) {
-    const wants = desk.brandId ? (await getBrandById(desk.brandId))?.thumbnails : undefined;
-    return `{ "title": "the video's title it stands beside", "name": "a few words for this one", "idea": "why somebody would click", "design": { ... }, "beside"?: "thumbnail:…" }
+  guide: async () => `{ "title": "the video's title it stands beside", "name": "a few words for this one", "idea": "why somebody would click", "design": { ... }, "beside"?: "thumbnail:…" }
 - "beside" puts a new one into the same project as another, as one more way to sell the same video.
 - To change one, give only what changes: a whole "design", or "edits": [ { "at": "design/layers/0/text", "to": "NEW" } ], where "to" is left out to take something away. A layer the person locked ("held") must stay as it is.
 - A picture layer's "picture" is an id of its own pictures, or something of the workspace: "picture:…", "film:…@12:34.5", "moment:…@2" for the second of its pictures. Beside it, "take": { "part": [x, y, w, h] in percent, "cut": true } takes only a part, or the subject without its background.
@@ -102,8 +101,7 @@ const save = (kinds: ReadonlyMap<string, KindOf>): Savable<Content> => ({
 
 ${FORMAT}
 
-${CRAFT}${wants ? `\n\nWhat the brand wants of its thumbnails: ${JSON.stringify(wants)}` : ""}`;
-  },
+${CRAFT}`,
   async state(_desk, own): Promise<State<Content> | null> {
     const found = await conceptOf(own);
     return found && { version: versionOfConcept(found.concept), name: found.concept.name || found.project.name, brandId: found.project.brandId, content: contentOf(found.concept) };
@@ -129,9 +127,11 @@ ${CRAFT}${wants ? `\n\nWhat the brand wants of its thumbnails: ${JSON.stringify(
     const have = project?.assets ?? [];
     const { layers, added } = await pictured(desk, kinds, design.layers, have);
     const known = new Set([...have.map((a) => a.id), ...added.map((a) => a.id), ...(was ? picturesIn(was.design) : [])]);
-    const read = readDesign({ ...design, layers }, known);
-    if (!read) throw new ToolRefusal("Nothing was saved. That is not a design.");
-    if (read.unusable > 0) throw new ToolRefusal(`Nothing was saved. ${read.unusable} of its layers cannot be drawn as they are: compare each with the format, and see that every picture it names is there.`);
+    const whole = { ...design, layers };
+    // The editor leaves out what it cannot use; Claude has to know, or it believes that what it asked for is there.
+    const wrong = misread(whole, known);
+    const read = readDesign(whole, known);
+    if (!read || wrong.length > 0) throw new ToolRefusal(`Nothing was saved. ${wrong.slice(0, 20).join("; ") || "That is not a design"}${wrong.length > 20 ? `; and ${wrong.length - 20} more places` : ""}.`);
     if (was) keepLocked(was.design, read.design);
     else for (const l of read.design.layers) delete l.held;
     return { ...words, design: read.design, ...(added.length > 0 ? { added } : {}), ...(asked ? { beside: asked } : {}) };
@@ -255,8 +255,10 @@ export const thumbnailExamples: KindOf = {
   async look(desk, id) {
     const t = (await all("references")).find((x) => x.id === id);
     const bytes = t && (t.videoId ? await videoPicture(t.videoId, desk.signal).catch(() => null) : await keptPicture(t.id).catch(() => null));
-    if (t && !bytes) throw new ToolRefusal("Its picture cannot be had just now.");
-    return bytes ? [await one(bytes)] : null;
+    if (!t) return null;
+    // It came from outside: a picture by its own bytes, or not decoded at all.
+    if (!bytes || !imageTypeOf(bytes)) throw new ToolRefusal("Its picture cannot be had just now.");
+    return [await one(bytes)];
   },
 };
 

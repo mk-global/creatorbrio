@@ -116,5 +116,12 @@ export const pictures = (kinds: ReadonlyMap<string, KindOf>): KindOf => {
       return bytes ? { bytes, name: p.name } : null;
     },
     save,
+    // Its file stays: a slide may show it.
+    remove: (id) =>
+      mutateData<{ items: KeptPicture[] }, boolean>(FILE, () => ({ items: [] }), (kept) => {
+        const before = kept.items.length;
+        kept.items = kept.items.filter((p) => p.id !== id);
+        return kept.items.length < before;
+      }),
   };
 };

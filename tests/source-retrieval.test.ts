@@ -6,7 +6,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { isPublicAddress, parseSourceUrl } from "@/lib/source-address";
-import { extractText, MAX_SOURCE_TEXT_CHARS } from "@/lib/source-text";
+import { extractText, linksOf, MAX_SOURCE_TEXT_CHARS } from "@/lib/source-text";
 import { findSourceLinks, retrieveSources, type Dial, type RetrievalOptions } from "@/lib/source-retrieval";
 
 // No real network: every "remote" host is one local test server. A stub
@@ -402,6 +402,15 @@ describe("extracting page text", () => {
       "- Nested",
     ]);
     expect(text).not.toMatch(/SCRIPT|TEMPLATE|COMMENT|Menu|\.x\{\}/);
+  });
+
+  it("lists a page's links with their words, also where a link is never closed", () => {
+    const links = linksOf('<a href="/one?x=1#part">The <b>first</b></a> <A HREF=\'https://other.example/\'>second<p>more <a href="/three">third</a><a href="javascript:x()">no</a><a name="here">no</a><!-- <a href="/hidden">no</a> -->', "https://page.example/");
+    expect(links).toEqual([
+      { text: "The first", url: "https://page.example/one?x=1" },
+      { text: "second more", url: "https://other.example/" },
+      { text: "third", url: "https://page.example/three" },
+    ]);
   });
 
   it("caps the text at 20,000 characters", () => {

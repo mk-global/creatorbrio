@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { Reading, ToolRefusal, isRecord, type Fields } from "@/lib/claude-session/read";
-import { listData, mutateData, readDataSafe } from "@/lib/data";
+import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
 import { versionOf } from "../history";
 import { stampOf } from "../stamps";
 import { item, Stale, type KindOf, type Savable } from "../types";
@@ -103,4 +103,5 @@ export const documents: KindOf = {
     return doc && { name: doc.name, text: `type: ${doc.type}\n\n${doc.text}` };
   },
   save,
+  remove: async (id) => (fileOf(id) ? removeData(fileOf(id)!) : false),
 };

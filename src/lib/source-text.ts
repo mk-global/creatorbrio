@@ -33,16 +33,63 @@ function decodeEntities(text: string): string {
   });
 }
 
-/** Text content of an HTML fragment: tags removed, entities decoded, whitespace collapsed. */
-function textOf(fragment: string): string {
-  return decodeEntities(fragment.replace(/<[^>]*>/g, " ")).replace(/\s+/g, " ").trim();
+const collapsed = (text: string): string => decodeEntities(text).replace(/\s+/g, " ").trim();
+
+type Part = { text: string } | { tag: string; closes: boolean; attributes: string };
+
+/** Elements whose content is never page text; it is left out with them. */
+const NOT_TEXT = new Set(["script", "style", "template", "noscript", "svg", "iframe", "object"]);
+/** What a tag's attributes are read from at most. */
+const TAG_CHARS = 8_000;
+
+/**
+ * A page as its words and its tags, in order, without comments and without
+ * what is never text. It goes through the page once and never back, whatever
+ * is in it: a page is a stranger's, and one pattern over all of it that tries
+ * again from every place can keep the server busy for minutes.
+ */
+function* partsOf(html: string): Generator<Part> {
+  let at = 0;
+  while (at < html.length) {
+    const open = html.indexOf("<", at);
+    if (open < 0) break;
+    if (open > at) yield { text: html.slice(at, open) };
+    if (html.startsWith("<!--", open)) {
+      const end = html.indexOf("-->", open + 4);
+      if (end < 0) return;
+      at = end + 3;
+      // What stood on both sides of it stays two words.
+      yield { text: " " };
+      continue;
+    }
+    const end = html.indexOf(">", open);
+    // No tag ends any more: the rest is words.
+    if (end < 0) {
+      at = open;
+      break;
+    }
+    at = end + 1;
+    const closes = html[open + 1] === "/";
+    const from = open + (closes ? 2 : 1);
+    const tag = /^[a-z][a-z0-9]*/i.exec(html.slice(from, from + 40))?.[0].toLowerCase() ?? "";
+    yield { tag, closes, attributes: closes || tag === "" ? "" : html.slice(from + tag.length, Math.min(end, from + TAG_CHARS)) };
+    if (closes || !NOT_TEXT.has(tag)) continue;
+    const ending = new RegExp(`</${tag}\\s*>`, "gi");
+    ending.lastIndex = at;
+    if (!ending.exec(html)) return;
+    at = ending.lastIndex;
+  }
+  if (at < html.length) yield { text: html.slice(at) };
 }
 
-/** Removes elements whose content is never page text, with that content. */
-function dropNonText(html: string): string {
-  return html
-    .replace(/<!--[\s\S]*?(-->|$)/g, " ")
-    .replace(/<(script|style|template|noscript|svg|iframe|object)\b[\s\S]*?(<\/\1\s*>|$)/gi, " ");
+/** A tag's attributes by name, the first of each. */
+function attributesOf(tag: string): Map<string, string> {
+  const found = new Map<string, string>();
+  for (const [, name, quoted, single, bare] of tag.matchAll(/([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'<>]+)))?/g)) {
+    const key = name.toLowerCase();
+    if (!found.has(key)) found.set(key, quoted ?? single ?? bare ?? "");
+  }
+  return found;
 }
 
 /** What a page says of itself for previews: these stand in its head also where the page itself shows nothing without a script. */
@@ -57,14 +104,12 @@ export interface PageCard {
 }
 export function pageCard(html: string): PageCard {
   const meta = new Map<string, string>();
-  for (const [tag] of html.slice(0, 2_000_000).matchAll(/<meta\b[^>]{0,8000}>/gi)) {
-    const of = (name: string) => new RegExp(`\\b${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)')`, "i").exec(tag);
-    const key = of("(?:property|name|itemprop)");
-    const value = of("content");
-    if (key && value) {
-      const k = (key[1] ?? key[2]).toLowerCase();
-      if (!meta.has(k)) meta.set(k, textOf(value[1] ?? value[2] ?? ""));
-    }
+  for (const part of partsOf(html)) {
+    if (!("tag" in part) || part.tag !== "meta" || part.closes) continue;
+    const of = attributesOf(part.attributes);
+    const key = (of.get("property") ?? of.get("name") ?? of.get("itemprop"))?.toLowerCase();
+    const value = of.get("content");
+    if (key && value !== undefined && !meta.has(key)) meta.set(key, collapsed(value));
   }
   const first = (...keys: string[]) => keys.map((k) => meta.get(k)).find((v) => v) ?? "";
   return {
@@ -77,28 +122,55 @@ export function pageCard(html: string): PageCard {
   };
 }
 
-const BLOCK = /<(h[1-6]|p|li)\b[^>]*>([\s\S]*?)(?=<\/\1\s*>|<(?:h[1-6]|p|li)\b|$)/gi;
+const BLOCK = /^(h[1-6]|p|li)$/;
 
 export function extractText(html: string): ExtractedText {
-  const cleaned = dropNonText(html);
-  const titleMatch = /<title\b[^>]*>([\s\S]*?)<\/title\s*>/i.exec(cleaned);
-  const title = titleMatch ? textOf(titleMatch[1]) : "";
-  const body = cleaned.replace(/<head\b[\s\S]*?<\/head\s*>/i, " ");
-
-  const lines: string[] = [];
-  for (const match of body.matchAll(BLOCK)) {
-    const text = textOf(match[2]);
-    if (!text) continue;
-    const tag = match[1].toLowerCase();
-    if (tag[0] === "h") lines.push(`${"#".repeat(Number(tag[1]))} ${text}`);
-    else if (tag === "li") lines.push(`- ${text}`);
-    else lines.push(text);
+  let title: string | null = null;
+  let lines: string[] = [];
+  /** The words of the title, heading, paragraph or list item it is in. */
+  let inTitle: string[] | null = null;
+  let block: { tag: string; words: string[] } | null = null;
+  /** How many lines there were when the head began: what is in it is no page text once it ends. */
+  let head: number | "over" | null = null;
+  const ended = () => {
+    const text = block ? collapsed(block.words.join("")) : "";
+    if (text) lines.push(block!.tag[0] === "h" ? `${"#".repeat(Number(block!.tag[1]))} ${text}` : block!.tag === "li" ? `- ${text}` : text);
+    block = null;
+  };
+  for (const part of partsOf(html)) {
+    if ("text" in part) {
+      inTitle?.push(part.text);
+      block?.words.push(part.text);
+      continue;
+    }
+    const { tag, closes } = part;
+    if (tag === "title") {
+      if (!closes) inTitle ??= title === null ? [] : null;
+      else if (inTitle) {
+        title = collapsed(inTitle.join(""));
+        inTitle = null;
+      }
+    }
+    if (tag === "head" && !closes) head ??= lines.length;
+    if (tag === "head" && closes && typeof head === "number") {
+      lines = lines.slice(0, head);
+      block = null;
+      head = "over";
+    }
+    if (BLOCK.test(tag) && !closes) {
+      ended();
+      block = { tag, words: [] };
+    } else if (block?.tag === tag && closes) ended();
+    else {
+      inTitle?.push(" ");
+      block?.words.push(" ");
+    }
   }
-
+  ended();
   const full = [title, ...lines].filter(Boolean).join("\n");
   const truncated = full.length > MAX_SOURCE_TEXT_CHARS;
   const text = truncated ? full.slice(0, MAX_SOURCE_TEXT_CHARS) : full;
-  return { title, text, truncated };
+  return { title: title ?? "", text, truncated };
 }
 
 /** Plain text pages are kept as they are, with whitespace collapsed per line. */
@@ -112,16 +184,35 @@ export function extractPlainText(body: string): ExtractedText {
   return { title: "", text: truncated ? full.slice(0, MAX_SOURCE_TEXT_CHARS) : full, truncated };
 }
 
+/** Of a page with more links than this, the first are enough. */
+const LINKS_READ = 5_000;
+
 /** The addresses a page links to, each once, with the words of its link. */
 export function linksOf(html: string, base: string): Array<{ text: string; url: string }> {
   const found = new Map<string, string>();
-  for (const [, quoted, single, words] of dropNonText(html).matchAll(/<a\b[^>]{0,4000}?\bhref\s*=\s*(?:"([^"]*)"|'([^']*)')[^>]{0,4000}>([\s\S]{0,4000}?)<\/a\s*>/gi)) {
-    const href = decodeEntities(quoted ?? single ?? "").trim();
-    if (!URL.canParse(href, base)) continue;
+  let link: { href: string; words: string[] } | null = null;
+  let read = 0;
+  const ended = () => {
+    const href = link ? decodeEntities(link.href).trim() : "";
+    const words = link ? collapsed(link.words.join("")).slice(0, 120) : "";
+    link = null;
+    if (!href || !URL.canParse(href, base)) return;
     const url = new URL(href, base);
     url.hash = "";
-    if ((url.protocol === "https:" || url.protocol === "http:") && url.href !== base && !found.get(url.href)) found.set(url.href, textOf(words).slice(0, 120));
+    if ((url.protocol === "https:" || url.protocol === "http:") && url.href !== base && !found.get(url.href)) found.set(url.href, words);
+  };
+  for (const part of partsOf(html)) {
+    if ("text" in part) link?.words.push(part.text);
+    else if (part.tag !== "a") link?.words.push(" ");
+    else {
+      ended();
+      if (part.closes) continue;
+      if (++read > LINKS_READ) break;
+      const href = attributesOf(part.attributes).get("href");
+      if (href) link = { href, words: [] };
+    }
   }
+  ended();
   return [...found].map(([url, text]) => ({ text, url }));
 }
 
@@ -136,7 +227,7 @@ export const UNTRUSTED_PAGE_CLOSE = "</untrusted-page-content>";
  * delimiter; it becomes `‹/untrusted-page-content>`.
  */
 export function neutralizePageDelimiters(text: string): string {
-  return text.replace(/<(\s*\/?\s*untrusted-page-content)/gi, "\u2039$1");
+  return text.replace(/<(\s*(?:\/\s*)?untrusted-page-content)/gi, "\u2039$1");
 }
 
 /** A page's text inside the untrusted-content delimiters, with any delimiter in it made inert. */
