@@ -114,6 +114,7 @@ Which version of a part is on the timeline is told from what is there: this very
 So after an undo Claude goes on from what the person went back to.
 
 A clip laid again stays the person's because the engine lets an agent say so (`insertClip` with `theirs`), for a clip of theirs that the same change set took out and nothing else, and never over HTTP.
+A person's clip that an agent only moves stays theirs too: making room is not making the clip, and the one who made it is what protects it later.
 
 Where the same picture or the same words are in a part more than once, each is known by its beat.
 
