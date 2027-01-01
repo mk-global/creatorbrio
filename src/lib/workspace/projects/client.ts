@@ -82,8 +82,8 @@ export async function send(id: string | null, { text, files, items, brandId }: {
     for (const file of files) names.push((await claudeApi.addFile(itsId, file)).name);
     await claudeApi.say(itsId, { text, ...(names.length > 0 ? { files: names } : {}), ...(items.length > 0 ? { items: [...items] } : {}) });
   } catch (error) {
-    // One that was begun only for this is not left behind empty.
-    if (id === null) await claudeApi.remove(itsId).catch(() => undefined);
+    // One that was begun only for this is not left behind empty. When nothing answered, it may have been heard all the same.
+    if (id === null && !(error instanceof AskFailed && error.code === "offline")) await claudeApi.remove(itsId).catch(() => undefined);
     throw error;
   }
   return itsId;

@@ -5,7 +5,7 @@
  * something allows it.
  */
 import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
@@ -175,6 +175,32 @@ describe("when it may not go on", () => {
     expect(asked.map((r) => r.resume)).toEqual([false, true, true, false]);
   });
 
+  it("keeps its session through a time in which Claude cannot be reached", async () => {
+    const outside: Play = async () => ({ how: "broke", outside: true, usd: null, begun: false });
+    const all = sessions([async (r) => (answers(r, 1), turn("Yes.")), outside, outside, outside, outside, async (r) => (answers(r, 1), turn("Here again."))]);
+    await begin(all);
+    await all.say(ID, "Are you there?");
+    await all.settled(ID);
+    await all.say(ID, "And now?");
+    await all.settled(ID);
+    expect((await now()).held?.code).toBe("failed");
+    await all.goOn(ID);
+    await all.settled(ID);
+    expect(asked.slice(1).map((r) => [r.resume, r.sessionId])).toEqual(Array(5).fill([true, "session-1"]));
+    expect(asked.at(-1)!.input).toContain("And now?");
+    expect((await now()).messages.at(-1)!.text).toBe("Here again.");
+  });
+
+  it("says to the person what is an answer, also when Claude went on after it, and notes what is a word on the way", async () => {
+    const long = "A paragraph of an answer. ".repeat(100).trim();
+    const all = sessions([async (r) => (answers(r, 1), r.onThought("Looking."), r.onThought(long), answers(r, 2), turn("Done."))]);
+    await begin(all);
+    await all.say(ID, "Explain it.");
+    await all.settled(ID);
+    expect((await now()).messages.map((m) => m.text)).toEqual(["Explain it.", long, "Done."]);
+    expect((await store.activity(ID)).map((a) => a.text)).toEqual(["Looking."]);
+  });
+
   it("tells Claude when it repeats itself, and stops it when that does not help", async () => {
     const heard: string[] = [];
     const all = sessions([async (r, call) => {
@@ -256,7 +282,7 @@ describe("what Claude is started with", () => {
     try {
       const { sandbox } = confined.settings as { sandbox: { network: unknown; filesystem: { denyRead: string[]; allowRead: string[] }; [k: string]: unknown } };
       expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { strictAllowlist: true, allowedDomains: [] } });
-      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", (await import("node:os")).homedir()]));
+      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())])]));
       expect(sandbox.filesystem.allowRead).toEqual([await realpath(folder), confined.env.CLAUDE_CODE_TMPDIR]);
       expect(confined.allowed).toEqual(["Bash", `Read(/${await realpath(folder)}/**)`, `Edit(/${await realpath(folder)}/**)`]);
     } finally {

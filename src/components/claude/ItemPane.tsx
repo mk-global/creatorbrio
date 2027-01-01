@@ -12,7 +12,7 @@ import { DocumentEditor } from "./DocumentEditor";
 import { Versions } from "./Versions";
 
 /** `version` is what the conversation last knew of it: a newer one is read at once. */
-export function ItemPane({ id, version, onAsk, onChanged }: { id: string; version: string | null; onAsk: (item: { id: string; name: string }) => void; onChanged: () => void }) {
+export function ItemPane({ id, version, onAsk, onChanged, onWriting }: { id: string; version: string | null; onAsk: (item: { id: string; name: string }) => void; onChanged: () => void; onWriting: () => void }) {
   const [read, setRead] = useState<{ view: ItemView } | { problem: string } | null>(null);
   const [showVersions, setShowVersions] = useState(false);
   const [broken, setBroken] = useState<string | null>(null);
@@ -63,7 +63,7 @@ export function ItemPane({ id, version, onAsk, onChanged }: { id: string; versio
       )}
       <div className="mt-4 flex min-h-0 flex-1 flex-col">
         {document ? (
-          <DocumentEditor key={item.id} id={item.id} version={item.version} text={document.text} onSaved={changed} />
+          <DocumentEditor key={item.id} id={item.id} version={item.version} text={document.text} onSaved={changed} onWriting={onWriting} />
         ) : item.drawn && broken !== item.version ? (
           // eslint-disable-next-line @next/next/no-img-element -- drawn by this app for this page
           <img src={pictureUrl(item.id, item.version)} alt={`${item.name}, as it is now`} className="max-h-[70vh] w-full rounded-lg bg-ground object-contain" onError={() => setBroken(item.version)} />

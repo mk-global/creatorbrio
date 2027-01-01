@@ -17,7 +17,7 @@ import { savedId, WORKSPACE_TOOLS } from "../tools";
 import { partsOf, type Item } from "../types";
 import { Addresses } from "./addresses";
 import { fileIn, filesIn } from "./folder";
-import { GO_ON, messageInWords, opening, projectPrompt } from "./prompt";
+import { brandInWords, GO_ON, messageInWords, opening, projectPrompt, voiceOf } from "./prompt";
 import { ownTool, projectTools, type ProjectDesk } from "./tools";
 import { PROJECT_LIMITS, type ProjectItem, type ProjectRecord } from "./types";
 
@@ -60,28 +60,37 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
       const { id } = record;
       const folder = folderOf(store, id);
       const addresses = new Addresses();
+      /** The brand this session was last told of a change to; a new one is told again. */
+      let toldBrand: string | null | undefined;
       for (const m of record.messages) if (m.from === "person") addresses.given(m.text);
       const shell = canConfine() ? await confine(folder, [process.cwd(), path.dirname(path.dirname(store.root))]) : null;
       const draws = shell !== null && (await imageServiceRunning().catch(() => false));
-      let { name } = record;
+      let { name, brandId } = record;
       const desk: ProjectDesk = {
         ctx,
         // As it is called when something is saved: the first thing Claude does may be to name it.
         get by() {
           return `Claude in "${name}"`;
         },
-        brandId: record.brandId,
+        // The person may choose another one while Claude works: what is saved from then on is for that one.
+        get brandId() {
+          return brandId;
+        },
         signal,
         folder,
         file: (name) => fileIn(folder, name),
         address: (address) => addresses.check(address),
-        record: async () => (await store.read(id))!,
+        record: async () => {
+          const r = (await store.read(id))!;
+          ({ brandId } = r);
+          return r;
+        },
         change: async (change) => void ({ name } = await store.update(id, change)),
       };
       const tools = [...WORKSPACE_TOOLS, ...projectTools({ shell: shell !== null, draws })] as ReadonlyArray<Tool<ProjectDesk>>;
       return {
         spec: {
-          prompt: projectPrompt({ shell: shell !== null, draws }),
+          prompt: projectPrompt({ voice: voiceOf(id), shell: shell !== null, draws }),
           model: own("CREATORBRIO_PROJECT_MODEL", SESSION_MODEL),
           effort: own("CREATORBRIO_PROJECT_EFFORT", "high"),
           server: { name: "creatorbrio", path: PROJECTS_MCP },
@@ -95,13 +104,19 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
         desk,
         opening: async (r) => opening({ record: r, brand: r.brandId ? await getBrandById(r.brandId) : null, knowledge: await knowledgeFor(ctx, r.brandId), files: await filesIn(folder) }),
         async news({ first }) {
-          if (!first) return null;
-          const { items, seen, session } = await desk.record();
+          const { items, seen, session, rebranded, brandId: chosen } = await desk.record();
+          const brand = rebranded && toldBrand !== chosen ? `The person chose another brand for this project. ${brandInWords(chosen ? await getBrandById(chosen) : null)}` : null;
+          if (rebranded) toldBrand = chosen;
+          const told = (r: ProjectRecord) => {
+            if (brand && r.brandId === chosen) delete r.rebranded;
+          };
+          if (!first) return brand ? { text: brand, heard: told } : null;
           const changed = (await Promise.all(items.filter((i) => seen[i.id]).map(async (i) => ({ id: i.id, was: seen[i.id], now: await versionNow(desk, i.id) })))).filter((c) => c.now?.version !== c.was);
-          if (changed.length === 0 || !session.started) return null;
+          if (changed.length === 0 || !session.started) return brand ? { text: brand, heard: told } : null;
           return {
-            text: `Changed since you last saw it, not by you:\n${changed.map(({ id: it, now: n }) => (n ? `- ${it} "${n.name}", now version ${n.version}` : `- ${it} is not there any more`)).join("\n")}`,
+            text: `${brand ? `${brand}\n\n` : ""}Changed since you last saw it, not by you:\n${changed.map(({ id: it, now: n }) => (n ? `- ${it} "${n.name}", now version ${n.version}` : `- ${it} is not there any more`)).join("\n")}`,
             heard: (r) => {
+              told(r);
               for (const c of changed) {
                 if (c.now) r.seen[c.id] = c.now.version;
                 else delete r.seen[c.id];
@@ -123,7 +138,8 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
           });
           if (made) await store.note(id, "changed", `Saved "${state.name}"`, made);
         },
-        found: (words) => addresses.given(words),
+        // What the shell prints is Claude's own doing, and gives no address.
+        found: (tool, words) => void (tool === WEB_SEARCH_TOOL && addresses.given(words)),
         close: shell?.close,
       };
     },

@@ -156,7 +156,7 @@ export const changeProject = (request: Request, id: string): Promise<Response> =
     const leaveOut = fields.leaveOut === undefined ? null : words(fields.leaveOut, "leaveOut", 400);
     await all.store.update(id, (r) => {
       if (name !== null) Object.assign(r, { name, named: true });
-      if (brandId !== undefined) r.brandId = brandId;
+      if (brandId !== undefined && brandId !== r.brandId) Object.assign(r, { brandId, rebranded: true });
       if (leaveOut !== null) r.items = r.items.filter((i) => i.id !== leaveOut);
     });
     return okResponse({ project: await view(all, id) });

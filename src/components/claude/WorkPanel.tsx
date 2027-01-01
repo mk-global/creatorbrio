@@ -56,7 +56,7 @@ export function WorkPanel({ view, chosen, onChoose, onAsk, onLeaveOut }: { view:
           <p className="mt-2 text-graphite">What Claude makes is saved in CreatorBrio and shown here as it grows. You can open it, change it yourself and go back to any version.</p>
         </div>
       )}
-      {open && (known === undefined || known.version !== null ? <ItemPane key={open} id={open} version={known?.version ?? null} onAsk={onAsk} onChanged={again} /> : <p className="text-graphite">“{known.name}” is not in CreatorBrio any more.</p>)}
+      {open && (known === undefined || known.version !== null ? <ItemPane key={open} id={open} version={known?.version ?? null} onAsk={onAsk} onChanged={again} onWriting={() => onChoose(open)} /> : <p className="text-graphite">“{known.name}” is not in CreatorBrio any more.</p>)}
       {(work.length > 1 || (work.length === 1 && open !== work[0].id)) && (
         <section aria-labelledby="all-work">
           <h3 id="all-work" className="text-[14px] font-semibold">In this conversation</h3>

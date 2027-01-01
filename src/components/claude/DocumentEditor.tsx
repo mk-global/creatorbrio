@@ -1,22 +1,40 @@
 "use client";
 
-/** A document, read and written in place (#634). What the person is writing is never replaced: when Claude saved the same one meanwhile, they choose. */
+/** A document, read and written in place (#634). What the person is writing is never replaced: when Claude saved the same one meanwhile, they choose. What they did not save is kept for the tab, also while they look at something else. */
 import { useEffect, useState } from "react";
 
 import { claudeApi } from "@/lib/workspace/projects/client";
+import { readDraft, writeDraft } from "./withClaude";
 
-export function DocumentEditor({ id, version, text: saved, onSaved }: { id: string; version: string; text: string; onSaved: () => void }) {
-  const [base, setBase] = useState({ version, text: saved });
-  const [text, setText] = useState(saved);
+interface Unsaved {
+  base: { version: string; text: string };
+  text: string;
+}
+const unsaved = (id: string): Unsaved | null => {
+  try {
+    return JSON.parse(readDraft(id)) as Unsaved;
+  } catch {
+    return null;
+  }
+};
+
+export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }: { id: string; version: string; text: string; onSaved: () => void; /** The person writes in it: it is to stay open. */ onWriting: () => void }) {
+  const [kept] = useState(() => unsaved(id));
+  const [base, setBase] = useState(kept?.base ?? { version, text: saved });
+  const [text, setText] = useState(kept?.text ?? saved);
+  /** The version a save of theirs took the place of, until what is read is newer than that. */
+  const [replaced, setReplaced] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const dirty = text !== base.text;
-  const newer = version !== base.version;
+  const newer = version !== base.version && version !== replaced;
+  if (replaced !== null && version !== replaced) setReplaced(null);
   // Nothing of the person's is in the way: the newer text is simply shown.
   if (newer && !dirty) {
     setBase({ version, text: saved });
     setText(saved);
   }
+  useEffect(() => writeDraft(id, dirty ? JSON.stringify({ base, text } satisfies Unsaved) : ""), [id, dirty, base, text]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -29,6 +47,7 @@ export function DocumentEditor({ id, version, text: saved, onSaved }: { id: stri
     setProblem(null);
     try {
       const now = await claudeApi.write(id, { base: over, text });
+      setReplaced(version);
       setBase({ version: now.version, text });
       onSaved();
     } catch (error) {
@@ -54,7 +73,10 @@ export function DocumentEditor({ id, version, text: saved, onSaved }: { id: stri
         className="min-h-80 w-full flex-1 resize-none rounded-lg bg-ground px-4 py-3 text-[15px] leading-relaxed outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--color-ink)]"
         value={text}
         spellCheck
-        onChange={(e) => setText(e.target.value)}
+        onChange={(e) => {
+          setText(e.target.value);
+          onWriting();
+        }}
         onKeyDown={(e) => {
           if (e.key !== "s" || !(e.metaKey || e.ctrlKey)) return;
           e.preventDefault();

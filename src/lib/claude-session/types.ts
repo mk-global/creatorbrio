@@ -52,7 +52,7 @@ export interface SessionRecord<Context = unknown> {
   notes: string;
 }
 
-export const SESSION_LIMITS = { message: 20_000, messages: 400, notes: 24_000, activity: 400, activityText: 1_000 } as const;
+export const SESSION_LIMITS = { message: 20_000, /** Of Claude's, which nobody typed. */ answer: 100_000, messages: 400, notes: 24_000, activity: 400, activityText: 1_000 } as const;
 
 /** Everything a new record begins with, for work that may use `allowanceUsd`. */
 export const newSession = (id: string, sessionId: string, at: string, allowanceUsd: number): SessionRecord<never> => ({

@@ -25,7 +25,7 @@ export class Addresses {
   check(address: string): void {
     const at = plain(address);
     if (this.known.has(at) || this.madeUp.has(at)) return;
-    if (at.length > LONGEST) throw new ToolRefusal("This address is long and came neither from the person nor from a search or a page that was read. Search for what you need, or read the page that links to it with links true; then it can be read.");
+    if (at.length > LONGEST) throw new ToolRefusal("This address is long and came neither from the person nor from a search or a page that was read. Search for what you need, or read the page that links to it with links true; then it can be read. Otherwise ask the person to send the address in a message.");
     if (this.madeUp.size >= MADE_UP) throw new ToolRefusal("Many addresses that nothing gave were tried already. Search for what you need, and read what the search finds.");
     this.madeUp.add(at);
   }

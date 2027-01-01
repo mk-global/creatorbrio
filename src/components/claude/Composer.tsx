@@ -5,7 +5,7 @@
  * Files and things CreatorBrio has go along with the words. Enter sends, Shift
  * and Enter begins a line. What was not sent is kept for the tab.
  */
-import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useEffect, useRef, useState, type ClipboardEvent, type Dispatch, type DragEvent, type KeyboardEvent, type SetStateAction } from "react";
 import { ArrowUp, Library, Loader2, Paperclip, X } from "lucide-react";
 
 import { SESSION_LIMITS } from "@/lib/claude-session/types";
@@ -33,7 +33,7 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
   disabled?: boolean;
   large?: boolean;
   items: Along[];
-  onItems: (items: Along[]) => void;
+  onItems: Dispatch<SetStateAction<Along[]>>;
   /** Throws when it was not sent: the words stay. */
   onSend: (words: Words) => Promise<void>;
 }) {
@@ -55,21 +55,24 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
     setText(next);
     writeDraft(draft, next);
   };
+  // What is being sent stays as it is until it was: nothing is added to it that would then be cleared.
+  const still = disabled || sending;
   const add = (more: FileList | File[]) => {
+    if (still) return;
     const all = [...files, ...more];
     setFiles(all.slice(0, PROJECT_LIMITS.filesAtOnce));
     setProblem(all.length > PROJECT_LIMITS.filesAtOnce ? `At most ${PROJECT_LIMITS.filesAtOnce} files go along with one message.` : null);
   };
   const send = async () => {
     const said = text.trim();
-    if (said === "" || disabled || sending) return;
+    if (said === "" || still) return;
     setSending(true);
     setProblem(null);
     try {
       await onSend({ text: said, files, items });
       write("");
       setFiles([]);
-      onItems([]);
+      onItems((now) => now.filter((i) => !items.includes(i)));
     } catch (error) {
       setProblem(error instanceof Error ? error.message : "That did not work. Try again.");
     } finally {
@@ -105,7 +108,7 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
           {items.map((i) => (
             <li key={i.id} className={chip}>
               <span className="truncate">{kindWords(i.id)}: {i.name}</span>
-              <button type="button" className="rounded p-0.5 hover:bg-rule" aria-label={`Leave out ${i.name}`} onClick={() => onItems(items.filter((x) => x.id !== i.id))}>
+              <button type="button" className="rounded p-0.5 hover:bg-rule" aria-label={`Leave out ${i.name}`} disabled={sending} onClick={() => onItems(items.filter((x) => x.id !== i.id))}>
                 <X className="size-3.5" aria-hidden="true" />
               </button>
             </li>
@@ -114,7 +117,7 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
             <li key={`${f.name}-${i}`} className={chip}>
               <Paperclip className="size-3.5 shrink-0" aria-hidden="true" />
               <span className="truncate">{f.name || "Pasted picture"}</span>
-              <button type="button" className="rounded p-0.5 hover:bg-rule" aria-label={`Leave out ${f.name || "the pasted picture"}`} onClick={() => setFiles(files.filter((_, n) => n !== i))}>
+              <button type="button" className="rounded p-0.5 hover:bg-rule" aria-label={`Leave out ${f.name || "the pasted picture"}`} disabled={sending} onClick={() => setFiles(files.filter((_, n) => n !== i))}>
                 <X className="size-3.5" aria-hidden="true" />
               </button>
             </li>
@@ -131,6 +134,7 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
         placeholder={placeholder}
         value={text}
         disabled={disabled}
+        readOnly={sending}
         onChange={(e) => write(e.target.value)}
         onPaste={(e: ClipboardEvent) => {
           if (e.clipboardData.files.length === 0) return;
@@ -148,13 +152,13 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
           if (e.target.files) add(e.target.files);
           e.target.value = "";
         }} />
-        <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => chooser.current?.click()}>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={still} onClick={() => chooser.current?.click()}>
           <Paperclip className="size-4" aria-hidden="true" /> <span className="max-[380px]:sr-only">Add files</span>
         </button>
-        <button type="button" className="btn btn-ghost btn-sm" disabled={disabled} onClick={() => setPicking(true)}>
+        <button type="button" className="btn btn-ghost btn-sm" disabled={still} onClick={() => setPicking(true)}>
           <Library className="size-4" aria-hidden="true" /> <span className="max-[380px]:sr-only">From CreatorBrio</span>
         </button>
-        <button type="submit" className={cn("btn btn-icon btn-sm ml-auto", large ? "btn-create" : "btn-primary")} disabled={text.trim() === "" || disabled || sending} aria-label={sending ? "Sending" : "Send"}>
+        <button type="submit" className={cn("btn btn-icon btn-sm ml-auto", large ? "btn-create" : "btn-primary")} disabled={text.trim() === "" || still} aria-label={sending ? "Sending" : "Send"}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="size-4" aria-hidden="true" />}
         </button>
       </div>

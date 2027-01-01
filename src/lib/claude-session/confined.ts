@@ -2,7 +2,7 @@
  * A shell and files for Claude, confined to one folder (#634). Claude Code's
  * own sandbox, which the operating system enforces, lets its commands write
  * in that folder and a temporary one, and read nothing of the person's: not
- * their home, where this application and its data lie, not other drives, not
+ * their home or what lies beside it for everybody, where this application and its data lie, not other drives, not
  * the keychain. No command reaches a network, this computer's own ports
  * included; what Claude needs from outside comes through the server's tools.
  *
@@ -41,10 +41,12 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
   const uid = process.getuid?.() ?? 0;
   const tmp = await createRunTempDir(uid);
   const home = os.homedir();
+  // With it what people share on this computer, such as /Users/Shared; a home right under the root has nothing beside it.
+  const homes = path.dirname(home) === path.parse(home).root ? home : path.dirname(home);
   const shared = sharedCliTempFolders(uid);
   const mac = process.platform === "darwin";
   const ofOthers = privateReadDirs({ env: process.env, platform: process.platform, workspaceRoot: serverTempRoot(), userTempDir: os.tmpdir() });
-  const denyRead = [...new Set([home, ...ofOthers, ...shared, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
+  const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
   return {
     tools: ["Bash", ...FILE_TOOLS],
     // The leading slash plus an absolute path is the CLI's absolute-path form; an Edit rule stands for every way of writing.

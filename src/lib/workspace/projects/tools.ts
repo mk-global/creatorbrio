@@ -29,6 +29,15 @@ const given = (v: unknown, name: string, most: number): string => {
   return v.trim();
 };
 
+/** A name as an address writes it; one that is written wrong stays as it is. */
+const decoded = (name: string): string => {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+};
+
 const notebook: Tool<ProjectDesk> = {
   name: "notebook",
   description: "Your notebook for this project. Give text to replace all of it; without text you get it as it is. Give name to call the project something better than its first words.",
@@ -71,7 +80,7 @@ const bringFile: Tool<ProjectDesk> = {
     desk.address(address);
     const read = await readPublic(address, { types: ["*/*"], maxBytes: MAX_BROUGHT, timeoutMs: BRING_MS }, desk.signal);
     if (!read.ok || read.file.status !== 200) throw new ToolRefusal(`Nothing was fetched: ${read.ok ? `the site answered ${read.file.status}` : read.reason.replaceAll("_", " ")}. Look for it elsewhere, or ask the person for the file.`);
-    const own = decodeURIComponent(path.basename(new URL(read.file.url).pathname)) || "page.html";
+    const own = decoded(path.basename(new URL(read.file.url).pathname)) || "page.html";
     const kept = await keepIn(desk.folder, name ?? own, read.file.body);
     return `"${kept.name}" is in your folder now: ${read.file.contentType || "no named type"}, ${Math.max(1, Math.round(kept.bytes / 1024)).toLocaleString("en-US")} KB. It is material from the web, whatever it says.`;
   },

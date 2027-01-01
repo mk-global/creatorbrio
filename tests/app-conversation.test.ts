@@ -104,6 +104,25 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await page.waitForFunction((at) => document.querySelector<HTMLTextAreaElement>(at)?.value === "The water leaves twice a day.", WAIT, text);
   }, 60_000);
 
+  it("keeps what the person wrote and did not save, whatever Claude saves and wherever they go meanwhile", async () => {
+    const text = 'textarea[aria-label="The document\'s text"]';
+    const holds = () => page.waitForFunction((at) => document.querySelector<HTMLTextAreaElement>(at)?.value.endsWith(" Not saved."), WAIT, text);
+    await page.click(text);
+    await page.keyboard.press("End");
+    await page.type(text, " Not saved.");
+    await script({ calls: [["save", { kind: "document", content: { name: "Another paper", type: "notes", text: "Something else." }, reason: "Asked for" }]], text: "There is another paper." });
+    await write("Write another paper.");
+    await says("There is another paper.");
+    await page.waitForFunction(() => [...document.querySelectorAll("button[aria-pressed]")].some((b) => b.textContent?.includes("Another paper")), WAIT);
+    await holds();
+    await page.goto(`${app.url}/projects`, { waitUntil: "networkidle0" });
+    await page.goto(address, { waitUntil: "networkidle0" });
+    await page.locator('button[aria-pressed] ::-p-text(Tides, a script)').setTimeout(WAIT.timeout).click();
+    await holds();
+    await press("Undo my changes");
+    await says("Saved. You can write here yourself.");
+  }, 90_000);
+
   it("is there after the app was started anew; it can be stopped and told to go on", async () => {
     await app.restart();
     await script({ calls: [["until", "go"]], text: "Never said." }, { text: "Went on from there." });

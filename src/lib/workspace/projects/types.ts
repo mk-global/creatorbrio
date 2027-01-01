@@ -26,6 +26,8 @@ export interface ProjectRecord extends SessionRecord<ProjectContext> {
   named?: true;
   /** The brand new work is for; null for none in particular. */
   brandId: string | null;
+  /** The person changed the brand, and Claude was not told yet. */
+  rebranded?: true;
   items: ProjectItem[];
   /** The version of each item Claude saw or saved last, to tell it what changed since. */
   seen: Record<string, string>;

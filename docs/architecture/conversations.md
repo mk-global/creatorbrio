@@ -29,6 +29,7 @@ Do not add a step, a role or a rule about taste.
 | `stretch.ts` | One run of the Claude CLI: its arguments, its stream of messages, its use, how it ended |
 | `store.ts`, `files.ts` | `project.json`, `activity.jsonl` and the claim that keeps two servers from working on one conversation |
 | `confined.ts` | The shell and its walls |
+| `transcripts.ts` | Taking away what Claude Code itself kept of a conversation, when it is deleted |
 | `tool.ts`, `mcp.ts` | What a tool is, and how Claude calls one |
 
 It runs the installed Claude Code on the person's Claude plan, through `runOnSubscription()`.
@@ -45,11 +46,12 @@ The record is the conversation's messages, its notebook, the work in the stores,
 - **A later day, a new server.** The Claude session is resumed by its id.
 - **A session that is gone.** A new one is begun and told what was kept: the brand, the work of the conversation by id, the files, the notebook, what was learned in other conversations, and the last that was said.
 - **A server that stopped in the middle.** What was saved is there. The conversation says that it was interrupted, and **Continue** goes on.
+- **Claude cannot be reached.** It is tried again for a while and the conversation says so. The session stays, because nothing is wrong with it; after other failures the last try is a new session.
 - **The plan's limit.** It waits until the plan gives more and goes on by itself, while the server runs.
-- **Changes made by hand.** Claude is told which things changed since it last saw them, and a save from an older version is refused with what is there now ([workspace.md](workspace.md#saving)).
+- **Changes made by hand.** Claude is told which things changed since it last saw them, and when the person chose another brand, and a save from an older version is refused with what is there now ([workspace.md](workspace.md#saving)).
 
 Things of CreatorBrio belong to no conversation.
-Deleting one removes its messages, notes and folder, and leaves the work.
+Deleting one removes its messages, notes and folder and what Claude Code kept of it for itself, and leaves the work.
 
 **What is learned lasts.** A document of the type knowledge, for one brand or for all, is named to Claude at the beginning of every later conversation it may matter in, and is opened when it does.
 The person can read, change and restore it like any document.
@@ -68,7 +70,7 @@ Each conversation has a folder, `data/workspace/projects/<id>/files/`, for what 
 Claude works there with a shell and files, inside Claude Code's sandbox, which the operating system enforces.
 
 - It can write in that folder and a temporary one, and nowhere else.
-- It reads nothing of the person's: not their home, CreatorBrio's own folder and data, other conversations, other drives or the keychain.
+- It reads nothing of the person's: not their home or the folders beside it, such as `/Users/Shared`, CreatorBrio's own folder and data, other conversations, other drives or the keychain.
 - It reaches no network and no port of this computer.
 - No provider key and not the token of the tool server is in its environment.
 
@@ -78,7 +80,7 @@ It is the vendor's sandbox in the person's own account, and not a wall between p
 On Linux it needs bubblewrap, and Claude Code refuses to start without it; elsewhere Claude has no shell and keeps its tools.
 
 A file's name is made plain before it is kept, no link out of the folder is followed, and a file is never replaced by another of its name.
-A folder holds at most 4 GB.
+A file can be at most 4 GB.
 
 ## The world outside
 
@@ -86,10 +88,17 @@ Claude searches the web with Claude Code's own search, and reads pages and fetch
 No site is refused by its name, and no address in a message ends a request before it was tried.
 What a page does not show is said, and Claude looks elsewhere or asks for a screenshot or the file.
 
-One thing is refused: an address longer than 300 characters that neither the person nor a page gave, or more than 150 that Claude made up in one piece of work.
+One thing is refused: an address longer than 300 characters that neither the person, a search nor a page that was read gave, or more than 150 that Claude made up in one piece of work.
 This is so that a page cannot make Claude carry the person's work out in an address (`addresses.ts`).
+What Claude's own shell prints gives no address.
 
 Nothing here publishes, buys or deletes, because no tool does.
+
+## Who is speaking
+
+What the person writes while Claude works reaches it with the answer of its next tool.
+So that a page, a file or a saved thing cannot pass for the person, their words carry a mark of the conversation that only its instructions name (`voiceOf()` in `prompt.ts`).
+What Claude says on the way is a line among its steps; when it is longer than a few sentences it is an answer, and stands in the conversation as one.
 
 ## The screen
 
@@ -98,7 +107,7 @@ Nothing here publishes, buys or deletes, because no tool does.
 Code: `src/components/claude/`.
 
 - What Claude saves appears beside the conversation at once, drawn as it will look. It can be opened in its editor, and its versions looked at and gone back to.
-- A document is edited right there. A text somebody else changed meanwhile is never lost: the person chooses.
+- A document is edited right there. What the person writes is never replaced: the document stays open when something else is saved, the words are kept in the tab until they are saved or undone, and when somebody else changed the same text meanwhile, the person chooses.
 - The person can write while Claude works, add files by dropping or pasting them, and bring in anything CreatorBrio keeps.
 - **Work on it with Claude**, in the menus of a project, a thumbnail and a graphic, begins a conversation about it.
 

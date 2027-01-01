@@ -19,6 +19,7 @@ import { ToolRefusal, type Fields } from "./read";
 import type { SessionStore } from "./store";
 import { runStretch, type RunStretch, type Spec, type StretchEnd } from "./stretch";
 import { Toolbox, withText, type Tool, type ToolAnswer } from "./tool";
+import { forgetTranscripts } from "./transcripts";
 import { counted, SESSION_LIMITS, type HeldCode, type SessionMessage, type SessionRecord, type SessionState } from "./types";
 
 /** What broke is tried again after these waits; then the person is asked. */
@@ -29,6 +30,8 @@ const AFTER_RESET_MS = 60_000;
 export const LEAST_CAP_USD = 0.5;
 /** A stretch that used less than this did nothing. */
 const NOTHING_USD = 0.01;
+/** What Claude says on the way and is longer than this is said to the person, and not a line of what it does. */
+const SPOKEN = 300;
 /** How long a tool that was at work when its stretch ended is waited for. */
 const TOOLS_END_MS = 30_000;
 /** The same call with nothing changed in between: told at the third, and the work is held at the last. */
@@ -73,7 +76,7 @@ export interface Bench<R, Desk> {
   /** After a tool did its work: for keeping and showing what it made. */
   made?(tool: Tool<Desk>, args: Fields, answer: ToolAnswer): Promise<void>;
   /** What came back from a tool of the CLI's own. */
-  found?(text: string): void;
+  found?(tool: string, text: string): void;
   /** Changes when the work did, and then alone says so. Without it, every tool with `changes` that was not refused counts as a change. */
   stamp?(): Promise<string>;
   close?(): Promise<void>;
@@ -85,7 +88,7 @@ export type Rest = { state: "waiting" | "finished" } | { tell: string };
 export interface Host<R extends SessionRecord, Desk> {
   /** Names what is logged. */
   log: string;
-  inWords(message: SessionMessage): string;
+  inWords(message: SessionMessage, id: string): string;
   /** What Claude is told when it goes on without the person having said something. */
   goOn: string;
   bench(record: R, signal: AbortSignal): Promise<Bench<R, Desk>>;
@@ -196,6 +199,7 @@ export class Sessions<R extends SessionRecord, Desk> {
     // Taken first, so no other server begins on it meanwhile.
     if (!(await this.store.claim(id, { ...currentProcess(), instance: this.instance }))) throw new SessionRefused("elsewhere", ELSEWHERE);
     await this.store.remove(id);
+    await forgetTranscripts(id);
   }
 
   /** Goes on after a stop, a hold or an interruption. A refusal changes nothing. */
@@ -333,13 +337,15 @@ export class Sessions<R extends SessionRecord, Desk> {
         if (changed) broken = 0;
         if (broken >= this.waits.length) return this.end(id, "held", "failed");
         // The last try is a new session that is told what was done: the old one may be what cannot be gone on with.
-        if (broken === this.waits.length - 1) await this.replaceSession(id);
-        await this.pause(this.waits[broken++], signal);
+        if (broken === this.waits.length - 1 && !ended.outside) await this.replaceSession(id);
+        const wait = this.waits[broken++];
+        await store.note(id, "doing", `${ended.outside ? "Claude cannot be reached just now" : "Claude was cut short"}. Trying again ${wait < 60_000 ? "in a moment" : `in ${Math.round(wait / 60_000)} minutes`}`);
+        await this.pause(wait, signal);
         continue;
       }
       broken = 0;
       const { said, rest } = (await host.ended?.(id, ended.text)) ?? { said: ended.text, rest: { state: "waiting" as const } };
-      if (said) await store.update(id, (r) => void r.messages.push({ id: randomUUID(), from: "claude", text: said.slice(0, SESSION_LIMITS.message), at: this.now() }));
+      if (said) await this.spoken(id, said);
       if ((await store.read(id))!.messages.some((m) => m.waiting)) continue;
       if ("state" in rest) return this.end(id, rest.state);
       input = rest.tell;
@@ -354,7 +360,7 @@ export class Sessions<R extends SessionRecord, Desk> {
     const signal = AbortSignal.any([work.stop.signal, over.signal]);
     if (this.origin === null) throw new Error("nothing said where this server answers");
     const bench = await host.bench(record, signal);
-    const handing = new Handing<R>(store, id, host.inWords, bench.news?.bind(bench));
+    const handing = new Handing<R>(store, id, (m) => host.inWords(m, id), bench.news?.bind(bench));
     const atWork = new Set<Promise<unknown>>();
     let noted: Promise<unknown> = Promise.resolve();
     let changed = false;
@@ -443,9 +449,12 @@ export class Sessions<R extends SessionRecord, Desk> {
         capUsd,
         signal,
         toolsAtWork: () => atWork.size,
-        onThought: (text) => note("thought", text),
+        onThought: (text) => {
+          if (text.length <= SPOKEN) return note("thought", text);
+          noted = noted.then(() => this.spoken(id, text)).catch(() => undefined);
+        },
         onWriting: (text) => void (work.writing = text),
-        onFound: (text) => bench.found?.(text),
+        onFound: (tool, text) => bench.found?.(tool, text),
         onTool: (name, args) => {
           const line = host.ownTool?.(name, args);
           if (line) note("doing", line);
@@ -478,6 +487,11 @@ export class Sessions<R extends SessionRecord, Desk> {
       await bench.close?.().catch(() => undefined);
     }
     return { ended, changed };
+  }
+
+  /** Claude's words, as the person reads them. */
+  private async spoken(id: string, text: string): Promise<void> {
+    await this.store.update(id, (r) => void r.messages.push({ id: randomUUID(), from: "claude", text: text.slice(0, SESSION_LIMITS.answer), at: this.now() }));
   }
 
   /**

@@ -61,7 +61,7 @@ export interface StretchRequest {
   /** What Claude is writing right now, from its beginning; empty when it is done. */
   onWriting?(text: string): void;
   /** What came back from a tool of the CLI's own, such as the addresses a search found. */
-  onFound?(text: string): void;
+  onFound?(tool: string, text: string): void;
   /** A tool of the CLI's own that begins. */
   onTool?(name: string, input: Record<string, unknown>): void;
   /** Each time Claude answered: which answer it is, so what it was given before has reached it, and about what this stretch used so far. */
@@ -78,7 +78,8 @@ export type StretchEnd = { begun: boolean; usd: number | null } & (
   | { how: "stopped" }
   /** The CLI does not have this session any more. */
   | { how: "lost" }
-  | { how: "broke" }
+  /** `outside`: Claude could not be reached or was busy, which says nothing against the session. */
+  | { how: "broke"; outside?: boolean }
 );
 
 export type RunStretch = (request: StretchRequest) => Promise<StretchEnd>;
@@ -138,6 +139,8 @@ export const runStretch: RunStretch = async (r) => {
   let thought = "";
   let writing = "";
   let nearPaid = false;
+  /** The CLI's own tools that were asked, by the id their answer comes with. */
+  const used = new Map<unknown, string>();
   /** By answer: one comes in several pieces, each with the same id and the same count of what it read. */
   const answers = new Map<string, { usd: number; content: unknown[] }>();
   const watchdog = setInterval(() => {
@@ -168,8 +171,16 @@ export const runStretch: RunStretch = async (r) => {
       // What an agent of Claude's own does is its business; only the conversation itself is told.
       if (typeof message.parent_tool_use_id === "string") return;
       if (message.type === "stream_event") return streamed(message.event);
-      if (message.type === "user" && r.onFound) r.onFound(JSON.stringify(message.message ?? ""));
+      if (message.type === "user") {
+        const { content } = (isRecord(message.message) ? message.message : {}) as { content?: unknown };
+        for (const b of Array.isArray(content) ? content : []) {
+          const tool = isRecord(b) && b.type === "tool_result" ? used.get(b.tool_use_id) : undefined;
+          if (tool) r.onFound?.(tool, JSON.stringify(b.content ?? ""));
+        }
+      }
       if (message.type !== "assistant") return;
+      // The CLI's own words in Claude's place, such as that it could not be reached.
+      if (isRecord(message.message) && message.message.model === "<synthetic>") return;
       begun = true;
       const answer = (isRecord(message.message) ? message.message : {}) as { id?: unknown; content?: unknown };
       const id = typeof answer.id === "string" ? answer.id : `answer-${answers.size + 1}`;
@@ -185,12 +196,16 @@ export const runStretch: RunStretch = async (r) => {
         write("");
       }
       if (text) thought = text;
-      for (const b of pieces) if (isRecord(b) && b.type === "tool_use" && typeof b.name === "string" && !b.name.startsWith("mcp__")) r.onTool?.(b.name, isRecord(b.input) ? b.input : {});
+      for (const b of pieces) {
+        if (!isRecord(b) || b.type !== "tool_use" || typeof b.name !== "string" || b.name.startsWith("mcp__")) continue;
+        used.set(b.id, b.name);
+        r.onTool?.(b.name, isRecord(b.input) ? b.input : {});
+      }
     });
     if (nearPaid) return { how: "refused", code: "paid_usage", usd: null, begun };
     if (made.refused === "cancelled") return { how: "stopped", usd: null, begun };
     if (made.refused) return { how: "refused", code: made.refused, usd: null, begun };
-    const result = parseStructuredResult(made.outcome.stdout) as { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number } | null;
+    const result = parseStructuredResult(made.outcome.stdout) as { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number; terminal_reason?: unknown; api_error_status?: unknown } | null;
     // Nothing is not what it used: a session that failed to begin again says so of itself.
     const usd = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd > 0 ? result.total_cost_usd : null;
     if (made.atLimit) return { how: "plan_limit", usd, begun, until: planResetsAt() };
@@ -198,7 +213,8 @@ export const runStretch: RunStretch = async (r) => {
     if (r.resume && !begun && isLost(result)) return { how: "lost", usd: null, begun };
     if (result?.subtype === "error_max_budget_usd") return { how: "cap", usd, begun };
     if (result?.subtype === "success" && result.is_error !== true && typeof result.result === "string") return { how: "turn", text: result.result.trim(), usd, begun };
-    return { how: "broke", usd, begun };
+    // A request that Claude calls wrong is the session's own; every other failure to get an answer is not (2.1.358).
+    return { how: "broke", usd, begun, outside: result?.terminal_reason === "api_error" && result.api_error_status !== 400 && result.api_error_status !== 413 };
   } finally {
     clearInterval(watchdog);
     write("");

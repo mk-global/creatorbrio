@@ -41,7 +41,14 @@ await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clien
 const { tools } = await rpc("tools/list", {});
 const stretches = JSON.parse(readFileSync(beside("script.json"), "utf-8"));
 const n = readFileSync(beside("started.jsonl"), "utf-8").trim().split("\n").length - 1;
-const { calls = [], text = "", usd = 1 } = stretches[n] ?? {};
+const { calls = [], text = "", usd = 1, unreached = false } = stretches[n] ?? {};
+// What the CLI (2.1.358) says when nothing answers it: words of its own in Claude's place, and a result that is no answer.
+if (unreached) {
+  const words = "API Error: Connection refused (ECONNREFUSED)";
+  say({ type: "assistant", message: { id: `none-${n}`, model: "<synthetic>", content: [{ type: "text", text: words }] } });
+  say({ type: "result", subtype: "success", is_error: true, terminal_reason: "api_error", api_error_status: null, result: words, total_cost_usd: 0, session_id: session });
+  process.exit(1);
+}
 // Ids saved earlier in the script: `$0` is the first.
 const saved = existsSync(beside("saved.json")) ? JSON.parse(readFileSync(beside("saved.json"), "utf-8")) : [];
 const filled = (v) => JSON.parse(JSON.stringify(v).replace(/\$(\d)/g, (_, i) => saved[i] ?? ""));
@@ -55,9 +62,16 @@ for (const [what, given] of calls) {
     while (!existsSync(beside(given))) await new Promise((r) => setTimeout(r, 50));
     continue;
   }
-  // `["own", { name, input }]`: a tool of the CLI's own.
+  // `["own", { name, input, gives }]`: a tool of the CLI's own.
   if (what === "own") {
-    answer([{ type: "tool_use", name: given.name, input: given.input }]);
+    const use = `use-${n}-${answers}`;
+    answer([{ type: "tool_use", id: use, name: given.name, input: given.input }]);
+    say({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: use, content: given.gives ?? "" }] } });
+    continue;
+  }
+  // `["say", text]`: something it says before it goes on.
+  if (what === "say") {
+    answer([{ type: "text", text: given }]);
     continue;
   }
   if (!tools.some((t) => t.name === what)) throw new Error(`no tool ${what}`);
