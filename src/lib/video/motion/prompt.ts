@@ -13,7 +13,7 @@ export const PROMPT_VERSION = "motion-6";
 
 const fonts = Object.entries(MOTION_FONTS).map(([id, f]) => `  ${id}: ${f.label}, ${f.feel} (weights ${f.weights.join(", ")})`).join("\n");
 
-const FORMAT = `THE FORMAT
+export const FORMAT = `THE FORMAT
 
 A design is one JSON object:
 { "duration": seconds, "intro": seconds, "outro": seconds, "poster": seconds,
@@ -60,7 +60,7 @@ TRACKS move a layer: { "prop": P, "keys": [ [time, value], [time, value, ease], 
   A cycle: { "prop": "scale", "loop": { "from": 0, "period": 8 }, "keys": [[0,1],[4,1.1,"sine"],[8,1,"sine"]] }. Its key times count from its own start and its last value must equal its first.
   A bar or ring as long as its number: { "prop": "scaleY" | "scaleX" | "draw" | "reveal", "by": "value" or "item.value", "keys": [[1,0],[2,1,"out"]] } with "origin" at its base, as [50,100] for a bar that grows up. Never draw data by eye.`;
 
-const CRAFT = `HOW TO DO IT WELL
+export const CRAFT = `HOW TO DO IT WELL
 
 Think as a motion designer for film and good documentary work, then write. Decide the one thing the viewer should notice and give it the strongest motion, the largest type and the clearest moment. Let everything else support it.
 

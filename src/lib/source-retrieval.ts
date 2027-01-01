@@ -157,8 +157,17 @@ function decoderFor(encoding: string | undefined) {
   }
 }
 
+/** What a request asks for; the body of anything else is not read. */
+interface Wanted {
+  types: ReadonlySet<string>;
+  accept: string;
+  maxBytes: number;
+  /** Also the page that comes with a refusal, which often still says what it is about. */
+  anyStatus?: boolean;
+}
+
 /** One GET over a socket to the validated address; redirects are not followed here. */
-function get(url: URL, address: string, dial: Dial, signal: AbortSignal, maxBytes: number): Promise<Response> {
+function get(url: URL, address: string, dial: Dial, signal: AbortSignal, { types, accept, maxBytes, anyStatus }: Wanted): Promise<Response> {
   return new Promise((resolve, reject) => {
     const secure = url.protocol === "https:";
     const port = secure ? 443 : 80;
@@ -170,7 +179,7 @@ function get(url: URL, address: string, dial: Dial, signal: AbortSignal, maxByte
       headers: {
         Host: url.host,
         "User-Agent": USER_AGENT,
-        Accept: "text/html,application/xhtml+xml,text/plain;q=0.9",
+        Accept: accept,
         "Accept-Encoding": "gzip, deflate, br",
       },
       // The socket goes to the validated address; the client never resolves the host itself.
@@ -193,8 +202,8 @@ function get(url: URL, address: string, dial: Dial, signal: AbortSignal, maxByte
         contentType: mime.trim().toLowerCase(),
         charset: charset?.replace(/"/g, "") ?? null,
       };
-      // Only a 200 page of an accepted type has a body worth reading.
-      if (status !== 200 || !ACCEPTED_TYPES.has(base.contentType)) {
+      // Only a page of an accepted type has a body worth reading.
+      if ((status !== 200 && !(anyStatus && status >= 400)) || !types.has(base.contentType)) {
         res.resume();
         resolve({ ...base, body: Buffer.alloc(0) });
         return;
@@ -245,6 +254,60 @@ function decodeBody(body: Buffer, charset: string | null): string {
   }
 }
 
+/** The host an address names, also when it is refused; empty when it is not an address. */
+function hostOf(address: string): string {
+  try {
+    return new URL(address).hostname;
+  } catch {
+    return "";
+  }
+}
+
+/** Follows an address to what it leads to, every hop validated as a new one. */
+async function follow(address: string, resolve: (host: string) => Promise<string[]>, dial: Dial, signal: AbortSignal, wanted: Wanted, onRedirect: () => void = () => undefined): Promise<Response & { url: string }> {
+  let current = address;
+  for (let redirects = 0; ; redirects++) {
+    const hop = await validateHop(current, resolve);
+    if (signal.aborted) throw signal.reason;
+    const res = await get(hop.url, hop.address, dial, signal, wanted);
+    if (![301, 302, 303, 307, 308].includes(res.status) || !res.location) return { ...res, url: hop.url.href };
+    if (redirects === MAX_REDIRECTS) throw new Unavailable("too_many_redirects");
+    onRedirect();
+    current = new URL(res.location, hop.url).href;
+  }
+}
+
+export interface PublicFile {
+  /** Where it was in the end. */
+  url: string;
+  status: number;
+  contentType: string;
+  /** Empty for a type that was not asked for. */
+  body: Buffer;
+  /** The body as text, by the charset it came with. */
+  text(): string;
+}
+
+/**
+ * One public address read under the same rules, for a caller that decides
+ * itself what a page or a picture is worth (#630). Never throws: what stood in
+ * the way is the answer. Logged like the others: the host, never the address.
+ */
+export async function readPublic(address: string, want: { types: readonly string[]; maxBytes: number; timeoutMs: number; anyStatus?: boolean }, signal: AbortSignal, options: Pick<RetrievalOptions, "resolve" | "dial"> = {}): Promise<{ ok: true; file: PublicFile } | { ok: false; reason: SourceUnavailableReason }> {
+  const deadline = AbortSignal.timeout(want.timeoutMs);
+  const started = Date.now();
+  const log = (outcome: string, bytes = 0) => console.info("[sources] read", { host: hostOf(address) || null, outcome, bytes, durationMs: Date.now() - started });
+  try {
+    const res = await follow(address, options.resolve ?? defaultResolve, options.dial ?? defaultDial, AbortSignal.any([signal, deadline]), { types: new Set(want.types), accept: `${want.types.join(",")},*/*;q=0.1`, maxBytes: want.maxBytes, anyStatus: want.anyStatus });
+    log(String(res.status), res.body.length);
+    return { ok: true, file: { url: res.url, status: res.status, contentType: res.contentType, body: res.body, text: () => decodeBody(res.body, res.charset) } };
+  } catch (err) {
+    const reason = err instanceof Unavailable ? err.reason : deadline.aborted ? "timed_out" : "network_error";
+    log(reason);
+    return { ok: false, reason };
+  }
+}
+
 async function retrieveOne(
   link: string,
   resolve: (host: string) => Promise<string[]>,
@@ -253,36 +316,20 @@ async function retrieveOne(
   stage: AbortSignal
 ): Promise<SourceOutcome & { redirects: number; bytes: number }> {
   const signal = AbortSignal.any([stage, AbortSignal.timeout(limits.perSourceMs)]);
-  let host = "";
+  // The linked host names the source in outcomes and logs, even when it is refused.
+  const host = hostOf(link);
   let redirects = 0;
   let bytes = 0;
   const fail = (reason: SourceUnavailableReason) => ({ url: link, host, ok: false as const, reason, redirects, bytes });
   try {
-    // The linked host names the source in outcomes and logs, even when it is refused.
-    host = new URL(link).hostname;
-  } catch {
-    // Reported below as an invalid URL.
-  }
-  try {
-    let current = link;
-    for (;;) {
-      const hop = await validateHop(current, resolve);
-      if (signal.aborted) throw signal.reason;
-      const res = await get(hop.url, hop.address, dial, signal, limits.maxBodyBytes);
-      if ([301, 302, 303, 307, 308].includes(res.status) && res.location) {
-        if (redirects === MAX_REDIRECTS) return fail("too_many_redirects");
-        redirects++;
-        current = new URL(res.location, hop.url).href;
-        continue;
-      }
-      if (res.status !== 200) return fail("http_status");
-      if (!ACCEPTED_TYPES.has(res.contentType)) return fail("unsupported_content_type");
-      bytes = res.body.length;
-      const decoded = decodeBody(res.body, res.charset);
-      const extracted = res.contentType === "text/plain" ? extractPlainText(decoded) : extractText(decoded);
-      if (extracted.text.length < MIN_SOURCE_TEXT_CHARS) return fail("too_little_text");
-      return { url: link, host, ok: true, ...extracted, redirects, bytes };
-    }
+    const res = await follow(link, resolve, dial, signal, { types: ACCEPTED_TYPES, accept: "text/html,application/xhtml+xml,text/plain;q=0.9", maxBytes: limits.maxBodyBytes }, () => void redirects++);
+    if (res.status !== 200) return fail("http_status");
+    if (!ACCEPTED_TYPES.has(res.contentType)) return fail("unsupported_content_type");
+    bytes = res.body.length;
+    const decoded = decodeBody(res.body, res.charset);
+    const extracted = res.contentType === "text/plain" ? extractPlainText(decoded) : extractText(decoded);
+    if (extracted.text.length < MIN_SOURCE_TEXT_CHARS) return fail("too_little_text");
+    return { url: link, host, ok: true, ...extracted, redirects, bytes };
   } catch (err) {
     if (err instanceof Unavailable) return fail(err.reason);
     if (stage.aborted) return fail("stage_timed_out");

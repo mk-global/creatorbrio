@@ -5,7 +5,8 @@ What is said of its later audits and of its plans comes from the audit reports a
 
 The question: if CreatorBrio were built today around Claude, what would it be, how much of it is needed, and is it worth going on?
 
-> **Status: a proposal.** The founder has not decided on it, and nothing in the application was changed for it.
+> **Status: accepted** on 2027-01-01, for steps 1 to 3 of the [order of work](#order-of-work), with one change: the conversation inside the application is a requirement of the product and not a test that may be dropped.
+> What follows is the proposal as it was decided on.
 > *Measured* means counted or tried here, *read* means found in code or official documentation, and *judged* is an opinion.
 
 **Objectives.** Give the founder a decision to act on, with the evidence for it.

@@ -148,12 +148,12 @@ export function findablesOf({ mediaId, moments, story }: MediaUnderstanding, tit
   return [...single, ...parts];
 }
 
-export class MomentIndex {
+export class MomentIndex<T extends { text: string } = Findable> {
   private readonly postings = new Map<string, { at: number; count: number }[]>();
   private readonly lengths: number[] = [];
   private readonly average: number;
 
-  constructor(readonly items: readonly Findable[]) {
+  constructor(readonly items: readonly T[]) {
     items.forEach((item, at) => {
       const words = terms(item.text);
       this.lengths.push(words.length);
@@ -169,7 +169,7 @@ export class MomentIndex {
   }
 
   /** The items that share the most telling words with `query`, best first. */
-  search(query: string, limit: number): Findable[] {
+  search(query: string, limit: number): T[] {
     const scores = new Map<number, number>();
     const wanted = new Map<string, number>();
     for (const w of terms(query)) wanted.set(w, (wanted.get(w) ?? 0) + 1);
