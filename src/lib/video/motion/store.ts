@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { DataFileCorruptError, listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { forgetAll } from "@/lib/workspace/history";
 import { undrawable } from "./capability";
 import { readMotionGraphic } from "./design";
 import type { GraphicDetails, GraphicSummary, LibraryGraphic, MotionCategory, MotionContent, MotionEditorial, MotionVersion } from "./library-types";
@@ -234,4 +235,5 @@ export async function restoreVersion(id: string, revision: number): Promise<Libr
 export async function deleteGraphic(id: string): Promise<void> {
   await seed().catch(() => undefined);
   if (!(await removeData(fileOf(id)))) throw new GraphicNotFound();
+  await forgetAll([`graphic:${id}`]);
 }

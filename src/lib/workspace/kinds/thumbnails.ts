@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from "node:util";
 import { Reading, ToolRefusal, isRecord, type Fields } from "@/lib/claude-session/read";
 import { beginProject } from "@/lib/video/thumbnails/make/begin";
 import { CRAFT, describe, FORMAT } from "@/lib/video/thumbnails/make/compose";
-import { picturesIn, readDesign, type Design } from "@/lib/video/thumbnails/make/design";
+import { newLayerId, picturesIn, readDesign, type Design } from "@/lib/video/thumbnails/make/design";
 import { reader } from "@/lib/video/thumbnails/make/making";
 import { misread } from "@/lib/video/thumbnails/make/misread";
 import { fitWords, paint, PaintFailure } from "@/lib/video/thumbnails/make/paint";
@@ -91,6 +91,27 @@ function keepLocked(before: Design, next: Design): void {
   }
 }
 
+/** A design out of what was asked: layers that are as they were stay so, also where the editor keeps something a new one may not have. */
+function designOf(asked: Fields & { layers: unknown[] }, pictures: ReadonlySet<string>, was: Design | undefined): Design {
+  const bare = (l: unknown) => (isRecord(l) ? { ...l, held: undefined } : l);
+  const before = (l: unknown) => (isRecord(l) ? was?.layers.find((w) => w.id === l.id && isDeepStrictEqual(bare(w), bare(l))) : undefined);
+  const wrong = misread(asked, pictures, (l) => before(l) !== undefined);
+  // The editor leaves out what it cannot use; Claude has to know, or it believes that what it asked for is there.
+  const read = readDesign({ ...asked, layers: asked.layers.filter((l) => !before(l)) }, pictures);
+  if (!read || wrong.length > 0) throw new ToolRefusal(`Nothing was saved. ${wrong.slice(0, 20).join("; ") || "That is not a design"}${wrong.length > 20 ? `; and ${wrong.length - 20} more places` : ""}.`);
+  const anew = [...read.design.layers];
+  const taken = new Set(asked.layers.flatMap((l) => before(l)?.id ?? []));
+  const layers = asked.layers.map((l) => {
+    const same = before(l);
+    if (same) return structuredClone(same);
+    const layer = anew.shift()!;
+    if (taken.has(layer.id)) layer.id = newLayerId(layer.kind, new Set([...taken, ...anew.map((a) => a.id)]));
+    taken.add(layer.id);
+    return layer;
+  });
+  return { ground: read.design.ground, layers };
+}
+
 const save = (kinds: ReadonlyMap<string, KindOf>): Savable<Content> => ({
   guide: async () => `{ "title": "the video's title it stands beside", "name": "a few words for this one", "idea": "why somebody would click", "design": { ... }, "beside"?: "thumbnail:…" }
 - "beside" puts a new one into the same project as another, as one more way to sell the same video.
@@ -127,14 +148,10 @@ ${CRAFT}`,
     const have = project?.assets ?? [];
     const { layers, added } = await pictured(desk, kinds, design.layers, have);
     const known = new Set([...have.map((a) => a.id), ...added.map((a) => a.id), ...(was ? picturesIn(was.design) : [])]);
-    const whole = { ...design, layers };
-    // The editor leaves out what it cannot use; Claude has to know, or it believes that what it asked for is there.
-    const wrong = misread(whole, known);
-    const read = readDesign(whole, known);
-    if (!read || wrong.length > 0) throw new ToolRefusal(`Nothing was saved. ${wrong.slice(0, 20).join("; ") || "That is not a design"}${wrong.length > 20 ? `; and ${wrong.length - 20} more places` : ""}.`);
-    if (was) keepLocked(was.design, read.design);
-    else for (const l of read.design.layers) delete l.held;
-    return { ...words, design: read.design, ...(added.length > 0 ? { added } : {}), ...(asked ? { beside: asked } : {}) };
+    const made = designOf({ ...design, layers }, known, was?.design);
+    if (was) keepLocked(was.design, made);
+    else for (const l of made.layers) delete l.held;
+    return { ...words, design: made, ...(added.length > 0 ? { added } : {}), ...(asked ? { beside: asked } : {}) };
   },
   async write(_desk, own, content, { expected, brandId, reason }) {
     const at = new Date().toISOString();

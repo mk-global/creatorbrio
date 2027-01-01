@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { STARTERS } from "@/lib/video/motion/starters";
 import { changeProject, readProject } from "@/lib/video/thumbnails/make/store";
+import { addVersion, currentOf } from "@/lib/video/thumbnails/make/project";
 import { connect } from "@/lib/workspace/connection";
 import { restartApi } from "./helpers/api-contexts";
 import { mcpClient, type McpAnswer } from "./helpers/mcp-client";
@@ -123,6 +124,20 @@ describe("thumbnails", () => {
     const concept = (await readProject(projectId)).concepts.find((c) => c.id === conceptId)!;
     expect(concept.title).toBe("The person's title");
     expect(concept.versions.find((v) => v.id === concept.current)).toMatchObject({ said: "Warmer", design: { ground: "#334455" } });
+    // What the editor keeps and a new layer may not have stays, and stands in no one's way.
+    await changeProject(projectId, (p) => {
+      const c = p.concepts.find((x) => x.id === conceptId)!;
+      const design = structuredClone(currentOf(c)!.design);
+      design.layers.push({ ...structuredClone(design.layers.find((l) => l.kind === "text")!), id: "odd", name: "Odd", held: true, text: "TWO LINES\n" } as (typeof design.layers)[number], { ...structuredClone(design.layers.find((l) => l.kind === "text")!), id: "emptied", name: "Emptied", held: undefined, text: "" } as (typeof design.layers)[number]);
+      addVersion(c, { id: "ver-odd", at: new Date().toISOString(), by: "hand", said: "", design });
+    });
+    const odd = /version (\S+) \(the base/.exec((await claude.call("open", { id })).text)![1];
+    saved(await claude.call("save", { id, base: odd, content: { edits: [{ at: "design/ground", to: "#203040" }] }, reason: "Only the ground" }));
+    const left = currentOf((await readProject(projectId)).concepts.find((c) => c.id === conceptId)!)!.design;
+    expect(left.ground).toBe("#203040");
+    expect(left.layers.find((l) => l.id === "odd")).toMatchObject({ text: "TWO LINES\n", held: true });
+    expect(left.layers.find((l) => l.id === "emptied")).toMatchObject({ text: "" });
+    await changeProject(projectId, (p) => void delete currentOf(p.concepts.find((c) => c.id === conceptId)!)!.design.layers.find((l) => l.id === "odd")!.held);
     // Each state once: the design's own versions are those the history has.
     const states = [...(await claude.call("history", { id })).text.matchAll(/^- (\S+)/gm)].map((m) => m[1]);
     expect(states.length).toBeGreaterThan(3);

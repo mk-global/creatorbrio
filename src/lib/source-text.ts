@@ -62,6 +62,12 @@ function* partsOf(html: string): Generator<Part> {
       yield { text: " " };
       continue;
     }
+    // A sign in a sentence, such as "p < 0.05", begins no tag.
+    if (!/[a-z/!?]/i.test(html[open + 1] ?? "")) {
+      yield { text: "<" };
+      at = open + 1;
+      continue;
+    }
     const end = html.indexOf(">", open);
     // No tag ends any more: the rest is words.
     if (end < 0) {

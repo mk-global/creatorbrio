@@ -9,6 +9,8 @@ import { readDraft, writeDraft } from "./drafts";
 interface Unsaved {
   base: { version: string; text: string };
   text: string;
+  /** Their words while they read what somebody else saved. */
+  aside?: string;
 }
 const unsaved = (id: string): Unsaved | null => {
   try {
@@ -22,6 +24,7 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
   const [kept] = useState(() => unsaved(id));
   const [base, setBase] = useState(kept?.base ?? { version, text: saved });
   const [text, setText] = useState(kept?.text ?? saved);
+  const [aside, setAside] = useState(kept?.aside ?? null);
   /** The version a save of theirs took the place of, until what is read is newer than that. */
   const [replaced, setReplaced] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -34,13 +37,14 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
     setBase({ version, text: saved });
     setText(saved);
   }
-  useEffect(() => writeDraft(id, dirty ? JSON.stringify({ base, text } satisfies Unsaved) : ""), [id, dirty, base, text]);
+  const held = dirty || aside !== null;
+  useEffect(() => writeDraft(id, held ? JSON.stringify({ base, text, ...(aside === null ? {} : { aside }) } satisfies Unsaved) : ""), [id, held, base, text, aside]);
   useEffect(() => {
-    if (!dirty) return;
+    if (!held) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+  }, [held]);
   const save = async (over: string) => {
     if (!dirty || busy) return;
     setBusy(true);
@@ -62,10 +66,22 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-blush px-3 py-2 text-[13.5px]">
           <span className="min-w-0 flex-1 basis-48">This was changed while you were writing. Your words are still here.</span>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
+            setAside(text);
             setBase({ version, text: saved });
             setText(saved);
           }}>Show the other</button>
           <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save(version)}>Save mine over it</button>
+        </div>
+      )}
+      {aside !== null && !(newer && dirty) && (
+        <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-blush px-3 py-2 text-[13.5px]">
+          <span className="min-w-0 flex-1 basis-48">This is the other text. Yours is kept.</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAside(null)}>Let mine go</button>
+          <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
+            // What is shown now goes aside when they wrote in it, so neither is lost.
+            setAside(dirty ? text : null);
+            setText(aside);
+          }}>Bring mine back</button>
         </div>
       )}
       <textarea

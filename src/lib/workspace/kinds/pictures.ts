@@ -107,7 +107,7 @@ export const pictures = (kinds: ReadonlyMap<string, KindOf>): KindOf => {
       return p && { name: p.name, text: `address: /uploads/${p.id}.png\n${p.width} by ${p.height} pixels\n${p.note}\nfrom: ${p.source}${bytes ? "" : "\nIts file is not there any more."}`, blocks: bytes ? [await one(bytes)] : [] };
     },
     async look(_desk, id) {
-      const bytes = await bytesOf(id);
+      const bytes = (await find(id)) && (await bytesOf(id));
       return bytes && [await one(bytes)];
     },
     async picture(_desk, id) {

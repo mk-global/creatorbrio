@@ -404,6 +404,10 @@ describe("extracting page text", () => {
     expect(text).not.toMatch(/SCRIPT|TEMPLATE|COMMENT|Menu|\.x\{\}/);
   });
 
+  it("keeps a sentence with a sign that begins no tag", () => {
+    expect(extractText("<title>a < b</title><p>Deaths fell (p < 0.05) in the treated group, 3 <4.</p><p>Next</p>")).toMatchObject({ title: "a < b", text: "a < b\nDeaths fell (p < 0.05) in the treated group, 3 <4.\nNext" });
+  });
+
   it("lists a page's links with their words, also where a link is never closed", () => {
     const links = linksOf('<a href="/one?x=1#part">The <b>first</b></a> <A HREF=\'https://other.example/\'>second<p>more <a href="/three">third</a><a href="javascript:x()">no</a><a name="here">no</a><!-- <a href="/hidden">no</a> -->', "https://page.example/");
     expect(links).toEqual([

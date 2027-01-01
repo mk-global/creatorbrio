@@ -102,6 +102,6 @@ export const findItems = (request: Request): Promise<Response> =>
     const asked = new URL(request.url).searchParams;
     const kinds = (asked.get("kinds") ?? "").split(",").filter((k): k is Kind => WORKSPACE.has(k));
     const limit = Math.min(MOST_FOUND, Math.max(1, Math.round(Number(asked.get("limit"))) || 12));
-    const found = await workspaceIndex().find(ctx, (asked.get("q") ?? "").slice(0, 200), { kinds, brandId: null, limit });
-    return okResponse({ items: found.flatMap(({ group, items }) => items.map(({ id, kind, name, note, brandId, at }) => ({ id, kind, name, note, brandId, at, group }))), of: found.reduce((n, { of }) => n + of, 0) });
+    const found = await workspaceIndex().find(ctx, (asked.get("q") ?? "").slice(0, 200), { kinds, brandId: null, limit, typing: true });
+    return okResponse({ items: found.flatMap(({ group, items }) => items.map(({ id, kind, name, note, brandId, at }) => ({ id, kind, name, note, brandId, at, group }))), of: found.reduce((n, { of }) => n + of, 0), unread: workspaceIndex().unread(kinds) });
   });

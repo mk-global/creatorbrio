@@ -23,6 +23,7 @@ export interface Found {
 
 export class WorkspaceIndex {
   private readonly listed = new Map<Kind, { stamp: string; items: Item[] }>();
+  private readonly unreadable = new Set<Kind>();
   private readonly searched = new Map<Group, { from: Item[][]; index: MomentIndex<Item> }>();
 
   /** The items of a kind, listed again when its store changed. One that cannot be read never hides the others. */
@@ -32,11 +33,16 @@ export class WorkspaceIndex {
       const store = WORKSPACE.get(kind)!;
       // Before its items are read, so a change meanwhile is seen the next time.
       const stamp = await store.stamp(ctx);
-      if (has?.stamp === stamp) return has.items;
+      if (has?.stamp === stamp) {
+        this.unreadable.delete(kind);
+        return has.items;
+      }
       const items = await store.items(ctx);
+      this.unreadable.delete(kind);
       this.listed.set(kind, { stamp, items });
       return items;
     } catch (error) {
+      this.unreadable.add(kind);
       console.error("[workspace] kind_unreadable", { kind, error: error instanceof Error ? error.name : "unknown" });
       return has?.items ?? [];
     }
@@ -50,8 +56,13 @@ export class WorkspaceIndex {
     return index;
   }
 
-  /** The best of each group; without words, the newest. */
-  async find(ctx: ApiContext, query: string, { kinds, brandId, limit }: { kinds: readonly Kind[]; brandId: string | null; limit: number }): Promise<Found[]> {
+  /** Of these kinds, or of all, the ones that could not be read when they were last asked for: not to be taken for empty. */
+  unread(kinds: readonly Kind[]): Kind[] {
+    return [...this.unreadable].filter((k) => kinds.length === 0 || kinds.includes(k));
+  }
+
+  /** The best of each group; without words, the newest. `typing`: the last word may be only its beginning. */
+  async find(ctx: ApiContext, query: string, { kinds, brandId, limit, typing = false }: { kinds: readonly Kind[]; brandId: string | null; limit: number; typing?: boolean }): Promise<Found[]> {
     const wanted = (i: Item) => (kinds.length === 0 || kinds.includes(i.kind)) && (brandId === null || i.brandId === null || i.brandId === brandId);
     const names = [...WORKSPACE.keys()] as Kind[];
     const found: Found[] = [];
@@ -60,7 +71,7 @@ export class WorkspaceIndex {
       if (kinds.length > 0 && !its.some((k) => kinds.includes(k))) continue;
       const lists = await Promise.all(its.map((k) => this.itemsOf(ctx, k)));
       const all = lists.flat();
-      const hits = query.trim() === "" ? all.filter(wanted).filter((i) => kinds.length > 0 || i.at !== null).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")) : this.index(group, lists).search(query, all.length).filter(wanted);
+      const hits = query.trim() === "" ? all.filter(wanted).filter((i) => kinds.length > 0 || i.at !== null).sort((a, b) => (b.at ?? "").localeCompare(a.at ?? "")) : this.index(group, lists).search(query, all.length, typing).filter(wanted);
       found.push({ group, items: hits.slice(0, limit), of: hits.length });
     }
     return found;

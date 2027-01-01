@@ -13,7 +13,7 @@ export const videos: KindOf = {
   },
   async items(ctx) {
     const listed = await ctx.store.list();
-    if (listed.status !== "ok") return [];
+    if (listed.status !== "ok") throw new Error("productions_unreadable");
     const loaded = await Promise.all(listed.productions.filter((p) => p.status === "ok").map((p) => ctx.store.load(p.productionId)));
     return loaded.flatMap((l) => {
       if (l.status !== "ok") return [];

@@ -33,6 +33,7 @@ Versions, stale saves, history and finding then work for it without more code.
 
 `WorkspaceIndex` (`index-of.ts`) is built in memory from the stores and thrown away with the process.
 Each kind has a stamp, the names, sizes and times of its files, and is listed again only when the stamp changed, so there is nothing to keep in step and nothing to repair.
+A kind whose store cannot be read hides none of the others, and is named as unreadable to Claude and to the person, never said to be empty.
 The words are searched by the same index that finds moments of footage (`MomentIndex`), and results come in three groups, the person's work, the library and the footage, because thousands of moments would otherwise push everything else out.
 Over a library of 218 films, with 35,000 moments and parts of stories, a search took about 13 ms, the first one after a start about 5 seconds, and the index held about 180 MB.
 
@@ -50,7 +51,7 @@ A film whose drive is away and that has no copy yet is said to be out of reach, 
 - **Nothing is overwritten unseen.** When something changed since it was opened, nothing is saved and Claude gets what it is now. The store checks this again under its own lock.
 - **What was there is kept first.** Before a save replaces a state that the history does not have, such as what the person just did by hand, that state is noted as "changed in the app". History is in `data/workspace/history/`, one file for each state, with who made it, why, and the ids or addresses it was made from.
 - **Going back is a save.** `restore` makes an earlier state the present one and keeps the one it replaces. What a store kept by itself, such as the versions of a graphic or a thumbnail, can be gone back to as well.
-- **Checked as the app checks it.** A design that cannot be drawn, a slide with a script, a size a format does not have or a picture that is not there is refused, with every problem named. A value the thumbnail editor would quietly replace, such as a colour it cannot read or a setting it does not have, is named too (`make/misread.ts`). A thumbnail's layer the person locked stays as it is, and a carousel the Design Agent is working on is not changed.
+- **Checked as the app checks it.** A design that cannot be drawn, a slide with a script, a size a format does not have or a picture that is not there is refused, with every problem named. A value the thumbnail editor would quietly replace, such as a colour it cannot read or a setting it does not have, is named too (`make/misread.ts`); a layer that was there and is left alone stays as it is, whatever it holds. A thumbnail's layer the person locked stays as it is, and a carousel the Design Agent is working on is not changed.
 
 Nothing in the workspace decides whether work is good.
 What is measured, such as words that do not fit their box, comes back with the save as a finding.
@@ -65,12 +66,15 @@ What has a screen of its own is there: a carousel under Projects, a graphic in t
 Documents and pictures are under **Projects, Documents and pictures** (`/projects/documents`, `src/components/workspace/`).
 There a person searches them by name and content, reads them, writes in a document, sees its versions, goes back, and deletes.
 The list and an open item are read again every few seconds and when the page is looked at, because Claude can save from outside it.
-What the person is writing is never replaced: when Claude saved the same document meanwhile, they choose which one stays, and words they did not save are kept for the tab.
+What the person is writing is never replaced: when Claude saved the same document meanwhile, they can look at the other text with theirs kept aside, and choose which one stays; words they did not save are kept for the tab.
+The search finds while they type, by the beginning of the last word.
+Projects and the carousel editor read again when the window is looked at anew.
 
 Deleting is for the person alone and cannot be undone.
 A document goes with every version of it.
 A picture is taken out of the pictures with its note, and its file stays, because slides and thumbnails may show it.
 A kind can be deleted here only when its adapter has `remove`; the others are deleted on their own screens.
+Their stores call `forgetAll()` in `history.ts` when they delete something, so its earlier versions go with it wherever that is done: a new store whose things Claude can save has to do the same.
 
 `/api/workspace/find` and `/api/workspace/item`, with `picture`, `versions` and `restore` below it, serve these pages (`item-api.ts`), for a person only, each with the thing's `?id=`.
 

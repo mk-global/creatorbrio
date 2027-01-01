@@ -6,6 +6,7 @@ import type { CreativeBrief } from "@/types/creative-brief";
 import type { CarouselResearch } from "@/types/research";
 import { MAX_VERSIONS } from "@/types/carousel";
 import { slideLimitOf, type ProjectFormat } from "./formats";
+import { forgetAll } from "./workspace/history";
 
 const FILE = "carousels.json";
 
@@ -159,12 +160,14 @@ export async function duplicateCarousel(id: string): Promise<Carousel | null> {
 }
 
 export async function deleteCarousel(id: string): Promise<boolean> {
-  return mutate((data) => {
+  const deleted = await mutate((data) => {
     const idx = data.carousels.findIndex((c) => c.id === id);
     if (idx === -1) return false;
     data.carousels.splice(idx, 1);
     return true;
   });
+  if (deleted) await forgetAll([`carousel:${id}`]);
+  return deleted;
 }
 
 // --- Slide operations ---

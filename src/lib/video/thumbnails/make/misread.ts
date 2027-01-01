@@ -32,7 +32,7 @@ function painted(at: string, asked: unknown): string[] {
   const read = paint(asked);
   if (!read) return [`${at}: ${shown(asked)} is not a colour or a gradient as the format has them`];
   if (!isObject(asked) || typeof read === "string") return [];
-  return Object.entries(asked).flatMap(([k, v]) => (!Object.hasOwn(read, k) ? [`${at}/${k}: is not a setting of this gradient`] : typeof v === "string" ? [] : WITHIN.fill[k](v, new Set()) ? moved(`${at}/${k}`, v, (read as unknown as Loose)[k]) : [`${at}/${k}: ${shown(v)} cannot be used`]));
+  return Object.entries(asked).flatMap(([k, v]) => (!Object.hasOwn(read, k) ? [`${at}/${k}: is not a setting of this gradient`] : ["from", "to", "centre", "edge"].includes(k) || v === null ? [] : WITHIN.fill[k](v, new Set()) ? moved(`${at}/${k}`, v, (read as unknown as Loose)[k]) : [`${at}/${k}: ${shown(v)} cannot be used`]));
 }
 
 /** A setting made of settings, such as a shadow. */
@@ -49,6 +49,18 @@ function inside(at: string, key: string, asked: unknown, read: unknown): string[
   return [...wrong, ...(missing.length > 0 ? [`${at}: needs ${missing.join(" and ")}`] : [])];
 }
 
+/** How often an item is drawn again, each time a little further. */
+function repeatWrong(at: string, v: unknown, read: unknown): string[] {
+  if (!isObject(v) || typeof v.times !== "number" || !Number.isFinite(v.times)) return [`${at}: needs "times"`];
+  const kept = isObject(read) ? read : { times: 1 };
+  return Object.entries(v).flatMap(([k, value]) => {
+    if (!["times", "turn", "about", "dx", "dy"].includes(k)) return [`${at}/${k}: there is no such setting`];
+    const list = Array.isArray(value) ? value : [value];
+    if (list.length !== (k === "about" ? 2 : 1) || list.some((n) => typeof n !== "number" || !Number.isFinite(n))) return [`${at}/${k}: ${shown(value)} cannot be used`];
+    return kept[k] === undefined ? [] : moved(`${at}/${k}`, value, kept[k]);
+  });
+}
+
 function itemWrong(at: string, v: unknown): string[] {
   if (!isObject(v)) return [`${at}: must be an object`];
   // Read alone, as the one item of a drawing.
@@ -59,7 +71,8 @@ function itemWrong(at: string, v: unknown): string[] {
       if (!ITEM.includes(k)) return [`${at}/${k}: there is no such setting`];
       if (k === "fill") return painted(`${at}/fill`, value);
       if (k === "stroke") return none(value) || colour(value) ? [] : [`${at}/stroke: ${shown(value)} is not a colour`];
-      if (k === "form" || k === "d" || k === "repeat" || value === null) return [];
+      if (k === "repeat" && value !== null) return repeatWrong(`${at}/repeat`, value, read?.repeat);
+      if (k === "form" || k === "d" || value === null) return [];
       if (typeof value !== "number" || !Number.isFinite(value)) return [`${at}/${k}: must be a number`];
       return read && read[k] !== undefined ? moved(`${at}/${k}`, value, read[k]) : [];
     }),
@@ -91,17 +104,18 @@ function layerWrong(at: string, v: unknown, pictures: ReadonlySet<string>): stri
     const number = typeof value === "number" || Array.isArray(value);
     return number && read[k] !== undefined ? moved(place, value, read[k]) : [];
   });
+  if (kind === "shape" && none(v.fill) && none(v.stroke)) wrong.push(`${at}: a shape needs a fill or a stroke`);
   return layer || wrong.length > 0 ? wrong : [`${at}: cannot be drawn; ${kind === "text" ? "it has no words" : "nothing in it can be used"}`];
 }
 
-/** Every place of a design that would be drawn otherwise than it says, in words; none when it can be taken as it is. */
-export function misread(value: unknown, pictures: ReadonlySet<string>): string[] {
+/** Every place of a design that would be drawn otherwise than it says, in words; none when it can be taken as it is. A layer that is `there` already is left alone. */
+export function misread(value: unknown, pictures: ReadonlySet<string>, there: (layer: unknown) => boolean = () => false): string[] {
   if (!isObject(value) || !Array.isArray(value.layers)) return ["design: has a ground and layers"];
   const { ground, layers, ...rest } = value;
   return [
     ...Object.keys(rest).map((k) => `design/${k}: there is no such setting`),
-    ...(none(ground) ? [] : painted("design/ground", ground)),
+    ...(ground === undefined ? [] : none(ground) ? ["design/ground: a thumbnail always has one; give a colour or a gradient"] : painted("design/ground", ground)),
     ...(layers.length > DESIGN_LIMITS.layers ? [`design/layers: are more than ${DESIGN_LIMITS.layers}`] : []),
-    ...layers.slice(0, DESIGN_LIMITS.layers).flatMap((l, i) => layerWrong(`design/layers/${i}`, l, pictures)),
+    ...layers.slice(0, DESIGN_LIMITS.layers).flatMap((l, i) => there(l) ? [] : layerWrong(`design/layers/${i}`, l, pictures)),
   ];
 }

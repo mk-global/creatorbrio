@@ -10,6 +10,7 @@ import path from "node:path";
 import sharp from "sharp";
 
 import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { forgetAll } from "@/lib/workspace/history";
 import { NotInLibrary } from "../store";
 import { picturesIn } from "./design";
 import type { Stored } from "./paint";
@@ -70,7 +71,9 @@ export async function listProjects(): Promise<ProjectCard[]> {
 }
 
 export async function removeProject(id: string): Promise<void> {
+  const project = await readDataSafe<StoredProject | null>(fileOf(id), null).catch(() => null);
   if (!(await removeData(fileOf(id)))) throw new NotInLibrary();
+  await forgetAll((project?.concepts ?? []).map((c) => `thumbnail:${id}/${c.id}`));
   await sweep();
 }
 

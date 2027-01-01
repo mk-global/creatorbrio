@@ -377,6 +377,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/video-media/` | The Video Studio media library: a read-only copy of every file imported by itself and its preview copies; a folder's videos stay where they are, with their index beside the folder |
 | `data/video-renders/` | Exported videos, their captions and manifests |
 | `data/video-studio.key` | The local key scripts use to call the Video Studio API; keep it private (`data/video-auth/` holds browser sessions from before #493 and is no longer used) |
+| `data/workspace/` | Documents, the list of kept pictures, earlier versions of what Claude saved, a copy of the notes on your footage, and the connection of your own Claude (only a hash of its key) |
 | `public/uploads/` | Uploaded logos and reference images, and generated images |
 | `~/.creatorbrio/design-agent/` | Only with the contained Design Agent profile: each carousel's folder for its current conversation and its staged copies of reference images, and `.home`, the server-owned home of the agent's Claude Code, which holds the CLI's own state for contained conversations (account metadata and transcripts) and nothing of yours (`CREATORBRIO_DESIGN_AGENT_WORKSPACES` moves it); a new conversation replaces the previous folder; `/reset` does not remove it |
 | `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
@@ -389,7 +390,7 @@ Carousel exports are built in memory and downloaded, not stored; Video Studio ex
 
 `git pull` does not touch these files.
 To back up your work, copy `data/`, `public/uploads/` and `.env.local`.
-`/reset` deletes carousels, templates, brands, style presets and uploads and re-seeds empty defaults, after asking; it leaves Video Studio data, browser local storage and Claude Code's session records in place.
+`/reset` deletes carousels, templates, brands, style presets and uploads and re-seeds empty defaults, after asking; it leaves Video Studio data, documents and conversations in `data/workspace/`, browser local storage and Claude Code's session records in place.
 
 ## Commands and scripts
 

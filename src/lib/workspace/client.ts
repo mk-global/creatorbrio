@@ -53,7 +53,7 @@ export interface ItemView {
 
 export const workspaceApi = {
   find: (words: string, { kinds = [], limit, signal }: { kinds?: readonly Kind[]; limit?: number; signal?: AbortSignal } = {}) =>
-    ask<{ items: FoundItem[]; of: number }>(`find?${new URLSearchParams({ q: words, ...(kinds.length > 0 ? { kinds: kinds.join(",") } : {}), ...(limit ? { limit: String(limit) } : {}) })}`, { signal }),
+    ask<{ items: FoundItem[]; of: number; unread: Kind[] }>(`find?${new URLSearchParams({ q: words, ...(kinds.length > 0 ? { kinds: kinds.join(",") } : {}), ...(limit ? { limit: String(limit) } : {}) })}`, { signal }),
   item: (id: string, signal?: AbortSignal) => ask<ItemView>(item(id), { signal }),
   versions: (id: string, signal?: AbortSignal) => ask<{ version: string; versions: Entry[] }>(item(id, "/versions"), { signal }),
   restore: (id: string, version: string) => ask<{ version: string }>(item(id, "/restore"), { method: "POST", body: { version } }),

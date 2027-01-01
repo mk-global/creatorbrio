@@ -49,6 +49,10 @@ describe("a value the editor would replace", () => {
       [{ kind: "light", ...at, light: "side", blend: "burn" }, "layers/0/blend"],
       [{ kind: "drawing", ...at, items: [{ form: "path", d: "url(#x)", fill: "#ffffff" }] }, "layers/0/items/0"],
       [{ kind: "drawing", ...at, items: [{ form: "rect", x: 1, y: 1, w: 5, h: 5, fill: "#ffffff", colour: "#000000" }] }, "layers/0/items/0/colour"],
+      [{ kind: "drawing", ...at, items: [{ form: "circle", x: 1, y: 1, w: 5, h: 5, fill: "#ffffff", repeat: { times: 100 } }] }, "layers/0/items/0/repeat/times"],
+      [{ kind: "drawing", ...at, items: [{ form: "circle", x: 1, y: 1, w: 5, h: 5, fill: "#ffffff", repeat: 9 }] }, "layers/0/items/0/repeat"],
+      [{ kind: "shape", ...at, shape: "rect", fill: { from: "#000000", to: "#ffffff", angle: "90" } }, "layers/0/fill/angle"],
+      [{ kind: "shape", ...at, shape: "rect", fill: "none" }, "layers/0"],
       [{ kind: "video", ...at }, "layers/0/kind"],
       ["a layer", "layers/0"],
     ] as const) {
@@ -56,6 +60,9 @@ describe("a value the editor would replace", () => {
       expect(said.some((s) => s.startsWith(`design/${place}:`)), `${place}: ${said.join("; ") || "nothing"}`).toBe(true);
     }
     expect(wrong([], "blue")[0]).toContain("design/ground");
+    expect(wrong([], "none")[0]).toContain("design/ground");
+    // What was there before is the person's, as the editor keeps it.
+    expect(misread({ ground: "#000000", layers: [{ kind: "text", ...at, text: "" }] }, PICTURES, () => true)).toEqual([]);
     expect(wrong(Array.from({ length: 41 }, () => ({ kind: "text", ...at, text: "A" })))[0]).toContain("more than 40");
   });
 });

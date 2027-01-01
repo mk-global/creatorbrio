@@ -3,16 +3,24 @@
  * MCP route with a key made in Settings, over the real stores in a folder of
  * their own. What is drawn in a browser is tested in `workspace-drawn.test.ts`.
  */
-import { mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createBrand, getBrandById } from "@/lib/brand";
-import { createCarousel, getCarousel, updateSlide } from "@/lib/carousels";
+import { createBrand, getBrandById, removeBrandLesson } from "@/lib/brand";
+import { createCarousel, deleteCarousel, getCarousel, updateSlide } from "@/lib/carousels";
+import { createPreset } from "@/lib/style-presets";
+import { saveAsTemplate } from "@/lib/templates";
+import { createReference } from "@/lib/video/motion/reference-store";
+import { deleteTechnique } from "@/lib/video/motion/technique-store";
+import { removeProject } from "@/lib/video/thumbnails/make/store";
+import { WORKSPACE } from "@/lib/workspace/kinds";
+import { Stale, type Desk } from "@/lib/workspace/types";
+import { handBuiltProduction } from "./helpers/production-fixtures";
 import { apiContext } from "@/lib/video/production/api/handlers";
-import { updateDetails } from "@/lib/video/motion/store";
+import { deleteGraphic, updateDetails } from "@/lib/video/motion/store";
 import { beginGeneration } from "@/lib/generation-status";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { DEFAULT_BRAND } from "@/types/brand";
@@ -156,6 +164,8 @@ describe("what the person does with words and pictures on their page", () => {
     expect((await claude.call("save", { id: made.id, base: made.version, content: { text: "Claude's" }, reason: "x" })).text).toContain("Flood first.");
     const log = (await person("GET", "item/versions", q)).body.versions;
     expect(log.map((v) => v.by)).toEqual(["you", "your own Claude"]);
+    // Claude would take "you" for itself.
+    expect((await claude.call("history", { id: made.id })).text).toContain(", the person: ");
     expect((await person("POST", "item/restore", q, { version: made.version })).status).toBe(200);
     expect((await person("GET", "item", q)).body.document.text).toBe("Ebb first.");
   });
@@ -179,6 +189,77 @@ describe("what the person does with words and pictures on their page", () => {
     const { id } = await createCarousel("Stays", "4:5");
     expect((await person("DELETE", "item", `id=carousel:${id}`)).body.error.message).toContain("not deleted from here");
     expect(await getCarousel(id)).not.toBeNull();
+  });
+
+  it("leaves nothing in the history of what is deleted on its own screen", async () => {
+    const keep = async (content: object, kind: string) => saved(await claude.call("save", { kind, brand: brandId, content, reason: "x" })).id;
+    const secret = "a word nobody else uses: quillwort";
+    const carousel = await keep({ name: "Goes", slides: [{ html: `<p>${secret}</p>` }] }, "carousel");
+    const graphic = await keep({ name: "Goes", description: secret, category: "title", design: STARTERS[0].design }, "graphic");
+    const technique = await keep({ name: "Goes", area: "editing", summary: secret, purpose: "x", steps: ["x"] }, "technique");
+    const thumbnail = await keep({ title: secret, name: "Goes", design: { ground: "#101418", layers: [{ id: "a", kind: "text", x: 0, y: 0, w: 90, h: 50, text: "GOES" }] } }, "thumbnail");
+    const lesson = await keep({ text: secret }, "lesson");
+    const own = (id: string) => id.slice(id.indexOf(":") + 1);
+    const words = async () => (await Promise.all((await readdir(path.join(dataDir, "workspace", "history"), { recursive: true, withFileTypes: true })).filter((f) => f.isFile()).map((f) => readFile(path.join(f.parentPath, f.name), "utf-8")))).filter((t) => t.includes("quillwort")).length;
+    expect(await words()).toBe(5);
+    await deleteCarousel(own(carousel));
+    await deleteGraphic(own(graphic));
+    await deleteTechnique(own(technique));
+    await removeProject(own(thumbnail).split("/")[0]);
+    await removeBrandLesson(brandId, own(lesson).split("/")[1]);
+    expect(await words()).toBe(0);
+  });
+
+  it("finds by the beginning of a word while it is typed", async () => {
+    const { id } = saved(await claude.call("save", { kind: "document", content: { name: "Lighthouse keepers", text: "x" }, reason: "x" }));
+    for (const typed of ["li", "ligh", "lighthous", "lighthouse", "lighthouse kee"]) expect((await person("GET", "find", `q=${encodeURIComponent(typed)}&kinds=document`)).body.items.map((i) => i.id), typed).toContain(id);
+  });
+});
+
+describe("what is there of every kind", () => {
+  it("is found and opened, also what has no screen for saving", async () => {
+    const at = new Date().toISOString();
+    const put = async (file: string, content: unknown) => {
+      await mkdir(path.dirname(path.join(dataDir, file)), { recursive: true });
+      await writeFile(path.join(dataDir, file), JSON.stringify(content));
+    };
+    const carousel = (await createCarousel("Marram grass", "4:5"))!;
+    const template = await saveAsTemplate(carousel, "Marram template");
+    const style = await createPreset({ name: "Marram style", description: "Marram, calm", designRules: "Plain", exampleSlideHtml: "", tags: [], aspectRatio: "4:5", brand: { ...DEFAULT_BRAND, id: "default", createdAt: at, updatedAt: at } } as Parameters<typeof createPreset>[0]);
+    const studied = await createReference({ web: { videoId: "abcdefghijk", title: "Marram film", channel: "Somebody", seconds: 60, license: "youtube" } } as unknown as Parameters<typeof createReference>[0]);
+    const film = handBuiltProduction("marram-video");
+    film.name = "Marram video";
+    expect(await apiContext().store.create(film)).toMatchObject({ status: "applied" });
+    const look = { print: "0", grid: "0", colours: ["#101010"], brightness: 1, contrast: 1, colourfulness: 1 };
+    await put("thumbnail-projects/kept/templates.json", { items: [{ id: "kept-1", name: "Marram layout", brandId: null, design: { ground: "#101418", layers: [] }, assets: [], createdAt: at }] });
+    await put("thumbnail-library/references.json", { items: [{ id: "ref-1", kind: "youtube", videoId: "abcdefghijk", title: "Marram example", channel: "Somebody", name: null, look, sources: [], study: null, patterns: ["pat-1"], problem: null, verdict: null, note: "", addedAt: at }] });
+    await put("thumbnail-library/patterns.json", { items: [{ id: "pat-1", name: "Marram pattern", family: "focus", what: "One thing", why: "x", make: "x", avoid: "x", title: "x", fits: [], layout: null, preference: null, updatedAt: at }] });
+    await put("thumbnail-library/lessons.json", { items: [{ id: "les-1", text: "Marram lesson", basis: "seen", applies: "", patterns: ["pat-1"], examples: [], from: { viewing: "v", n: 1, video: "A talk", videoId: null, atUs: 0 }, sources: [], addedAt: at }] });
+    for (const id of [`slide_template:${template.id}`, `style:${style.id}`, `studied_video:${studied.id}`, `video:${film.id}`, "thumbnail_template:kept-1", "thumbnail_example:ref-1", "thumbnail_pattern:pat-1", "thumbnail_lesson:les-1"]) {
+      const kind = id.split(":")[0];
+      expect((await claude.call("find", { query: "marram", kinds: [kind] })).text, id).toContain(id);
+      const opened = await claude.call("open", { id });
+      expect(opened.refused, id).toBe(false);
+      expect(opened.text, id).toContain("Marram");
+    }
+    const counts = (await claude.call("guide")).text;
+    for (const kind of ["slide_template", "style", "studied_video", "video", "thumbnail_template", "thumbnail_example", "thumbnail_pattern", "thumbnail_lesson"]) expect(counts).toContain(`- ${kind} (1)`);
+  });
+
+  it("is never said to be empty when it cannot be read", async () => {
+    const file = path.join(dataDir, "carousels.json");
+    const whole = await readFile(file, "utf-8");
+    await writeFile(file, '{ "carousels": [');
+    delete (globalThis as { __creatorbrioWorkspaceIndex?: unknown }).__creatorbrioWorkspaceIndex;
+    try {
+      expect((await claude.call("find", { query: "marram", kinds: ["carousel"] })).text).toMatch(/^COULD NOT BE READ just now.*carousel/);
+      const counts = (await claude.call("guide")).text;
+      expect(counts).toContain("- carousel (could not be read just now)");
+      expect(counts).toMatch(/- document \([1-9]/);
+    } finally {
+      await writeFile(file, whole);
+    }
+    expect((await claude.call("find", { query: "marram", kinds: ["carousel"] })).text).toContain("Marram grass");
   });
 });
 
@@ -274,6 +355,7 @@ describe("pictures, graphics, techniques, lessons", () => {
     expect((await person("GET", "item", item)).body).toMatchObject({ item: { drawn: true, deletable: true } });
     expect((await person("DELETE", "item", item)).status).toBe(200);
     expect((await claude.call("open", { id })).refused).toBe(true);
+    expect((await claude.call("look", { id })).refused).toBe(true);
     // A slide may show it.
     expect((await readFile(path.join(workdir, "public", address))).length).toBeGreaterThan(0);
     await writeFile(path.join(workdir, "drawing.png"), '<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300"/></svg>');
@@ -305,6 +387,10 @@ describe("pictures, graphics, techniques, lessons", () => {
     expect(stale.refused).toBe(true);
     expect(stale.text).toContain("The person's name");
     const now = /now at version (\S+):/.exec(stale.text)![1];
+    // Also when it changed after it was looked at: the store asks again under its own lock.
+    const desk = { ctx: apiContext(), by: "x", brandId: null, signal: new AbortController().signal, file: async () => "", address: () => undefined } as unknown as Desk;
+    const late = (await WORKSPACE.get("graphic")!.save!.state(desk, own))!;
+    await expect(WORKSPACE.get("graphic")!.save!.write(desk, own, late.content, { expected: made.version, brandId: null, reason: "x" })).rejects.toBeInstanceOf(Stale);
     saved(await claude.call("save", { id: made.id, base: now, content: { edits: [{ at: "design/duration", to: design.duration + 1 }] }, reason: "Slower" }));
     const opened = (await claude.call("open", { id: made.id })).text;
     expect(opened).toContain("The person's name");

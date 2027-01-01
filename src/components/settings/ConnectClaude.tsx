@@ -61,7 +61,7 @@ export function ConnectClaude() {
   return (
     <div className="space-y-3">
       <p>
-        Your own Claude Code can find, open and look at everything CreatorBrio keeps, and save work back into it. What it saves appears here at once, as a version you can go
+        Your own Claude Code can find, open and look at everything CreatorBrio keeps, and save work back into it. What it saves is here when you come back to this window, as a version you can go
         back to. It can&apos;t publish, buy or delete anything.
       </p>
       {view?.command ? (

@@ -110,12 +110,15 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await page.click(text);
     await page.keyboard.press("End");
     await page.type(text, " Not saved.");
-    await script({ calls: [["save", { kind: "document", content: { name: "Another paper", type: "notes", text: "Something else." }, reason: "Asked for" }]], text: "There is another paper." });
+    await script({ calls: [["save", { kind: "document", content: { name: "Another paper", type: "research", text: "Something else." }, reason: "Asked for" }]], text: "There is another paper." });
     await write("Write another paper.");
     await says("There is another paper.");
     await page.waitForFunction(() => [...document.querySelectorAll("button[aria-pressed]")].some((b) => b.textContent?.includes("Another paper")), WAIT);
     await holds();
+    // The browser asks before it leaves words that are not saved; they go all the same.
+    const asked = new Promise<string>((answer) => page.once("dialog", (dialog) => void dialog.accept().then(() => answer(dialog.type()))));
     await page.goto(`${app.url}/projects`, { waitUntil: "networkidle0" });
+    expect(await asked).toBe("beforeunload");
     await page.goto(address, { waitUntil: "networkidle0" });
     await page.locator('button[aria-pressed] ::-p-text(Tides, a script)').setTimeout(WAIT.timeout).click();
     await holds();
