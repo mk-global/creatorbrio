@@ -1,0 +1,251 @@
+/**
+ * The engine of a lasting conversation with Claude (#634), without Claude: a
+ * stand-in plays each stretch. What must hold however a stretch ends: nothing
+ * the person said is lost, what was used is counted, and it only goes on when
+ * something allows it.
+ */
+import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { confine } from "@/lib/claude-session/confined";
+import { estimatedUsd } from "@/lib/claude-session/prices";
+import { Sessions, type Bench, type Host } from "@/lib/claude-session/sessions";
+import { SessionStore } from "@/lib/claude-session/store";
+import { stretchArgs, type RunStretch, type StretchEnd, type StretchRequest } from "@/lib/claude-session/stretch";
+import { inputOf, words, type Tool } from "@/lib/claude-session/tool";
+import { newSession, type SessionRecord } from "@/lib/claude-session/types";
+import { currentProcess } from "@/lib/video/process-owner";
+
+const ID = "talk-1";
+const ORIGIN = "http://127.0.0.1:3000";
+type Play = (r: StretchRequest, call: (name: string, args?: unknown) => Promise<string>) => Promise<StretchEnd>;
+const turn = (text: string, usd = 1): StretchEnd => ({ how: "turn", text, usd, begun: true });
+
+let root: string;
+let store: SessionStore<SessionRecord>;
+let made: string[];
+let asked: StretchRequest[];
+const open: Array<Sessions<SessionRecord, null>> = [];
+
+const tools: Tool<null>[] = [
+  { name: "make", description: "", changes: true, input: inputOf({ what: words("") }), doing: () => "Making it", run: async (_d, a) => (made.push(String(a.what)), "made") },
+  { name: "look", description: "", input: inputOf({}), doing: () => null, run: async () => "seen" },
+];
+const spec = { prompt: "p", model: "claude-opus-5-6", effort: "high", server: { name: "talk", path: "/mcp" }, builtIn: [], allowed: [] };
+
+function sessions(plays: Play[], host: Partial<Host<SessionRecord, null>> = {}, waits: number[] = [0, 0, 0]) {
+  const run: RunStretch = async (r) => {
+    asked.push(r);
+    const play = plays[asked.length - 1];
+    if (!play) throw new Error("one stretch too many");
+    return play(r, async (name, args = {}) => {
+      const answer = await all.servedTo(r.token)!.call(name, args);
+      return typeof answer.content === "string" ? answer.content : answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n");
+    });
+  };
+  const bench = async (): Promise<Bench<SessionRecord, null>> => ({ spec, workDir: path.join(root, ID, "files"), tools, desk: null, opening: async (r) => `OPENING ${r.messages.filter((m) => !m.waiting).map((m) => m.text).join("|")} ${r.notes}` });
+  const all: Sessions<SessionRecord, null> = new Sessions(store, { log: "talk", inWords: (m) => `SAID ${m.text}`, goOn: "GO ON", bench, ...host }, { run, retryWaitsMs: waits });
+  open.push(all);
+  return all.seenAt(ORIGIN);
+}
+const begin = async (all: Sessions<SessionRecord, null>, allowanceUsd = 20) => all.create(newSession(ID, "session-1", new Date().toISOString(), allowanceUsd) as SessionRecord);
+const now = async () => (await store.read(ID))!;
+/** Claude gave another answer, so what it was given has reached it. */
+const answers = (r: StretchRequest, n: number, usd = 0.1) => r.onAnswer(`a${n}`, usd);
+
+beforeEach(async () => {
+  root = await realpath(await mkdtemp(path.join(tmpdir(), "cb-session-")));
+  store = new SessionStore(root);
+  made = [];
+  asked = [];
+});
+afterEach(async () => {
+  await Promise.all(open.splice(0).map((s) => s.shutdown()));
+  await rm(root, { recursive: true, force: true });
+});
+
+describe("a conversation", () => {
+  it("begins with what there is to know, goes on in the same session, and waits for the person", async () => {
+    const all = sessions([async (r, call) => (answers(r, 1), await call("make", { what: "one" }), answers(r, 2), turn("Done.")), async (r) => (answers(r, 1), turn("Again.", 2))]);
+    await begin(all);
+    await all.say(ID, "Make one.");
+    await all.settled(ID);
+    expect(made).toEqual(["one"]);
+    expect(await now()).toMatchObject({ state: "waiting", spent: { usd: 1 }, messages: [{ from: "person", text: "Make one." }, { from: "claude", text: "Done." }] });
+    await all.say(ID, "And now?");
+    await all.settled(ID);
+    expect(asked.map((r) => [r.resume, r.sessionId, r.input])).toEqual([[false, "session-1", "OPENING  \n\n---\n\nSAID Make one."], [true, "session-1", "SAID And now?"]]);
+    expect((await now()).spent.usd).toBe(2);
+    expect((await store.activity(ID)).map((a) => a.text)).toContain("Making it");
+  });
+
+  it("hands over what is said meanwhile with the next tool's answer", async () => {
+    let answer = "";
+    const all = sessions([async (r, call) => {
+      answers(r, 1);
+      await all.say(ID, "In blue, please.");
+      answer = await call("look");
+      answers(r, 2);
+      return turn("In blue.");
+    }]);
+    await begin(all);
+    await all.say(ID, "Make one.");
+    await all.settled(ID);
+    expect(answer).toMatch(/^seen\n[^]*\nSAID In blue, please\.$/);
+    expect((await now()).messages.some((m) => m.waiting)).toBe(false);
+  });
+
+  it("says again what a broken stretch may not have heard", async () => {
+    const all = sessions([async () => ({ how: "broke", usd: null, begun: false }), async (r) => (answers(r, 1), turn("Here."))]);
+    await begin(all);
+    await all.say(ID, "Hello.");
+    await all.settled(ID);
+    expect(asked[1].input).toContain("SAID Hello.");
+    expect(asked[1].sessionId).not.toBe("session-1");
+    expect((await now()).state).toBe("waiting");
+  });
+
+  it("starts anew from what was kept when Claude Code has forgotten the session", async () => {
+    const all = sessions([async (r) => (answers(r, 1), turn("Blue.", 3)), async () => ({ how: "lost", usd: null, begun: false }), async (r) => (answers(r, 1), turn("Yes.", 0.5))]);
+    await begin(all);
+    await all.say(ID, "Which colour?");
+    await all.settled(ID);
+    await store.update(ID, (r) => void (r.notes = "NOTES"));
+    await all.say(ID, "Sure?");
+    await all.settled(ID);
+    expect(asked[2].resume).toBe(false);
+    expect(asked[2].input).toBe("OPENING Which colour?|Blue. NOTES\n\n---\n\nSAID Sure?");
+    expect((await now()).spent.usd).toBe(3.5);
+  });
+});
+
+describe("when it may not go on", () => {
+  it("stops at once when the person says so, counts what was used, and goes on when they say so", async () => {
+    let working = () => {};
+    const began = new Promise<void>((resolve) => (working = resolve));
+    const all = sessions([
+      (r) => new Promise((resolve) => {
+        answers(r, 1, 0.7);
+        r.signal.addEventListener("abort", () => resolve({ how: "stopped", usd: null, begun: true }));
+        working();
+      }),
+      async (r) => (answers(r, 1), turn("On it.")),
+    ]);
+    await begin(all);
+    await all.say(ID, "Make one.");
+    await began;
+    expect(all.standing(await now())).toMatchObject({ state: "working", working: true });
+    await all.stop(ID);
+    expect(await now()).toMatchObject({ state: "stopped", spent: { usd: 0.7 } });
+    await all.goOn(ID);
+    await all.settled(ID);
+    expect(asked[1]).toMatchObject({ resume: true });
+    expect(asked[1].input).toContain("GO ON");
+  });
+
+  it("rests at the plan's limit and goes on by itself, with what was said meanwhile", async () => {
+    const all = sessions([async (r) => (answers(r, 1), { how: "plan_limit", usd: 1, begun: true, until: Date.now() - 3_600_000 }), async (r) => (answers(r, 1), turn("Back."))], {}, [0, 30, 0]);
+    await begin(all);
+    await all.say(ID, "Make one.");
+    await expect.poll(async () => (await now()).messages.at(-1)?.text, { timeout: 5_000 }).toBe("Back.");
+  });
+
+  it("never goes on by itself at the edge of paid usage, nor when it is allowed no more", async () => {
+    const all = sessions([async (r) => (answers(r, 1), { how: "refused", code: "paid_usage", usd: 1, begun: true }), async (r) => (answers(r, 1), { how: "cap", usd: 2, begun: true })]);
+    await begin(all, 2);
+    await all.say(ID, "Make one.");
+    await all.settled(ID);
+    expect((await now()).held).toMatchObject({ code: "paid_usage", until: null });
+    await all.goOn(ID);
+    await all.settled(ID);
+    expect((await now()).held).toMatchObject({ code: "allowance" });
+    await expect(all.goOn(ID)).rejects.toMatchObject({ code: "invalid" });
+    expect(asked).toHaveLength(2);
+  });
+
+  it("gives up after several failures, and a new try begins with a new session at the end", async () => {
+    const broke: Play = async (r) => (answers(r, 1), { how: "broke", usd: null, begun: true });
+    const all = sessions([broke, broke, broke, broke]);
+    await begin(all);
+    await all.say(ID, "Make one.");
+    await all.settled(ID);
+    expect((await now()).held?.code).toBe("failed");
+    expect(asked.map((r) => r.resume)).toEqual([false, true, true, false]);
+  });
+
+  it("tells Claude when it repeats itself, and stops it when that does not help", async () => {
+    const heard: string[] = [];
+    const all = sessions([async (r, call) => {
+      answers(r, 1);
+      for (let i = 0; i < 8; i++) heard.push(await call("look").catch(() => "stopped"));
+      return { how: "stopped", usd: null, begun: true };
+    }]);
+    await begin(all);
+    await all.say(ID, "Look.");
+    await all.settled(ID);
+    expect([heard[1], heard[7]]).toEqual(["seen", "stopped"]);
+    expect(heard[2]).toContain("3 times");
+    expect((await now()).held?.code).toBe("repeating");
+  });
+
+  it("is not worked on by two servers, and is taken over from one that is gone", async () => {
+    const all = sessions([async (r) => (answers(r, 1), turn("Mine."))]);
+    await begin(all);
+    const other = { ...currentProcess(), instance: "other" };
+    await store.claim(ID, other);
+    await store.update(ID, (r) => void Object.assign(r, { state: "working", owner: other }));
+    await expect(all.say(ID, "Hello.")).rejects.toMatchObject({ code: "elsewhere" });
+    const gone = { ...other, pid: 2 ** 22 + 1 };
+    await store.release(ID, "other");
+    await store.claim(ID, gone);
+    await store.update(ID, (r) => void (r.owner = gone));
+    expect(all.standing(await now())).toMatchObject({ state: "held", working: false, held: { code: "interrupted" } });
+    await all.say(ID, "Hello.");
+    await all.settled(ID);
+    expect((await now()).messages.at(-1)?.text).toBe("Mine.");
+  });
+});
+
+describe("what Claude is started with", () => {
+  it("is its own tools and nothing of the person's settings", () => {
+    const args = stretchArgs({ spec: { ...spec, builtIn: ["WebSearch", "Bash"], allowed: ["WebSearch"], settings: { sandbox: { enabled: true } } }, sessionId: "s", resume: false, capUsd: 12 }, "/x/mcp.json");
+    const after = (name: string) => args[args.indexOf(name) + 1];
+    expect(args.slice(args.indexOf("--tools") + 1, args.indexOf("--permission-mode"))).toEqual(["WebSearch", "Bash", "--allowedTools", "mcp__talk", "WebSearch"]);
+    expect([after("--permission-mode"), after("--setting-sources"), after("--mcp-config"), after("--max-budget-usd"), after("--session-id")]).toEqual(["dontAsk", "", "/x/mcp.json", "12.00", "s"]);
+    expect(args).toContain("--strict-mcp-config");
+    expect(JSON.parse(after("--settings"))).toEqual({ autoMemoryEnabled: false, enableArtifact: false, sandbox: { enabled: true } });
+    expect(args.join(" ")).not.toMatch(/dangerously|bypass/);
+    expect(stretchArgs({ spec, sessionId: "s", resume: true, capUsd: 1 }, "x").slice(-2)).toEqual(["--resume", "s"]);
+  });
+
+  it.runIf(process.platform !== "win32")("is confined to its folder, without a network or a way to ask for more", async () => {
+    const folder = path.join(root, "files");
+    const confined = await confine(folder, ["/somewhere/private"]);
+    try {
+      const { sandbox } = confined.settings as { sandbox: { network: unknown; filesystem: { denyRead: string[]; allowRead: string[] }; [k: string]: unknown } };
+      expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { strictAllowlist: true, allowedDomains: [] } });
+      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", (await import("node:os")).homedir()]));
+      expect(sandbox.filesystem.allowRead).toEqual([await realpath(folder), confined.env.CLAUDE_CODE_TMPDIR]);
+      expect(confined.allowed).toEqual(["Bash", `Read(/${await realpath(folder)}/**)`, `Edit(/${await realpath(folder)}/**)`]);
+    } finally {
+      await confined.close();
+    }
+  });
+
+  it("is counted at the model's own price, and at the dearest for one nobody knows", () => {
+    const usage = { input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 2_000_000, cache_creation: { ephemeral_1h_input_tokens: 1_000_000 }, output_tokens: 999_000 };
+    expect(estimatedUsd({ usage, content: [] }, "claude-opus-5-6")).toBeCloseTo(37.2, 6);
+    expect(estimatedUsd({ usage, content: [] }, "claude-sonnet-5-6")).toBeLessThan(20);
+    expect(estimatedUsd({ usage, content: [] }, "something-new")).toBeGreaterThanOrEqual(estimatedUsd({ usage, content: [] }, "claude-opus-5-6"));
+    expect(estimatedUsd({ usage: { output_tokens: 1 }, content: [{ type: "text", text: "x".repeat(35_000) }] }, "claude-opus-5-6")).toBeGreaterThan(0.2);
+  });
+
+  it("keeps the record readable by its owner only", async () => {
+    const all = sessions([]);
+    await begin(all);
+    expect((await stat(store.dir(ID, "session.json"))).mode & 0o077).toBe(0);
+    await expect(all.say("nobody", "x")).rejects.toMatchObject({ code: "not_found" });
+  });
+});

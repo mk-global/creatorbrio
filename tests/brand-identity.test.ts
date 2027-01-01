@@ -216,8 +216,8 @@ describe("action hierarchy", () => {
         Object.entries({
           // New project in the wide sidebar, the rail and the phone tab bar.
           "src/components/app/Shell.tsx": 3,
-          // Home's "Set up project" from an idea.
-          "src/app/(app)/page.tsx": 1,
+          // Writing to Claude on Home and where conversations begin (#634); inside one, sending is ink.
+          "src/components/claude/Composer.tsx": 1,
           // "Start a project" in the empty library.
           "src/app/(app)/projects/page.tsx": 1,
           // "New brand".

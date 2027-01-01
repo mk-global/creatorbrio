@@ -18,6 +18,11 @@ export function proxy(request: NextRequest) {
   return NextResponse.json({ error: "Request refused" }, { status: 403 });
 }
 
+/**
+ * Next.js keeps a body that passes here in memory and cuts it at 10 MB. A file
+ * added to a project can be a film, so that one path is checked by its own
+ * route instead, in the same way (`authorize`).
+ */
 export const config = {
-  matcher: "/api/:path*",
+  matcher: "/api/((?!workspace/projects/[^/]+/files$).*)",
 };

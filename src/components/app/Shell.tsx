@@ -3,24 +3,25 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
-import { Clapperboard, House, LayoutGrid, LayoutTemplate, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings } from "lucide-react";
+import { Clapperboard, House, LayoutGrid, LayoutTemplate, MessagesSquare, Palette, PanelLeftClose, PanelLeftOpen, Plus, Settings } from "lucide-react";
 import { BrandSwitcher } from "./BrandSwitcher";
 import { Logo } from "./Logo";
 
 /**
  * The app shell (#175, Design C). A sidebar from 768 px up, a header and a
- * five-tab bar on phones; each destination appears once in whatever
+ * six-tab bar on phones; each destination appears once in whatever
  * navigation is visible. The sidebar is a 76 px rail below 1280 px and in
  * the editor, unless the person expands it; the choice is remembered
  * separately for the editor.
  *
- * Two layouts. Pages scroll the document inside a padded column. The editor
- * and the Video Studio are workspaces: the column is exactly the window's
+ * Two layouts. Pages scroll the document inside a padded column. The editor,
+ * a conversation with Claude and the Video Studio are workspaces: the column is exactly the window's
  * height and the page fills it, so their panels scroll on their own.
  */
 
 const NAV = [
   { href: "/", label: "Home", short: "Home", icon: House },
+  { href: "/claude", label: "Claude", short: "Claude", icon: MessagesSquare },
   { href: "/projects", label: "Projects", short: "Projects", icon: LayoutGrid },
   { href: "/templates", label: "Templates", short: "Templates", icon: LayoutTemplate },
   { href: "/brands", label: "Brands", short: "Brands", icon: Palette },
@@ -202,7 +203,7 @@ function TabBar({ pathname, fixed }: { pathname: string; fixed: boolean }) {
       aria-label="Main"
       className={`${fixed ? "fixed inset-x-0 bottom-0 z-40" : "shrink-0"} border-t border-rule bg-sheet/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-md md:hidden`}
     >
-      <ul className="grid grid-cols-5">
+      <ul className="grid grid-cols-6">
         {NAV.map((n) => {
           const active = isActive(pathname, n.href);
           const Icon = n.icon;
@@ -212,7 +213,7 @@ function TabBar({ pathname, fixed }: { pathname: string; fixed: boolean }) {
                 href={n.href}
                 aria-current={active ? "page" : undefined}
                 aria-label={n.href === "/studio" ? "Video Studio, early" : undefined}
-                className={`relative flex h-16 flex-col items-center justify-center gap-1 text-[11.5px] font-medium ${active ? "text-ink" : "text-graphite"}`}
+                className={`relative flex h-16 flex-col items-center justify-center gap-1 text-[11.5px] font-medium max-[359px]:text-[10.5px] ${active ? "text-ink" : "text-graphite"}`}
               >
                 <Icon className="size-5" strokeWidth={active ? 2.25 : 1.75} aria-hidden="true" />
                 {n.short}
@@ -231,7 +232,8 @@ export function Shell({ children }: { children: React.ReactNode }) {
   // The editor itself; a project's research screen (#253) is an ordinary page.
   const editor = /^\/carousel\/[^/]+\/?$/.test(pathname);
   const studio = pathname === "/studio" || pathname.startsWith("/studio/");
-  const workspace = editor || studio;
+  const conversation = /^\/claude\/[^/]+\/?$/.test(pathname);
+  const workspace = editor || studio || conversation;
   const key = editor ? KEY_EDITOR : KEY_PAGES;
   const pref = useSidePref(key, editor ? "collapsed" : "auto");
 

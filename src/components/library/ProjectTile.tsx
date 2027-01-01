@@ -3,9 +3,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { BookmarkPlus, CopyPlus, Ellipsis, ExternalLink, Trash2 } from "lucide-react";
+import { BookmarkPlus, CopyPlus, Ellipsis, ExternalLink, MessagesSquare, Trash2 } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { Menu } from "@/components/app/Menu";
+import { withClaude } from "@/components/claude/withClaude";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { brandDisplayName } from "@/lib/brand-display";
 import { countLabel, FORMATS } from "@/lib/formats";
@@ -77,6 +78,7 @@ export function ProjectTile({
           trigger={<Ellipsis className="size-[18px]" aria-hidden="true" />}
           items={[
             { label: "Open", icon: <ExternalLink />, onSelect: () => router.push(href) },
+            { label: "Work on it with Claude", icon: <MessagesSquare />, onSelect: () => router.push(withClaude(`carousel:${project.id}`)) },
             {
               label: "Duplicate",
               icon: <CopyPlus />,

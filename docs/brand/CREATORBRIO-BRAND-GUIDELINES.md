@@ -249,7 +249,7 @@ Motion answers something the person did, or marks the one orchestrated moment.
 
 | Level | Class / variant | Look | Use |
 |---|---|---|---|
-| Create | `.btn-create`, `variant="create"` | Deep Coral fill, paper label | The one action on a screen that starts new work: New project, Set up project, Start a project, New brand, Create brand, Create and open editor, Create and research, the research screen's Confirm and create design, the Studio's Create |
+| Create | `.btn-create`, `variant="create"` | Deep Coral fill, paper label | The one action on a screen that starts new work: New project, writing to Claude on Home and where conversations begin, Start a project, New brand, Create brand, Create and open editor, Create and research, the research screen's Confirm and create design, the Studio's Create |
 | Primary | `.btn-primary`, `variant="accent"` or default | Ink fill, paper label | The main action that is not creation: Save, Export, Use for new work, a dialog's confirm |
 | Secondary | `.btn-quiet`, `variant="outline"` | Paper with a Fine Rule edge | Cancel, Edit brand, Use template |
 | Tertiary | `.btn-ghost`, `variant="ghost"` | Text only, Canvas-grey hover | Toolbar actions, close buttons |

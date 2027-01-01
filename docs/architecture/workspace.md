@@ -81,6 +81,10 @@ They still say in their head what they are about, so Claude gets that, and the p
 It is never told to stop: it can search, or ask the person for a screenshot or the file.
 What a page says is marked as the page's own words.
 
+## Inside CreatorBrio
+
+A conversation in the application has the same tools, and a folder, a shell and web search besides: [conversations.md](conversations.md).
+
 ## The person's own Claude
 
 Settings, **Your own Claude**, makes a key and shows one line for a terminal, once.

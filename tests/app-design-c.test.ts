@@ -200,7 +200,7 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
   it("has no horizontal overflow on any page at 1440, 1280, 768, 390 and 320 px", async () => {
     const page = await openPage();
     const overflow: string[] = [];
-    const pages = ["/", "/projects", "/templates", "/brands", `/brands/${harborId}`, "/brands/new", "/settings", "/create", "/create?format=reel-cover", "/studio", `/carousel/${carouselId}`, `/carousel/${documentId}`];
+    const pages = ["/", "/claude", "/projects", "/templates", "/brands", `/brands/${harborId}`, "/brands/new", "/settings", "/create", "/create?format=reel-cover", "/studio", `/carousel/${carouselId}`, `/carousel/${documentId}`];
     for (const width of [1440, 1280, 768, 390, 320]) {
       await page.setViewport({ width, height: 900 });
       for (const path of pages) {
@@ -303,8 +303,8 @@ describe.skipIf(SKIP)("the Design C app in a browser", () => {
           const label = el.getAttribute("aria-label") || el.textContent || el.getAttribute("placeholder") || "";
           return {
             name: `${el.tagName.toLowerCase()} ${label.trim().replace(/\s+/g, " ").slice(0, 60)}`,
-            // A visible ring: an outline, or the inset ring the text fields draw instead.
-            outlined: (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 1) || style.boxShadow !== "none",
+            // A visible ring: an outline, the inset ring the text fields draw instead, or the one around the box a field is in.
+            outlined: /\b2px inset/.test(getComputedStyle(el.closest("textarea") ? (el.closest("[data-focus-ring]") ?? el) : el).boxShadow) || (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) >= 1) || style.boxShadow !== "none",
           };
         })
       );

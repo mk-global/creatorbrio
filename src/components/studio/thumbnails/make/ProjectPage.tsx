@@ -5,11 +5,13 @@
  * the chosen one to work on, by hand or in words, and what it will look like
  * among others.
  */
+import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Bookmark, Copy, Download, Eye, Loader2, MoreHorizontal, Redo2, Trash2, Undo2 } from "lucide-react";
+import { Bookmark, Copy, Download, Eye, Loader2, MessagesSquare, MoreHorizontal, Redo2, Trash2, Undo2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import { Menu } from "@/components/app/Menu";
+import { withClaude } from "@/components/claude/withClaude";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { cn } from "@/lib/utils";
 import type { TakePicture } from "@/lib/video/studio/making";
@@ -42,6 +44,7 @@ const PANELS = [
 type Panel = (typeof PANELS)[number][0];
 
 export function ProjectPage({ id, cuts, makes, references, onBack }: { id: string; cuts: boolean; makes: boolean; references: readonly ThumbnailReference[]; onBack: () => void }) {
+  const router = useRouter();
   const desk = useProject(id);
   const { project, designOf, edit, change, act, saving } = desk;
   const { brands, toast, reload: reloadBrands } = useApp();
@@ -226,6 +229,7 @@ export function ProjectPage({ id, cuts, makes, references, onBack }: { id: strin
                   label="More for this thumbnail"
                   trigger={<MoreHorizontal className="size-4" aria-hidden />}
                   items={[
+                    { label: "Work on it with Claude", icon: <MessagesSquare className="size-4" />, disabled: !design, onSelect: () => router.push(withClaude(`thumbnail:${id}/${concept.id}`)) },
                     { label: "Copy it", hint: "To try something beside it", icon: <Copy className="size-4" />, disabled: !design, onSelect: () => void copy(concept.id) },
                     { label: "Keep as a template", hint: "To begin others from", icon: <Bookmark className="size-4" />, disabled: !design, onSelect: () => setOpen("template") },
                     { label: "Remove it", icon: <Trash2 className="size-4" />, danger: true, disabled: busy, onSelect: () => setOpen("remove") },

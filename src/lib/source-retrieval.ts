@@ -203,7 +203,7 @@ function get(url: URL, address: string, dial: Dial, signal: AbortSignal, { types
         charset: charset?.replace(/"/g, "") ?? null,
       };
       // Only a page of an accepted type has a body worth reading.
-      if ((status !== 200 && !(anyStatus && status >= 400)) || !types.has(base.contentType)) {
+      if ((status !== 200 && !(anyStatus && status >= 400)) || !(types.has("*/*") || types.has(base.contentType))) {
         res.resume();
         resolve({ ...base, body: Buffer.alloc(0) });
         return;

@@ -5,7 +5,8 @@ What is said of its later audits and of its plans comes from the audit reports a
 
 The question: if CreatorBrio were built today around Claude, what would it be, how much of it is needed, and is it worth going on?
 
-> **Status: a proposal.** The founder has not decided on it, and nothing in the application was changed for it.
+> **Status: accepted** on 2027-01-01, for steps 1 to 3 of the [order of work](#order-of-work), with one change: the conversation inside the application is a requirement of the product and not a test that may be dropped.
+> What follows is the proposal as it was decided on; what was built since and what is left is in [What is left to move and to remove](#what-is-left-to-move-and-to-remove).
 > *Measured* means counted or tried here, *read* means found in code or official documentation, and *judged* is an opinion.
 
 **Objectives.** Give the founder a decision to act on, with the evidence for it.
@@ -276,6 +277,28 @@ It counts against the plan.
 3. Two authors in one document, which is where #622 struggles. Everything but the timeline is saved as a whole.
 4. Two ways of doing everything for too long. Each step names what it deletes.
 5. Freedom does not give taste. It lets Claude look and change its mind; whether the result is good stays the person's judgement.
+
+## What is left to move and to remove
+
+Added with [#634](https://github.com/mk-global/creatorbrio/issues/634), for the initiative that follows.
+Nothing was removed with steps 1 and 2: each old way works until its replacement was used for real work.
+
+| Today's way | Does a conversation do it now? | Before it can go |
+|---|---|---|
+| The Visual Director, the creative run and `/api/chat` with its chat panel in the slide editor | Yes: it designs and changes slides, with references, research and the brand | The founder makes carousels they publish in a conversation. Then the editor's chat becomes the conversation about that carousel, and an unfinished design of the old way is finished or given up |
+| The learning screens turn an address on Instagram, TikTok and other platforms away by name before anything is tried (`src/lib/video/thumbnails/address.ts` and the motion graphics' learning) | Yes: a conversation tries every address, says what it could not see, looks elsewhere and asks for the file | The thumbnail screen hands such an address to a conversation now. The rest goes with the two learning rows below |
+| Topic research with its own run, and its confirm step | Yes, without the server's check of each quotation | Decide whether that check becomes a tool. Stored research stays readable |
+| The Design Agent's two profiles and its own listener and sign-in | Yes: one confined shell for every conversation | It goes with the chat route. About 400 lines that `confined.ts` uses stay |
+| Making a graphic in words, as a fixed order of calls | Yes, over the same checked format | The founder prefers the graphics a conversation makes |
+| Making thumbnails and changing them in words | Yes, over the same checked format, one design at a time | The same, and a way to begin several at once if it is missed |
+| Learning from a whole reference video, and the Thumbnail Library's studies | No: they read long videos and hundreds of pictures in bounds | A tool that looks through a video; then compare on one reference |
+| The assistant beside the video editor | No | The video's tools join the conversation, after [#622](https://github.com/mk-global/creatorbrio/issues/622) |
+| Automatic production | No | [#624](https://github.com/mk-global/creatorbrio/issues/624), last |
+
+The engine in `src/lib/claude-session/` was made from the one of #622.
+The copy in that work is deleted when it takes this one, so that there is one.
+
+Keep through all of it: the stores, the checked formats, drawing and measuring, the footage that was understood, versions, and rendering.
 
 ## Is it worth going on?
 

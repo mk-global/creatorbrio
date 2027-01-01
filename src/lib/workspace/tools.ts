@@ -179,7 +179,7 @@ const saveTool: WorkspaceTool = {
     },
     ["content", "reason"]
   ),
-  doing: (a) => `Saving ${said(a.reason, 90) || "work"}`,
+  doing: (a) => `Saving: ${said(a.reason, 90) || "its work"}`,
   async run(desk, a) {
     const reason = needed(a.reason, "reason", 400);
     const from = list(a.made_from, "made_from", 50);
