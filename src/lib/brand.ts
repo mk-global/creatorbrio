@@ -4,6 +4,7 @@ import { brandIdOf } from "./brand-ownership";
 import type { Brand, BrandConfig, BrandNarration, BrandsData, BrandThumbnails } from "@/types/brand";
 import type { BrandPlaybook, LessonNote, PlaybookLesson } from "@/types/playbook";
 import { PLAYBOOK_LIMITS } from "./video-playbook";
+import { forgetAll } from "./workspace/history";
 import { DEFAULT_BRAND } from "@/types/brand";
 import type { Carousel } from "@/types/carousel";
 
@@ -177,7 +178,7 @@ export async function addBrandLesson(id: string, lesson: { text: string; example
 
 /** Forgets one lesson; false when the brand or the lesson does not exist. Videos already made keep their own copy. */
 export async function removeBrandLesson(id: string, lessonId: string): Promise<boolean> {
-  return mutate((data) => {
+  const removed = await mutate((data) => {
     const brand = data.brands.find((b) => b.id === id);
     const lessons = brand?.playbook?.lessons;
     if (!brand?.playbook || !lessons?.some((l) => l.id === lessonId)) return false;
@@ -189,6 +190,8 @@ export async function removeBrandLesson(id: string, lessonId: string): Promise<b
     brand.updatedAt = now();
     return true;
   });
+  if (removed) await forgetAll([`lesson:${id}/${lessonId}`]);
+  return removed;
 }
 
 export async function createBrand(updates: BrandUpdate): Promise<Brand> {

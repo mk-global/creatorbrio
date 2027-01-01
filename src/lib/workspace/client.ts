@@ -14,11 +14,16 @@ export class AskFailed extends Error {
 
 const OFFLINE = "CreatorBrio did not answer. Check that it is running, then try again.";
 
-export async function ask<T>(path: string, { method = "GET", body, signal }: { method?: string; body?: unknown; signal?: AbortSignal } = {}): Promise<T> {
+interface Asking {
+  method?: string;
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+async function reach(path: string, { method = "GET", body, signal }: Asking): Promise<Response> {
   const file = body instanceof Blob;
-  let res: Response;
   try {
-    res = await fetch(`/api/workspace/${path}`, {
+    return await fetch(`/api/workspace/${path}`, {
       method,
       headers: { [STUDIO_HEADER.name]: STUDIO_HEADER.value, ...(body === undefined ? {} : { "content-type": file ? body.type || "application/octet-stream" : "application/json" }) },
       credentials: "same-origin",
@@ -30,9 +35,23 @@ export async function ask<T>(path: string, { method = "GET", body, signal }: { m
     if (signal?.aborted) throw error;
     throw new AskFailed("offline", OFFLINE);
   }
-  const answer = (await res.json().catch(() => null)) as (T & { error?: { code?: string; message?: string } }) | null;
-  if (!res.ok || !answer) throw new AskFailed(answer?.error?.code ?? "failed", answer?.error?.message ?? "That did not work. Try again.");
+}
+
+type Failed = { error?: { code?: string; message?: string } } | null;
+const failed = (answer: Failed) => new AskFailed(answer?.error?.code ?? "failed", answer?.error?.message ?? "That did not work. Try again.");
+
+export async function ask<T>(path: string, asking: Asking = {}): Promise<T> {
+  const res = await reach(path, asking);
+  const answer = (await res.json().catch(() => null)) as (T & NonNullable<Failed>) | null;
+  if (!res.ok || !answer) throw failed(answer);
   return answer;
+}
+
+/** A file, whole. A plain link cannot ask for one: it does not carry the header the routes require. */
+export async function askFile(path: string): Promise<Blob> {
+  const res = await reach(path, {});
+  if (!res.ok) throw failed((await res.json().catch(() => null)) as Failed);
+  return res.blob().catch(() => Promise.reject(new AskFailed("offline", OFFLINE)));
 }
 
 const item = (id: string, rest = "") => `item${rest}?id=${encodeURIComponent(id)}`;
@@ -53,7 +72,7 @@ export interface ItemView {
 
 export const workspaceApi = {
   find: (words: string, { kinds = [], limit, signal }: { kinds?: readonly Kind[]; limit?: number; signal?: AbortSignal } = {}) =>
-    ask<{ items: FoundItem[]; of: number }>(`find?${new URLSearchParams({ q: words, ...(kinds.length > 0 ? { kinds: kinds.join(",") } : {}), ...(limit ? { limit: String(limit) } : {}) })}`, { signal }),
+    ask<{ items: FoundItem[]; of: number; unread: Kind[] }>(`find?${new URLSearchParams({ q: words, ...(kinds.length > 0 ? { kinds: kinds.join(",") } : {}), ...(limit ? { limit: String(limit) } : {}) })}`, { signal }),
   item: (id: string, signal?: AbortSignal) => ask<ItemView>(item(id), { signal }),
   versions: (id: string, signal?: AbortSignal) => ask<{ version: string; versions: Entry[] }>(item(id, "/versions"), { signal }),
   restore: (id: string, version: string) => ask<{ version: string }>(item(id, "/restore"), { method: "POST", body: { version } }),

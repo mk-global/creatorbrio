@@ -8,7 +8,9 @@ The visual language they follow is in [../design/design-c.md](../design/design-c
 
 | Path | Screen | Owns |
 |---|---|---|
-| `/` | Home: the brand for new work, the four formats, an idea field, recent projects, templates, the brand panel and recent Video Studio productions | Nothing; reads the library |
+| `/` | Home: the brand for new work, a box to tell Claude what to make, the last conversations, the four formats and an idea field to make one piece yourself, recent projects, templates, the brand panel and recent Video Studio productions | Nothing; reads the library |
+| `/claude` | Begin a conversation with Claude, also about something that is open elsewhere (`?item=`), and every conversation ([conversations.md](conversations.md)) | The draft of the message, in this browser |
+| `/claude/[id]` | One conversation, with the work beside it | What is shown; the conversation lives on the server |
 | `/create` | New project: format, brand, size, a description, research or a template, and an optional name | The choices until **Create and open editor** or **Create and research** |
 | `/projects` | Every project, with search, this brand or all brands, a format filter, sorting, and sheet or list view | Its filters and view |
 | `/projects/documents` | Documents and pictures, searched by name and content, and with `?item=` one of them, to read, write in, go back and delete ([workspace.md](workspace.md#where-a-person-finds-it)) | Words not saved yet, for the tab |
@@ -25,11 +27,11 @@ All of these live under the route group `src/app/(app)/`, whose layout wraps the
 
 `src/components/app/Shell.tsx` has two modes.
 Pages scroll as a document inside a padded `main`.
-The editor and the Studio are workspaces: the shell is a full-height column and the screen manages its own scrolling.
+The editor, a conversation and the Studio are workspaces: the shell is a full-height column and the screen manages its own scrolling.
 
-Navigation is the same six destinations at every width, each shown once: Home, Projects, Templates, Brands, Video Studio (labelled Early) and, at the bottom, Settings.
+Navigation is the same seven destinations at every width, each shown once: Home, Claude, Projects, Templates, Brands, Video Studio (labelled Early) and, at the bottom, Settings.
 At 768 px and wider it is a sidebar, 248 px wide or a 76 px rail; the rail is the default below 1280 px and in the editor, and the person's choice is kept per context in this browser.
-On phones it is a header with the brand and Settings plus a five-tab bar; the editor gives the phone's whole screen to the work and has a back link instead.
+On phones it is a header with the brand and Settings plus a six-tab bar; the editor gives the phone's whole screen to the work and has a back link instead.
 A skip link moves focus to `main`, which takes focus without becoming a tab stop.
 The Next.js development indicator is off (`devIndicators: false` in `next.config.ts`, #177), because people run the app with `npm run dev` and no corner of the shell is free at every width.
 Next.js still shows compile and runtime errors without it.

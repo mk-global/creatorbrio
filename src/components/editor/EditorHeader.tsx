@@ -1,10 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useRef, useState } from "react";
-import { ArrowLeft, BookmarkPlus, ChevronDown, CopyPlus, Ellipsis, Maximize2, MessageSquare, Ratio as RatioIcon, ScanLine, Search, Trash2 } from "lucide-react";
+import { ArrowLeft, BookmarkPlus, ChevronDown, CopyPlus, Ellipsis, Maximize2, MessageSquare, MessagesSquare, Ratio as RatioIcon, ScanLine, Search, Trash2 } from "lucide-react";
 import { Swatches } from "@/components/app/BrandSwitcher";
 import { Menu } from "@/components/app/Menu";
+import { withClaude } from "@/components/claude/withClaude";
 import { brandDisplayName } from "@/lib/brand-display";
 import { FORMATS, SIZE_NAMES, sizePixels, type ProjectFormat } from "@/lib/formats";
 import type { Brand } from "@/types/brand";
@@ -60,6 +62,7 @@ export function EditorHeader({
     setShownName(carousel.name);
     setName(carousel.name);
   }
+  const router = useRouter();
   const empty = carousel.slides.length === 0;
   // Escape cancels: the blur it causes must not save. State set in the same
   // key event is not visible to the blur handler yet, so a ref carries it.
@@ -114,6 +117,7 @@ export function EditorHeader({
           label="More actions"
           trigger={<Ellipsis className="size-[18px]" aria-hidden="true" />}
           items={[
+            { label: "Work on it with Claude", icon: <MessagesSquare />, onSelect: () => router.push(withClaude(`carousel:${carousel.id}`)) },
             { label: "Duplicate", icon: <CopyPlus />, onSelect: onDuplicate },
             {
               label: "Save as template",

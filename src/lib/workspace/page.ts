@@ -5,7 +5,7 @@
  * in their head what they are about, with a picture, so that is read as well.
  */
 import { picture, text, type Answer } from "@/lib/claude-session/tool";
-import { readPublic, type RetrievalOptions, type SourceUnavailableReason } from "@/lib/source-retrieval";
+import { addressesIn, readPublic, type RetrievalOptions, type SourceUnavailableReason } from "@/lib/source-retrieval";
 import { extractPlainText, extractText, linksOf, pageCard, untrustedPageContent } from "@/lib/source-text";
 import { imageTypeOf } from "@/lib/upload-files";
 import sharp from "sharp";
@@ -19,7 +19,6 @@ const SHORT = 600;
 const LINKS = 60;
 
 const WHY: Partial<Record<SourceUnavailableReason, string>> = {
-  non_default_port: "it names a port of its own, and only the usual ones of the web are read",
   credentials_in_url: "it holds a name or password",
   unresolvable_host: "there is no such site, or this computer is offline",
   non_public_address: "it is an address inside a private network",
@@ -37,7 +36,7 @@ async function seen(bytes: Buffer) {
   return picture(await sharp(bytes).rotate().resize(1_200, 1_200, { fit: "inside", withoutEnlargement: true }).flatten({ background: "#ffffff" }).jpeg({ quality: 85 }).toBuffer());
 }
 
-export async function readPage(address: string, { links = false }: { links?: boolean }, signal: AbortSignal, options: Pick<RetrievalOptions, "resolve" | "dial"> = {}): Promise<Answer> {
+export async function readPage(address: string, { links = false, found: give }: { links?: boolean; found?: (addresses: readonly string[]) => void }, signal: AbortSignal, options: Pick<RetrievalOptions, "resolve" | "dial"> = {}): Promise<Answer> {
   const read = await readPublic(address, { types: [...PAGES, ...PICTURES], maxBytes: MAX_BYTES, timeoutMs: TIMEOUT_MS, anyStatus: true }, signal, options);
   if (!read.ok) return `${address} could not be read: ${WHY[read.reason] ?? "it is not a public http or https address"}.`;
   const { file } = read;
@@ -54,7 +53,9 @@ export async function readPage(address: string, { links = false }: { links?: boo
   const page = marked ? extractText(html) : extractPlainText(html);
   const head = card ? [["description", card.description], ["site", card.site], ["author", card.author], ["published", card.published]].filter(([, v]) => v).map(([k, v]) => `${k}: ${v}`) : [];
   const short = page.text.length < SHORT;
-  const found = links && marked ? linksOf(html, file.url).slice(0, LINKS).map((l) => `- ${l.text || "(no words)"}: ${l.url}`) : [];
+  const shownLinks = links && marked ? linksOf(html, file.url).slice(0, LINKS) : [];
+  const found = shownLinks.map((l) => `- ${l.text || "(no words)"}: ${l.url}`);
+  give?.([...shownLinks.map((l) => l.url), ...addressesIn(html, file.url)]);
   const answer = text(
     [
       status,

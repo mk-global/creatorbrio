@@ -4,9 +4,10 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { ArrowLeft, Trash2 } from "lucide-react";
+import { ArrowLeft, MessagesSquare, Trash2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
+import { withClaude } from "@/components/claude/withClaude";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { workspaceApi, type ItemView } from "@/lib/workspace/client";
 import { writeDraft } from "./drafts";
@@ -39,13 +40,18 @@ export function KeptItem({ id }: { id: string }) {
           id={id}
           version={fresh}
           heading="h1"
-          actions={(item) =>
-            item.deletable && (
-              <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleting(item)}>
-                <Trash2 className="size-4" aria-hidden="true" /> Delete
-              </button>
-            )
-          }
+          actions={(item) => (
+            <>
+              <Link href={withClaude(item.id)} className="btn btn-ghost btn-sm">
+                <MessagesSquare className="size-4" aria-hidden="true" /> Work on it with Claude
+              </Link>
+              {item.deletable && (
+                <button type="button" className="btn btn-ghost btn-sm" onClick={() => setDeleting(item)}>
+                  <Trash2 className="size-4" aria-hidden="true" /> Delete
+                </button>
+              )}
+            </>
+          )}
         />
       </div>
       <ConfirmDialog

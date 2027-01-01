@@ -41,9 +41,11 @@ export interface Desk {
   brandId: string | null;
   signal: AbortSignal;
   /** A file the caller names, or a refusal: a conversation reaches only its project's folder. */
-  file(name: string): Promise<string>;
+  file(name: string, mostBytes: number): Promise<Buffer>;
   /** Whether an address may be read, or a refusal. */
   address(address: string): void;
+  /** Addresses that stand in what was read from outside. */
+  found?(addresses: readonly string[]): void;
 }
 
 export interface Opened {

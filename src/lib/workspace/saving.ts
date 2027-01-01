@@ -6,7 +6,7 @@
  */
 import { Mutex } from "async-mutex";
 import { ToolRefusal, type Fields } from "@/lib/claude-session/read";
-import { entriesOf, forget, note, stateOf, type Entry } from "./history";
+import { entriesOf, forget, forgetAll, note, stateOf, type Entry } from "./history";
 import { idOf, partsOf, Stale, type Desk, type KindOf, type Savable, type State } from "./types";
 
 /** What a stale save shows of the present content at most. */
@@ -26,6 +26,15 @@ const oneAtATime = <R>(id: string, work: () => Promise<R>): Promise<R> => {
   saving.set(id, lock);
   return lock.runExclusive(work).finally(() => void (lock.isLocked() || saving.delete(id)));
 };
+
+/** A change, after which nothing is left of a thing the person deleted meanwhile. */
+const changing = (desk: Desk, kind: KindOf, own: string, work: () => Promise<Saved>): Promise<Saved> =>
+  oneAtATime(idOf(kind.kind, own), () =>
+    work().catch(async (error: unknown) => {
+      if (!(await savable(kind).state(desk, own).catch(() => true))) await forgetAll([idOf(kind.kind, own)]);
+      throw error;
+    })
+  );
 
 function savable(kind: KindOf): Savable {
   if (!kind.save) throw new ToolRefusal(`A ${kind.kind} cannot be saved from here; it can only be read.`);
@@ -52,7 +61,7 @@ export async function save(desk: Desk, kind: KindOf, own: string | null, given: 
     return noted(desk, kind, made, how, false);
   }
   const id = idOf(kind.kind, own);
-  return oneAtATime(id, async () => {
+  return changing(desk, kind, own, async () => {
     const now = await present(desk, kind, own);
     if (how.base !== now.version) throw stale(id, now, how.base);
     const content = await store.complete(desk, given, now, own);
@@ -97,7 +106,7 @@ export async function history(desk: Desk, kind: KindOf, own: string): Promise<{ 
 /** Makes an earlier state the present one, as a new version: the one it replaces stays. */
 export async function restore(desk: Desk, kind: KindOf, own: string, version: string, reason: string): Promise<Saved> {
   const id = idOf(kind.kind, own);
-  return oneAtATime(id, async () => {
+  return changing(desk, kind, own, async () => {
     const now = await present(desk, kind, own);
     const content = (await stateOf(id, version)) ?? (await savable(kind).earlier?.(desk, own))?.find((e) => e.version === version)?.content ?? null;
     if (content === null) throw new ToolRefusal(`There is no version "${version}" of ${id}. Ask for its history.`);

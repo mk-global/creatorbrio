@@ -62,6 +62,12 @@ function* partsOf(html: string): Generator<Part> {
       yield { text: " " };
       continue;
     }
+    // A sign in a sentence, such as "p < 0.05", begins no tag.
+    if (!/[a-z/!?]/i.test(html[open + 1] ?? "")) {
+      yield { text: "<" };
+      at = open + 1;
+      continue;
+    }
     const end = html.indexOf(">", open);
     // No tag ends any more: the rest is words.
     if (end < 0) {
@@ -120,6 +126,28 @@ export function pageCard(html: string): PageCard {
     published: first("article:published_time", "og:updated_time", "date"),
     picture: first("og:image:secure_url", "og:image", "og:image:url", "twitter:image", "twitter:image:src"),
   };
+}
+
+/** Where a page names an address in an attribute. */
+const ADDRESSED = ["href", "src", "data-src", "poster", "content", "srcset"] as const;
+const MAY_NAME = new RegExp(`\\b(?:${ADDRESSED.join("|")})\\b`, "i");
+
+/** The addresses in a page's attributes, whole, in order, each as the page gives it and at most `most` of them. */
+export function* namedAddresses(html: string, base: string, most: number): Generator<string> {
+  let read = 0;
+  for (const part of partsOf(html)) {
+    if (!("tag" in part) || !MAY_NAME.test(part.attributes)) continue;
+    const of = attributesOf(part.attributes);
+    for (const name of ADDRESSED) {
+      const value = decodeEntities(of.get(name) ?? "").trim();
+      // What stands in "content" is mostly words.
+      if (value === "" || (name === "content" && !/^(?:https?:|\/)/i.test(value))) continue;
+      for (const one of name === "srcset" ? value.split(/,\s+/).map((v) => v.trim().split(/\s/)[0]) : [value]) {
+        if (++read > most) return;
+        if (URL.canParse(one, base)) yield new URL(one, base).href;
+      }
+    }
+  }
 }
 
 const BLOCK = /^(h[1-6]|p|li)$/;

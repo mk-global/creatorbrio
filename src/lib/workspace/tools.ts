@@ -116,7 +116,9 @@ const find: WorkspaceTool = {
         lines.push(`${GROUPS[group]}${of > items.length ? `, ${items.length} of ${of}` : ""}`, ...items.map((i) => `- ${i.id} "${i.name}"${day(i.at)}${i.note ? `: ${i.note}` : ""}`), "");
       }
     }
-    return lines.join("\n").trim() || "Nothing matches. Try other words, or fewer.";
+    const unread = phrase && !query && kinds.length === 0 ? [] : workspaceIndex().unread(kinds);
+    const note = unread.length > 0 ? `COULD NOT BE READ just now, so what is missing may be there all the same: ${unread.join(", ")}.` : "";
+    return [lines.join("\n").trim() || (note ? "" : "Nothing matches. Try other words, or fewer."), note].filter(Boolean).join("\n\n");
   },
 };
 
@@ -174,7 +176,7 @@ const told = async (desk: Desk, kind: KindOf, { id, version, state, same }: Save
 const saveTool: WorkspaceTool = {
   name: "save",
   description:
-    "Keep new work, or change what is there; the person sees it in CreatorBrio at once. Every save is a version that can be gone back to. For something new give its kind; to change something give its id, the version you opened as base, and only the content that changes. Ask guide first how a kind is written. If it was changed since you opened it nothing is saved and you get what it is now.",
+    "Keep new work, or change what is there; the person finds it in CreatorBrio. Every save is a version that can be gone back to. For something new give its kind; to change something give its id, the version you opened as base, and only the content that changes. Ask guide first how a kind is written. If it was changed since you opened it nothing is saved and you get what it is now.",
   changes: true,
   input: inputOf(
     {
@@ -188,7 +190,7 @@ const saveTool: WorkspaceTool = {
     },
     ["content", "reason"]
   ),
-  doing: (a) => `Saving ${said(a.reason, 90) || "work"}`,
+  doing: (a) => `Saving: ${said(a.reason, 90) || "its work"}`,
   async run(desk, a) {
     const reason = needed(a.reason, "reason", 400);
     const from = list(a.made_from, "made_from", 50);
@@ -213,7 +215,7 @@ const historyTool: WorkspaceTool = {
   async run(desk, a) {
     const { kind, own } = named(needed(a.id, "id", 400), WORKSPACE);
     const { now, entries } = await history(desk, kind, own);
-    return [`${idOf(kind.kind, own)} "${now.name}" is at version ${now.version}.`, ...entries.map((e) => `- ${e.version}${e.at ? ` ${e.at.slice(0, 16).replace("T", " ")}` : ""}${e.by ? `, ${e.by}` : ""}${e.reason ? `: ${e.reason}` : ""}${e.from.length > 0 ? ` (from ${e.from.join(", ")})` : ""}`)].join("\n");
+    return [`${idOf(kind.kind, own)} "${now.name}" is at version ${now.version}.`, ...entries.map((e) => `- ${e.version}${e.at ? ` ${e.at.slice(0, 16).replace("T", " ")}` : ""}${e.by ? `, ${e.by === "you" ? "the person" : e.by}` : ""}${e.reason ? `: ${e.reason}` : ""}${e.from.length > 0 ? ` (from ${e.from.join(", ")})` : ""}`)].join("\n");
   },
 };
 
@@ -258,7 +260,7 @@ const readPageTool: WorkspaceTool = {
   async run(desk, a): Promise<Answer> {
     const address = needed(a.address, "address", 2_000);
     desk.address(address);
-    return readPage(address, { links: a.links === true }, desk.signal);
+    return readPage(address, { links: a.links === true, found: (addresses) => desk.found?.(addresses) }, desk.signal);
   },
 };
 
@@ -270,7 +272,8 @@ const guide: WorkspaceTool = {
   async run(desk, a) {
     if (a.kind === undefined) {
       const counts = await workspaceIndex().counts(desk.ctx);
-      return [...WORKSPACE.values()].map((k) => `- ${k.kind} (${counts.get(k.kind as Kind) ?? 0})${k.save ? ", can be saved" : ""}: ${k.what}`).join("\n");
+      const unread = workspaceIndex().unread([]);
+      return [...WORKSPACE.values()].map((k) => `- ${k.kind} (${unread.includes(k.kind) ? "could not be read just now" : (counts.get(k.kind as Kind) ?? 0)})${k.save ? ", can be saved" : ""}: ${k.what}`).join("\n");
     }
     const kind = kindOf(a.kind);
     if (!kind.save) return `${kind.what} It can be found${kind.look ? ", opened and looked at" : " and opened"}, and is not saved from here.`;

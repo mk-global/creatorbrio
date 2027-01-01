@@ -11,6 +11,7 @@ import { brandDisplayName } from "@/lib/brand-display";
 import { editedPhrase } from "@/lib/relative-time";
 import { pictureUrl, workspaceApi, type FoundItem } from "@/lib/workspace/client";
 import { DOCUMENT_WORDS, KIND_WORDS } from "@/lib/workspace/words";
+import type { Kind } from "@/lib/workspace/types";
 import { useFresh } from "./useFresh";
 
 const SHOWN = ["all", "document", "picture"] as const;
@@ -18,7 +19,7 @@ type Shown = (typeof SHOWN)[number];
 const WORDS: Record<Shown, string> = { all: "All", document: "Documents", picture: "Pictures" };
 const STEP = 100;
 
-type Read = { of: string; items: FoundItem[]; count: number } | { of: string; problem: string };
+type Read = { of: string; items: FoundItem[]; count: number; unread: Kind[] } | { of: string; problem: string };
 
 export function KeptList() {
   const { brands } = useApp();
@@ -33,7 +34,7 @@ export function KeptList() {
     const ended = new AbortController();
     const timer = setTimeout(() => {
       workspaceApi.find(words, { kinds: shown === "all" ? ["document", "picture"] : [shown], limit, signal: ended.signal }).then(
-        ({ items, of: count }) => setRead({ of, items, count }),
+        ({ items, of: count, unread }) => setRead({ of, items, count, unread }),
         (error: unknown) => ended.signal.aborted || setRead((now) => (now && "items" in now && now.of === of ? now : { of, problem: error instanceof Error ? error.message : "That did not work." }))
       );
     }, 150);
@@ -66,8 +67,11 @@ export function KeptList() {
           <PageNotice tone="alert" title="This couldn't be read" action={<button type="button" className="btn btn-quiet btn-sm" onClick={() => setAgain((n) => n + 1)}>Try again</button>}>
             {read.problem} Nothing was deleted.
           </PageNotice>
+        ) : read.unread.length > 0 && read.items.length === 0 ? (
+          <Unread kinds={read.unread} onRetry={() => setAgain((n) => n + 1)} />
         ) : read.items.length > 0 ? (
           <>
+            {read.unread.length > 0 && <div className="mb-4"><Unread kinds={read.unread} onRetry={() => setAgain((n) => n + 1)} /></div>}
             <ul className="divide-y divide-rule overflow-hidden rounded-[14px] bg-sheet shadow-[inset_0_0_0_1px_var(--color-rule)]">
               {read.items.map((i) => (
                 <Row key={i.id} item={i} brand={brands.find((b) => b.id === i.brandId)} />
@@ -86,13 +90,19 @@ export function KeptList() {
           <div className="max-w-[640px] rounded-[14px] bg-blush p-6 sm:p-8">
             <h2 className="type-section">Nothing here yet</h2>
             <p className="mt-2 text-graphite">Scripts, notes, research and pictures that Claude saves for you are kept here. You can read them, change them and go back to earlier versions.</p>
-            <Link href="/settings#connect-claude" className="btn btn-quiet mt-5">Connect your Claude</Link>
+            <Link href="/claude" className="btn btn-quiet mt-5">Start with Claude</Link>
           </div>
         )}
       </div>
     </div>
   );
 }
+
+const Unread = ({ kinds, onRetry }: { kinds: readonly Kind[]; onRetry: () => void }) => (
+  <PageNotice tone="alert" title={kinds.length > 1 ? "Your documents and pictures couldn't be read" : kinds[0] === "picture" ? "Your pictures couldn't be read" : "Your documents couldn't be read"} action={<button type="button" className="btn btn-quiet btn-sm" onClick={onRetry}>Try again</button>}>
+    Nothing was deleted. Some may be missing here until they can be read again.
+  </PageNotice>
+);
 
 function Row({ item, brand }: { item: FoundItem; brand: Parameters<typeof brandDisplayName>[0] }) {
   const [broken, setBroken] = useState(false);

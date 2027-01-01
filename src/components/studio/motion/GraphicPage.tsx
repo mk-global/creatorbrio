@@ -6,10 +6,12 @@
  * shows at once and becomes a version when it is saved; a request saves first,
  * so nothing set is lost to it.
  */
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { ArrowLeft, Clapperboard, Copy, Loader2, Save, Star, Trash2, TriangleAlert, Undo2 } from "lucide-react";
+import { ArrowLeft, Clapperboard, Copy, Loader2, MessagesSquare, Save, Star, Trash2, TriangleAlert, Undo2 } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
+import { withClaude } from "@/components/claude/withClaude";
 import { rebaseEdits } from "@/lib/video/motion/design";
 import type { GraphicView, MotionContent, MotionJob } from "@/lib/video/motion/library-types";
 import type { CanvasLayout } from "@/lib/video/motion/types";
@@ -217,6 +219,10 @@ export function GraphicPage({ id, library, onLibrary, onOpen, onOpenVideo, onLea
           <button type="button" className="btn btn-ghost btn-icon" aria-label="Delete this graphic" onClick={() => setDialog("delete")}>
             <Trash2 className="size-[18px]" aria-hidden />
           </button>
+          <Link href={withClaude(`graphic:${graphic.id}`)} className="btn btn-quiet">
+            <MessagesSquare className="size-4" aria-hidden />
+            Work on it with Claude
+          </Link>
           <button type="button" className="btn btn-quiet" onClick={() => setDialog("variation")}>
             <Copy className="size-4" aria-hidden />
             Make a variation

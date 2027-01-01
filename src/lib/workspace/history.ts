@@ -44,5 +44,10 @@ export async function forget(id: string): Promise<void> {
   for (const file of await listData(folder(id))) await removeData(file);
 }
 
+/** The same, for a store whose own things were just deleted: they are gone either way, so a file that stays is only reported. */
+export async function forgetAll(ids: readonly string[]): Promise<void> {
+  for (const id of ids) await forget(id).catch((error: unknown) => console.error("[workspace] history_not_removed", { kind: id.split(":")[0], error: error instanceof Error ? error.name : "unknown" }));
+}
+
 /** Changes when something was noted about this thing. */
 export const historyStamp = (id: string): Promise<string> => stampOf(`${folder(id)}/log.json`);

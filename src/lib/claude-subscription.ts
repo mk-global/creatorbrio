@@ -29,8 +29,8 @@ const STATUS_WAIT_MS = 15_000;
 /** How long a warning holds, after which one call may ask again: the person may have turned extra usage off. Also how long use of it holds when no reset time is given. */
 const HOLD_MS = 3_600_000;
 
-/** The CLI's own variables that say nothing of an account: how long an answer may be, and where Git's shell is on Windows. */
-const HARMLESS = new Set(["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_GIT_BASH_PATH"]);
+/** The CLI's own variables that say nothing of an account: how long an answer may be, where Git's shell is on Windows, and how a confined shell is kept apart (#634). */
+const HARMLESS = new Set(["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]);
 
 /**
  * `env` without what could replace the person's stored sign-in: a key, a token,
@@ -88,28 +88,32 @@ function limitOf(message: Record<string, unknown>): Limit | null {
 
 /** What the last call said of the plan's limit. */
 let last: Limit | null = null;
-const held = (): boolean => last !== null && Date.now() < last.resetsAt && (last.using || (last.extra && last.near && Date.now() < last.at + HOLD_MS));
+/** Whether what follows would be, or may be, paid extra usage: nothing more may be asked now. */
+export const extraUsageNext = (): boolean => last !== null && Date.now() < last.resetsAt && (last.using || (last.extra && last.near && Date.now() < last.at + HOLD_MS));
 
 /**
  * One structured call on the subscription, or why it was not made or was
  * stopped. `args` are those of `structuredClaudeArgs` with `stream`.
+ * `onMessage` is given each message after it was checked here (#622, #634).
  */
-export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
-  if (held()) return { refused: "paid_usage", started: false };
+export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv, onMessage?: (message: Record<string, unknown>, stop: () => void) => void): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
+  if (extraUsageNext()) return { refused: "paid_usage", started: false };
   const own = subscriptionEnv(env);
   const plan = await onSubscription(own);
   if (signal.aborted) return { refused: "cancelled", started: false };
   if (!plan) return { refused: plan === null ? "unavailable" : "no_subscription", started: false };
   // Another call may have learned it while this one asked.
-  if (held()) return { refused: "paid_usage", started: false };
+  if (extraUsageNext()) return { refused: "paid_usage", started: false };
   let refused: SubscriptionRefusal | null = null;
   let introduced = false;
+  let answered = false;
   let out = false;
   const outcome = await runStructuredClaude(args, cwd, input, timeoutMs, signal, own, (message, stop) => {
     if (message.type === "system" && message.subtype === "init") {
       introduced = true;
       if (message.apiKeySource !== "none") refused = "no_subscription";
     }
+    if (message.type === "assistant") answered = true;
     const limit = limitOf(message);
     if (limit) {
       last = limit;
@@ -117,13 +121,18 @@ export async function runOnSubscription(args: string[], cwd: string, input: stri
     }
     if (limit?.using) refused = "paid_usage";
     if (refused) stop();
+    else onMessage?.(message, stop);
   });
-  // An answer that never said what it ran on is not taken for one on the plan.
-  if (!refused && outcome.stdout !== "" && !introduced) refused = "no_subscription";
-  if (refused) return { refused, started: true };
   const result = parseStructuredResult(outcome.stdout);
+  // An answer that never said what it ran on is not taken for one on the plan. One that failed before it asked anything ran on nothing.
+  const nothing = result?.is_error === true && !answered && (result as { total_cost_usd?: unknown }).total_cost_usd === 0;
+  if (!refused && outcome.stdout !== "" && !introduced && !nothing) refused = "no_subscription";
+  if (refused) return { refused, started: true };
   return { refused: null, outcome, atLimit: out && (outcome.exitCode !== 0 || !result || result.is_error === true) };
 }
+
+/** When the plan answers again, as the last call said; null when it said nothing of it. */
+export const planResetsAt = (): number | null => last?.resetsAt ?? null;
 
 /** For tests: forgets what the last call said of the plan. */
 export const forgetPlan = (): void => void (last = null);

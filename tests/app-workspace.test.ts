@@ -81,7 +81,12 @@ describe.skipIf(MISSING !== null && !inCi)(`the workspace in the built app${MISS
     const version = /version (\S+)\./.exec(saved.text)![1];
     await claude.call("save", { id, base: version, content: { text: "The tide is late." }, reason: "Another way" });
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-    await press("Save mine over it");
+    await press("Show the other");
+    await until("The tide is late.");
+    await press("Bring mine back");
+    await until(mine);
+    await press("Save");
+
     await page.locator("::-p-text(Saved. You can write here yourself.)").setTimeout(20_000).wait();
     expect(await words()).toBe(mine);
     await press("Versions");

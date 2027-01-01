@@ -1,5 +1,4 @@
 /** Pictures kept for any work. Each is an upload, so a slide shows it by its address; what they show is in `data/workspace/pictures.json`. */
-import { readFile, stat } from "node:fs/promises";
 import { Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { mutateData, readDataSafe } from "@/lib/data";
 import { keepUploadedImage } from "@/lib/keep-upload";
@@ -42,12 +41,7 @@ export async function fetchPicture(desk: Desk, kinds: ReadonlyMap<string, KindOf
     if (!read.ok || read.file.status !== 200 || read.file.body.length === 0) throw new ToolRefusal(`There is no picture to be had at that address (${read.ok ? (read.file.status !== 200 ? `it answered ${read.file.status}` : `it is ${read.file.contentType || "of no type"}`) : read.reason.replaceAll("_", " ")}).`);
     return { bytes: read.file.body, source: from.address };
   }
-  if (from.file) {
-    const file = await desk.file(from.file);
-    const size = await stat(file).then((s) => (s.isFile() ? s.size : -1), () => -1);
-    if (size < 0 || size > MAX_BYTES) throw new ToolRefusal(size < 0 ? `There is no file "${from.file}".` : "That file is too large for a picture.");
-    return { bytes: await readFile(file), source: from.file.split("/").pop()! };
-  }
+  if (from.file) return { bytes: await desk.file(from.file, MAX_BYTES), source: from.file.split("/").pop()! };
   const { kind, own } = named(from.item ?? "", kinds);
   const got = await kind.picture?.(desk, own, from.at ?? null);
   if (!got) throw new ToolRefusal(kind.picture ? `${from.item} has no such picture.` : `A ${kind.kind} is not a picture.`);
@@ -107,7 +101,7 @@ export const pictures = (kinds: ReadonlyMap<string, KindOf>): KindOf => {
       return p && { name: p.name, text: `address: /uploads/${p.id}.png\n${p.width} by ${p.height} pixels\n${p.note}\nfrom: ${p.source}${bytes ? "" : "\nIts file is not there any more."}`, blocks: bytes ? [await one(bytes)] : [] };
     },
     async look(_desk, id) {
-      const bytes = await bytesOf(id);
+      const bytes = (await find(id)) && (await bytesOf(id));
       return bytes && [await one(bytes)];
     },
     async picture(_desk, id) {

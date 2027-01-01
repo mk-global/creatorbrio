@@ -8,6 +8,8 @@ import { Swatches } from "@/components/app/BrandSwitcher";
 import { BrandsUnavailable, PageNotice } from "@/components/app/PageNotice";
 import { RestartNotice } from "@/components/app/RestartNotice";
 import { useAppStatus } from "@/components/app/useAppStatus";
+import { ConversationRows, useConversations } from "@/components/claude/ConversationList";
+import { StartConversation } from "@/components/claude/StartConversation";
 import { BrandPanel } from "@/components/home/BrandPanel";
 import { FormatStage } from "@/components/home/FormatStage";
 import { StudioPanel } from "@/components/home/StudioPanel";
@@ -37,6 +39,7 @@ export default function Home() {
   const status = useAppStatus();
   const projects = useProjects();
   const templates = useTemplates();
+  const talks = useConversations();
   const router = useRouter();
   const [idea, setIdea] = useState("");
   const [ideaFormat, setIdeaFormat] = useState<ProjectFormat>("instagram-carousel");
@@ -123,7 +126,30 @@ export default function Home() {
           </div>
         )}
 
-        <div className="mt-10 min-h-[300px] lg:mt-12">{selectedBrand && <FormatStage brand={selectedBrand} projects={all} />}</div>
+        <div className="mt-6 max-w-[860px]">
+          <StartConversation disabled={status?.claude.available === false} />
+        </div>
+        {talks.read !== null && "projects" in talks.read && talks.read.projects.length > 0 && (
+          <div className="mt-10 max-w-[860px]">
+            <SectionHead
+              id="talks"
+              title="Go on with Claude"
+              link={
+                <Link href="/claude" className={linkCls}>
+                  All conversations
+                </Link>
+              }
+            />
+            <div className="mt-4">
+              <ConversationRows projects={talks.read.projects.slice(0, 3)} />
+            </div>
+          </div>
+        )}
+      </section>
+
+      <section aria-labelledby="one-piece">
+        <SectionHead id="one-piece" title="Or make one piece yourself" />
+        <div className="mt-8 min-h-[300px]">{selectedBrand && <FormatStage brand={selectedBrand} projects={all} />}</div>
 
         <form
           className="mt-12 flex max-w-[860px] flex-col gap-2 rounded-[14px] bg-sheet p-2 shadow-[inset_0_0_0_1px_var(--color-field)] sm:flex-row sm:items-center"
@@ -139,7 +165,7 @@ export default function Home() {
           <input
             id="idea"
             className="h-11 w-full min-w-0 shrink-0 rounded-lg px-3 text-[15px] outline-none placeholder:text-placeholder focus-visible:shadow-[inset_0_0_0_2px_var(--color-ink)] sm:w-auto sm:flex-1"
-            placeholder="Or start from an idea: three small habits for a calmer morning"
+            placeholder="An idea for it: three small habits for a calmer morning"
             value={idea}
             maxLength={2000}
             onChange={(e) => setIdea(e.target.value)}
@@ -171,7 +197,7 @@ export default function Home() {
             >
               Research it
             </button>
-            <button type="submit" className="btn btn-create h-11 flex-[1_1_auto] sm:flex-none" disabled={!idea.trim()}>
+            <button type="submit" className="btn btn-primary h-11 flex-[1_1_auto] sm:flex-none" disabled={!idea.trim()}>
               Set up project
             </button>
           </div>

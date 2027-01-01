@@ -6,6 +6,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { forgetAll } from "@/lib/workspace/history";
 import type { LibraryTechnique } from "./library-types";
 import type { LearnedFrom } from "./reference-types";
 
@@ -62,4 +63,5 @@ export const alsoSeenIn = (id: string, from: LearnedFrom): Promise<unknown> =>
 
 export async function deleteTechnique(id: string): Promise<void> {
   if (!(await removeData(fileOf(id)))) throw new TechniqueNotFound();
+  await forgetAll([`technique:${id}`]);
 }

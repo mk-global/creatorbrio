@@ -4,6 +4,7 @@
  * no backup holds it, and a new key ends the old one.
  */
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile, stat } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
@@ -61,10 +62,12 @@ Knowledge documents hold what earlier conversations learned about this person an
 Nothing here publishes, buys or deletes anything.`;
 
 /** A file the person's own Claude names: it reads this computer's files with the person's leave already, and only a picture is taken from here. */
-async function anyFile(name: string): Promise<string> {
+async function anyFile(name: string, mostBytes: number): Promise<Buffer> {
   const file = name.startsWith("~/") ? path.join(os.homedir(), name.slice(2)) : name;
   if (!path.isAbsolute(file)) throw new ToolRefusal(`"${name}" is not a whole path; begin with / or ~/.`);
-  return file;
+  const size = await stat(file).then((s) => (s.isFile() ? s.size : -1), () => -1);
+  if (size < 0 || size > mostBytes) throw new ToolRefusal(size < 0 ? `There is no file "${name}".` : `"${name}" is larger than ${Math.round(mostBytes / 1024 ** 2)} MB, which is too large for this.`);
+  return readFile(file);
 }
 
 /** The workspace for the key it is given, or null when it is not the one. */

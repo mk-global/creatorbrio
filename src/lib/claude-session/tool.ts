@@ -49,7 +49,7 @@ export interface ToolboxOptions<Desk> {
   /** Before a tool runs, with the line the person reads; what it throws ends the call. */
   before?(tool: Tool<Desk>, args: Fields): Promise<void>;
   /** After a tool ran: what else belongs to its answer. */
-  after?(tool: Tool<Desk>, answer: ToolAnswer): Promise<ToolAnswer>;
+  after?(tool: Tool<Desk>, answer: ToolAnswer, args: Fields): Promise<ToolAnswer>;
 }
 
 /** One caller's tools. Changes are made one at a time, and a failure inside CreatorBrio reaches Claude as a plain sentence. */
@@ -68,7 +68,7 @@ export class Toolbox<Desk> {
     const input = isRecord(args) ? args : {};
     await this.options.before?.(tool, input);
     const answer = await this.run(tool, input);
-    return (await this.options.after?.(tool, answer)) ?? answer;
+    return (await this.options.after?.(tool, answer, input)) ?? answer;
   }
 
   private async run(tool: Tool<Desk>, input: Fields): Promise<ToolAnswer> {

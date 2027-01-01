@@ -75,7 +75,7 @@ const save: Savable<Content> = {
     if (slides.length === 0) r.problem("content.slides", "must have at least one slide");
     // Of what is written now; a picture that an older slide lost is no reason to refuse another one.
     const written = slides.filter((s) => was?.slides.find((w) => w.id === s.id)?.html !== s.html);
-    for (const address of new Set(written.flatMap((s) => s.html.match(/\/uploads\/[\w./-]+/g) ?? []))) if (!(await isUpload(address))) r.problem(address, "is not there; open or save a picture to get its address");
+    for (const address of new Set(written.flatMap((s) => [...s.html.matchAll(/["'(=]\s*(\/uploads\/[\w./-]+)/g)].map((m) => m[1])))) if (!(await isUpload(address))) r.problem(address, "is not there; open or save a picture to get its address");
     r.done();
     return { name, format, size, caption, hashtags, slides };
   },

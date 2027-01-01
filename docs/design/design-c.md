@@ -28,7 +28,7 @@ Brand colours and fonts, meaning the brands people create, appear only inside wo
 ## Layout
 
 - Content is left aligned on one column edge; nothing is centred except inside work.
-- Navigation is a sidebar (248 px, or a 76 px rail) at 768 px and wider, and a header plus a five-tab bar on phones; each destination appears once at every width.
+- Navigation is a sidebar (248 px, or a 76 px rail) at 768 px and wider, and a header plus a six-tab bar on phones; each destination appears once at every width.
 - Home's four formats stand in four equal columns on one baseline, so the row ends evenly.
 - Recent work and templates share one column grid, so the rows line up; previews are sized from their column with container units, not from breakpoints.
 - Every screen works without horizontal scrolling from 1440 px down to 320 px.
