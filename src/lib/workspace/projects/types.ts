@@ -22,6 +22,8 @@ export interface ProjectItem {
 
 export interface ProjectRecord extends SessionRecord<ProjectContext> {
   name: string;
+  /** Goes with the person's words, so that nothing that only looks like them is taken for them: no page, file or script can know it. */
+  voice: string;
   /** The person named it: Claude leaves it alone. */
   named?: true;
   /** The brand new work is for; null for none in particular. */
@@ -62,6 +64,8 @@ export interface ProjectView {
   /** What Claude is writing right now. */
   writing: string;
   messages: SessionMessage<ProjectContext>[];
+  /** So many more were said before them. */
+  earlier: number;
   activity: SessionActivity[];
   notes: string;
   items: ProjectItem[];

@@ -11,7 +11,7 @@ import { Clapperboard, FolderOpen, Images, Loader2, MessagesSquare, Sparkles } f
 
 import { useApp } from "@/components/app/AppContext";
 import { NEW_DRAFT } from "@/components/claude/withClaude";
-import { writeDraft } from "@/components/workspace/drafts";
+import { readDraft, writeDraft } from "@/components/workspace/drafts";
 import { cn } from "@/lib/utils";
 import { StudioApiError } from "@/lib/video/studio/api";
 import type { SourceAsk } from "@/lib/video/studio/thumbnails";
@@ -135,7 +135,8 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
                 type="button"
                 className="btn btn-quiet"
                 onClick={() => {
-                  writeDraft(NEW_DRAFT, text.trim());
+                  // After what they wrote there and did not send yet.
+                  writeDraft(NEW_DRAFT, [readDraft(NEW_DRAFT).trim(), text.trim()].filter(Boolean).join("\n\n"));
                   router.push("/claude");
                 }}
               >

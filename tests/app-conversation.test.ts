@@ -5,7 +5,7 @@
  * started anew. A program stands in for the Claude CLI; nothing is spent.
  */
 import { createHash, randomBytes } from "node:crypto";
-import { chmod, copyFile, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
@@ -88,7 +88,27 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await writeFile(beside("go"), "");
     await says("There is a first draft now.");
     await page.waitForFunction(() => !document.body.innerText.includes("Claude is working"), WAIT);
+
+    // The file comes back as it went in.
+    const downloads = path.join(app.scratch, "downloads");
+    await mkdir(downloads);
+    await (await browser.target().createCDPSession()).send("Browser.setDownloadBehavior", { behavior: "allow", downloadPath: downloads });
+    await press("Download beach.mov");
+    await expect.poll(async () => (await readFile(path.join(downloads, "beach.mov")).catch(() => Buffer.alloc(0))).equals(film), WAIT).toBe(true);
   }, 180_000);
+
+  it("never cuts a long paste, and says how much is too much", async () => {
+    const long = `${"tide ".repeat(4_001)}end`;
+    const field = "form textarea";
+    await page.focus(field);
+    await page.evaluate((words) => document.execCommand("insertText", false, words), long);
+    await says("This is 8 characters too long for one message.");
+    expect(await page.$eval(field, (f) => (f as HTMLTextAreaElement).value.length)).toBe(long.length);
+    expect(await page.$eval('button[aria-label="Send"]', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
+    await page.$eval(field, (f) => (f as HTMLTextAreaElement).select());
+    await page.keyboard.press("Backspace");
+    await page.waitForFunction(() => !document.body.innerText.includes("too long for one message"), WAIT);
+  }, 60_000);
 
   it("lets the person write in what Claude made, and go back to how it was", async () => {
     await page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>("button[aria-pressed]")].find((b) => b.textContent?.includes("Tides, a script"))!.click());
@@ -126,6 +146,45 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await says("Saved. You can write here yourself.");
   }, 90_000);
 
+  it("keeps both texts when somebody else changed the same one twice meanwhile", async () => {
+    const text = 'textarea[aria-label="The document\'s text"]';
+    const holds = (words: string) => page.waitForFunction((at, w) => document.querySelector<HTMLTextAreaElement>(at)?.value === w, WAIT, text, words);
+    /** Saved from another tab; this one reads again when it has the focus. */
+    const elsewhere = async (words: string) => {
+      await page.evaluate(async (next) => {
+        const headers = { "x-creatorbrio-request": "studio", "content-type": "application/json" };
+        const { items } = (await (await fetch("/api/workspace/find?q=Tides&kinds=document", { headers })).json()) as { items: Array<{ id: string; name: string }> };
+        const at = `/api/workspace/item?id=${encodeURIComponent(items.find((i) => i.name === "Tides, a script")!.id)}`;
+        const { item } = (await (await fetch(at, { headers })).json()) as { item: { version: string } };
+        const answer = await fetch(at, { method: "PUT", headers, body: JSON.stringify({ base: item.version, text: next }) });
+        if (!answer.ok) throw new Error(String(answer.status));
+        window.dispatchEvent(new Event("focus"));
+      }, words);
+    };
+    const type = async (words: string) => {
+      await page.$eval(text, (f) => (f as HTMLTextAreaElement).select());
+      await page.type(text, words);
+    };
+    await type("My first.");
+    await elsewhere("Theirs.");
+    await press("Show the other");
+    await holds("Theirs.");
+    await type("My second.");
+    await elsewhere("Theirs again.");
+    await press("Show the other");
+    await holds("Theirs again.");
+    await says("2 of yours are kept.");
+    await press("Bring my latest back");
+    await holds("My second.");
+    await press("Bring mine back");
+    await holds("My first.");
+    await press("Bring mine back");
+    await holds("My second.");
+    await press("Let mine go");
+    await press("Undo my changes");
+    await holds("Theirs again.");
+  }, 90_000);
+
   it("is there after the app was started anew; it can be stopped and told to go on", async () => {
     await app.restart();
     await script({ calls: [["until", "go"]], text: "Never said." }, { text: "Went on from there." });
@@ -151,6 +210,26 @@ describe.skipIf(MISSING !== null && !inCi)(`a conversation with Claude in the bu
     await says("It is a carousel of two slides.");
     const [run] = (await readFile(beside("started.jsonl"), "utf-8")).trim().split("\n").map((l) => JSON.parse(l) as { input: string });
     expect(run.input).toContain("Why the sea leaves");
+  }, 60_000);
+
+  it("is for the brand of what it is about, and says when not everything can be read", async () => {
+    const [brand, carousel] = await page.evaluate(async () => {
+      const post = async (to: string, body: object) => ((await (await fetch(to, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).json()) as { id: string }).id;
+      const made = await post("/api/brands", { name: "Harbour Press" });
+      return [made, await post("/api/carousels", { name: "Lighthouses", aspectRatio: "4:5", brandId: made })];
+    });
+    await script({ text: "I see lighthouses." });
+    await page.goto(`${app.url}/claude?item=${encodeURIComponent(`carousel:${carousel}`)}`, { waitUntil: "networkidle0" });
+    await page.waitForSelector('ul[aria-label="Goes along with your message"]', WAIT);
+    const pictures = path.join(app.dataDir, "workspace/pictures.json");
+    await writeFile(pictures, "not json");
+    await press("From CreatorBrio");
+    await says("so some things may be missing here: Picture.");
+    await rm(pictures);
+    await press("Close");
+    await write("What is this?");
+    await says("I see lighthouses.");
+    expect(await page.$eval("#conversation-brand", (s) => (s as HTMLSelectElement).value)).toBe(brand);
   }, 60_000);
 
   it("fits every width, with one navigation, and no page failed on the way", async () => {

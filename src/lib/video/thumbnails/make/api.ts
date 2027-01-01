@@ -24,6 +24,7 @@ import { authorize, run } from "@/lib/video/production/api/handlers";
 import { errorResponse, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { loadPictures } from "@/lib/video/render/pictures";
 import { visionReady } from "@/lib/vision/vision";
+import { forgetAll } from "@/lib/workspace/history";
 import { NotInLibrary } from "../store";
 import { beginProject, fromProduction } from "./begin";
 import { CANVAS, picturesIn, readDesign, type Design } from "./design";
@@ -319,6 +320,8 @@ export const changeConcept = (request: Request, id: string, conceptId: string): 
           throw refuse("this action is not known");
       }
     });
+    // What Claude saved of it goes with it, as with a whole project.
+    if (f.action === "remove") await forgetAll([`thumbnail:${id}/${conceptId}`]);
     return showing(id);
   });
 

@@ -1,5 +1,5 @@
 /** The conversations with Claude as the pages ask for them (#634). */
-import { ask, AskFailed } from "../client";
+import { ask, AskFailed, askFile } from "../client";
 import type { ProjectFile, ProjectSummary, ProjectView, ProjectWork } from "./types";
 
 const one = (id: string, rest = "") => `projects/${encodeURIComponent(id)}${rest}`;
@@ -14,10 +14,14 @@ export const claudeApi = {
   work: async (id: string, action: "stop" | "continue") => (await ask<{ project: ProjectView }>(one(id, "/work"), { method: "POST", body: { action } })).project,
   items: async (id: string, signal?: AbortSignal) => (await ask<{ items: ProjectWork[] }>(one(id, "/items"), { signal })).items,
   files: async (id: string, signal?: AbortSignal) => (await ask<{ files: ProjectFile[] }>(one(id, "/files"), { signal })).files,
+  file: (id: string, name: string): Promise<Blob> => askFile(fileAt(id, name)),
+  earlier: async (id: string, signal?: AbortSignal) => (await ask<{ messages: ProjectView["messages"] }>(one(id, "?earlier=1"), { signal })).messages,
   addFile: async (id: string, file: File) => (await ask<{ file: ProjectFile }>(one(id, `/files?name=${encodeURIComponent(file.name || "pasted.png")}`), { method: "POST", body: file })).file,
 };
 
-export const fileUrl = (projectId: string, name: string): string => `/api/workspace/${one(projectId, "/files/")}${name.split("/").map(encodeURIComponent).join("/")}`;
+const fileAt = (projectId: string, name: string): string => `${one(projectId, "/files/")}${name.split("/").map(encodeURIComponent).join("/")}`;
+/** For a picture shown in a page; a download asks with `claudeApi.file`. */
+export const fileUrl = (projectId: string, name: string): string => `/api/workspace/${fileAt(projectId, name)}`;
 
 /** Sends what the person wrote with what goes along, into a conversation that is there or a new one; answers its id. */
 export async function send(id: string | null, { text, files, items, brandId }: { text: string; files: readonly File[]; items: readonly string[]; brandId?: string | null }): Promise<string> {

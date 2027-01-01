@@ -2,16 +2,19 @@
 
 /** The work of a conversation beside it (#634): the piece that is open, everything made or brought in, the files, and Claude's own notes. */
 import { useCallback, useEffect, useState } from "react";
-import { MessageSquarePlus, Paperclip } from "lucide-react";
+import { Download, Loader2, MessageSquarePlus } from "lucide-react";
 
 import { editedPhrase } from "@/lib/relative-time";
 import { pictureUrl } from "@/lib/workspace/client";
-import { claudeApi, fileUrl } from "@/lib/workspace/projects/client";
+import { claudeApi } from "@/lib/workspace/projects/client";
 import { KIND_WORDS } from "@/lib/workspace/words";
 import type { ProjectFile, ProjectView, ProjectWork } from "@/lib/workspace/projects/types";
 import { cn } from "@/lib/utils";
+import { saveBlob } from "@/components/studio/ExportDownloads";
 import { ItemPane } from "@/components/workspace/ItemPane";
 
+/** So many files are listed, the newest. */
+const SHOWN = 40;
 const size = (bytes: number) => (bytes < 1024 ** 2 ? `${Math.max(1, Math.round(bytes / 1024))} KB` : `${(bytes / 1024 ** 2).toFixed(1)} MB`);
 
 function Thumb({ work }: { work: ProjectWork }) {
@@ -77,20 +80,7 @@ export function WorkPanel({ view, chosen, onChoose, onAsk, onLeaveOut }: { view:
           </ul>
         </section>
       )}
-      {files.length > 0 && (
-        <section aria-labelledby="files">
-          <h3 id="files" className="text-[14px] font-semibold">Files</h3>
-          <ul className="mt-2 divide-y divide-rule text-[13.5px]">
-            {files.slice(0, 40).map((f) => (
-              <li key={f.name} className="flex items-center gap-2 py-2">
-                <Paperclip className="size-3.5 shrink-0 text-graphite" aria-hidden="true" />
-                <a href={fileUrl(id, f.name)} download={f.name.split("/").pop()} className="min-w-0 flex-1 truncate hover:underline">{f.name}</a>
-                <span className="num shrink-0 text-[12.5px] text-graphite">{size(f.bytes)}, {editedPhrase(f.at)}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      {files.length > 0 && <Files id={id} files={files} />}
       {view.notes && (
         <details className="text-[13.5px]">
           <summary className="cursor-pointer font-semibold">Claude’s notes on this</summary>
@@ -99,6 +89,41 @@ export function WorkPanel({ view, chosen, onChoose, onAsk, onLeaveOut }: { view:
         </details>
       )}
     </div>
+  );
+}
+
+function Files({ id, files }: { id: string; files: readonly ProjectFile[] }) {
+  const [loading, setLoading] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const download = async (name: string) => {
+    setLoading(name);
+    setProblem(null);
+    try {
+      saveBlob(await claudeApi.file(id, name), name.split("/").pop()!);
+    } catch (error) {
+      setProblem(`“${name}” was not downloaded. ${error instanceof Error ? error.message : "Try again."}`);
+    } finally {
+      setLoading(null);
+    }
+  };
+  return (
+    <section aria-labelledby="files">
+      <h3 id="files" className="text-[14px] font-semibold">Files</h3>
+      <p className="mt-1 text-[13px] text-graphite">Copies for this conversation. Claude works with them and can change them.</p>
+      <ul className="mt-2 divide-y divide-rule text-[13.5px]">
+        {files.slice(0, SHOWN).map((f) => (
+          <li key={f.name} className="flex items-center gap-2 py-2">
+            <button type="button" className="flex min-w-0 flex-1 items-center gap-2 text-left hover:underline" aria-label={`Download ${f.name}`} disabled={loading !== null} onClick={() => void download(f.name)}>
+              {loading === f.name ? <Loader2 className="size-3.5 shrink-0 animate-spin text-graphite" aria-hidden="true" /> : <Download className="size-3.5 shrink-0 text-graphite" aria-hidden="true" />}
+              <span className="truncate">{f.name}</span>
+            </button>
+            <span className="num shrink-0 text-[12.5px] text-graphite">{size(f.bytes)}, {editedPhrase(f.at)}</span>
+          </li>
+        ))}
+      </ul>
+      {files.length > SHOWN && <p className="mt-2 text-[13px] text-graphite">The newest {SHOWN} are shown. Ask Claude about the others.</p>}
+      {problem && <p role="alert" className="mt-2 text-[13px] text-alert">{problem}</p>}
+    </section>
   );
 }
 

@@ -2,12 +2,13 @@
  * A shell and files for Claude, confined to one folder (#634). Claude Code's
  * own sandbox, which the operating system enforces, lets its commands write
  * in that folder and a temporary one, and read nothing of the person's: not
- * their home or what lies beside it for everybody, where this application and its data lie, not other drives, not
+ * their home or what lies beside it for everybody, where this application and
+ * its data lie, not what other programs keep for a while, not other drives, not
  * the keychain. No command reaches a network, this computer's own ports
  * included; what Claude needs from outside comes through the server's tools.
  *
  * Measured with the CLI 2.1.358 on macOS: twenty ways out were tried and none
- * was open (docs/architecture/workspace.md). It is the vendor's sandbox and no
+ * was open (docs/architecture/conversations.md). It is the vendor's sandbox and no
  * account of its own, so it protects the person from a mistake or a page that
  * tries to steer Claude, and is not a wall between people.
  */
@@ -15,6 +16,7 @@ import { mkdir, realpath } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
+import { stopStrayProcesses } from "@/lib/agent-processes";
 import { createRunTempDir, removeRunTempDir, serverTempRoot } from "@/lib/agent-workspace";
 import { privateReadDirs, sharedCliTempFolders } from "@/lib/design-agent-profile";
 
@@ -27,7 +29,7 @@ export interface Confined {
   allowed: string[];
   settings: Record<string, unknown>;
   env: Record<string, string>;
-  /** Takes away the temporary folder. */
+  /** Ends what a script of Claude's left running there, and takes away the temporary folder. */
   close(): Promise<void>;
 }
 
@@ -46,7 +48,7 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
   const shared = sharedCliTempFolders(uid);
   const mac = process.platform === "darwin";
   const ofOthers = privateReadDirs({ env: process.env, platform: process.platform, workspaceRoot: serverTempRoot(), userTempDir: os.tmpdir() });
-  const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
+  const denyRead = [...new Set([homes, home, ...ofOthers, ...shared, ...hidden.map((h) => path.resolve(/*turbopackIgnore: true*/ h)), ...(mac ? ["/tmp", "/private/tmp", "/Volumes", path.join(home, "Library", "Keychains")] : ["/mnt", "/media"])])];
   return {
     tools: ["Bash", ...FILE_TOOLS],
     // The leading slash plus an absolute path is the CLI's absolute-path form; an Edit rule stands for every way of writing.
@@ -63,6 +65,12 @@ export async function confine(folder: string, hidden: readonly string[]): Promis
       permissions: { deny: [`Read(/${path.join(home, ".claude")}/**)`, `Read(/${path.join(home, ".claude.json")})`] },
     },
     env: { CLAUDE_CODE_TMPDIR: tmp, CLAUDE_CODE_SUBPROCESS_ENV_SCRUB: "1" },
-    close: () => removeRunTempDir(tmp),
+    close: async () => {
+      // One that took itself out of the CLI's reach would go on after the person pressed Stop. Nobody else works in these two folders.
+      const within = (cwd: string) => [work, tmp].some((at) => cwd === at || cwd.startsWith(`${at}${path.sep}`));
+      const { left, probeFailures } = await stopStrayProcesses({ belongs: within });
+      if (left > 0 || probeFailures.length > 0) console.warn("[claude session] left_running", { left, probeFailures });
+      await removeRunTempDir(tmp);
+    },
   };
 }

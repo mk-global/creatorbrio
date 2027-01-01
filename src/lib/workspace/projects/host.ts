@@ -3,6 +3,7 @@ import path from "node:path";
 
 import { getBrandById } from "@/lib/brand";
 import { canConfine, confine } from "@/lib/claude-session/confined";
+import { readJson, writeJson } from "@/lib/claude-session/files";
 import type { Bench, Host, SessionsOptions } from "@/lib/claude-session/sessions";
 import { Sessions } from "@/lib/claude-session/sessions";
 import { SessionStore } from "@/lib/claude-session/store";
@@ -17,7 +18,7 @@ import { savedId, WORKSPACE_TOOLS } from "../tools";
 import { partsOf, type Item } from "../types";
 import { Addresses } from "./addresses";
 import { fileIn, filesIn } from "./folder";
-import { brandInWords, GO_ON, messageInWords, opening, projectPrompt, voiceOf } from "./prompt";
+import { brandInWords, GO_ON, messageInWords, opening, projectPrompt } from "./prompt";
 import { ownTool, projectTools, type ProjectDesk } from "./tools";
 import { PROJECT_LIMITS, type ProjectItem, type ProjectRecord } from "./types";
 
@@ -53,13 +54,16 @@ export const folderOf = (store: SessionStore<ProjectRecord>, id: string): string
 function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: () => string): Host<ProjectRecord, ProjectDesk> {
   return {
     log: "project",
-    inWords: messageInWords,
+    inWords: (message, record) => messageInWords(message, record.voice),
     goOn: GO_ON,
     ownTool,
     async bench(record, signal): Promise<Bench<ProjectRecord, ProjectDesk>> {
       const { id } = record;
       const folder = folderOf(store, id);
-      const addresses = new Addresses();
+      // Outside the folder Claude works in, as the record is.
+      const given = store.dir(id, "addresses.json");
+      const before = ((await readJson(given).catch(() => null)) ?? []) as string[];
+      const addresses = new Addresses(before);
       /** The brand this session was last told of a change to; a new one is told again. */
       let toldBrand: string | null | undefined;
       for (const m of record.messages) if (m.from === "person") addresses.given(m.text);
@@ -90,7 +94,7 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
       const tools = [...WORKSPACE_TOOLS, ...projectTools({ shell: shell !== null, draws })] as ReadonlyArray<Tool<ProjectDesk>>;
       return {
         spec: {
-          prompt: projectPrompt({ voice: voiceOf(id), shell: shell !== null, draws }),
+          prompt: projectPrompt({ voice: record.voice, shell: shell !== null, draws }),
           model: own("CREATORBRIO_PROJECT_MODEL", SESSION_MODEL),
           effort: own("CREATORBRIO_PROJECT_EFFORT", "high"),
           server: { name: "creatorbrio", path: PROJECTS_MCP },
@@ -125,7 +129,7 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
           };
         },
         async made(tool, args, answer) {
-          if (typeof answer.content === "string" || answer.content.some((b) => b.type === "text")) if (tool.name === "read_page" && !answer.refused) addresses.given(typeof answer.content === "string" ? answer.content : answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"));
+          if (typeof answer.content === "string" || answer.content.some((b) => b.type === "text")) if (tool.name === "read_page" && !answer.refused) addresses.given(typeof answer.content === "string" ? answer.content : answer.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"), typeof args.address === "string" ? args.address : "");
           if (answer.refused) return;
           const made = tool.changes ? savedId(answer.content) : null;
           const about = made ?? (tool.name === "open" && typeof args.id === "string" ? args.id : null);
@@ -139,8 +143,13 @@ function projectHost(store: SessionStore<ProjectRecord>, ctx: ApiContext, now: (
           if (made) await store.note(id, "changed", `Saved "${state.name}"`, made);
         },
         // What the shell prints is Claude's own doing, and gives no address.
-        found: (tool, words) => void (tool === WEB_SEARCH_TOOL && addresses.given(words)),
-        close: shell?.close,
+        found: (tool, words, input) => void (tool === WEB_SEARCH_TOOL && addresses.given(words, JSON.stringify(input))),
+        said: (words) => addresses.given(words),
+        async close() {
+          const { long } = addresses;
+          if (long.length !== before.length) await writeJson(given, long).catch(() => undefined);
+          await shell?.close();
+        },
       };
     },
   };

@@ -4,7 +4,9 @@
  * the person said is lost, what was used is counted, and it only goes on when
  * something allows it.
  */
-import { mkdtemp, realpath, rm, stat } from "node:fs/promises";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { chmod, mkdir, mkdtemp, readdir, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -13,9 +15,9 @@ import { confine } from "@/lib/claude-session/confined";
 import { estimatedUsd } from "@/lib/claude-session/prices";
 import { Sessions, type Bench, type Host } from "@/lib/claude-session/sessions";
 import { SessionStore } from "@/lib/claude-session/store";
-import { stretchArgs, type RunStretch, type StretchEnd, type StretchRequest } from "@/lib/claude-session/stretch";
+import { stretchArgs, stretchEnv, type RunStretch, type StretchEnd, type StretchRequest } from "@/lib/claude-session/stretch";
 import { inputOf, words, type Tool } from "@/lib/claude-session/tool";
-import { newSession, type SessionRecord } from "@/lib/claude-session/types";
+import { newSession, SESSION_LIMITS, type SessionRecord } from "@/lib/claude-session/types";
 import { currentProcess } from "@/lib/video/process-owner";
 
 const ID = "talk-1";
@@ -253,6 +255,8 @@ describe("when it may not go on", () => {
     await store.claim(ID, other);
     await store.update(ID, (r) => void Object.assign(r, { state: "working", owner: other }));
     await expect(all.say(ID, "Hello.")).rejects.toMatchObject({ code: "elsewhere" });
+    await expect(all.change(ID, (r) => void (r.notes = "Over it."))).rejects.toMatchObject({ code: "elsewhere" });
+    expect((await now()).notes).toBe("");
     const gone = { ...other, pid: 2 ** 22 + 1 };
     await store.release(ID, "other");
     await store.claim(ID, gone);
@@ -264,7 +268,50 @@ describe("when it may not go on", () => {
   });
 });
 
+describe("the record", () => {
+  it("keeps every message, the old ones beside it, and what Claude did not hear yet in it", async () => {
+    await begin(sessions([]));
+    const message = (n: number, waiting = false) => ({ id: `m${n}`, from: "person" as const, text: `Word ${n}`, at: new Date(n).toISOString(), ...(waiting ? { waiting: true as const } : {}) });
+    const many = SESSION_LIMITS.messages;
+    await store.update(ID, (r) => void r.messages.push(...Array.from({ length: many + 3 }, (_, n) => message(n))));
+    await store.update(ID, (r) => void r.messages.push(message(many + 3)));
+    const ids = (messages: readonly { id: string }[]) => messages.map((m) => m.id);
+    expect([(await now()).earlier, (await now()).messages.length, ids(await store.earlier(ID))]).toEqual([4, many, ["m0", "m1", "m2", "m3"]]);
+    // The oldest that is left was not heard: nothing is moved over it.
+    await store.update(ID, (r) => void ((r.messages[0].waiting = true), r.messages.push(message(many + 4))));
+    expect([(await now()).messages[0].id, (await now()).messages.length]).toEqual(["m4", many + 1]);
+  });
+
+  it.runIf(process.platform !== "win32")("is deleted whole, whatever Claude's scripts left in the folder", async () => {
+    const all = sessions([]);
+    await begin(all);
+    const locked = store.dir(ID, "files", "locked");
+    await mkdir(locked, { recursive: true });
+    await writeFile(path.join(locked, "kept.txt"), "x");
+    await chmod(locked, 0o500);
+    await all.remove(ID);
+    expect(await store.read(ID)).toBeNull();
+    expect(await store.list()).toEqual([]);
+    expect((await readdir(root, { recursive: true })).filter((name) => name.includes("kept"))).toEqual([]);
+  });
+});
+
 describe("what Claude is started with", () => {
+  it("has of the server's environment what it needs to run, and no name nobody thought of", () => {
+    const env = { PATH: "/bin", HOME: "/home/x", HTTPS_PROXY: "http://proxy.example", GH_TOKEN: "synthetic", DATABASE_URL: "synthetic", ANTHROPIC_API_KEY: "synthetic", NODE_OPTIONS: "--inspect" };
+    expect(stretchEnv(env as unknown as NodeJS.ProcessEnv)).toEqual({ PATH: "/bin", HOME: "/home/x", HTTPS_PROXY: "http://proxy.example" });
+  });
+
+  it.runIf(process.platform === "darwin" || process.platform === "linux")("leaves nothing running in its folder when it closes", async () => {
+    const folder = path.join(root, "files");
+    const confined = await confine(folder, []);
+    const left = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { cwd: folder, detached: true, stdio: "ignore" });
+    const ended = once(left, "exit");
+    await once(left, "spawn");
+    await confined.close();
+    expect((await ended)[1]).toBe("SIGTERM");
+  }, 30_000);
+
   it("is its own tools and nothing of the person's settings", () => {
     const args = stretchArgs({ spec: { ...spec, builtIn: ["WebSearch", "Bash"], allowed: ["WebSearch"], settings: { sandbox: { enabled: true } } }, sessionId: "s", resume: false, capUsd: 12 }, "/x/mcp.json");
     const after = (name: string) => args[args.indexOf(name) + 1];
@@ -282,7 +329,7 @@ describe("what Claude is started with", () => {
     try {
       const { sandbox } = confined.settings as { sandbox: { network: unknown; filesystem: { denyRead: string[]; allowRead: string[] }; [k: string]: unknown } };
       expect(sandbox).toMatchObject({ enabled: true, failIfUnavailable: true, allowUnsandboxedCommands: false, network: { strictAllowlist: true, allowedDomains: [] } });
-      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())])]));
+      expect(sandbox.filesystem.denyRead).toEqual(expect.arrayContaining(["/somewhere/private", homedir(), ...(path.dirname(homedir()) === "/" ? [] : [path.dirname(homedir())]), ...(process.platform === "darwin" ? ["/tmp", "/private/tmp"] : [])]));
       expect(sandbox.filesystem.allowRead).toEqual([await realpath(folder), confined.env.CLAUDE_CODE_TMPDIR]);
       expect(confined.allowed).toEqual(["Bash", `Read(/${await realpath(folder)}/**)`, `Edit(/${await realpath(folder)}/**)`]);
     } finally {

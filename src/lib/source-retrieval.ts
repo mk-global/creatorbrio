@@ -112,8 +112,8 @@ class Unavailable extends Error {
 }
 
 /** Validates one hop and returns the single address to connect to. */
-async function validateHop(raw: string, resolve: (host: string) => Promise<string[]>) {
-  const parsed = parseSourceUrl(raw);
+async function validateHop(raw: string, resolve: (host: string) => Promise<string[]>, anyPort = false) {
+  const parsed = parseSourceUrl(raw, { anyPort });
   if (!parsed.ok) throw new Unavailable(parsed.reason);
   const host = bareHost(parsed.url);
   let addresses: string[];
@@ -164,13 +164,14 @@ interface Wanted {
   maxBytes: number;
   /** Also the page that comes with a refusal, which often still says what it is about. */
   anyStatus?: boolean;
+  anyPort?: boolean;
 }
 
 /** One GET over a socket to the validated address; redirects are not followed here. */
 function get(url: URL, address: string, dial: Dial, signal: AbortSignal, { types, accept, maxBytes, anyStatus }: Wanted): Promise<Response> {
   return new Promise((resolve, reject) => {
     const secure = url.protocol === "https:";
-    const port = secure ? 443 : 80;
+    const port = url.port ? Number(url.port) : secure ? 443 : 80;
     const request = (secure ? https : http).request({
       method: "GET",
       host: bareHost(url),
@@ -267,7 +268,7 @@ function hostOf(address: string): string {
 async function follow(address: string, resolve: (host: string) => Promise<string[]>, dial: Dial, signal: AbortSignal, wanted: Wanted, onRedirect: () => void = () => undefined): Promise<Response & { url: string }> {
   let current = address;
   for (let redirects = 0; ; redirects++) {
-    const hop = await validateHop(current, resolve);
+    const hop = await validateHop(current, resolve, wanted.anyPort);
     if (signal.aborted) throw signal.reason;
     const res = await get(hop.url, hop.address, dial, signal, wanted);
     if (![301, 302, 303, 307, 308].includes(res.status) || !res.location) return { ...res, url: hop.url.href };
@@ -298,7 +299,7 @@ export async function readPublic(address: string, want: { types: readonly string
   const started = Date.now();
   const log = (outcome: string, bytes = 0) => console.info("[sources] read", { host: hostOf(address) || null, outcome, bytes, durationMs: Date.now() - started });
   try {
-    const res = await follow(address, options.resolve ?? defaultResolve, options.dial ?? defaultDial, AbortSignal.any([signal, deadline]), { types: new Set(want.types), accept: `${want.types.join(",")},*/*;q=0.1`, maxBytes: want.maxBytes, anyStatus: want.anyStatus });
+    const res = await follow(address, options.resolve ?? defaultResolve, options.dial ?? defaultDial, AbortSignal.any([signal, deadline]), { types: new Set(want.types), accept: `${want.types.join(",")},*/*;q=0.1`, maxBytes: want.maxBytes, anyStatus: want.anyStatus, anyPort: true });
     log(String(res.status), res.body.length);
     return { ok: true, file: { url: res.url, status: res.status, contentType: res.contentType, body: res.body, text: () => decodeBody(res.body, res.charset) } };
   } catch (err) {

@@ -9,8 +9,8 @@ import { readDraft, writeDraft } from "./drafts";
 interface Unsaved {
   base: { version: string; text: string };
   text: string;
-  /** Their words while they read what somebody else saved. */
-  aside?: string;
+  /** Their words while they read what somebody else saved, each time they did, the latest last. */
+  aside: string[];
 }
 const unsaved = (id: string): Unsaved | null => {
   try {
@@ -24,7 +24,7 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
   const [kept] = useState(() => unsaved(id));
   const [base, setBase] = useState(kept?.base ?? { version, text: saved });
   const [text, setText] = useState(kept?.text ?? saved);
-  const [aside, setAside] = useState(kept?.aside ?? null);
+  const [aside, setAside] = useState<readonly string[]>(kept?.aside ?? []);
   /** The version a save of theirs took the place of, until what is read is newer than that. */
   const [replaced, setReplaced] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -37,8 +37,8 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
     setBase({ version, text: saved });
     setText(saved);
   }
-  const held = dirty || aside !== null;
-  useEffect(() => writeDraft(id, held ? JSON.stringify({ base, text, ...(aside === null ? {} : { aside }) } satisfies Unsaved) : ""), [id, held, base, text, aside]);
+  const held = dirty || aside.length > 0;
+  useEffect(() => writeDraft(id, held ? JSON.stringify({ base, text, aside: [...aside] } satisfies Unsaved) : ""), [id, held, base, text, aside]);
   useEffect(() => {
     if (!held) return;
     const warn = (e: BeforeUnloadEvent) => e.preventDefault();
@@ -66,22 +66,22 @@ export function DocumentEditor({ id, version, text: saved, onSaved, onWriting }:
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-blush px-3 py-2 text-[13.5px]">
           <span className="min-w-0 flex-1 basis-48">This was changed while you were writing. Your words are still here.</span>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
-            setAside(text);
+            setAside((kept) => [...kept.filter((t) => t !== text), text]);
             setBase({ version, text: saved });
             setText(saved);
           }}>Show the other</button>
           <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void save(version)}>Save mine over it</button>
         </div>
       )}
-      {aside !== null && !(newer && dirty) && (
+      {aside.length > 0 && !(newer && dirty) && (
         <div role="status" className="mb-2 flex flex-wrap items-center gap-2 rounded-lg bg-blush px-3 py-2 text-[13.5px]">
-          <span className="min-w-0 flex-1 basis-48">This is the other text. Yours is kept.</span>
-          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAside(null)}>Let mine go</button>
+          <span className="min-w-0 flex-1 basis-48">{aside.length === 1 ? "This is the other text. Yours is kept." : `This is another text. ${aside.length} of yours are kept.`}</span>
+          <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAside(aside.slice(0, -1))}>{aside.length === 1 ? "Let mine go" : "Let my latest go"}</button>
           <button type="button" className="btn btn-quiet btn-sm" onClick={() => {
-            // What is shown now goes aside when they wrote in it, so neither is lost.
-            setAside(dirty ? text : null);
-            setText(aside);
-          }}>Bring mine back</button>
+            // What is shown now goes aside when they wrote in it, behind the others, so none is lost and each comes round.
+            setAside([...(dirty ? [text] : []), ...aside.slice(0, -1)]);
+            setText(aside.at(-1)!);
+          }}>{aside.length === 1 ? "Bring mine back" : "Bring my latest back"}</button>
         </div>
       )}
       <textarea

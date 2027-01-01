@@ -14,7 +14,7 @@
  *
  * Logs hold ids, times and codes, never what was said or made.
  */
-import { randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import path from "node:path";
 import { Readable } from "node:stream";
 
@@ -30,7 +30,7 @@ import { workspaceIndex } from "../index-of";
 import { WORKSPACE } from "../kinds";
 import { editorOf } from "../places";
 import { partsOf } from "../types";
-import { filesIn, keepIn, MAX_FILE_BYTES, openIn } from "./folder";
+import { fileIn, filesIn, keepIn, MAX_FILE_BYTES, openIn } from "./folder";
 import { folderOf, keepItem, projects, type Projects } from "./host";
 import { PIECE_USD, PROJECT_LIMITS, type ProjectContext, type ProjectItem, type ProjectRecord, type ProjectSummary, type ProjectView, type ProjectWork } from "./types";
 
@@ -92,7 +92,7 @@ async function view(all: Projects, id: string): Promise<ProjectView> {
   const r = await read(all, id);
   const activity = await all.store.activity(id);
   // What it did since the first message that is shown.
-  return { id, name: r.name, brandId: r.brandId, createdAt: r.createdAt, updatedAt: r.updatedAt, ...all.standing(r), messages: r.messages, activity: activity.slice(-SESSION_LIMITS.activity), notes: r.notes, items: r.items, usedUsd: r.spent.usd };
+  return { id, name: r.name, brandId: r.brandId, createdAt: r.createdAt, updatedAt: r.updatedAt, ...all.standing(r), messages: r.messages, earlier: r.earlier ?? 0, activity: activity.slice(-SESSION_LIMITS.activity), notes: r.notes, items: r.items, usedUsd: r.spent.usd };
 }
 
 /** Written words as one line, without the marks that only mean something where they are laid out. */
@@ -118,6 +118,7 @@ export const startProject = (request: Request): Promise<Response> =>
       brandId: await brandOf(fields.brandId),
       items: items.map((i): ProjectItem => ({ ...i, how: "given", at })),
       seen: {},
+      voice: randomBytes(6).toString("hex"),
     };
     if (name) record.named = true;
     await all.create(record);
@@ -144,7 +145,13 @@ export const listProjects = (request: Request): Promise<Response> =>
     return okResponse({ projects: list.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)), unreadable: records.filter((r) => r === null).length });
   });
 
-export const readProject = (request: Request, id: string): Promise<Response> => answering(request, async (_ctx, all) => okResponse({ project: await view(all, id) }));
+/** With `?earlier=1`, what was said before the messages it has: `{ messages }`. */
+export const readProject = (request: Request, id: string): Promise<Response> =>
+  answering(request, async (_ctx, all) => {
+    if (new URL(request.url).searchParams.get("earlier") !== "1") return okResponse({ project: await view(all, id) });
+    await read(all, id);
+    return okResponse({ messages: await all.store.earlier(id) });
+  });
 
 /** `{ name?, brandId?, leaveOut? }`. */
 export const changeProject = (request: Request, id: string): Promise<Response> =>
@@ -154,7 +161,7 @@ export const changeProject = (request: Request, id: string): Promise<Response> =
     const name = fields.name === undefined ? null : words(fields.name, "name", PROJECT_LIMITS.name);
     const brandId = fields.brandId === undefined ? undefined : await brandOf(fields.brandId);
     const leaveOut = fields.leaveOut === undefined ? null : words(fields.leaveOut, "leaveOut", 400);
-    await all.store.update(id, (r) => {
+    await all.change(id, (r) => {
       if (name !== null) Object.assign(r, { name, named: true });
       if (brandId !== undefined && brandId !== r.brandId) Object.assign(r, { brandId, rebranded: true });
       if (leaveOut !== null) r.items = r.items.filter((i) => i.id !== leaveOut);
@@ -176,10 +183,10 @@ export const sayInProject = (request: Request, id: string): Promise<Response> =>
     const fields = selectFields(await readJsonObject(request), ["text"], ["files", "items"]);
     const text = words(fields.text, "text", SESSION_LIMITS.message);
     const files = texts(fields.files, "files", PROJECT_LIMITS.filesAtOnce);
-    const there = new Set((await filesIn(folderOf(all.store, id))).map((f) => f.name));
-    if (files.some((f) => !there.has(f))) throw invalid("files must name files of this project");
+    // Each by itself: a folder can hold more than is listed.
+    for (const f of files) await fileIn(folderOf(all.store, id), f).catch(() => Promise.reject(invalid("files must name files of this project")));
     const items = await chosen(ctx, fields.items);
-    await all.store.update(id, (r) => {
+    await all.change(id, (r) => {
       // Begun without words, to add files first: these are its first.
       if (!r.named && r.messages.length === 0) r.name = nameFrom(text);
       for (const i of items) keepItem(r, { ...i, how: "given" }, ctx.now());

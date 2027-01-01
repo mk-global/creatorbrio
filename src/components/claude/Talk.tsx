@@ -1,11 +1,11 @@
 "use client";
 
 /** What the person and Claude said, and what Claude did in between (#634). What it does now is listed as it happens; what it did before is one line that opens. */
-import { memo } from "react";
+import { memo, useEffect, useState } from "react";
 import { Check, Loader2, Paperclip } from "lucide-react";
 
 import type { SessionActivity, SessionMessage } from "@/lib/claude-session/types";
-import { fileUrl } from "@/lib/workspace/projects/client";
+import { claudeApi, fileUrl } from "@/lib/workspace/projects/client";
 import { talkOf, workWords } from "@/lib/workspace/projects/talk";
 import { kindWords } from "@/lib/workspace/words";
 import type { ProjectContext, ProjectView } from "@/lib/workspace/projects/types";
@@ -84,14 +84,38 @@ function Message({ id, message, working, onShow }: { id: string; message: Sessio
   );
 }
 
-export const Talk = memo(function Talk({ view, onShow }: { view: Pick<ProjectView, "id" | "messages" | "activity" | "working" | "writing">; onShow: (id: string) => void }) {
-  const entries = talkOf(view);
+export const Talk = memo(function Talk({ view, onShow }: { view: Pick<ProjectView, "id" | "messages" | "earlier" | "activity" | "working" | "writing">; onShow: (id: string) => void }) {
+  const { id, earlier } = view;
+  /** How often the earlier messages were asked for. */
+  const [asked, setAsked] = useState(0);
+  const [before, setBefore] = useState<{ of: number; messages: ProjectView["messages"] } | { of: number; problem: string } | null>(null);
+  useEffect(() => {
+    if (asked === 0 || earlier === 0) return;
+    const ended = new AbortController();
+    claudeApi.earlier(id, ended.signal).then(
+      (messages) => setBefore({ of: earlier, messages }),
+      (error: unknown) => ended.signal.aborted || setBefore({ of: earlier, problem: error instanceof Error ? error.message : "They could not be read." })
+    );
+    return () => ended.abort();
+  }, [asked, id, earlier]);
+  const old = before && "messages" in before ? before.messages : [];
+  const shown = new Set(view.messages.map((m) => m.id));
+  const entries = talkOf({ messages: [...old.filter((m) => !shown.has(m.id)), ...view.messages], activity: view.activity });
   // Once Claude has answered, what it did before that is over.
   const work = entries.findLastIndex((e) => e.kind === "work");
   const live = view.working && work > entries.findLastIndex((e) => e.kind === "message" && e.message.from === "claude") ? work : -1;
   return (
     <>
       <p className="sr-only" aria-live="polite">{view.messages.findLast((m) => m.from === "claude")?.text}</p>
+      {earlier > 0 && old.length === 0 && (
+        <div className="mb-5 text-center text-[13px]">
+          <button type="button" className="btn btn-ghost btn-sm" disabled={asked > 0 && before === null} onClick={() => {
+            setBefore(null);
+            setAsked((n) => n + 1);
+          }}>{asked > 0 && before === null ? "Reading…" : `Show ${earlier.toLocaleString("en-US")} earlier ${earlier === 1 ? "message" : "messages"}`}</button>
+          {before && "problem" in before && <p role="alert" className="mt-1 text-alert">{before.problem}</p>}
+        </div>
+      )}
       <ol className="space-y-5 text-[15px] leading-relaxed" aria-label="Conversation with Claude">
         {entries.map((e, i) => (
           <li key={e.id}>{e.kind === "message" ? <Message id={view.id} message={e.message} working={view.working} onShow={onShow} /> : <Work items={e.items} live={i === live && view.writing === ""} onShow={onShow} />}</li>

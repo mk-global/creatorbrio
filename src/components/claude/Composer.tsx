@@ -18,6 +18,8 @@ import { readDraft, writeDraft } from "@/components/workspace/drafts";
 export interface Along {
   id: string;
   name: string;
+  /** The brand it is for, when it has one. */
+  brandId?: string | null;
 }
 export interface Words {
   text: string;
@@ -63,9 +65,11 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
     setFiles(all.slice(0, PROJECT_LIMITS.filesAtOnce));
     setProblem(all.length > PROJECT_LIMITS.filesAtOnce ? `At most ${PROJECT_LIMITS.filesAtOnce} files go along with one message.` : null);
   };
+  // All of a long paste stays in the field: cutting it would lose words without a sign.
+  const tooMuch = text.trim().length - SESSION_LIMITS.message;
   const send = async () => {
     const said = text.trim();
-    if (said === "" || still) return;
+    if (said === "" || tooMuch > 0 || still) return;
     setSending(true);
     setProblem(null);
     try {
@@ -129,7 +133,6 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
         className={cn("block max-h-56 w-full resize-none rounded-lg bg-transparent px-2.5 py-2 text-[15px] leading-relaxed outline-none placeholder:text-placeholder", large ? "min-h-24" : "min-h-14")}
         style={{ fieldSizing: "content" } as React.CSSProperties}
         rows={large ? 3 : 2}
-        maxLength={SESSION_LIMITS.message}
         aria-label={label}
         placeholder={placeholder}
         value={text}
@@ -158,10 +161,11 @@ export function Composer({ draft, label, placeholder, disabled = false, large = 
         <button type="button" className="btn btn-ghost btn-sm" disabled={still} onClick={() => setPicking(true)}>
           <Library className="size-4" aria-hidden="true" /> <span className="max-[380px]:sr-only">From CreatorBrio</span>
         </button>
-        <button type="submit" className={cn("btn btn-icon btn-sm ml-auto", large ? "btn-create" : "btn-primary")} disabled={text.trim() === "" || still} aria-label={sending ? "Sending" : "Send"}>
+        <button type="submit" className={cn("btn btn-icon btn-sm ml-auto", large ? "btn-create" : "btn-primary")} disabled={text.trim() === "" || tooMuch > 0 || still} aria-label={sending ? "Sending" : "Send"}>
           {sending ? <Loader2 className="size-4 animate-spin" aria-hidden="true" /> : <ArrowUp className="size-4" aria-hidden="true" />}
         </button>
       </div>
+      {tooMuch > 0 && <p role="alert" className="px-2 pt-1 pb-1 text-[13px] text-alert">This is {tooMuch.toLocaleString("en-US")} {tooMuch === 1 ? "character" : "characters"} too long for one message. Shorten it, send it in parts, or add it as a file.</p>}
       {problem && <p role="alert" className="px-2 pt-1 pb-1 text-[13px] text-alert">{problem}</p>}
       <PickItem open={picking} onOpenChange={setPicking} onPick={(i) => onItems([...items.filter((x) => x.id !== i.id), i].slice(-PROJECT_LIMITS.itemsAtOnce))} />
     </form>

@@ -19,7 +19,6 @@ const SHORT = 600;
 const LINKS = 60;
 
 const WHY: Partial<Record<SourceUnavailableReason, string>> = {
-  non_default_port: "it names a port of its own, and only the usual ones of the web are read",
   credentials_in_url: "it holds a name or password",
   unresolvable_host: "there is no such site, or this computer is offline",
   non_public_address: "it is an address inside a private network",

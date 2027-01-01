@@ -42,6 +42,7 @@ A host (`projects/host.ts`) says what is particular: the tools, the folder, what
 
 Claude's own session is a convenience and never the record.
 The record is the conversation's messages, its notebook, the work in the stores, and its folder.
+It holds the latest 400 messages; the ones before them are moved to `earlier.jsonl` beside it, and the page shows them when asked.
 
 - **A later day, a new server.** The Claude session is resumed by its id.
 - **A session that is gone.** A new one is begun and told what was kept: the brand, the work of the conversation by id, the files, the notebook, what was learned in other conversations, and the last that was said.
@@ -52,6 +53,7 @@ The record is the conversation's messages, its notebook, the work in the stores,
 
 Things of CreatorBrio belong to no conversation.
 Deleting one removes its messages, notes and folder and what Claude Code kept of it for itself, and leaves the work.
+The record goes last, so a deletion that could not be finished can be asked for again.
 
 **What is learned lasts.** A document of the type knowledge, for one brand or for all, is named to Claude at the beginning of every later conversation it may matter in, and is opened when it does.
 The person can read, change and restore it like any document.
@@ -72,7 +74,9 @@ Claude works there with a shell and files, inside Claude Code's sandbox, which t
 - It can write in that folder and a temporary one, and nowhere else.
 - It reads nothing of the person's: not their home or the folders beside it, such as `/Users/Shared`, CreatorBrio's own folder and data, other conversations, other drives or the keychain.
 - It reaches no network and no port of this computer.
-- No provider key and not the token of the tool server is in its environment.
+- Its environment holds what the CLI needs to run and nothing else of the server's (`stretchEnv()` in `stretch.ts`): no provider key, no other credential, and not the token of the tool server.
+- It does not read the computer's shared temporary folder, where other programs leave things.
+- What a script leaves running in the folder is ended when the piece of work ends, also when the person presses Stop. One that moved its working folder elsewhere is not found; it stays inside the sandbox, without a network.
 
 *Measured* with Claude Code 2.1.358 on macOS: twenty ways out were tried, and none was open.
 It protects the person from a mistake or from a page that tries to steer Claude.
@@ -81,23 +85,25 @@ On Linux it needs bubblewrap, and Claude Code refuses to start without it; elsew
 
 A file's name is made plain before it is kept, no link out of the folder is followed, and a file is never replaced by another of its name.
 A file can be at most 4 GB.
+What the person adds is a copy for Claude to work with: scripts in the folder can change or remove it, and the file it came from is never touched.
 
 ## The world outside
 
-Claude searches the web with Claude Code's own search, and reads pages and fetches files through the server's guarded reader, which refuses this computer and private networks and nothing else ([workspace.md](workspace.md#any-page)).
+Claude searches the web with Claude Code's own search, and reads pages and fetches files through the server's guarded reader, on any port, which refuses this computer and private networks and nothing else ([workspace.md](workspace.md#any-page)).
 No site is refused by its name, and no address in a message ends a request before it was tried.
 What a page does not show is said, and Claude looks elsewhere or asks for a screenshot or the file.
 
 One thing is refused: an address longer than 300 characters that neither the person, a search nor a page that was read gave, or more than 150 that Claude made up in one piece of work.
 This is so that a page cannot make Claude carry the person's work out in an address (`addresses.ts`).
-What Claude's own shell prints gives no address.
+What Claude's own shell prints gives no address, and neither do the words of a search that its answer repeats.
+Long ones that were given stay good for the rest of the conversation (`addresses.json` beside the record).
 
 Nothing here publishes, buys or deletes, because no tool does.
 
 ## Who is speaking
 
 What the person writes while Claude works reaches it with the answer of its next tool.
-So that a page, a file or a saved thing cannot pass for the person, their words carry a mark of the conversation that only its instructions name (`voiceOf()` in `prompt.ts`).
+So that a page, a file or a saved thing cannot pass for the person, their words carry a mark of the conversation that only its instructions name: random, kept in the record, and nowhere a page or a script could read it (`voice`).
 What Claude says on the way is a line among its steps; when it is longer than a few sentences it is an answer, and stands in the conversation as one.
 
 ## The screen
@@ -107,9 +113,10 @@ What Claude says on the way is a line among its steps; when it is longer than a 
 Code: `src/components/claude/`, with the item itself from `src/components/workspace/`.
 
 - What Claude saves appears beside the conversation at once, drawn as it will look. It can be opened in its editor, and its versions looked at and gone back to.
-- A document is edited right there. What the person writes is never replaced: the document stays open when something else is saved, the words are kept in the tab until they are saved or undone, and when somebody else changed the same text meanwhile, the person chooses.
+- A document is edited right there. What the person writes is never replaced: the document stays open when something else is saved, the words are kept in the tab until they are saved or undone, and when somebody else changed the same text meanwhile, the person chooses, as often as that happens.
 - The person can write while Claude works, add files by dropping or pasting them, and bring in anything CreatorBrio keeps.
-- **Work on it with Claude**, with a project, a thumbnail, a graphic, a document and a picture, begins a conversation about it.
+- **Work on it with Claude**, with a project, a thumbnail, a graphic, a document and a picture, begins a conversation about it, for the brand that thing is for.
+- A file of the conversation is downloaded with a press. A message that is too long is never cut: the page says by how much.
 
 The page asks for the conversation every 0.6 seconds while Claude works and every 6 while it rests.
 It holds no state the server does not have, so leaving it changes nothing.
@@ -121,7 +128,7 @@ All under `/api/workspace/`, for a person only, except the tool server.
 | Route | What it does |
 |---|---|
 | `GET`, `POST /projects` | Lists them; begins one, `{ text?, name?, brandId?, items? }` |
-| `GET`, `PATCH`, `DELETE /projects/[id]` | Reads, renames, sets the brand or takes work out, deletes |
+| `GET`, `PATCH`, `DELETE /projects/[id]` | Reads, renames, sets the brand or takes work out, deletes. `?earlier=1` reads the messages from before the record's |
 | `POST /projects/[id]/say` | `{ text, files?, items? }` |
 | `POST /projects/[id]/work` | `{ action: "stop" \| "continue" }` |
 | `GET /projects/[id]/items` | The work, as it is now |

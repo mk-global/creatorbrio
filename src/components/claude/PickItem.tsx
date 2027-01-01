@@ -6,9 +6,10 @@ import { useEffect, useState } from "react";
 import { X } from "lucide-react";
 
 import { workspaceApi, type FoundItem } from "@/lib/workspace/client";
+import type { Kind } from "@/lib/workspace/types";
 import { KIND_WORDS } from "@/lib/workspace/words";
 
-export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (item: { id: string; name: string }) => void }) {
+export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (item: { id: string; name: string; brandId: string | null }) => void }) {
   return (
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
@@ -22,7 +23,7 @@ export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpen
           </div>
           <Search
             onPick={(i) => {
-              onPick({ id: i.id, name: i.name });
+              onPick({ id: i.id, name: i.name, brandId: i.brandId });
               onOpenChange(false);
             }}
           />
@@ -34,12 +35,12 @@ export function PickItem({ open, onOpenChange, onPick }: { open: boolean; onOpen
 
 function Search({ onPick }: { onPick: (item: FoundItem) => void }) {
   const [words, setWords] = useState("");
-  const [found, setFound] = useState<{ words: string; items: FoundItem[] } | { words: string; problem: string } | null>(null);
+  const [found, setFound] = useState<{ words: string; items: FoundItem[]; unread: Kind[] } | { words: string; problem: string } | null>(null);
   useEffect(() => {
     const ended = new AbortController();
     const timer = setTimeout(() => {
       workspaceApi.find(words, { signal: ended.signal }).then(
-        ({ items }) => setFound({ words, items }),
+        ({ items, unread }) => setFound({ words, items, unread }),
         (error: unknown) => ended.signal.aborted || setFound({ words, problem: error instanceof Error ? error.message : "That did not work." })
       );
     }, words === "" ? 0 : 200);
@@ -53,7 +54,8 @@ function Search({ onPick }: { onPick: (item: FoundItem) => void }) {
       <input className="field mt-4 shrink-0" type="search" autoFocus aria-label="Find by name or what is in it" placeholder="A carousel, document, graphic, scene…" value={words} maxLength={200} onChange={(e) => setWords(e.target.value)} />
       <div className="-mx-2 mt-3 min-h-0 flex-1 overflow-y-auto" aria-live="polite" aria-busy={found?.words !== words}>
         {found && "problem" in found && <p role="alert" className="px-2 text-[14px] text-alert">{found.problem}</p>}
-        {found && "items" in found && (found.items.length === 0 ? (
+        {found && "items" in found && found.unread.length > 0 && <p role="alert" className="mb-2 px-2 text-[14px] text-alert">Not everything could be read, so some things may be missing here: {found.unread.map((k) => KIND_WORDS[k]).join(", ")}. Nothing was deleted.</p>}
+        {found && "items" in found && (found.items.length === 0 ? found.unread.length === 0 && (
           <p className="px-2 text-[14px] text-graphite">{found.words ? "Nothing matches. Try other words." : "There is nothing here yet."}</p>
         ) : (
           <ul>

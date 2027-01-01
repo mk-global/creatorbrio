@@ -215,8 +215,10 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     await shows("a free Gemini key is needed");
     // No platform is a dead end: Claude is asked with the very words (#634).
     await page.locator("#learn-from").fill("Find every thumbnail in https://www.instagram.com/reel/abc/");
+    // What they wrote to Claude before, and did not send, is not written over.
+    await page.evaluate(() => sessionStorage.setItem("creatorbrio:draft:new", "My own words."));
     await press("Ask Claude about it");
-    await page.waitForFunction(() => location.pathname === "/claude" && document.querySelector<HTMLTextAreaElement>("form textarea")?.value === "Find every thumbnail in https://www.instagram.com/reel/abc/", { timeout: 20_000 });
+    await page.waitForFunction(() => location.pathname === "/claude" && document.querySelector<HTMLTextAreaElement>("form textarea")?.value === "My own words.\n\nFind every thumbnail in https://www.instagram.com/reel/abc/", { timeout: 20_000 });
   });
 
   it("fits a narrow window, and never ran into an error", { timeout: 120_000 }, async () => {

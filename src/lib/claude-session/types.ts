@@ -47,7 +47,9 @@ export interface SessionRecord<Context = unknown> {
    */
   session: { id: string; started: boolean; usdBefore: number; usd: number; cut: number; running: number };
   spent: { usd: number; allowanceUsd: number };
+  /** The latest ones; `earlier` others, which were said before them, are kept beside the record. */
   messages: SessionMessage<Context>[];
+  earlier?: number;
   /** Claude's own notebook: what has to outlive the session. */
   notes: string;
 }

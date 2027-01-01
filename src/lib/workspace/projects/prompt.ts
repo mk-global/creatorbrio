@@ -9,9 +9,6 @@ import type { Brand } from "@/types/brand";
 import type { Item } from "../types";
 import type { ProjectContext, ProjectFile, ProjectRecord } from "./types";
 
-/** Goes with the person's words, so that nothing that only looks like them is taken for them: no page or file can know it. */
-export const voiceOf = (projectId: string): string => projectId.slice(-8);
-
 export const projectPrompt = ({ voice, shell, draws }: { voice: string; shell: boolean; draws: boolean }): string => `You are Claude, working with one person inside CreatorBrio, an application on their own computer where they make and keep creative work: carousels, documents and scripts, thumbnails, motion graphics, videos, their brands, and footage that was watched and described. This conversation is one project. It goes on for as long as the project does, over days or weeks.
 
 You own the work. Understand what the person wants to reach, decide how to get there, and do it. Ask only when the answer changes what you would make and you cannot find it out; otherwise choose, say what you chose, and go on. A question is answered as a question: not everything they say is a request to make something. Nothing here decides for you how many slides, words or steps something needs, or whether it is good.
@@ -42,20 +39,20 @@ Messages also come while you work, with the answer of a tool: take them in and g
 const LAST_TALK = 30;
 const TALK_CHARS = 16_000;
 
-export function messageInWords(m: SessionMessage, projectId: string): string {
+export function messageInWords(m: SessionMessage, voice: string): string {
   const { files = [], items = [] } = (m.context ?? {}) as ProjectContext;
   const along = [...files.map((f) => `the file "${f}" in your folder`), ...items.map((i) => `${i.id} "${i.name}"`)];
-  return `THE PERSON SAYS [${voiceOf(projectId)}] (${m.at.slice(0, 16).replace("T", " ")} UTC)${along.length > 0 ? `, with ${along.join(", ")}` : ""}:\n${m.text}`;
+  return `THE PERSON SAYS [${voice}] (${m.at.slice(0, 16).replace("T", " ")} UTC)${along.length > 0 ? `, with ${along.join(", ")}` : ""}:\n${m.text}`;
 }
 
 export const brandInWords = (brand: Brand | null): string => (brand ? `It is for brand:${brand.id} "${brandDisplayName(brand)}"; open it for its colours, fonts and style.` : 'It is for no brand in particular. Find brands with kinds ["brand"].');
 
 /** The last of what was said, the newest kept whole for as long as there is room. */
-function talk(messages: readonly SessionMessage[], projectId: string): string[] {
+function talk(messages: readonly SessionMessage[], voice: string): string[] {
   const lines: string[] = [];
   let left = TALK_CHARS;
   for (const m of messages.filter((x) => !x.waiting).slice(-LAST_TALK).reverse()) {
-    const line = m.from === "person" ? messageInWords(m, projectId) : `YOU SAID:\n${m.text}`;
+    const line = m.from === "person" ? messageInWords(m, voice) : `YOU SAID:\n${m.text}`;
     if (left <= 0) break;
     lines.unshift(line.length > left ? `${line.slice(0, left)}…` : line);
     left -= line.length;
@@ -65,7 +62,7 @@ function talk(messages: readonly SessionMessage[], projectId: string): string[] 
 
 /** What a new session is told of the project: all there is to know of what was before. */
 export function opening({ record, brand, knowledge, files }: { record: ProjectRecord; brand: Brand | null; knowledge: readonly Item[]; files: readonly ProjectFile[] }): string {
-  const said = talk(record.messages, record.id);
+  const said = talk(record.messages, record.voice);
   const begun = said.length > 0 || record.notes !== "";
   return [
     begun ? `You go on with the project "${record.name}". The session you had is gone; this is what was kept of it.` : `This is the project "${record.name}".`,

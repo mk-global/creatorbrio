@@ -2,6 +2,7 @@
  * The conversations of one sort, each in a folder of its own under `root`:
  *
  *   <record>.json     the record, replaced whole
+ *   earlier.jsonl     the oldest messages, once the record has many
  *   activity.jsonl    what Claude did, one line each, bounded
  *   claims/<n>.json   which server works on it; the highest number holds
  *
@@ -13,6 +14,7 @@ import { appendFile, link, mkdir, readdir, readFile, rm, writeFile } from "node:
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
+import { removeAgentWritable } from "@/lib/agent-workspace";
 import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { readJson, replaceFile, writeJson } from "./files";
@@ -21,6 +23,16 @@ import { SESSION_LIMITS, type SessionActivity, type SessionRecord } from "./type
 export class AlreadyThere extends Error {}
 
 type Owner = ProcessOwner & { instance: string };
+
+/** What was written line by line; one that was cut short is left out. */
+const linesOf = <T>(raw: string): T[] =>
+  raw.split("\n").flatMap((l): T[] => {
+    try {
+      return l ? [JSON.parse(l) as T] : [];
+    } catch {
+      return [];
+    }
+  });
 
 export class SessionStore<R extends SessionRecord> {
   private readonly locks = new Map<string, Mutex>();
@@ -59,15 +71,33 @@ export class SessionStore<R extends SessionRecord> {
       if (!record) throw new Error("there is no such conversation");
       if (change(record) === false) return record;
       record.updatedAt = new Date().toISOString();
-      if (record.messages.length > SESSION_LIMITS.messages) record.messages.splice(0, record.messages.length - SESSION_LIMITS.messages);
+      // The record is read and written often, so what was said long ago lies beside it. What Claude was not given yet stays.
+      const unheard = record.messages.findIndex((m) => m.waiting);
+      const over = Math.min(record.messages.length - SESSION_LIMITS.messages, unheard < 0 ? Infinity : unheard);
+      if (over > 0) {
+        await appendFile(this.dir(id, "earlier.jsonl"), record.messages.slice(0, over).map((m) => `${JSON.stringify(m)}\n`).join(""), { mode: 0o600 });
+        record.messages.splice(0, over);
+        record.earlier = (record.earlier ?? 0) + over;
+      }
       await writeJson(this.file(id), record);
       return record;
     });
   }
 
+  /** What was said before the messages the record holds, the oldest first. */
+  async earlier(id: string): Promise<R["messages"]> {
+    return this.lock(id).runExclusive(async () => {
+      const held = new Set((await this.read(id))?.messages.map((m) => m.id));
+      const lines = linesOf<R["messages"][number]>(await readFile(this.dir(id, "earlier.jsonl"), "utf-8").catch(() => ""));
+      // One that was moved when the server stopped may stand in both, or twice.
+      return [...new Map(lines.filter((m) => !held.has(m.id)).map((m) => [m.id, m])).values()];
+    });
+  }
+
   /** Takes the conversation away for good, with everything in its folder. */
   async remove(id: string): Promise<void> {
-    await this.lock(id).runExclusive(() => rm(this.dir(id), { recursive: true, force: true }));
+    // Claude wrote in it, and something of Claude's may still: it is moved away whole, and then deleted whatever its permissions.
+    await this.lock(id).runExclusive(() => removeAgentWritable(this.dir(id), this.root));
     this.lines.delete(id);
   }
 
@@ -94,13 +124,7 @@ export class SessionStore<R extends SessionRecord> {
     let lines = this.lines.get(id);
     if (!lines) {
       const raw = await readFile(this.dir(id, "activity.jsonl"), "utf-8").catch(() => "");
-      const read = raw.split("\n").flatMap((l): SessionActivity[] => {
-        try {
-          return l ? [JSON.parse(l) as SessionActivity] : [];
-        } catch {
-          return [];
-        }
-      });
+      const read = linesOf<SessionActivity>(raw);
       // Another reader may have been first: all share one list.
       lines = this.lines.get(id) ?? read;
       this.lines.set(id, lines);

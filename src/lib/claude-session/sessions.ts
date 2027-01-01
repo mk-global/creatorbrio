@@ -75,8 +75,10 @@ export interface Bench<R, Desk> {
   news?(when: { first: boolean }): Promise<News<R> | null>;
   /** After a tool did its work: for keeping and showing what it made. */
   made?(tool: Tool<Desk>, args: Fields, answer: ToolAnswer): Promise<void>;
-  /** What came back from a tool of the CLI's own. */
-  found?(tool: string, text: string): void;
+  /** What came back from a tool of the CLI's own, and what it was asked. */
+  found?(tool: string, text: string, input: Fields): void;
+  /** The person's words, as they are handed over. */
+  said?(text: string): void;
   /** Changes when the work did, and then alone says so. Without it, every tool with `changes` that was not refused counts as a change. */
   stamp?(): Promise<string>;
   close?(): Promise<void>;
@@ -88,7 +90,7 @@ export type Rest = { state: "waiting" | "finished" } | { tell: string };
 export interface Host<R extends SessionRecord, Desk> {
   /** Names what is logged. */
   log: string;
-  inWords(message: SessionMessage, id: string): string;
+  inWords(message: SessionMessage, record: R): string;
   /** What Claude is told when it goes on without the person having said something. */
   goOn: string;
   bench(record: R, signal: AbortSignal): Promise<Bench<R, Desk>>;
@@ -198,8 +200,15 @@ export class Sessions<R extends SessionRecord, Desk> {
     await this.stop(id);
     // Taken first, so no other server begins on it meanwhile.
     if (!(await this.store.claim(id, { ...currentProcess(), instance: this.instance }))) throw new SessionRefused("elsewhere", ELSEWHERE);
-    await this.store.remove(id);
+    // The conversation itself goes last: when something of it cannot be taken away, it is still there to be deleted again.
     await forgetTranscripts(id);
+    await this.store.remove(id);
+  }
+
+  /** A change of the person's to the record, such as another name. Not while another server works on it: each writes the record whole. */
+  async change(id: string, change: (record: R) => void | false): Promise<R> {
+    await this.mine(id);
+    return this.store.update(id, change);
   }
 
   /** Goes on after a stop, a hold or an interruption. A refusal changes nothing. */
@@ -360,7 +369,15 @@ export class Sessions<R extends SessionRecord, Desk> {
     const signal = AbortSignal.any([work.stop.signal, over.signal]);
     if (this.origin === null) throw new Error("nothing said where this server answers");
     const bench = await host.bench(record, signal);
-    const handing = new Handing<R>(store, id, (m) => host.inWords(m, id), bench.news?.bind(bench));
+    const handing = new Handing<R>(
+      store,
+      id,
+      (m) => {
+        bench.said?.(m.text);
+        return host.inWords(m, record);
+      },
+      bench.news?.bind(bench)
+    );
     const atWork = new Set<Promise<unknown>>();
     let noted: Promise<unknown> = Promise.resolve();
     let changed = false;
@@ -454,7 +471,7 @@ export class Sessions<R extends SessionRecord, Desk> {
           noted = noted.then(() => this.spoken(id, text)).catch(() => undefined);
         },
         onWriting: (text) => void (work.writing = text),
-        onFound: (tool, text) => bench.found?.(tool, text),
+        onFound: (tool, text, input) => bench.found?.(tool, text, input),
         onTool: (name, args) => {
           const line = host.ownTool?.(name, args);
           if (line) note("doing", line);

@@ -16,6 +16,8 @@ import type { ProjectFile } from "./types";
 
 export const MAX_FILE_BYTES = 4 * 1024 ** 3;
 const LISTED = 300;
+/** More than this are not looked at, to find the newest. */
+const LOOKED_AT = 20_000;
 const DEEP = 4;
 
 /** A name as it may stand in the folder: letters, digits and a few signs, never a path and never hidden. */
@@ -93,12 +95,12 @@ export async function filesIn(folder: string): Promise<ProjectFile[]> {
       if (entry.name.startsWith(".") || entry.name === "node_modules" || entry.name === "__pycache__") continue;
       const name = path.join(at, entry.name);
       if (entry.isDirectory() && depth < DEEP) await walk(name, depth + 1);
-      else if (entry.isFile() && files.length < LISTED) {
+      else if (entry.isFile() && files.length < LOOKED_AT) {
         const info = await lstat(path.join(/*turbopackIgnore: true*/ folder, name)).catch(() => null);
         if (info?.isFile()) files.push({ name, bytes: info.size, at: info.mtime.toISOString() });
       }
     }
   };
   await walk("", 1);
-  return files.sort((a, b) => b.at.localeCompare(a.at));
+  return files.sort((a, b) => b.at.localeCompare(a.at)).slice(0, LISTED);
 }

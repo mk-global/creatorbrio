@@ -13,6 +13,7 @@ import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 
 import { extraUsageNext, planResetsAt, runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
+import { INHERITED_ENV } from "@/lib/design-agent-profile";
 import { parseStructuredResult } from "@/lib/structured-claude";
 import { writeJson } from "./files";
 import { estimatedUsd } from "./prices";
@@ -25,6 +26,14 @@ const TOOL_TIMEOUT_MS = 3_600_000;
 const STRETCH_MS = 6 * 3_600_000;
 /** Nothing heard and no tool at work for this long: it hangs. */
 const SILENT_MS = 20 * 60_000;
+
+/**
+ * What the CLI has of the server's environment: enough to run, to find the
+ * person's sign-in and to get through their network. Nothing else, for a shell
+ * of Claude's may read it, and a server holds keys nobody here knows of.
+ */
+const PASSES = new Set([...INHERITED_ENV, "CLAUDE_CODE_GIT_BASH_PATH", "SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "USERPROFILE", "USERNAME", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "PROGRAMDATA", "PROGRAMFILES", "TEMP", "TMP"].map((n) => n.toUpperCase()));
+export const stretchEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([name]) => PASSES.has(name.toUpperCase()))) as NodeJS.ProcessEnv;
 
 /** How the CLI is started for a sort of conversation. */
 export interface Spec {
@@ -60,8 +69,8 @@ export interface StretchRequest {
   onThought(text: string): void;
   /** What Claude is writing right now, from its beginning; empty when it is done. */
   onWriting?(text: string): void;
-  /** What came back from a tool of the CLI's own, such as the addresses a search found. */
-  onFound?(tool: string, text: string): void;
+  /** What came back from a tool of the CLI's own, such as the addresses a search found, and what it was asked. */
+  onFound?(tool: string, text: string, input: Record<string, unknown>): void;
   /** A tool of the CLI's own that begins. */
   onTool?(name: string, input: Record<string, unknown>): void;
   /** Each time Claude answered: which answer it is, so what it was given before has reached it, and about what this stretch used so far. */
@@ -140,7 +149,7 @@ export const runStretch: RunStretch = async (r) => {
   let writing = "";
   let nearPaid = false;
   /** The CLI's own tools that were asked, by the id their answer comes with. */
-  const used = new Map<unknown, string>();
+  const used = new Map<unknown, { name: string; input: Record<string, unknown> }>();
   /** By answer: one comes in several pieces, each with the same id and the same count of what it read. */
   const answers = new Map<string, { usd: number; content: unknown[] }>();
   const watchdog = setInterval(() => {
@@ -160,7 +169,7 @@ export const runStretch: RunStretch = async (r) => {
   try {
     const { name, path: at } = r.spec.server;
     await writeJson(config, { mcpServers: { [name]: { type: "http", url: `${r.origin}${at}`, timeout: TOOL_TIMEOUT_MS, headers: { Authorization: `Bearer ${r.token}` } } } });
-    const env = { ...process.env, ENABLE_TOOL_SEARCH: "false", MAX_MCP_OUTPUT_TOKENS: "200000", ...r.spec.env };
+    const env = { ...stretchEnv(process.env), ENABLE_TOOL_SEARCH: "false", MAX_MCP_OUTPUT_TOKENS: "200000", ...r.spec.env };
     const made = await runOnSubscription(stretchArgs(r, config), r.workDir, r.input, STRETCH_MS, signal, env, (message, stop) => {
       heard = Date.now();
       // One call may end when the plan is nearly used and paid usage would follow; work of hours may not go on into it.
@@ -175,7 +184,7 @@ export const runStretch: RunStretch = async (r) => {
         const { content } = (isRecord(message.message) ? message.message : {}) as { content?: unknown };
         for (const b of Array.isArray(content) ? content : []) {
           const tool = isRecord(b) && b.type === "tool_result" ? used.get(b.tool_use_id) : undefined;
-          if (tool) r.onFound?.(tool, JSON.stringify(b.content ?? ""));
+          if (tool) r.onFound?.(tool.name, typeof b.content === "string" ? b.content : textOf(b.content), tool.input);
         }
       }
       if (message.type !== "assistant") return;
@@ -198,8 +207,9 @@ export const runStretch: RunStretch = async (r) => {
       if (text) thought = text;
       for (const b of pieces) {
         if (!isRecord(b) || b.type !== "tool_use" || typeof b.name !== "string" || b.name.startsWith("mcp__")) continue;
-        used.set(b.id, b.name);
-        r.onTool?.(b.name, isRecord(b.input) ? b.input : {});
+        const asked = isRecord(b.input) ? b.input : {};
+        used.set(b.id, { name: b.name, input: asked });
+        r.onTool?.(b.name, asked);
       }
     });
     if (nearPaid) return { how: "refused", code: "paid_usage", usd: null, begun };

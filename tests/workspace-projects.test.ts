@@ -6,7 +6,7 @@
  * an address can not be used to reach what is not the project's.
  */
 import { createServer, type Server } from "node:http";
-import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, copyFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -73,6 +73,7 @@ beforeAll(async () => {
   forgetPlan();
   vi.stubEnv("ANTHROPIC_API_KEY", "synthetic");
   vi.stubEnv("GEMINI_API_KEY", "synthetic");
+  vi.stubEnv("GH_TOKEN", "synthetic");
   const load = async (at: string) => (await import(/* @vite-ignore */ `../src/app/api/workspace/${at}/route.ts`)) as Routes;
   routes = Object.fromEntries(await Promise.all(["projects", "projects/mcp", "projects/[id]", "projects/[id]/say", "projects/[id]/work", "projects/[id]/items", "projects/[id]/files", "projects/[id]/files/[...name]", "item", "item/versions", "item/restore", "find"].map(async (at) => [at, await load(at)])));
   server = createServer(async (req, res) => {
@@ -118,7 +119,7 @@ describe("a project", () => {
 
   it("runs on the person's plan alone, confined, with a token no shell of Claude's sees", async () => {
     const [run] = await lines<{ args: string[]; env: Record<string, string>; cwd: string; token: string; input: string }>("started.jsonl");
-    expect(Object.keys(run.env).filter((k) => /KEY|ANTHROPIC/.test(k))).toEqual([]);
+    expect(Object.keys(run.env).filter((k) => /KEY|ANTHROPIC|GH_/.test(k))).toEqual([]);
     expect(JSON.stringify([run.env, run.args])).not.toContain(run.token);
     expect(run.cwd).toBe(path.join(workdir, "data/workspace/projects", id, "files"));
     expect(run.input).toContain(`brand:${brandId} "Tidewater"`);
@@ -196,8 +197,24 @@ describe("a conversation", () => {
     const { id } = await project(ask("POST", P, { text: "Is it you?" }));
     await rested(id);
     const [{ args, input }] = await lines<{ args: string[]; input: string }>("started.jsonl");
-    const [mark] = /THE PERSON SAYS \[\w+\]/.exec(input)!;
+    const [mark, word] = /THE PERSON SAYS \[(\w+)\]/.exec(input)!;
     expect(args[args.indexOf("--system-prompt") + 1]).toContain(mark);
+    // A script knows its folder, and with it the conversation's id.
+    expect(id).not.toContain(word);
+    expect(JSON.stringify(await project(ask("GET", `${P}/${id}`)))).not.toContain(word);
+  });
+
+  it("shows what was said before the messages it holds", async () => {
+    await script({ text: "Yes." });
+    const { id } = await project(ask("POST", P, { text: "The first words." }));
+    await rested(id);
+    const at = new Date().toISOString();
+    await projects().store.update(id, (r) => void r.messages.push(...Array.from({ length: 400 }, (_, n) => ({ id: `later-${n}`, from: "claude" as const, text: `${n}`, at }))));
+    const now = await project(ask("GET", `${P}/${id}`));
+    expect([now.messages.length, now.earlier]).toEqual([400, 2]);
+    const { messages } = (await (await ask("GET", `${P}/${id}?earlier=1`)).json()) as { messages: Array<{ text: string }> };
+    expect(messages.map((m) => m.text)).toEqual(["The first words.", "Yes."]);
+    expect((await ask("GET", `${P}/project-none?earlier=1`)).status).toBe(404);
   });
 
   it("waits for Claude when it cannot be reached, and goes on in the same session", async () => {
@@ -232,18 +249,56 @@ describe("a conversation", () => {
     expect(found.text).not.toMatch(/came neither/);
   });
 
+  it("does not take the words of a search for an address it found", async () => {
+    const own = `https://127.0.0.1/?q=${"private words ".repeat(30).trim().replaceAll(" ", "+")}`;
+    const heading = (query: string) => `Web search results for query: "${query}"\n\nLinks: [{"title":"Tides","url":"https://127.0.0.1/tides"}]`;
+    await script({
+      calls: [
+        ["own", { name: "WebSearch", input: { query: own }, gives: heading(own) }],
+        ["read_page", { address: own }],
+        // The same in other clothes.
+        ["own", { name: "WebSearch", input: { query: own.slice(8).toUpperCase() }, gives: heading(own) }],
+        ["read_page", { address: own }],
+      ],
+      text: "Done.",
+    });
+    const { id } = await project(ask("POST", P, { text: "Look it up." }));
+    await rested(id);
+    for (const { text } of await lines<{ text: string }>("answers.jsonl")) expect(text).toMatch(/came neither from the person nor from a search/);
+  });
+
+  it("takes a long address the person sends while Claude works, and one that was given on another day", async () => {
+    const address = (word: string) => `https://127.0.0.1/?${word}=${"x".repeat(400)}`;
+    await script({ calls: [["until", "go"], ["find", { query: "x" }], ["read_page", { address: address("sent") }], ["own", { name: "WebSearch", input: { query: "tides" }, gives: `Links: [{"url":"${address("found")}"}]` }]], text: "Yes." }, { calls: [["read_page", { address: address("found") }], ["read_page", { address: address("sent") }], ["read_page", { address: address("made") }]], text: "Again." });
+    const { id } = await project(ask("POST", P, { text: "Wait for an address." }));
+    await expect.poll(async () => (await project(ask("GET", `${P}/${id}`))).writing, { timeout: 20_000 }).toBe("Half a sen");
+    await ask("POST", `${P}/${id}/say`, { text: `Here: ${address("sent")}` });
+    await writeFile(beside("go"), "");
+    await rested(id);
+    await projects().shutdown();
+    setProjectStandIns({});
+    await ask("POST", `${P}/${id}/say`, { text: "Read them again." });
+    await rested(id);
+    const read = (await lines<{ name: string; text: string }>("answers.jsonl")).filter((a) => a.name === "read_page");
+    expect(read.map((a) => /came neither/.test(a.text))).toEqual([false, false, false, true]);
+  });
+
   it("is deleted with what Claude Code kept of it, and of no other", async () => {
     await script({ text: "Yes." });
     const { id } = await project(ask("POST", P, { text: "One to delete." }));
     await rested(id);
-    const kept = path.join(workdir, "claude-code");
+    const kept = path.join(workdir, "home", ".claude");
     for (const name of [`-data-${id}-files`, "-another-folder"]) {
       await mkdir(path.join(kept, "projects", name), { recursive: true });
       await writeFile(path.join(kept, "projects", name, "session.jsonl"), "{}");
     }
-    vi.stubEnv("CLAUDE_CONFIG_DIR", kept);
+    // Its own folder in the person's home, whatever the server was told: that is where the CLI wrote.
+    vi.stubEnv("CLAUDE_CONFIG_DIR", path.join(workdir, "elsewhere"));
+    const home = process.env.HOME;
+    vi.stubEnv("HOME", path.join(workdir, "home"));
     expect((await ask("DELETE", `${P}/${id}`)).status).toBe(200);
     vi.stubEnv("CLAUDE_CONFIG_DIR", undefined);
+    vi.stubEnv("HOME", home);
     expect(await readdir(path.join(kept, "projects"))).toEqual(["-another-folder"]);
   });
 });
@@ -264,6 +319,22 @@ describe("a project's folder", () => {
     expect(files.map((f) => f.name).sort()).toEqual(["copy.png", "wave 2.png", "wave.png"]);
     const back = await ask("GET", `${P}/${id}/files/wave.png`);
     expect([back.headers.get("content-type"), Buffer.from(await back.arrayBuffer()).equals(Buffer.from(png))]).toEqual(["image/png", true]);
+  });
+
+  it("lists the newest of very many, and takes any of them along", async () => {
+    await script({ text: "Yes." });
+    const { id } = await project(ask("POST", P, { name: "Many" }));
+    const folder = path.join(workdir, "data/workspace/projects", id, "files");
+    await mkdir(folder, { recursive: true });
+    await Promise.all(Array.from({ length: 320 }, async (_, n) => {
+      const file = path.join(folder, `frame ${n}.txt`);
+      await writeFile(file, "x");
+      await utimes(file, 1_700_000_000 + n, 1_700_000_000 + n);
+    }));
+    const { files } = (await (await ask("GET", `${P}/${id}/files`)).json()) as { files: Array<{ name: string }> };
+    expect([files.length, files[0].name, files.at(-1)!.name]).toEqual([300, "frame 319.txt", "frame 20.txt"]);
+    expect((await ask("POST", `${P}/${id}/say`, { text: "Look.", files: ["frame 0.txt"] })).status).toBe(200);
+    await rested(id);
   });
 
   it("gives nothing that only a link of Claude's shell points to", async () => {
