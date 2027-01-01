@@ -1,6 +1,7 @@
 # A creative workspace around Claude
 
 Recorded 2027-01-01 for [#629](https://github.com/mk-global/creatorbrio/issues/629), against `main` at `6999a59e`, with the unmerged work of [#622](https://github.com/mk-global/creatorbrio/issues/622) read at `ec9a7e23`.
+What is said of its fourth audit and of its plans comes from a later version of its own record and from the session that works on it.
 
 The question: if CreatorBrio were built today around Claude, what would it be, how much of it is needed, and is it worth going on?
 
@@ -99,10 +100,10 @@ This is what matters, grouped by what a restriction is for.
 | A separate planner before the slide designer; exactly eight slides when none are named; a stated count that binds; no answer without a design | A question becomes a design; "the 3 slides from my talk" makes three | The designer plans. The brief stays as the project's notes |
 | One planned picture that fails stops all slides when the plan marks it as required; a plan with one mistake is thrown away | "Send the same message again" | The mistake goes back to Claude |
 | An address from another platform ends the whole request | Nothing is tried | The request goes to Claude, which does what it can and asks for the file |
-| A repair of a finished script may only reword or take out the named lines; only a draft can be rewritten whole, once | Weak structure stays | Claude changes what it wants, and a person's lines stay protected |
+| A repair of a finished script may only reword or take out the named lines; only a draft can be rewritten whole, once or twice | Weak structure stays | Claude changes what it wants, and a person's lines stay protected |
 | Code merges short shots, puts in film nobody chose, moves or drops a shot, and takes the first search result when a choice failed | The cut is not what was chosen, and nobody is told | Report it, and let Claude decide |
 | Films are left out as unfit, and refusals come back as counts | Claude does not know what it was not shown | Give the full reason |
-| Found techniques are ranked by code, a pattern is written up only from two examples, unknown kinds are dropped | A good single example is kept, but not made usable | Claude judges, and keeps its own words |
+| Found techniques are ranked by code, a pattern is written up only from two examples, unknown kinds are dropped | A good single example is kept, and used by its short description without a written method | Claude judges, and keeps its own words |
 | A provider key for one feature blocks the slide designer | Setting up a voice ends carousels | Goes with the unconfined shell |
 | Pictures are reduced to fit 1080 by 1080 on upload | A tall photograph loses almost half its width | Keep the original |
 | The slide designer is given no picture of its slides (the record of #620 says otherwise; the code gives it none) | It cannot judge them | A look at any item as a picture |
@@ -140,7 +141,7 @@ flowchart LR
     A --> M[Render, measure, media jobs]
 ```
 
-- **Claude** is the installed CLI on the person's plan, started and resumed by the server, as #622 does it: about 350 lines to launch it and connect its tools, and about 750 more to run, stop, resume and recover it. The Agent SDK runs the same program. It is worth a change only when its finer control is needed.
+- **Claude** is the installed CLI on the person's plan, started and resumed by the server, as #622 does it: about 400 lines to launch it and connect its tools, and about 750 more to run, stop, resume and recover it. The Agent SDK runs the same program. It is worth a change only when its finer control is needed.
 - **Tools** do and measure, and do not decide: `find`, `open`, `look`, `save`, `history`, `restore`, `check`, `render`, `read page`, `bring in`, `ask`. Special ones, such as the timeline's, are loaded when they are wanted.
 - **Checks** answer with what they measured. Claude corrects it or says why not.
 - **Long work**, such as describing a season of footage, stays a background job that Claude starts and the server finishes.
@@ -179,7 +180,8 @@ Lines of source, by file; upper bounds, because a file holds more than one thing
 
 Together about 32,000 lines of source, or 23%, and about 27,000 of tests, or 21%.
 That is before what replaces them: #622 alone adds about 7,900, so the net saving is, *judged*, nearer 20,000.
-The counts are of whole files: in `src/lib/video/autopilot` and `src/lib/video/assistant` without layout, sound, measuring and the list of changes; the parts of `library`, `motion` and `thumbnails` under `src/lib/video` that call Claude in a fixed order; and the planner, creative run and chat route of the slides.
+The counts are of whole files: in `src/lib/video/autopilot` and `src/lib/video/assistant` without layout, sound, measuring and the list of changes; the parts of `library`, `motion` and `thumbnails` under `src/lib/video` that call Claude in a fixed order; the planner, creative run and chat route of the slides; and the sandbox around the slide designer but for what stays.
+About 560 lines of the footage index stand in two rows, because those files both keep and lead.
 The saving is not chiefly in size: about sixty places where code decides what Claude may know become one.
 *Judged:* built new today, the application would have about half its present source, nearly all of it from the rows to keep.
 That is not a reason to build it new.
@@ -193,6 +195,9 @@ With CLI 2.1.358 and Agent SDK 0.3.358, which carries the same program, Claude O
 The neutral data is a shop's box labels.
 The workspace had a page of instructions, as the product would: search first, keep what the person changed, and write a missing tool after looking for an earlier one.
 So the results show that Claude does this when told once, and not that it would untold.
+The timeline experiment had its own instructions, and they stated the rule it tested: what a person made moves with its line, and what they took out stays out.
+Its server also refused to change the length of a person's clip unless Claude said that the person had asked for it.
+It shows that Claude can carry the rule out, with that check behind it.
 Everything together used US$3.70 at API prices.
 
 | Question | What was done | Result |
@@ -302,8 +307,9 @@ If that turns out to be enough, it is the product, and steps 2 and 3 should not 
 The founder's message and the answers from the real libraries are private and are kept by the repository's maintainer outside every repository.
 The message of 2027-01-01, in its second and complete form, has the SHA-256 `c76bdd27950baacfacbe84a87c87a63272347d84266385a9c48d594f4a5205a2`.
 
-**Missing:** the prototype's code, its results and the three audit reports were in a temporary folder that is not kept.
+**Missing:** the prototype's code, its results, the three readers' reports and the instructions they were given were in a temporary folder that is not kept.
 What was tried is described above closely enough to do it again.
+**Acceptance:** the independent audit and review of this record are those of the pull request that delivered it, which #629 links.
 
 ## Starting again
 
