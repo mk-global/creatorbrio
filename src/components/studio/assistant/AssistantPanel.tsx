@@ -154,7 +154,7 @@ export function AssistantPanel({ run, refreshRun, words, onWordsUsed }: { run: A
           </button>
         </div>
         <p className="mt-1.5 text-[11px] leading-snug text-muted-foreground">
-          Your words, the script and the words on screen, what the video was asked to be, your brand&apos;s Video Playbook, notes on the footage and the names and lengths of the music files in your library go to Claude on your subscription. No picture or sound does.
+          Your words, the script and the words on screen, what the video was asked to be, your brand&apos;s Video Playbook, notes on the footage, the transitions, effects and editing techniques of your library and the names and lengths of your music files go to Claude on your subscription. No sound does. When an effect is to lie on one thing in a shot, three small still pictures of that shot from your own footage are sent to find it, for at most eight things in a request. This also happens when a review is made and by itself when a new video is directed.
         </p>
       </form>
     </div>

@@ -53,7 +53,7 @@ import { ASSISTANT_PROMPT, PICK_PROMPT, repairInput, DIRECT_ASK, DIRECT_PROMPT, 
 import { ASSISTANT_LIMITS, ASSISTANT_MODEL, DIRECT_CAP_USD, REVIEW_CAP_USD, REVIEW_LIMITS, REVIEW_TIMEOUT_MS, WATCH_CAP_USD, type LookLimits, type AssistantContext, type DraftReview, type ReviewIdea, type AssistantTurn, type AssistantView, type WorkStage } from "./types";
 import { replacedBy, unchanged } from "./unchanged";
 import { creativeLibraryOf, libraryInWords, type CreativeLibrary } from "./looks";
-import { placed, placesShown, placesWanted, PLACES_PROMPT, type FrameReader } from "./places";
+import { findPlacesFor, placesShown, placesWanted, PLACES_PROMPT, type FrameReader, type Looked } from "./places";
 
 export { ASSISTANT_MODEL };
 export const ASSISTANT_EFFORT = "low";
@@ -639,6 +639,7 @@ export class VideoAssistant {
     const { doc, refs, input } = await this.written(productionId, turn, context, false, null, signal);
 
     let ask = input;
+    const looked: Looked = new Map();
     for (let attempt = 0; ; attempt++) {
       const said = await this.call(productionId, turn, ask, signal);
       let answer: Record<string, unknown>;
@@ -661,7 +662,7 @@ export class VideoAssistant {
       const changes = read.flatMap((r) => (r.ok ? [r.change] : []));
       const giveUp = attempt >= REPAIRS;
       if (problems.length === 0 || giveUp) {
-        const [picked] = await Promise.all([this.pick(productionId, turn, doc, changes, reply, signal), this.findPlaces(productionId, turn, doc, changes, refs, signal)]);
+        const [picked] = await Promise.all([this.pick(productionId, turn, doc, changes, reply, signal), this.findPlaces(productionId, turn, doc, changes, refs, looked, signal)]);
         problems.push(...(await this.change(productionId, turn, { changes, picks: picked.picks, refs, was: changes.map((c) => replacedBy(doc, c, refs)), reply: picked.reply, lesson, words: context.words, at: sceneOf(doc, context) }, null, signal, giveUp ? problems : null)));
       }
       if (problems.length === 0 || giveUp) return;
@@ -710,15 +711,15 @@ export class VideoAssistant {
   }
 
   /** Finds in their shots what effects are to lie on, and notes it on the changes; one that is not found has no place. */
-  private async findPlaces(productionId: string, turn: StoredTurn, doc: Production, changes: readonly Change[], refs: Refs, signal: AbortSignal): Promise<void> {
-    const wanted = placesWanted(doc, changes, refs);
-    if (wanted.length === 0) return;
-    const shown = this.deps.frame ? await placesShown(doc, wanted, this.deps.frame, signal).catch(() => []) : [];
-    const said = shown.length > 0 ? await this.call(productionId, turn, "Find them.", signal, PLACES_PROMPT, { shown }).then((text) => jsonObject(text, "places")).catch((error: unknown) => {
-      if (signal.aborted) throw error;
-      return null;
-    }) : null;
-    placed(wanted, said);
+  private async findPlaces(productionId: string, turn: StoredTurn, doc: Production, changes: readonly Change[], refs: Refs, looked: Looked, signal: AbortSignal): Promise<void> {
+    if (!changes.some((c) => (c.do === "effect" || c.do === "adjust") && c.at !== null)) return;
+    await findPlacesFor(doc, placesWanted(doc, changes, refs, (await this.creative()).looks), looked, async (things) => {
+      const shown = this.deps.frame ? await placesShown(doc, things, this.deps.frame, signal).catch(() => []) : [];
+      return shown.length > 0 ? this.call(productionId, turn, "Find them.", signal, PLACES_PROMPT, { shown }).then((text) => jsonObject(text, "places")).catch((error: unknown) => {
+        if (signal.aborted) throw error;
+        return null;
+      }) : null;
+    });
   }
 
   /** What a viewer really gets of the plan (#603); null when nothing of it could be read, which never stops an answer. */
@@ -762,6 +763,7 @@ export class VideoAssistant {
     const kept: ReviewWork["ideas"] = [];
     let works = "";
     let ask = input;
+    const looked: Looked = new Map();
     for (let attempt = 0; attempt < 2; attempt++) {
       if (attempt > 0 && (this.allowances.get(productionId)?.usd ?? CAP_USD) < CAP_USD) break;
       let said: string;
@@ -787,7 +789,7 @@ export class VideoAssistant {
         const list = (Array.isArray(idea.changes) ? idea.changes : []).slice(0, REVIEW_LIMITS.changes).map(readChange);
         return { title: clean(idea.title, 90), problem: clean(idea.problem, 500), fix: clean(idea.fix, 400), scene: typeof idea.scene === "string" ? (refs.scenes.get(idea.scene.trim()) ?? null) : null, changes: list.flatMap((r) => (r.ok ? [r.change] : [])), problems: [...(Array.isArray(idea.changes) && idea.changes.length > REVIEW_LIMITS.changes ? [`an idea has at most ${REVIEW_LIMITS.changes} changes, and this one has ${idea.changes.length}`] : []), ...list.flatMap((r) => (r.ok ? [] : [r.message]))] };
       });
-      await this.findPlaces(productionId, turn, doc, read.flatMap((i) => i.changes), refs, signal);
+      await this.findPlaces(productionId, turn, doc, read.flatMap((i) => i.changes), refs, looked, signal);
       const chosen = await this.chooseForReview(productionId, turn, doc, read, signal);
       const refused: Array<{ idea: unknown; why: string[] }> = [];
       for (const [i, idea] of read.entries()) {

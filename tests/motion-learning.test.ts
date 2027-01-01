@@ -207,6 +207,30 @@ describe.skipIf(FFMPEG_MISSING)("learning everything from a video", () => {
     expect(calls.map((c) => c.input + c.system).join()).not.toMatch(/Secret Channel|creatorbrio-learning/);
   });
 
+  it("reads what is only described in at most twelve calls of a search, and says what waits for the button, which has no bound (#615)", async () => {
+    const { createTechnique, listTechniques, deleteTechnique } = await import("@/lib/video/motion/technique-store");
+    const clear = async () => {
+      for (const t of await listTechniques()) await deleteTechnique(t.id);
+    };
+    await clear();
+    for (let i = 0; i < 80; i++) await createTechnique({ area: "editing", name: `Older ${i}`, summary: "s", purpose: "p", steps: ["0.0 s: x"], look: "", notes: [], seconds: 2, use: { settings: [], useWhen: "", avoidWhen: "", mood: [], energy: "calm" }, seenIn: [] });
+    const usable = answers.works;
+    // No answer is of any use, so each call is made twice, and both count.
+    answers.works = () => ({ techniques: [] });
+    const job = await learn(await video());
+    expect(made("works")).toHaveLength(12);
+    // Those it has just described are the first it asks about.
+    expect(made("works")[0].input).toMatch(/TECHNIQUE 1 \[(transition\] Zoom|editing\] Pause),/);
+    expect(job.note).toMatch(/^5 techniques: .* 82 techniques are not read yet for what your videos can use them for\. "Find out which can be used in your videos", in the library, does that\.$/);
+    calls.length = 0;
+    answers.works = usable;
+    expect((await send({ kind: "techniques" })).status).toBe(202);
+    await settled();
+    expect(made("works")).toHaveLength(14);
+    expect((await listTechniques()).filter((t) => !t.works)).toEqual([]);
+    await clear();
+  });
+
   it("answers later questions from what it knows, without looking again or making anything twice", async () => {
     const id = await video();
     await learn(id, { count: 1, areas: ["graphic"] });

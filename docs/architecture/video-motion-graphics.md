@@ -150,6 +150,7 @@ What cost the time was not finding them, which took four minutes, but that nothi
 3. **Sorting** (`sortNotes`, one call; a very long video in groups that are then sorted together): notes that are the same technique with other words, numbers, pictures, colours or lengths become one. What the library already has, from this video or another, is recognised here, before anything is studied or designed. The server puts every note in exactly one technique: one the answer forgot is a technique of its own, so nothing found is dropped. What was taken together is listed on the card, and any of its moments can be studied by itself. An answer that sorts nothing is asked for again.
 4. **Choosing** (`choose` in `learning.ts`): a kind of technique, or a number of them, is chosen by the server from what is known, by how much a technique is worth and how often it is used. Only words of the person need a call, one, that reads the list and not the video.
 5. **Making** (`learnAll`): what was chosen is studied up to eight in one call, designed up to three in one, and looked at up to five in one, six calls side by side at most, and what is furthest along goes first, so finished templates appear from the beginning.
+6. **Reading what is only described** (`technique-works.ts`, #615): the techniques that are no templates are read from their descriptions, six in a call, to find what a video can use them for ([video-creative-direction.md](video-creative-direction.md#what-a-described-technique-can-be-used-for)). A search makes at most 12 such calls, repairs among them (`SEARCH_WORKS_CALLS`), beginning with those it has just described and then older unread ones. What it does not reach is told in the search's note and waits for **Find out which can be used in your videos**, which has no such bound.
 
 The understanding is kept with the video (`film` in the stored reference): the notes of every part, and the techniques with their purpose, their worth and every moment they are used.
 A later question starts at step 4, and one about techniques that were made already ends there.
@@ -256,6 +257,7 @@ One the browser cannot play is shown as pictures and studied all the same.
 
 **What it may cost in calls.** A study of a moment is one call, and a graphic made from it at most five.
 A whole video takes about one call for every four minutes of it and one to sort, once, and then about two for every three techniques; the page says the number before it starts.
+A search then makes at most 12 more to read what is only described, which the page says too.
 They run on the subscription, under the rules above.
 One search looks through a video at a time, and a request that is refused changes nothing that was there.
 A video that holds fewer than were asked for is told as that.

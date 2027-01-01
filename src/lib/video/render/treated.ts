@@ -39,7 +39,7 @@ const FRAME_MS = 3_000;
 const START_MS = 60_000;
 
 /** The overlay browser's flags without those that keep it off the graphics chip, which draws these frames many times faster; without one, Chromium draws them itself. */
-const CHROME_ARGS = [...OVERLAY_CHROME_ARGS.filter((a) => !a.startsWith("--disable-gpu")), "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--js-flags=--expose-gc", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"];
+export const PICTURE_CHROME_ARGS: readonly string[] = [...OVERLAY_CHROME_ARGS.filter((a) => !a.startsWith("--disable-gpu")), "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist", "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--js-flags=--expose-gc", "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"];
 
 export interface TreatedOptions {
   plan: RenderPlan;
@@ -186,7 +186,7 @@ export async function drawTreated(options: TreatedOptions): Promise<{ files: Tre
   try {
     await new Promise<void>((resolve, reject) => server.once("error", reject).listen(0, "127.0.0.1", resolve));
     const origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}/${secret}`;
-    browser = await puppeteer.launch({ executablePath: options.executablePath, headless: true, pipe: true, args: CHROME_ARGS, userDataDir: at("chrome-pictures"), protocolTimeout: START_MS + PIECE_FRAMES * FRAME_MS, timeout: START_MS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+    browser = await puppeteer.launch({ executablePath: options.executablePath, headless: true, pipe: true, args: [...PICTURE_CHROME_ARGS], userDataDir: at("chrome-pictures"), protocolTimeout: START_MS + PIECE_FRAMES * FRAME_MS, timeout: START_MS, handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
     if (stop.signal.aborted) throw new RenderFailure("transient", "interrupted", "the render was cancelled");
     const disabled = sandboxDisablingFlags(browser.process()?.spawnargs ?? []);
     if (disabled.length > 0) throw new RenderFailure("configuration", "browser_sandbox_disabled", `the picture browser was started with its sandbox disabled (${disabled.join(", ")})`);

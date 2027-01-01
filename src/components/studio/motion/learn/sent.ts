@@ -4,7 +4,7 @@
  * stands beside every button that sends some; the privacy notes in Settings and
  * the README say the same in general.
  */
-import { learnCalls } from "@/lib/video/motion/reference-types";
+import { learnCalls, SEARCH_WORKS_CALLS } from "@/lib/video/motion/reference-types";
 import { RESEARCH_LIMITS, researchCalls, researchWatches } from "@/lib/video/motion/research-types";
 
 export const COMPARED = "Very small grey pictures of the original go to Claude too, to compare the two.";
@@ -18,6 +18,7 @@ export const WATCHED = `Google's Gemini watches these seconds on YouTube. It is 
 export const watchedAgain = `Asked again, the video's address, what you asked for and what it saw there before go to Google's Gemini again. ${GOOGLE}`;
 
 const TOLD = "Claude is told the names and descriptions of what your library has, to make nothing twice.";
+const WORKS = ` Up to ${SEARCH_WORKS_CALLS} more calls then find out what your videos can use the described techniques for.`;
 const LONG = "There is no total, so learning everything from a long video can use much of your plan. What is done is kept, and you can go on when the plan resets.";
 /**
  * What learning from a whole video, or going on with it, sends (#608).
@@ -33,7 +34,7 @@ export function learnSends(web: boolean, seconds: number | null, making: number 
       ? "The video is not looked through again. Small pictures of the seconds that show each technique are sent to Claude on your subscription, several techniques in one call."
       : "Small pictures of the whole video are sent to Claude on your subscription. That is done once for each video; what is asked of it later starts from there.";
   const calls = web ? "" : making === null ? (about === 0 ? " What is made takes about two calls for every three techniques." : ` That takes about ${about} calls, and what is then made about two for every three techniques.`) : ` About ${about} ${about === 1 ? "call" : "calls"} in all.`;
-  return `${look}${calls} ${TOLD}${making === null ? ` ${LONG}` : ""}`;
+  return `${look}${calls}${WORKS} ${TOLD}${making === null ? ` ${LONG}` : ""}`;
 }
 
 /** For a search told of outside its video's own page, where how far it got is not known. */

@@ -52,6 +52,8 @@ const fail = (code: ChangeIssueCode, path: string, message: string): never => {
 /**
  * The transitions and effects a person made that a new list would change or take away (#615): one of theirs stays only
  * exactly as it was, whoever the list says it is by. Automatic production may do neither.
+ * `setPictureEdits` stamps each edit it makes or changes with the change set's actor, so what automatic production's
+ * director put there is `system`, not theirs, and stays its own to take away.
  */
 export function personsEditsLost(stored: readonly PictureEdit[], next: readonly PictureEdit[]): PictureEdit[] {
   return stored.filter((was) => was.by !== "system" && !next.some((edit) => isPlainObject(edit) && edit.id === was.id && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was)));

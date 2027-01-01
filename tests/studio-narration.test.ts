@@ -160,6 +160,14 @@ describe("the preview's note on narration it does not play", () => {
     expect(selected).toEqual(["scene-1-voice"]);
     expect(PreviewNotices({ notices: [], onSelectClip: () => {} })).toBeNull();
   });
+
+  it("shows why a transition or effect is not drawn as something not shown, with no clip to select (#615)", () => {
+    const notice = { code: "picture_edit_idle" as const, path: "/timeline/picture/0", message: '"Dissolve" is not drawn: its film is not in the video', clipId: "look-1" };
+    const html = renderToStaticMarkup(PreviewNotices({ notices: [notice], onSelectClip: () => {} }) as ReactElement);
+    expect(html).toContain("is not drawn: its film is not in the video.");
+    expect(html).toContain("lucide-eye-off");
+    expect(html).not.toContain("<button");
+  });
 });
 
 describe("the run's finding that no narration voice is chosen (#366)", () => {

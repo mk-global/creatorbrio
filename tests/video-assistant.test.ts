@@ -29,7 +29,7 @@ import { newAutopilotProduction } from "@/lib/video/production/new-production";
 import { graphicBasis } from "@/lib/video/production/planned-graphics";
 import { STARTERS } from "@/lib/video/motion/starters";
 import { starterOf } from "@/lib/video/picture/starters";
-import type { TransitionRecipe } from "@/types/picture";
+import type { EffectRecipe, TransitionRecipe } from "@/types/picture";
 import type { Production, Scene } from "@/types/production";
 
 const ID = "prod-bakery";
@@ -1458,6 +1458,64 @@ describe("watching a finished draft for automatic production (#584)", () => {
     const then = await watch({ file: null, free: false }, { works: "", ideas: [idea("Nothing here", { do: "remove_treatment", treatment: "T1" })] }, { works: "", ideas: [] });
     expect(then.review.changed).toHaveLength(1);
     expect(doc().timeline.picture).toHaveLength(1);
+  });
+
+  it("takes away and changes after its own look what its direction put on the picture, and leaves the creator's beside it (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    edit([{ op: "setPictureEdits", edits: [{ id: "look-mine", kind: "effect", over: { video: true }, recipe: starterOf("starter-old-film")!.recipe as EffectRecipe, by: "user" }] }]);
+    const mine = doc().timeline.picture![0];
+    const idea = (title: string, change: object) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes: [change] });
+    await watch({ file: null, free: false }, { works: "", ideas: [idea("A warm memory", { do: "effect", over: "P1", look: "starter-warm-memory", strength: null, why: "It was long ago." }), idea("Time passes", { do: "transition", into: "P2", look: "starter-dissolve", seconds: null, why: "Hours have passed." })] }, { works: "", ideas: [] });
+    // The direction is committed by automatic production, and that is who its treatments are by.
+    expect(doc().timeline.picture!.map((e) => [e.kind, e.by])).toEqual([["effect", "user"], ["effect", "system"], ["transition", "system"]]);
+    const { turn } = await watch({}, { works: "", ideas: [idea("Too much", { do: "remove_treatment", treatment: "T2" }), idea("Too quick", { do: "adjust", treatment: "T3", look: null, seconds: 1.5, strength: null, at: null, why: null })], open: [] }, { works: "", ideas: [] });
+    expect(turn.review!.ideas.map((i) => [i.title, i.made])).toEqual([["Too much", true], ["Too quick", true]]);
+    expect(heard.join()).not.toContain("which the creator made");
+    expect(doc().timeline.picture).toMatchObject([{ id: "look-mine" }, { kind: "transition", by: "system", seconds: 1.5 }]);
+    expect(doc().timeline.picture![0]).toEqual(mine);
+  });
+
+  /** Gives the looks at a shot their pictures, and notes what each call was asked to find. */
+  const findingPlaces = () => {
+    const sent: string[][] = [];
+    const caller = deps().caller!;
+    deps().frame = async () => Buffer.from("jpeg");
+    deps().caller = (request, signal) => {
+      const text = request.content.map((c) => (c.type === "text" ? c.text : "")).join("\n");
+      if (!text.includes("Find them.")) return caller(request, signal);
+      const things = [...text.matchAll(/^THING \d+: (.+?)(?=Find them\.|$)/gm)].map((m) => m[1]);
+      sent.push(things);
+      return Promise.resolve({ status: "succeeded", costUsd: 0.01, output: JSON.stringify({ places: Object.fromEntries(things.map((_, i) => [i + 1, { x: (i + 1) / 20, y: 0.5 }])) }) });
+    };
+    return sent;
+  };
+  const spot = (at: string, look = "starter-spotlight", over = "P1") => ({ do: "effect", over, look, strength: null, at, why: "It matters." });
+
+  it("sends the footage for no more than eight things in one request, and for none twice (#615)", async () => {
+    state = "idle";
+    twoShots();
+    const sent = findingPlaces();
+    const things = (n: number) => Array.from({ length: n }, (_, i) => spot(`thing ${i + 1}`));
+    // Refused for a look there is not, for which nothing is sent, then for those past the limit, which have no place: asked three times in all.
+    const turn = await ask("Point at things", reply(...things(6), spot("the door", "no-such-look")), reply(...things(10)), reply(...things(10)));
+    expect(turn.state).toBe("changed");
+    expect(sent).toEqual([["thing 1", "thing 2", "thing 3", "thing 4", "thing 5", "thing 6"], ["thing 7", "thing 8"]]);
+    // What was past the limit is not said to be missing from the shot: nobody looked.
+    expect(turn.missed.map((m) => m.split(";")[0])).toEqual([9, 10].map((n) => `"thing ${n}" was not looked for, as one request looks for at most eight things`));
+  });
+
+  it("does not look for a thing again when a review's idea is put right (#615)", async () => {
+    followsRunning();
+    directs = true;
+    twoShots();
+    const sent = findingPlaces();
+    const idea = (title: string, ...changes: object[]) => ({ title, scene: "S1", problem: "It is not seen.", fix: "Treat it.", changes });
+    const right = idea("The cup", spot("the cup", "starter-spotlight", "P2"));
+    await watch({ file: null, free: false }, { works: "", ideas: [idea("The letter", spot("the letter")), idea("The cup", spot("the cup", "starter-spotlight", "P2"), spot("the door", "no-such-look", "P2"))] }, { works: "", ideas: [right] });
+    expect(sent).toEqual([["the letter", "the cup"]]);
+    expect(doc().timeline.picture!.map((e) => e.point?.x)).toEqual([0.05, 0.1]);
   });
 
   it("leaves a motion graphic in a scene the creator holds, and still makes its other ideas (#603)", async () => {

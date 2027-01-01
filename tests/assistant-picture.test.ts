@@ -121,11 +121,30 @@ describe("transitions and effects asked for in words (#615)", () => {
     for (const bad of [{ do: "transition", into: "S2", look: "x", seconds: 9 }, { do: "effect", over: "P1", look: "x", strength: 4 }, { do: "transition", look: "x" }, { do: "add_graphic", line: "L1", what: "" }]) expect(readChange(bad).ok).toBe(false);
   });
 
+  it("sends no picture of the footage for a look that lies the same wherever the thing is", async () => {
+    const { current } = video();
+    const over = (look: string) => read({ do: "effect", over: "P1", look, at: "the oven door", why: "" });
+    const wanted = (changes: Change[], doc: Production = current) => placesWanted(doc, changes, refsOf(doc, {}), looksOf()).length;
+    expect(wanted([over("starter-black-and-white")])).toBe(0);
+    expect(wanted([over("starter-spotlight")])).toBe(1);
+    const treated = (look: string) => {
+      const doc = structuredClone(current);
+      const recipe = structuredClone(looksOf().get(look)!.recipe) as EffectRecipe;
+      doc.timeline.picture = [{ id: "look-1", kind: "effect", over: { clip: refsOf(current, {}).shots!.get("P1")! }, recipe, point: { x: 0.5, y: 0.5 }, by: "user" }];
+      return doc;
+    };
+    const at = (look: string | null) => read({ do: "adjust", treatment: "T1", look, at: "the oven door", why: look && "" });
+    expect([wanted([at(null)], treated("starter-black-and-white")), wanted([at(null)], treated("starter-spotlight"))]).toEqual([0, 1]);
+    expect([wanted([at("starter-black-and-white")], treated("starter-spotlight")), wanted([at("starter-spotlight")], treated("starter-black-and-white"))]).toEqual([0, 1]);
+    const doc = treated("starter-black-and-white");
+    expect((await make(doc, [at(null)], refsOf(doc, {}))).problems[0]).toContain("is about the whole picture");
+  });
+
   it("finds in the picture what an effect is about, and has no place for what is not there", async () => {
     const { current } = video();
     const refs = refsOf(current, {});
     const changes = [read({ do: "effect", over: "P1", look: "starter-spotlight", at: "the oven door", why: "" }), read({ do: "effect", over: "P3", look: "starter-magnifier", at: "a coin", why: "" }), read({ do: "effect", over: "S1", look: "starter-old-film", at: null, why: "" })];
-    const wanted = placesWanted(current, changes, refs);
+    const wanted = placesWanted(current, changes, refs, looksOf());
     const asked: number[] = [];
     const shown = await placesShown(current, wanted, async ({ us }) => (asked.push(us), Buffer.from("jpeg")), new AbortController().signal);
     expect(shown.filter((b) => b.type === "image")).toHaveLength(6);

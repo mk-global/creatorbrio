@@ -97,6 +97,30 @@ describe("making described techniques usable (#615)", () => {
     expect((await listTechniques()).filter(unread).map((t) => t.name)).toEqual(["Fold"]);
   });
 
+  it("makes no more calls than a search gives it, repairs among them, begins with what is named, and leaves the rest for the button (#615)", async () => {
+    const ids: string[] = [];
+    for (let i = 0; i < 80; i++) ids.push((await make(`T${String(i).padStart(2, "0")}`)).id);
+    const { makeUsable, unreadReport } = await works();
+    const search = () => makeUsable(caller as never, new AbortController().signal, undefined, { calls: 12, first: new Set([ids[40], ids[41]]) });
+    const all = (c: MotionCall) => ({ techniques: [...c.input.matchAll(/^TECHNIQUE (\d+) \[/gm)].map((m) => ({ n: Number(m[1]), is: "how", how: "Cut on the word." })) });
+    // Every answer is of no use, so every call needs its repair, and that is counted too.
+    answer = () => ({ techniques: [] });
+    expect(await search()).toBe(0);
+    expect(calls).toHaveLength(12);
+    expect([...calls[0].input.matchAll(/^TECHNIQUE [12] \[\w+\] (T\d+),/gm)].map((m) => m[1]).sort()).toEqual(["T40", "T41"]);
+    expect(await unreadReport()).toBe('80 techniques are not read yet for what your videos can use them for. "Find out which can be used in your videos", in the library, does that.');
+    calls = [];
+    answer = all;
+    expect(await search()).toBe(72);
+    expect(calls).toHaveLength(12);
+    expect(await unreadReport()).toContain("8 techniques are not read yet");
+    // The button has no bound.
+    calls = [];
+    expect(await go()).toBe(8);
+    expect(calls).toHaveLength(2);
+    expect(await unreadReport()).toBeNull();
+  });
+
   it("keeps what was read when a later call fails, and says that it failed", async () => {
     for (let i = 0; i < 26; i++) await make(`T${String(i).padStart(2, "0")}`);
     answer = (c, call) => {

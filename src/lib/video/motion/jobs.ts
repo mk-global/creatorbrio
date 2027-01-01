@@ -37,8 +37,8 @@ import type { JobKind, JobStage, LibraryGraphic, MakeKind, MonthUsage, MotionCon
 import { choose, compare, learnAll, understand, type Learner } from "./learning";
 import { comparisonSheet, ReferenceFailure } from "./reference";
 import { addAnimations, animationOf, changeAnimation, changeReference, createReference, getReference, newAnimation, ReferenceNotFound, webReference, type StoredReference } from "./reference-store";
-import { makeUsable, usableReport } from "./technique-works";
-import { foundReport, REFERENCE_LIMITS } from "./reference-types";
+import { makeUsable, unreadReport, usableReport } from "./technique-works";
+import { foundReport, REFERENCE_LIMITS, SEARCH_WORKS_CALLS } from "./reference-types";
 import { chooseTechniques, findVideos } from "./research";
 import { changeResearch, getResearch, ResearchNotFound, type StoredResearch } from "./research-store";
 import { nothingMade, type ResearchPick } from "./research-types";
@@ -382,13 +382,14 @@ export class MotionJobs {
     console.info("[video motion] search_found", { jobId: job.id, count: chosen.length });
     await compare(referenceId, chosen, job.brandId, learner);
     await learnAll(referenceId, chosen, job.brandId, learner);
+    const { search, animations } = await getReference(referenceId);
     // What was learned is in the library whatever comes of this; it is taken up again with the next search, or when asked for.
-    await makeUsable(this.looking(job.id), signal).catch((error: unknown) => {
+    const described = new Set(animations.flatMap((a) => (chosen.includes(a.id) && a.techniqueId ? [a.techniqueId] : [])));
+    await makeUsable(this.looking(job.id), signal, undefined, { calls: SEARCH_WORKS_CALLS, first: described }).catch((error: unknown) => {
       if (signal.aborted) throw error;
       console.warn("[video motion] techniques_unread", { jobId: job.id, code: (error as { code?: string })?.code ?? (error as Error)?.name });
     });
-    const { search, animations } = await getReference(referenceId);
-    return foundReport(search!, animations);
+    return [foundReport(search!, animations), await unreadReport()].filter(Boolean).join(" ");
   }
 
   /** Finds out what the editor can do with the techniques it was not read for yet (#615). */

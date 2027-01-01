@@ -36,7 +36,7 @@ import type { AudioSourceFile } from "./ffmpeg-audio";
 import { graphOptions, GraphError, runArgs, videoRun, type FfmpegRun, type VideoSourceFile } from "./ffmpeg-graph";
 import { DEFAULT_FRAME_DEADLINE_MS, DEFAULT_LOAD_DEADLINE_MS } from "./overlay-browser";
 import { OverlayRenderer } from "./overlay-renderer";
-import { drawTreated } from "./treated";
+import { drawTreated, PICTURE_CHROME_ARGS } from "./treated";
 
 /** Per-render limits; the defaults suit production and tests may tighten them. */
 export interface RenderLimits {
@@ -325,6 +325,7 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
       loudness: audio.loudness,
       tools: { ffmpeg: ffmpegRelease() ?? "unknown", chrome: renderer.chromeVersion, puppeteer: PUPPETEER_VERSION },
       chromeArgsSha256: createHash("sha256").update(OVERLAY_CHROME_ARGS.join("\n")).digest("hex"),
+      ...(drawn.value.files.length > 0 ? { pictureChromeArgsSha256: createHash("sha256").update(PICTURE_CHROME_ARGS.join("\n")).digest("hex") } : {}),
       // The configured count: fewer browsers start when there are fewer chunks to draw, and the frames do not depend on either.
       workers: options.workers,
       timings: { ...(drawn.value.files.length > 0 ? { picturesMs: Math.round(drawn.value.ms) } : {}), overlayMs: Math.round(overlayMs), videoMs: Math.round(videoMs), audioMs: Math.round(audioMs), totalMs: Math.round(performance.now() - startedAt) },

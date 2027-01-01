@@ -14,6 +14,8 @@ The code is `src/lib/video/assistant/` on the server and `src/components/studio/
    Several changes that belong together are one answer.
 4. When changes ask for footage, the library is searched for all of them at once, and a second short call chooses from what is really there and writes the reply again, so that what is said of a picture is true of it.
    A picture the video shows elsewhere is marked as such; no change is better than a wrong picture.
+   When an effect is to lie on one thing in a shot, the shot is looked at too (`places.ts`, #615): three small stills of it from the creator's footage go to Claude, for at most eight things in one request or review, however often an answer is asked for again, and none twice.
+   A review, and the direction of a new video, do the same for their ideas; no other picture or sound goes with a request.
 5. The changes are worked into a copy of the plan (`draft.ts`) and compared with it.
    The difference is one change set, tried first and then committed as the person.
    A change that cannot be made goes back to the model with the reason, twice at most; after that what can be done is done, and the rest is told.

@@ -28,8 +28,9 @@
  * yuv420p once and tagged BT.709 tv on every frame and on the stream.
  *
  * Encoding follows the export profile with fixed encoder threads, no
- * metadata and bitexact muxing, so one plan encodes to the same bytes on the
- * same machine and FFmpeg build.
+ * metadata and bitexact muxing. One plan encodes to the same bytes on the same
+ * machine and FFmpeg build only while the film stays under the profile's
+ * bitrate cap: at the cap x264 on several threads does not repeat itself.
  */
 import type { FrameWindow, PlanInput, RenderPlan, VideoLayer } from "./plan";
 import type { ExportProfile } from "./profile";
@@ -259,13 +260,16 @@ export function framesRun(plan: RenderPlan, layer: VideoLayer, file: VideoSource
   };
 }
 
+/** Encoder threads of the treated files, fixed so that they do not follow the number of processors. */
+const KEEP_THREADS = "4";
+
 /** The run that keeps treated frames, given as RGBA on stdin, for the final one (#615). */
 export function keepRun(plan: RenderPlan, output: string, long: boolean): FfmpegRun {
   const { width, height, fps } = plan.canvas;
   return {
     inputs: ["-f", "rawvideo", "-pix_fmt", "rgba", "-s", `${width}x${height}`, "-framerate", String(fps), "-i", "pipe:0"],
     graph: `[0:v:0]scale=${SCALE_FLAGS}:in_range=pc:${BT709},format=yuv444p[out]`,
-    outputs: ["-map", "[out]", "-c:v", "libx264", "-preset", "superfast", "-crf", long ? "19" : "14", "-g", String(fps), "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", ...BITEXACT, "-f", "matroska", fileUrl(output)],
+    outputs: ["-map", "[out]", "-c:v", "libx264", "-preset", "superfast", "-crf", long ? "19" : "14", "-g", String(fps), "-threads", KEEP_THREADS, "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv", ...BITEXACT, "-f", "matroska", fileUrl(output)],
   };
 }
 

@@ -11,7 +11,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { gainAt } from "@/lib/video/render/audio-envelope";
 import { chromeExecutable, OVERLAY_CHROME_ARGS, sandboxDisablingFlags } from "@/lib/video/render/chrome";
-import { RenderFailure, type OverlayDocument } from "@/lib/video/render/execute-types";
+import { RenderFailure, type ExecuteResult, type OverlayDocument } from "@/lib/video/render/execute-types";
+import { buildManifest, type ManifestInput } from "@/lib/video/render/manifest";
 import { toRenderFailure } from "@/lib/video/render/execute";
 import {
   encodedCheckArgs,
@@ -33,6 +34,7 @@ import {
   audioEncoderArgs,
   graphOptions,
   GraphError,
+  keepRun,
   MAX_INLINE_GRAPH_BYTES,
   num,
   PREROLL_US,
@@ -587,6 +589,23 @@ describe("video run", () => {
     const run = videoRun(plan({ video: [layer({ mediaId: "m3", sourceInUs: 0 })], inputs: [hdr] }), INSTAGRAM_PROFILE, videoFiles(hdr), "/w/a.wav", "/w/r.mp4");
     expect(run.inputs.slice(10)).toEqual(["-display_rotation", "0", "-hwaccel", "videotoolbox", "-hwaccel_output_format", "videotoolbox_vld", "-i", "file:/media/m3.mov"]);
     expect(run.graph).toContain("[2:v:0]scale_vt=w=1280:h=720:color_matrix=bt709:color_primaries=bt709:color_transfer=bt709,hwdownload,format=p010le,transpose=clock,format=yuv420p,setparams=");
+  });
+});
+
+describe("treated pictures (#615)", () => {
+  it("are kept by an encoder with fixed threads, whatever the computer has", () => {
+    for (const long of [false, true]) {
+      const args = keepRun(plan(), "/w/picture.mkv", long).outputs;
+      expect(args[args.indexOf("-threads") + 1]).toBe("4");
+    }
+  });
+
+  it("have their browser's flags in the manifest only when there were any, so a render without them reads as before", () => {
+    const execution: ExecuteResult = { videoFile: "/w/r.mp4", overlayFramesCaptured: 0, overlayDigest: "0".repeat(64), loudness: { measured: null, normalisation: "no-audio" }, tools: { ffmpeg: "8", chrome: "Chrome/1", puppeteer: "1.0.0" }, chromeArgsSha256: "0".repeat(64), workers: 1, timings: { overlayMs: 0, videoMs: 0, audioMs: 0, totalMs: 0 } };
+    const input = (over: Partial<ExecuteResult>): ManifestInput => ({ renderId: "render-1", plan: plan(), profile: INSTAGRAM_PROFILE, compilerVersion: 1, fonts: [], overlay: { sha256: "0".repeat(64) } as OverlayDocument & { sha256: string }, execution: { ...execution, ...over }, verification: { ok: true, checks: [] } as never, outputs: [], credits: { collections: [], internalOnly: false }, verifyMs: 0, createdAt: "2027-01-01T00:00:00.000Z", node: "24.0.0" });
+    expect(buildManifest(input({})).chromeArgsSha256).toBe("0".repeat(64));
+    expect(buildManifest(input({}))).not.toHaveProperty("pictureChromeArgsSha256");
+    expect(buildManifest(input({ pictureChromeArgsSha256: "a".repeat(64) })).pictureChromeArgsSha256).toBe("a".repeat(64));
   });
 });
 

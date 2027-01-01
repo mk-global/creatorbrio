@@ -25,6 +25,7 @@ import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome
 import { checkRender, filmSpans, sceneMiddles } from "@/lib/video/autopilot/checks";
 import { starterOf } from "@/lib/video/picture/starters";
 import { executeRender, type RenderLimits } from "@/lib/video/render/execute";
+import { PICTURE_CHROME_ARGS } from "@/lib/video/render/treated";
 import { RenderFailure, type ExecuteOptions, type FontAsset, type OverlayDocument, type RenderProgress } from "@/lib/video/render/execute-types";
 import { bundledFonts, OVERLAY_FONT_FAMILY } from "@/lib/video/render/fonts";
 import { OverlayRenderer } from "@/lib/video/render/overlay-renderer";
@@ -280,6 +281,8 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     expect(result.tools.chrome).toMatch(/Chrome\/\d+/);
     expect(result.tools.puppeteer).toMatch(/^\d+\.\d+\.\d+$/);
     expect(result.chromeArgsSha256).toBe(createHash("sha256").update(OVERLAY_CHROME_ARGS.join("\n")).digest("hex"));
+    // No picture was treated, so no second browser is recorded.
+    expect(result).not.toHaveProperty("pictureChromeArgsSha256");
     for (const stage of ["overlay", "audio", "video", "mux"]) expect(progress.some((p) => p.stage === stage)).toBe(true);
     expect(progress.filter((p) => p.stage === "video").at(-1)).toEqual({ stage: "video", done: 180, total: 180 });
 
@@ -318,7 +321,8 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     // The first scene holds two shots, so its middle is the first dip.
     const sceneOf = ["scene-1", "scene-1", "scene-2", "scene-3"];
     const doc = { timeline: { tracks: [{ id: "track-0", clips: shots.map((s, i) => ({ id: s.clipId, kind: "video", start: s.startFrame, duration: 90, sceneId: sceneOf[i] })) }] }, storyboard: { scenes: ["scene-1", "scene-2", "scene-3"].map((id) => ({ id, scriptLineIds: [] })) } } as never;
-    const { videoFile } = await executeRender(options(await scratch("dips"), treated, overlayDoc("", "", [])));
+    const { videoFile, pictureChromeArgsSha256 } = await executeRender(options(await scratch("dips"), treated, overlayDoc("", "", [])));
+    expect(pictureChromeArgsSha256).toBe(createHash("sha256").update(PICTURE_CHROME_ARGS.join("\n")).digest("hex"));
     const check = (film: ReturnType<typeof filmSpans>, sceneFrames: ReturnType<typeof sceneMiddles>) =>
       checkRender({ state: "succeeded", verificationOk: true, videoPath: videoFile, canvas: treated.canvas, durationFrames: treated.durationFrames, sceneFrames, film });
     expect((await check(filmSpans(doc, treated), sceneMiddles(doc, treated))).map((f) => [f.code, f.clipId, f.sceneId])).toEqual([["black_frame", shots[3].clipId, "scene-3"]]);

@@ -40,22 +40,25 @@ Where neither side has any, the film runs a little slower under the transition, 
 A transition whose pictures change at once needs no film beyond its cut, and each shot plays at its own speed up to it.
 Words, narration, captions, sound and every length stay as they were.
 
+The preview draws them with WebGL; a browser that has none, or loses it, shows the film without them and says so under the picture, and the export has them all the same.
 Only the frames that are treated are drawn by the export's own Chromium; the rest of the video is made as before, and a video without treatments exactly as before.
+That browser may use the graphics chip: treated frames repeat on one machine and may differ slightly between graphics chips, so the manifest records its flags ([video-rendering.md](video-rendering.md#the-executor)).
 The check of the finished video does not take a picture a transition hides on purpose, such as the dark of a dip to black, for missing film ([Film without a picture](video-autopilot.md#film-without-a-picture)).
 
 ## What a described technique can be used for
 
 A library search leaves techniques that are no graphics as descriptions ([Four areas](video-motion-graphics.md#four-areas-and-what-a-described-technique-is)).
-After every search each new one is read once, from its description alone, and becomes one of three (`TechniqueWorks`):
+Each is read once, from its description alone, and becomes one of three (`TechniqueWorks`):
 
 - **a recipe**, which is then a look like any other, with what is lost of the original in `misses`;
 - **how** it is done with the editor's ordinary changes, for a way of cutting, timing or combining;
 - **cannot**, with what would be needed, in plain words.
 
+A search does this by itself in at most 12 calls (`SEARCH_WORKS_CALLS`), six techniques to a call, those it has just described first, and says when some are left.
 The server reads a recipe as strictly as any other, and sends one back once.
 So what is learned later becomes usable without anybody writing code, and what cannot be made is never offered as if it could.
 `WORKS_VERSION` is raised when the drawing learns more: only what could not be made, or lost something, is then asked about again.
-**Make them usable** in the Creative Library runs the same for techniques learned before.
+**Find out which can be used in your videos** in the Creative Library runs the same for all that are left, without that bound.
 
 Measured on 2026-12-31 with the 33 techniques learned from one film: 15 recipes, 8 done by cutting, 10 that cannot be made, in 67 seconds and 7 calls.
 The ten need people or things cut out of their picture, a second film inside another, film at another speed, or light and objects placed on the picture.
@@ -71,6 +74,8 @@ It reads what the assistant reads: every line with its timing, what is seen and 
 It decides at most 16 things and is told that none is a good answer; there is no number to reach.
 Each decision is stored with its reason, told in the conversation beside the editor, and can be taken back alone.
 A decision about one thing in a picture is put where one look at that shot's frames finds it, or not at all.
+Three small stills of the shot go to Claude for it, for at most eight things in a request or a review, and none twice.
+Nothing is sent for a look that lies the same wherever the thing is, such as black and white.
 It never changes, removes or replaces a transition or effect the creator made: an idea that would is refused by itself, the model is told why, and the other ideas are kept.
 A request that fails, or whose decisions cannot be stored, leaves the cut as it was, and every later report of the run says so (`not_directed`); it is never tried without end.
 

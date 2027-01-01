@@ -7,8 +7,9 @@
  * be made is offered as if it could.
  *
  * Several are asked for in one call, from their descriptions: no picture and
- * no video is looked at again. What comes back is untrusted: a treatment that
- * cannot be read goes back once with the reasons.
+ * no video is looked at again. A search spends a bounded number of calls on
+ * it by itself; the person's button reads all that is left. What comes back is
+ * untrusted: a treatment that cannot be read goes back once with the reasons.
  */
 import { readRecipe, RECIPE_LIMITS } from "@/lib/video/picture/recipe";
 import { LAYER_CHANNELS, MIX_CHANNELS, type ChannelRule } from "@/lib/video/picture/channels";
@@ -103,12 +104,15 @@ function readWorks(value: Record<string, unknown>, area: LibraryTechnique["area"
   return text ? { ok: true, works: { version: WORKS_VERSION, [key]: text } } : { ok: false, why: [`${key}: say it in words`] };
 }
 
-/** What some techniques come to. One the answer says nothing usable of is not in what comes back. */
-export async function worksOf(techniques: readonly LibraryTechnique[], caller: MotionCaller, signal: AbortSignal): Promise<Map<string, TechniqueWorks>> {
+/**
+ * What some techniques come to. One the answer says nothing usable of is not in what comes back.
+ * `may` is asked before each call, the repair too, and no further one is made once it says no.
+ */
+export async function worksOf(techniques: readonly LibraryTechnique[], caller: MotionCaller, signal: AbortSignal, may: () => boolean = () => true): Promise<Map<string, TechniqueWorks>> {
   const found = new Map<string, TechniqueWorks>();
   let open = [...techniques];
   let wrong = "";
-  for (let attempt = 0; attempt <= REPAIRS && open.length > 0; attempt++) {
+  for (let attempt = 0; attempt <= REPAIRS && open.length > 0 && may(); attempt++) {
     const asked = open;
     const answer = (await caller({ system: WORKS_PROMPT, schema: WORKS_SCHEMA, input: `${asked.map((t, i) => described(t, i + 1)).join("\n\n")}${wrong}`, files: new Map(), effort: "medium", signal })) as { techniques?: unknown } | null;
     const entries = (Array.isArray(answer?.techniques) ? answer.techniques : []).filter((e): e is Record<string, unknown> => typeof e === "object" && e !== null);
@@ -128,27 +132,35 @@ export async function worksOf(techniques: readonly LibraryTechnique[], caller: M
 /** Whether a technique is still to be read, or could not be made when the editor could do less. */
 export const unread = (t: LibraryTechnique): boolean => !t.works || (t.works.version < WORKS_VERSION && Boolean(t.works.cannot || t.works.misses));
 
+/** The most calls a reading may make, and the techniques it begins with; the others follow, the newest first. */
+export interface Bound {
+  calls: number;
+  first: ReadonlySet<string>;
+}
+
 let reading: Promise<unknown> = Promise.resolve();
 /** One reading at a time, for all that ask: one that waited finds only what the other left, so nothing is asked about twice. */
-export function makeUsable(caller: MotionCaller, signal: AbortSignal, onDone?: (read: number, of: number) => void): Promise<number> {
+export function makeUsable(caller: MotionCaller, signal: AbortSignal, onDone?: (read: number, of: number) => void, bound?: Bound): Promise<number> {
   const mine = reading.then(() => {
     signal.throwIfAborted();
-    return readOpen(caller, signal, onDone);
+    return readOpen(caller, signal, onDone, bound);
   });
   reading = mine.catch(() => undefined);
   return mine;
 }
 
 /** Reads every technique that was not, a few calls at a time, each kept as it comes. Answers how many were read; the first failure is thrown once the others have ended. */
-async function readOpen(caller: MotionCaller, signal: AbortSignal, onDone: (read: number, of: number) => void = () => undefined): Promise<number> {
-  const open = (await listTechniques()).filter(unread);
+async function readOpen(caller: MotionCaller, signal: AbortSignal, onDone: (read: number, of: number) => void = () => undefined, { calls: most, first }: Bound = { calls: Infinity, first: new Set() }): Promise<number> {
+  const open = (await listTechniques()).filter(unread).sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
+  let spare = most;
+  const may = () => spare > 0 && spare-- > 0;
   const calls = Array.from({ length: Math.ceil(open.length / TOGETHER) }, (_, i) => open.slice(i * TOGETHER, (i + 1) * TOGETHER));
   let read = 0;
   let failed: { error: unknown } | null = null;
   const work = async () => {
-    for (let call = calls.shift(); call && !failed; call = calls.shift()) {
+    for (let call = calls.shift(); call && !failed && spare > 0; call = calls.shift()) {
       try {
-        for (const [id, works] of await worksOf(call, caller, signal)) {
+        for (const [id, works] of await worksOf(call, caller, signal, may)) {
           await changeTechnique(id, (t) => void (t.works = works)).catch((error: unknown) => {
             // Deleted meanwhile.
             if (!(error instanceof TechniqueNotFound)) throw error;
@@ -164,6 +176,12 @@ async function readOpen(caller: MotionCaller, signal: AbortSignal, onDone: (read
   await Promise.all(Array.from({ length: SIDE_BY_SIDE }, work));
   if (failed) throw (failed as { error: unknown }).error;
   return read;
+}
+
+/** That some techniques still wait to be read, in words for the person; null when none does. */
+export async function unreadReport(): Promise<string | null> {
+  const left = (await listTechniques()).filter(unread).length;
+  return left === 0 ? null : `${left === 1 ? "One technique is" : `${left} techniques are`} not read yet for what your videos can use ${left === 1 ? "it" : "them"} for. "Find out which can be used in your videos", in the library, does that.`;
 }
 
 /** How many of the library's techniques the editor can do something with, in words for the person. */

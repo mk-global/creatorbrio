@@ -16,11 +16,13 @@ function hold(address: string): void {
     const real = window.fetch;
     window.fetch = async (...request: Parameters<typeof fetch>) => {
       const answer = await real(...request);
-      const waiting = held[new URL(String(request[0]), location.href).pathname];
-      if (waiting && (request[1]?.method ?? "GET") === "GET") {
+      const address = new URL(String(request[0]), location.href).pathname;
+      if (held[address] && (request[1]?.method ?? "GET") === "GET") {
         // Read to its end first, so what is held is no request still under way.
         await answer.clone().text();
-        await new Promise<void>((go) => waiting.push(go));
+        // What was held may have been let go meanwhile; waiting in the list from before that would be for ever.
+        const waiting = held[address];
+        if (waiting) await new Promise<void>((go) => waiting.push(go));
       }
       return answer;
     };

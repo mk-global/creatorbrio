@@ -181,6 +181,9 @@ export interface LearnedFrom {
  */
 export const learnCalls = (techniques: number, lookSeconds: number | null = null): number => (lookSeconds === null ? 0 : Math.ceil(lookSeconds / 252) + 1) + Math.ceil((techniques * 2) / 3);
 
+/** The most calls a search makes by itself to find what videos can use the described techniques for (#615); the rest waits for the button. */
+export const SEARCH_WORKS_CALLS = 12;
+
 /** The most requests to Gemini: one to look through a public video, and one for each graphic found. An overloaded Gemini may be asked each of them again. */
 export const watchCalls = (count: number, looked = false): number => count + (looked ? 0 : 1);
 /** The most calls to Claude that making this many graphics takes. */

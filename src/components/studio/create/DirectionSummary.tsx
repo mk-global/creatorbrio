@@ -197,7 +197,7 @@ export function DirectionSummary({
             {error}
           </p>
         )}
-        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd, usualBudget)} of model spending.{footage && " CreatorBrio looks over its own draft first, so small still pictures of it go to Claude."} You can edit everything after.</p>
+        <p className="mt-3 text-center text-[12.5px] text-graphite">Uses your Claude Code, up to {spendingLimit(values.budgetUsd, usualBudget)} of model spending.{footage && " CreatorBrio looks over its own draft first, so small still pictures of it go to Claude. When an effect is to lie on one thing in a shot, three small still pictures of that shot from your own footage are sent to find it, for at most eight things at a time, by itself while the video is directed."} You can edit everything after.</p>
       </div>
     </aside>
   );

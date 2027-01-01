@@ -18,7 +18,7 @@ import { roomInWords, type RoomLeft } from "./delivered";
 import { clipInWords } from "./digest";
 import { changedScenes, flat, linesOf, type Draft } from "./draft";
 import { heldBy } from "@/lib/video/production/changes";
-import { needsPlace, type Looks } from "@/lib/video/picture/catalogue";
+import { needsPlace, wantsPlace, type Looks } from "@/lib/video/picture/catalogue";
 import { findEdits, type FoundEdits } from "@/lib/video/picture/resolve";
 import { layEdit } from "@/lib/video/picture/lay";
 import type { ClipAnchor, EffectEdit, EffectOver, PictureEdit, TransitionEdit } from "@/types/picture";
@@ -44,8 +44,8 @@ export type Change =
   | { do: "graphic"; graphic: string }
   | { do: "add_graphic"; line: string; to: string | null; what: string }
   | { do: "transition"; into: string; look: string; seconds: number | null; why: string }
-  | { do: "effect"; over: string; to: string | null; look: string; strength: number | null; at: string | null; why: string; /** Where `at` was found in the picture, by the server. */ point?: Point | null }
-  | { do: "adjust"; treatment: string; look: string | null; seconds: number | null; strength: number | null; at: string | null; /** Why the other look, when there is one. */ why: string; point?: Point | null }
+  | { do: "effect"; over: string; to: string | null; look: string; strength: number | null; at: string | null; why: string; /** Where `at` was found in the picture, by the server. */ point?: Point | null; /** `at` was past what one request looks for (#615). */ unsought?: true }
+  | { do: "adjust"; treatment: string; look: string | null; seconds: number | null; strength: number | null; at: string | null; /** Why the other look, when there is one. */ why: string; point?: Point | null; unsought?: true }
   | { do: "remove_treatment"; treatment: string }
   | { do: "card"; line: string; text: string }
   | { do: "plain_picture"; line: string }
@@ -307,6 +307,9 @@ const short = (text: string, max = 60): string => {
   const chars = Array.from(flat(text));
   return chars.length <= max ? chars.join("") : `${chars.slice(0, max).join("").replace(/\s+\S*$/, "")}…`;
 };
+
+/** Why a thing in a shot has no place. */
+const noPlace = (at: string, unsought?: true): string => `"${short(at)}" ${unsought ? "was not looked for, as one request looks for at most eight things" : "could not be found in that shot, or does not stay in one place"}`;
 const NO_TONES = "this video's voice says nothing in a tone, so nothing would be heard differently; use silence, the level or other words, or leave it out";
 const quoted = (text: string) => `“${short(text)}”`;
 /** A line before and after, from where it first differs when its beginning is the same. */
@@ -711,7 +714,7 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
           break;
         }
         if (needsPlace(look.recipe) && (!shot || !change.point)) {
-          bad(shot ? `${change.at ? `"${short(change.at)}" could not be found in that shot, or does not stay in one place` : `${look.name} is about one thing in the picture: say what with "at"`}; choose another shot or another look, or leave it` : `${look.name} is about one thing in one shot, so it goes over a shot`);
+          bad(shot ? `${change.at ? noPlace(change.at, change.unsought) : `${look.name} is about one thing in the picture: say what with "at"`}; choose another shot or another look, or leave it` : `${look.name} is about one thing in one shot, so it goes over a shot`);
           break;
         }
         const over: EffectOver = change.over === "all" ? { video: true } : shot ? { clip: shot } : { scenes: { from: first!.id, to: (last ?? first!).id } };
@@ -764,8 +767,12 @@ export async function work(draft: Draft, changes: readonly Change[], refs: Refs,
         }
         if (change.strength !== null) next.strength = change.strength;
         if (change.at !== null) {
+          if (!wantsPlace(next.recipe)) {
+            bad(`${next.from?.name ?? next.recipe.name} is about the whole picture, so "at" changes nothing; leave "at" null`);
+            break;
+          }
           if (!change.point) {
-            bad(`"${short(change.at)}" could not be found in that shot, or does not stay in one place`);
+            bad(noPlace(change.at, change.unsought));
             break;
           }
           next.point = change.point;

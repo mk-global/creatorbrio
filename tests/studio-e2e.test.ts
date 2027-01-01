@@ -107,7 +107,7 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     // The human key is created on the first request that presents one.
     await fetch(`${app.url}/api/video/productions`, { headers: { "x-creatorbrio-human-key": "unknown" } });
     key = (await readFile(path.join(app.dataDir, "video-studio.key"), "utf8")).trim();
-    browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required"] });
+    browser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--autoplay-policy=no-user-gesture-required", "--enable-unsafe-swiftshader"] });
     page = await browser.newPage();
     await page.setViewport({ width: 1440, height: 900 });
   }, 120_000);
@@ -431,6 +431,18 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     await byName("Play Dissolve");
     await clickName("Play Black and white");
     await page.waitForFunction(() => [...document.querySelectorAll<HTMLCanvasElement>("[data-studio-preview] canvas")].some((c) => c.checkVisibility({ opacityProperty: true, visibilityProperty: true })), { timeout: 30_000 });
+
+    // A browser that cannot draw them says so, and never lets the plain film pass for the finished one.
+    const told = "This browser cannot show transitions and effects";
+    expect(await page.evaluate(() => document.body.innerText)).not.toContain(told);
+    const plainBrowser = await puppeteer.launch({ executablePath: CHROMIUM!, headless: true, args: ["--disable-3d-apis"] });
+    try {
+      const other = await plainBrowser.newPage();
+      await other.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "load" });
+      await other.waitForFunction((t) => document.body.innerText.includes(t), { timeout: 30_000 }, told);
+    } finally {
+      await plainBrowser.close();
+    }
 
     let view = await stored(id);
     await clickName("Replace Dissolve");

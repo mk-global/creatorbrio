@@ -5,8 +5,9 @@
  * that has any, over that track's pictures and shown only at the frames that
  * are treated. It draws what `drawingAt` says from the elements already in the
  * page, with the engine and the shaders the export uses, so both show the
- * same. Where a picture is not there yet the last one drawn stays; without
- * WebGL the film is shown as it is.
+ * same. Where a picture is not there yet the last one drawn stays. A browser
+ * that cannot draw them, without WebGL or having lost it, shows the film as it
+ * is, and `onUndrawn` has that told: the export has them all the same.
  */
 import { useEffect, useMemo, useRef } from "react";
 
@@ -31,7 +32,7 @@ function sourceOf(root: Element, plan: RenderPlan, clipId: string, frame: number
   return null;
 }
 
-function TrackPictures({ plan, trackIndex, playhead }: { plan: RenderPlan; trackIndex: number; playhead: Playhead }) {
+function TrackPictures({ plan, trackIndex, playhead, onUndrawn }: { plan: RenderPlan; trackIndex: number; playhead: Playhead; onUndrawn: () => void }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const latest = useRef(plan);
   useEffect(() => {
@@ -50,7 +51,10 @@ function TrackPictures({ plan, trackIndex, playhead }: { plan: RenderPlan; track
     } catch (error) {
       console.error("[studio] transitions and effects cannot be drawn", error);
     }
-    if (!engine) return;
+    if (!engine) {
+      onUndrawn();
+      return;
+    }
     let handle = 0;
     let drawn = "";
     const tick = () => {
@@ -76,14 +80,23 @@ function TrackPictures({ plan, trackIndex, playhead }: { plan: RenderPlan; track
       if (canvas.style.visibility !== "visible") canvas.style.visibility = "visible";
     };
     handle = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(handle);
-  }, [playhead, trackIndex, w, h]);
+    const lost = () => {
+      cancelAnimationFrame(handle);
+      canvas.style.visibility = "hidden";
+      onUndrawn();
+    };
+    canvas.addEventListener("webglcontextlost", lost);
+    return () => {
+      cancelAnimationFrame(handle);
+      canvas.removeEventListener("webglcontextlost", lost);
+    };
+  }, [playhead, trackIndex, w, h, onUndrawn]);
 
   return <canvas ref={ref} data-studio-pictures={trackIndex} aria-hidden className="pointer-events-none absolute inset-0 h-full w-full" style={{ zIndex: trackIndex, visibility: "hidden" }} />;
 }
 
-export function PreviewPictures({ plan, playhead }: { plan: RenderPlan; playhead: Playhead }) {
+export function PreviewPictures({ plan, playhead, onUndrawn }: { plan: RenderPlan; playhead: Playhead; onUndrawn: () => void }) {
   const tracks = useMemo(() => [...new Set(treatedRanges(plan).map((r) => r.trackIndex))], [plan]);
   const { width, height } = plan.canvas;
-  return tracks.map((t) => <TrackPictures key={`${t} ${width}x${height}`} plan={plan} trackIndex={t} playhead={playhead} />);
+  return tracks.map((t) => <TrackPictures key={`${t} ${width}x${height}`} plan={plan} trackIndex={t} playhead={playhead} onUndrawn={onUndrawn} />);
 }
