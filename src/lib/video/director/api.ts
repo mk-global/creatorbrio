@@ -119,7 +119,7 @@ export function startDirector(request: Request): Promise<Response> {
     const seconds = brief.length ? prepared.length : NEW_PRODUCTION_FORMATS[format].askSeconds.max;
     await directors.begin(document.id, brief, {
       allowanceUsd: prepared.budgetUsd ?? studioBudgetUsd(seconds),
-      narrationCharacters: !brief.narrated ? 0 : start.narrationCharacters === undefined ? defaultNarrationCharacters(seconds) : (prepared.narrationCharacters ?? 0),
+      narrationCharacters: start.narration === true && start.narrationCharacters === undefined ? defaultNarrationCharacters(seconds) : (prepared.narrationCharacters ?? 0),
       origin: resolveAppOrigin(request),
     });
     return okResponse({ status: "started", productionId: document.id, director: await directors.view(document.id) }, 201);

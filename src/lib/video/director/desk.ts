@@ -28,7 +28,7 @@ import type { DirectorRecord } from "./types";
 import { ToolRefusal } from "./read";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
 import { changesBetween, clipsOf } from "./describe";
-import { heldClips, rememberTaken, theirLines } from "./remember";
+import { rememberTaken, theirClips, theirLines } from "./remember";
 
 export interface DirectorDeps {
   store: ProductionStore;
@@ -64,6 +64,8 @@ export interface EditOptions {
   theirs?: () => ReadonlySet<string>;
   /** What they took out and asked to have back, by the clips it was; `build` fills it. */
   back?: () => ReadonlySet<string>;
+  /** What went or was replaced: a clip with that id is another one from now on; `build` fills it. */
+  released?: () => ReadonlySet<string>;
 }
 
 const TRIES = 6;
@@ -78,6 +80,9 @@ const STANDS_ALONE = 16;
 const ownStep = (e: JournalEntry) => isDirectorRun(e.runId ?? "") || isDirectorRun(e.event.id) || e.event.kind === "label";
 /** Runs of this server's that could not be ended when their change was done, for example on a full disk. */
 const unended = new Set<string>();
+
+/** Whether the video's name is one the person gave it, and not Claude's or the beginning of what they asked for. */
+const namedByPerson = (doc: Production, { named, brief }: DirectorRecord) => doc.name !== named && (brief.task === "help" || !flat(brief.instruction).startsWith(flat(doc.name)));
 
 export class Desk {
   private libraryRead: Promise<SourceLibrary> | null = null;
@@ -144,15 +149,25 @@ export class Desk {
   }
 
   async film(name: string): Promise<MediaRecord> {
-    const found = /^[0-9a-f]{8,64}$/.test(name) ? (await this.films()).filter((r) => r.mediaId.startsWith(name)) : [];
+    const found = await this.named(name, () => this.films());
     if (found.length !== 1) throw new ToolRefusal(`There is no film "${name}" among those chosen for this video; list_films names them.`);
     if ((await this.deps.media.unreachable([found[0].mediaId])).size > 0) throw new ToolRefusal(`The film "${name}" is on a drive that is not connected. Use other film, or tell the person.`);
     return found[0];
   }
 
+  /** The media with this name; looked for again when it is not there, because the person may have added it since. */
+  private async named(name: string, all: () => Promise<MediaRecord[]>): Promise<MediaRecord[]> {
+    if (!/^[0-9a-f]{8,64}$/.test(name)) return [];
+    const find = async () => (await all()).filter((r) => r.mediaId.startsWith(name));
+    const found = await find();
+    if (found.length > 0) return found;
+    this.forget();
+    return find();
+  }
+
   /** A picture or a piece of sound the creator brought, whose use is on record, or one the video holds already. */
   async own(name: string, kind: "image" | "audio"): Promise<MediaRecord> {
-    const found = /^[0-9a-f]{8,64}$/.test(name) ? (await this.ownMedia(kind)).filter((r) => r.mediaId.startsWith(name)) : [];
+    const found = await this.named(name, () => this.ownMedia(kind));
     if (found.length !== 1) throw new ToolRefusal(`There is no ${kind === "image" ? "picture" : "piece of music"} "${name}"; list_media names them.`);
     return found[0];
   }
@@ -202,7 +217,7 @@ export class Desk {
         .apply(this.productionId, { id, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops })
         .then(async (made) => {
           // Before the change is kept: what was theirs is never forgotten to a stop in between.
-          if (made.status === "applied") await rememberTaken(this, doc, made.production, ops, id);
+          if (made.status === "applied") await rememberTaken(this, doc, made.production, ops, id, options.released?.() ?? new Set());
           return made;
         })
         .catch((error: unknown) => ({ status: "error" as const, error }));
@@ -220,6 +235,7 @@ export class Desk {
       if (this.told === state.generation || (this.told === null && seenGeneration === state.generation)) this.told = generation;
       if (seenGeneration === state.generation) await this.deps.files.update(this.productionId, (r) => void (r.seenGeneration = Math.max(r.seenGeneration, generation)));
       const after = await this.doc();
+      if (after.name !== doc.name) await this.deps.files.update(this.productionId, (r) => void (r.named = after.name));
       await this.deps.files.note(this.productionId, "changed", summary);
       return after;
     }
@@ -254,23 +270,19 @@ export class Desk {
     /** The change sets those have from the person, and how to find what carries none. */
     const made = new Set<string>();
     const standing: Array<(d: Production) => unknown> = [];
-    const ripples = ops.some((op) => op.op === "removeClip" && op.ripple);
-    const held = await heldClips(this, doc, new Set(ripples ? clips.keys() : ops.flatMap((op) => ("clipId" in op ? [op.clipId] : []))));
-    const written = await theirLines(this, doc, new Set(ops.flatMap((op) => (op.op === "editScriptLine" || op.op === "removeScriptLine" ? [op.lineId] : []))));
-    const isTheirs = (clip: Clip | undefined) => clip !== undefined && (clip.provenance.by === "user" || held.has(clip.id));
+    const [held, written] = [await theirClips(this, doc), await theirLines(this, doc)];
     const again = allowed?.() ?? new Set<string>();
     const clipOf = (id: string, more = "") => {
-      const clip = clips.get(id)!;
-      made.add(held.get(id) ?? clip.provenance.changeSetId);
+      made.add(held.get(id)!);
       theirs.add(`the clip "${id}"${more}`);
     };
     for (const op of ops) {
       if (op.op === "removeClip" && op.ripple) {
         const track = doc.timeline.tracks.find((t) => t.clips.some((c) => c.id === op.clipId));
         const from = clips.get(op.clipId)?.start ?? 0;
-        for (const c of (track?.clips ?? []) as Clip[]) if (isTheirs(c) && c.start > from) clipOf(c.id, ", which would move");
+        for (const c of (track?.clips ?? []) as Clip[]) if (held.has(c.id) && c.start > from) clipOf(c.id, ", which would move");
       }
-      if (op.op === "renameProduction" && op.name !== doc.name && (await this.namedByPerson(doc))) {
+      if (op.op === "renameProduction" && op.name !== doc.name && namedByPerson(doc, await this.record())) {
         theirs.add(`the video's name "${doc.name}"`);
         standing.push((d) => d.name);
       }
@@ -278,7 +290,7 @@ export class Desk {
         theirs.add(`the marker "${op.markerId}"`);
         standing.push((d) => d.timeline.markers.find((m) => m.id === op.markerId));
       }
-      if ("clipId" in op && isTheirs(clips.get(op.clipId)) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
+      if ("clipId" in op && held.has(op.clipId) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
       if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && written.has(op.lineId)) {
         made.add(written.get(op.lineId)!);
         theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
@@ -304,16 +316,6 @@ export class Desk {
     );
   }
 
-  /** Whether the video's name is one the person gave it, and not Claude's or the beginning of what they asked for. */
-  private async namedByPerson(doc: Production): Promise<boolean> {
-    const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
-    if (journal.status !== "ok") return true;
-    const other = journal.entries.findIndex((e) => e.document.name !== doc.name);
-    if (other > 0) return !ownStep(journal.entries[other - 1]);
-    const { task, instruction } = (await this.record()).brief;
-    return task === "help" || !flat(instruction).startsWith(flat(doc.name));
-  }
-
   /**
    * Whether this is what the person said in the conversation: a whole message
    * of theirs or whole sentences of one, so that no few words out of another
@@ -331,17 +333,20 @@ export class Desk {
     return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).findLast(({ all }) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)))?.at ?? null;
   }
 
-  /** When the last of these change sets was made, or the last of these things became as it is, in milliseconds; 0 for what is longer ago than is kept. */
+  /** When the last of these change sets was made, or the last of these things became as it is, in milliseconds. What is longer ago than is kept counts as the oldest step that is, so that older words do not reach over it. */
   private async changedAt(doc: Production, changeSetIds: ReadonlySet<string>, things: ReadonlyArray<(d: Production) => unknown>): Promise<number> {
     const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
     if (journal.status !== "ok") return 0;
     const at = (e: JournalEntry) => Date.parse(e.document.updatedAt);
+    const last = journal.entries.at(-1);
+    const oldest = last && last.event.kind !== "create" ? at(last) : 0;
     const since = things.map((of) => {
       const now = JSON.stringify(of(doc));
       const other = journal.entries.findIndex((e) => JSON.stringify(of(e.document)) !== now);
-      return other <= 0 ? 0 : at(journal.entries[other - 1]);
+      return other <= 0 ? oldest : at(journal.entries[other - 1]);
     });
-    return Math.max(0, ...since, ...journal.entries.filter((e) => changeSetIds.has(e.event.id)).map(at));
+    const steps = [...changeSetIds].map((id) => journal.entries.find((e) => e.event.id === id));
+    return Math.max(0, ...since, ...steps.map((e) => (e ? at(e) : oldest)));
   }
 
   /** What somebody else changed since Claude last looked, in words, once; null when nothing. Claude's own changes among them are left out. */

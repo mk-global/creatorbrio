@@ -98,7 +98,9 @@ export class Toolbox {
  */
 export class Handing {
   private readonly handed = new Set<string>();
-  private open: Array<{ during: string | null; ids: string[]; generation: number | null }> = [];
+  private open: Array<{ during: string | null; ids: string[]; generation: number | null; cap: number | null }> = [];
+  /** The paid narration the person allows, as this stretch was told it. */
+  private cap: number | null = null;
   /** The answer Claude is giving. */
   private current: string | null = null;
   private written: Promise<unknown> = Promise.resolve();
@@ -110,12 +112,14 @@ export class Handing {
   async take({ news = true }: { news?: boolean } = {}): Promise<string[]> {
     return this.taking.runExclusive(async () => {
       const changed = news ? await this.desk.news() : null;
-      const waiting = (await this.desk.record()).messages.filter((m) => m.waiting && !this.handed.has(m.id));
-      if (!changed && waiting.length === 0) return [];
+      const { messages, narration } = await this.desk.record();
+      const waiting = messages.filter((m) => m.waiting && !this.handed.has(m.id));
+      const allowed = narration.unheard && narration.cap !== this.cap ? (this.cap = narration.cap) : null;
+      if (!changed && waiting.length === 0 && allowed === null) return [];
       const { format } = await this.desk.doc();
       for (const m of waiting) this.handed.add(m.id);
-      this.open.push({ during: this.current, ids: waiting.map((m) => m.id), generation: changed ? this.desk.told : null });
-      return [...(changed ? [changed] : []), ...waiting.map((m) => messageInWords(m, format.fps))];
+      this.open.push({ during: this.current, ids: waiting.map((m) => m.id), generation: changed ? this.desk.told : null, cap: allowed });
+      return [...(changed ? [changed] : []), ...(allowed === null ? [] : [`The person now allows ${allowed} characters of paid narration for this video.`]), ...waiting.map((m) => messageInWords(m, format.fps))];
     });
   }
 
@@ -132,6 +136,7 @@ export class Handing {
       .then(() =>
         this.desk.deps.files.update(this.desk.productionId, (r) => {
           for (const m of r.messages) if (ids.has(m.id)) delete m.waiting;
+          if (reached.some((h) => h.cap === r.narration.cap)) delete r.narration.unheard;
           r.seenGeneration = Math.max(r.seenGeneration, generation);
         })
       )

@@ -13,7 +13,7 @@ How it works now is in [Claude makes the video](../../architecture/video-directo
 **Objectives.** Replace the way new videos are made, keep what the studio does well, and let a person work with Claude in the app as they would outside it.
 **Scope.** Making and editing videos: architecture, server, Studio pages, tests.
 **Not in scope.** Making any video, narration, music, thumbnail or picture; removing automatic production.
-**Tickets.** #622 is the whole of it and has no constituent tickets. What it leaves open is [#621](https://github.com/mk-global/creatorbrio/issues/621) (real videos and their comparison), [#624](https://github.com/mk-global/creatorbrio/issues/624) (removing automatic production) and [#625](https://github.com/mk-global/creatorbrio/issues/625) (a video without the web).
+**Tickets.** #622 is the whole of it and has no constituent tickets. What it leaves open is [#621](https://github.com/mk-global/creatorbrio/issues/621) (real videos and their comparison), [#624](https://github.com/mk-global/creatorbrio/issues/624) (removing automatic production), [#625](https://github.com/mk-global/creatorbrio/issues/625) (a video without the web) and [#628](https://github.com/mk-global/creatorbrio/issues/628) (the most one video may use).
 
 **Earlier records this one starts from:** the assessment of 2027-01-01 (#620, its record not merged when this was written), [videos worth finishing](videos-worth-finishing.md) (#576), [creative direction](creative-direction.md) (#553) and [autonomous video production](autonomous-video-production.md) (#272).
 
@@ -116,7 +116,14 @@ And a video that had used its allowance told them to press a button that was off
 The audit before shipping passed it, and found two more things worth holding it back for.
 A clip or a line of the person's was no longer protected after Claude had changed it once as they asked, outside the parts where that was kept.
 And help with a video made by hand began with an allowance of paid narration that nobody had been shown.
-Both were mended before it shipped, with a stretch that could have run on into paid usage of the plan.
+Both were mended, with a stretch that could have run on into paid usage of the plan.
+
+The next audit passed the repair, and two of its three reviewers showed that it was made in the wrong place.
+Whose a clip is was now written down twice, once with each part and once beside them, and everything that failed was known to one of the two and not to the other.
+The worst of it bought the final narration and then refused to lay it.
+So there is one record now, which every tool asks, and nothing else says whose a thing is.
+The random test had missed it because its two voices spoke at the same pace and Claude never changed anything of the person's in it.
+With both put right it found one more fault by itself, a fade longer than the clip it was on, and then none in 250 videos at three paces.
 
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
@@ -141,7 +148,7 @@ Of the way a new video is made: the fixed order of steps, the fixed amount of re
 
 Of the code: nothing yet.
 Automatic production is about 23,000 lines and stays while videos depend on it.
-What replaces it for new videos is about 7,100 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+What replaces it for new videos is about 7,200 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
 It can be removed when no video needs it, and that is a decision of its own ([#624](https://github.com/mk-global/creatorbrio/issues/624)).
 
 ## Verification

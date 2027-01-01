@@ -78,6 +78,7 @@ const listFilms: Tool = {
   input: inputOf({}),
   doing: () => "Looking at which footage there is",
   async run(desk) {
+    desk.forget();
     const films = await desk.films();
     if (films.length === 0) return "No footage was chosen for this video. It can be made of narration, graphics, cards and the creator's own pictures (list_media). choose_footage shows what the library has.";
     const [library, understood, away, doc] = await Promise.all([desk.library(), desk.deps.finder.understood(films.map((f) => f.mediaId)), desk.deps.media.unreachable(films.map((f) => f.mediaId)), desk.doc()]);
@@ -98,6 +99,7 @@ const listMedia: Tool = {
   input: inputOf({}),
   doing: () => null,
   async run(desk) {
+    desk.forget();
     const [images, sounds] = await Promise.all([desk.ownMedia("image"), desk.ownMedia("audio")]);
     const list = (all: MediaRecord[], more: (r: MediaRecord) => string) => (all.length > 0 ? all.slice(0, 200).map((r) => `${Desk.short(r.mediaId)}  ${said(r.originalName, 120)}  ${more(r)}`).join("\n") : "none");
     return `PICTURES\n${list(images, (r) => (r.facts.video ? `${Desk.size(r).width}x${Desk.size(r).height}` : ""))}\n\nMUSIC AND SOUND\n${list(sounds, (r) => clock(r.facts.durationUs ?? 0))}`;

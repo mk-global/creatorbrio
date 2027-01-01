@@ -81,6 +81,8 @@ export interface NarrationAccount {
   uncertain: number;
   /** By take, while it is asked for. */
   reserved: Record<string, number>;
+  /** The person changed what they allow, and Claude has not been told yet. */
+  unheard?: true;
 }
 
 export interface DirectorRecord {
@@ -123,6 +125,8 @@ export interface DirectorRecord {
    * person's. Absent until there is one.
    */
   taken?: Record<string, Record<string, string>>;
+  /** The name Claude gave the video last; absent until it gave one. */
+  named?: string;
   /** Where this server answers, for the session's tools. */
   origin: string;
 }

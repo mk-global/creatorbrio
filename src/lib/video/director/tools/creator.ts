@@ -39,6 +39,7 @@ const chooseFootage: Tool = {
     const names = r.list(args, "films", "the request", 500).map(String);
     const asked = r.text(args, "they_asked", "the request", 2_000, false);
     r.done();
+    desk.forget();
     const [collections, media, { brief }] = [await desk.deps.collections(), await desk.media(), await desk.record()];
     const filmsOf = (mediaIds: readonly string[]) => mediaIds.flatMap((m) => media.get(m) ?? []).filter((m) => m.kind === "video");
     if (!id) {

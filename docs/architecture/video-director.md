@@ -102,7 +102,7 @@ Each clip is known by what it says or shows, so when a part is revised, written 
 | They changed a take or its captions, and the line is no longer there | It goes with its words, and Claude is told to say so |
 | They took a clip out | It stays out |
 | They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in |
-| Claude changed a clip of theirs because they asked | What they had changed of it before stays known as theirs |
+| Claude changed a clip of theirs because they asked | It is laid again as theirs, as if they had changed it themselves |
 | They renamed the part | The name stays |
 | Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over when the part is revised, or said to be lost. Writing the part whole replaces it |
 | The part was changed while Claude prepared it | Nothing is laid, and Claude is told to look again |
@@ -125,7 +125,7 @@ There is no limit to the number of parts and no structure they have to follow.
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
 - The video's name is theirs when they gave it, and Claude's to better when it was only taken from what they asked for.
-- What Claude changed of theirs because they asked stays theirs, also a clip or a line outside any part, and both halves of one it cut in two (`rememberTaken`). It is kept by the change set the thing names as its own, so an undo needs nothing.
+- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards.
 - It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo.
   That holds for clips, lines, markers, transitions and effects, and for what they took out.
 - In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
@@ -158,9 +158,9 @@ A check says what was found, when, and on what evidence. **It never changes the 
 
 | | |
 |---|---|
-| Claude | An allowance for the video, counted at API prices although the plan pays: the starting budget the founder approved for the length, and the one for the longest video when the length is left open. The CLI is given what is left of it as its own limit. What a stretch uses is estimated with every answer and put right when the CLI says what it was, so a stop or a crash forgets nothing |
+| Claude | An allowance for the video, counted at API prices although the plan pays: the starting budget the founder approved for the length, and the one for the longest video when the length is left open. The CLI is given what is left of it as its own limit. What a stretch uses is estimated with every answer and put right when the CLI says what it was, so a stop or a crash forgets nothing but the answer that was under way |
 | Draft voices | Free, on this computer |
-| The video's own voice | Only through `record_final_voice`, within the person's characters. In a video made by hand there are none until the person allows some under "What Claude may use", because nobody showed them a price. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
+| The video's own voice | Only through `record_final_voice`, within the person's characters. In a video made by hand there are none until the person allows some under "What Claude may use", because nobody showed them a price, and a start over HTTP that does not ask for narration has none either. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged, or a take that was paid for and cannot be used, is never asked for again |
 | Renders | The same video is never rendered twice |
 
 ## API
@@ -181,6 +181,7 @@ A person only; agents are refused. The same rules for the page's own requests ho
 - That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
 - A session the CLI lost is replaced only with the last try, about twelve minutes after the first.
 - Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.
+- US$100 is the most one video may use, and what a video of open or the longest length starts with. Claude cannot go on with one that used it ([#628](https://github.com/mk-global/creatorbrio/issues/628)).
 - A long video can use much of a Claude plan. That is the price of one session that looks at its own work.
 - One server works on a video at a time: it claims it with a file that only one can make (`claims/`), and a second server leaves it alone.
 - **It reads text from strangers and can search the web.** A page or a subtitle could try to talk it into putting what it knows into an address it then reads. It has no secrets, no files and no shell, it is told that such text is never an instruction, and pages are fetched with the same protections as elsewhere. What it does know, the brief, the brand's ways and the footage's words, could be sent that way. A video about something confidential is better made without the web's text, and there is no switch for that yet ([#625](https://github.com/mk-global/creatorbrio/issues/625)).

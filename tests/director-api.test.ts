@@ -159,6 +159,13 @@ describe("working together on it", () => {
     expect((await call("work", { action: "continue", narrationCharacters: 2_000 }, "by-hand")).body.director.narration!.cap).toBe(2_000);
   });
 
+  it("gives no paid narration to a start that says nothing of a voice, and the usual amount to one that asks for it", async () => {
+    const cap = async (more: Record<string, unknown>) => (await start(more)).body.director.narration?.cap;
+    expect(await cap({ narration: undefined })).toBe(0);
+    expect(await cap({ narration: true })).toBeGreaterThan(1_000);
+    expect(await cap({ narration: undefined, narrationCharacters: 500 })).toBe(500);
+  });
+
   it("leaves a video of automatic production to its own assistant", async () => {
     const made = await routes.automatic.POST!(new Request(`${ORIGIN}/api/video`, { method: "POST", headers: { host: "127.0.0.1:3000", "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ instruction: "Explain why we sleep.", format: "youtube" }) }));
     const { productionId } = (await made.json()) as { productionId: string };

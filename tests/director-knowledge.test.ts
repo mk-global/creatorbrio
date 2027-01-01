@@ -5,11 +5,13 @@
  * what it may only do in the person's own words. Everything asked of a model
  * is a stand-in, and nothing leaves the computer.
  */
+import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { MediaUnderstanding } from "@/types/understanding";
 import { changesBetween } from "@/lib/video/director/describe";
 import { directorWorkspace, ID, type DirectorWorkspace, type WorkspaceOptions } from "./helpers/director-fixtures";
+import { registerMedia } from "./helpers/media-fixtures";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
 import { STORY, storedMoment } from "./helpers/understanding-fixtures";
 
@@ -111,6 +113,21 @@ describe("the creative library", () => {
     expect(told).toContain("Dry and kind");
     expect(told).toContain("Name the place first.");
     expect(told).toContain("MUST: No music");
+  });
+});
+
+describe("what the person adds while Claude works", () => {
+  it("is there when it is listed or named, without a new session", async () => {
+    const { call } = await begin();
+    expect(await call("list_media")).toContain("MUSIC AND SOUND\nnone");
+    const music = "b".repeat(64);
+    await registerMedia(path.join(ws.dir, "data"), [{ mediaId: music, kind: "audio", durationUs: 9_000_000, originalName: "theirs.mp3" }]);
+    const loaded = await ws.store.load(ID);
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    const made = await ws.store.apply(ID, { id: "hand-music", baseRevision: loaded.state.history.current.revision, at: new Date().toISOString(), by: "user", summary: "x", ops: [{ op: "addMedia", media: { mediaId: music, role: "music", label: "theirs.mp3" } }] });
+    expect(made.status).toBe("applied");
+    expect(await call("lay_sound", { id: "main-music", music: music.slice(0, 8), from: 0, at: 0, seconds: 4 })).not.toContain("There is no piece of music");
+    expect(await call("list_media")).toContain("theirs.mp3");
   });
 });
 

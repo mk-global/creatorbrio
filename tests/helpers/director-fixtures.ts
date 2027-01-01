@@ -31,7 +31,7 @@ import { buildFixtureClip, FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot }
 
 export const ID = "dir-video";
 export const ORIGIN = "http://127.0.0.1:3000";
-export const PAID_VOICE: VoiceSettings = { voiceId: "voice-paid", engine: "elevenlabs", model: "stand-in-paid", defaultDirection: { rate: 1 }, lexiconId: null };
+export const PAID_VOICE: VoiceSettings = { voiceId: "voice-paid", engine: "elevenlabs", model: "stand-in-paid", defaultDirection: { rate: 1.15 }, lexiconId: null };
 
 export interface DirectorWorkspace {
   dir: string;

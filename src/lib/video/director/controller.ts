@@ -37,9 +37,10 @@ const NOTHING_USD = 0.01;
 /** How long a tool that was at work when its stretch ended is waited for. */
 const TOOLS_END_MS = 30_000;
 
+const ALL_USED = `Claude has used $${MAX_BUDGET_USD} on this video, the most one video may use. The video stays as it is, and you can go on editing and export it yourself.`;
 const HELD: Record<HeldCode, string> = {
   plan_limit: "Your Claude plan's limit is reached. Claude goes on by itself when it resets, while CreatorBrio is open.",
-  paid_usage: "Your Claude plan is at or near its limit, and what follows would be paid extra usage, which CreatorBrio never uses. Continue when the plan has reset, or turn extra usage off in your claude.ai settings.",
+  paid_usage: "Your Claude plan is at or near its limit, and what follows would be paid extra usage, which CreatorBrio never uses. Continue when the plan has reset, or turn extra usage off in your claude.ai settings, which can take up to an hour to be noticed here.",
   no_subscription: "Claude Code is not signed in with a Claude plan on this computer. Sign in, then continue.",
   unavailable: "Claude Code could not be asked on this computer. Check that it is installed and signed in, then continue.",
   allowance: "This video has used what it may use of your Claude plan. Everything made so far is here. Allow it more to go on.",
@@ -180,11 +181,12 @@ export class Directors {
   async goOn(productionId: string, origin: string, more: { allowanceUsd?: number; narrationCharacters?: number } = {}): Promise<void> {
     const record = await this.mine(productionId);
     if (more.allowanceUsd !== undefined && (!Number.isFinite(more.allowanceUsd) || more.allowanceUsd <= record.spent.usd || more.allowanceUsd > MAX_BUDGET_USD)) throw new DirectorRefused("invalid", `The allowance must be more than what is used and at most $${MAX_BUDGET_USD}.`);
-    const cap = record.narration.cap;
     await this.deps.files.update(productionId, (r) => {
       r.origin = origin;
       if (more.allowanceUsd !== undefined) r.spent.allowanceUsd = more.allowanceUsd;
-      if (more.narrationCharacters !== undefined) r.narration.cap = more.narrationCharacters;
+      if (more.narrationCharacters === undefined || more.narrationCharacters === r.narration.cap) return;
+      r.narration.cap = more.narrationCharacters;
+      r.narration.unheard = true;
     });
     const work = this.working.get(productionId);
     if (work) {
@@ -192,8 +194,7 @@ export class Directors {
       await work.done; // It rests already and is only putting its things away.
     }
     if (record.state === "held" && record.held?.code === "allowance" && (more.allowanceUsd ?? record.spent.allowanceUsd) - record.spent.usd < LEAST_CAP_USD) throw new DirectorRefused("invalid", "Allow this video more first.");
-    const voice = more.narrationCharacters !== undefined && more.narrationCharacters !== cap ? ` They now allow ${more.narrationCharacters} characters of paid narration for it.` : "";
-    await this.go(productionId, `${record.state === "waiting" || record.state === "finished" ? PRESSED : GO_ON}${voice}`);
+    await this.go(productionId, record.state === "waiting" || record.state === "finished" ? PRESSED : GO_ON);
   }
 
   async view(productionId: string): Promise<DirectorView | null> {
@@ -486,18 +487,19 @@ export class Directors {
   private async end(productionId: string, state: DirectorRecord["state"], code?: HeldCode, until: number | null = null): Promise<void> {
     const record = await this.deps.files.update(productionId, (r) => {
       r.state = state;
-      r.held = code ? { code, message: code === "plan_limit" && until === null ? RESET_UNKNOWN : HELD[code], until: until === null ? null : new Date(until).toISOString() } : null;
+      r.held = code ? { code, message: code === "plan_limit" && until === null ? RESET_UNKNOWN : code === "allowance" && r.spent.allowanceUsd >= MAX_BUDGET_USD ? ALL_USED : HELD[code], until: until === null ? null : new Date(until).toISOString() } : null;
       r.owner = null;
     });
     console.info("[video director] rested", { productionId, state, code: code ?? null });
-    if (code === "plan_limit") this.resumeAt(record);
+    // A time that is over already was not the end of this limit: it is asked again after a pause, and not at once.
+    if (code === "plan_limit") this.resumeAt(record, undefined, this.waits[1]);
   }
 
-  private resumeAt(record: DirectorRecord, origin?: string): void {
+  private resumeAt(record: DirectorRecord, origin?: string, atLeast = 0): void {
     if (!record.held?.until) return;
     const { productionId } = record;
     this.forgetTimer(productionId);
-    const wait = Math.max(0, Date.parse(record.held.until) + AFTER_RESET_MS - Date.now());
+    const wait = Math.max(atLeast, Date.parse(record.held.until) + AFTER_RESET_MS - Date.now());
     // A timer holds at most 24 days; a plan resets within one week.
     const timer = setTimeout(() => {
       this.timers.delete(productionId);

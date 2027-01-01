@@ -55,8 +55,6 @@ export interface LaidAs {
   title: string;
   frames: number;
   things: LaidThing[];
-  /** Clips that carry the person's changes though Claude changed them last, as they asked: each with the change set that was the person's. */
-  held: Record<string, string>;
 }
 
 interface KeptPart extends LaidAs {
@@ -74,7 +72,6 @@ export interface ThingNow extends LaidThing {
 /** What became of a part since it was laid. */
 export interface SinceLaid {
   things: readonly ThingNow[];
-  held: Readonly<Record<string, string>>;
   /** Where the part was laid, whatever was moved over its edges since; null when nothing is where it was. */
   slot: { start: number; end: number } | null;
   title: string;
@@ -113,81 +110,89 @@ function fits(kept: KeptPart, there: ReturnType<typeof inPart>): number {
 async function keptPart(desk: Desk, doc: Production, partId: string): Promise<KeptPart | null> {
   if (!doc.storyboard?.scenes.some((s) => s.id === partId)) return null;
   const { files } = desk.deps;
+  const versions = (await files.readVersions(desk.productionId, partId)) as KeptPart[];
+  const last = versions.at(-1);
+  /** What the last version still had was not taken out by Claude: the person did it since, also by going back to where it was out. */
+  const since = (kept: KeptPart): KeptPart =>
+    kept.laid === last?.laid ? last : { ...kept, things: kept.things.map((t) => (t.gone?.by === "claude" && last?.things.some((l) => l.id === t.id && !l.gone) ? { ...t, gone: { ...t.gone, by: "person" } } : t)) };
   const exact = (await files.readPart(desk.productionId, realizationDigest(doc, partId))) as KeptPart | null;
-  if (exact) return exact;
+  if (exact) return since(exact);
   const there = inPart(doc, partId);
   let best: { kept: KeptPart; score: number } | null = null;
-  for (const kept of ((await files.readVersions(desk.productionId, partId)) as KeptPart[]).reverse()) {
+  for (const kept of [...versions].reverse()) {
     const score = fits(kept, there);
     if (score > (best?.score ?? 0)) best = { kept, score };
   }
-  return best?.kept ?? null;
+  return best ? since(best.kept) : null;
 }
 
 /** A part's things with who took out what is not there: a person, unless Claude's own step is on record for it. */
 const withGone = (kept: KeptPart, there: ReturnType<typeof inPart>): LaidThing[] =>
   kept.things.map(({ gone, ...thing }) => (there.has(thing.id) ? thing : { ...thing, gone: gone ?? { by: "person" as const, clip: thing.id } }));
 
-/** After Claude changed clips itself: what it took out is known as its own doing, and a clip of the person's it changed as they asked stays known as theirs. */
-export async function rememberAdjusted(desk: Desk, before: Production, after: Production, ops: readonly ProductionOp[]): Promise<void> {
-  const cutFrom = splitsIn(ops);
+/** After Claude changed clips itself: what it took out is known as its own doing. */
+export async function rememberAdjusted(desk: Desk, before: Production, after: Production): Promise<void> {
   for (const { id } of after.storyboard?.scenes ?? []) {
     if (!before.storyboard?.scenes.some((s) => s.id === id) || realizationDigest(before, id) === realizationDigest(after, id)) continue;
     const kept = await keptPart(desk, before, id);
     if (!kept) continue;
     const [was, now] = [inPart(before, id), inPart(after, id)];
     const things = withGone(kept, was).map((t): LaidThing => (was.has(t.id) && !now.has(t.id) ? { ...t, gone: { by: "claude", clip: t.id } } : t));
-    const held = Object.fromEntries(
-      [...now].flatMap(([clip, { clip: c }]) => {
-        const from = cutFrom.get(clip) ?? clip;
-        const before = was.get(from)?.clip.provenance;
-        const theirs = before?.by === "user" ? before.changeSetId : kept.held[from];
-        return c.provenance.by !== "user" && theirs !== undefined ? [[clip, theirs]] : [];
-      })
-    );
-    await keep(desk, after, id, { ...kept, things, held });
+    await keep(desk, after, id, { ...kept, things });
   }
 }
 
-/** Which of these clips carry a person's changes though Claude changed them last, each with the change set that was the person's. */
-export async function heldClips(desk: Desk, doc: Production, clipIds: ReadonlySet<string>): Promise<Map<string, string>> {
-  const parts = new Set(clipsOf(doc).flatMap(({ clip }) => (clip.sceneId !== undefined && clipIds.has(clip.id) ? [clip.sceneId] : [])));
-  const held = new Map<string, string>();
-  const known = new Set<string>();
-  for (const id of parts) {
-    const kept = await keptPart(desk, doc, id);
-    if (!kept) continue;
-    known.add(id);
-    for (const [clip, by] of Object.entries(kept.held)) if (clipIds.has(clip)) held.set(clip, by);
-  }
+// -- Whose a thing is --------------------------------------------------------
+
+/**
+ * The clips that are the person's, each with the change set that made it
+ * theirs: those they made or changed last, and those Claude changed since as
+ * they asked (`taken`). This is the only answer to whose a clip is; everything
+ * that changes the video, or lays it again, asks here.
+ */
+export async function theirClips(desk: Desk, doc: Production): Promise<Map<string, string>> {
   const { taken = {} } = await desk.record();
-  for (const { clip } of clipsOf(doc)) {
-    if (!clipIds.has(clip.id) || clip.provenance.by === "user" || (clip.sceneId !== undefined && known.has(clip.sceneId))) continue;
-    const by = taken[clip.provenance.changeSetId]?.[clip.id];
-    if (by !== undefined) held.set(clip.id, by);
-  }
-  return held;
-}
-
-const linesIn = (doc: Production) => new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
-const lineKey = (id: string) => `line ${id}`;
-
-/** The change set that made each of these lines the person's, also where Claude changed it last, as they asked. */
-export async function theirLines(desk: Desk, doc: Production, lineIds: ReadonlySet<string>): Promise<Map<string, string>> {
-  const { taken = {} } = lineIds.size > 0 ? await desk.record() : {};
   return new Map(
-    [...linesIn(doc).values()].flatMap(({ id, author }) => {
-      const by = !lineIds.has(id) || !author ? undefined : author.by === "user" ? author.changeSetId : taken[author.changeSetId]?.[lineKey(id)];
+    clipsOf(doc).flatMap(({ clip: { id, provenance } }) => {
+      const by = provenance.by === "user" ? provenance.changeSetId : taken[provenance.changeSetId]?.[id];
       return by === undefined ? [] : [[id, by] as const];
     })
   );
 }
 
-/** The clip each half that is new was cut from. */
-function splitsIn(ops: readonly ProductionOp[]): Map<string, string> {
-  const from = new Map<string, string>();
-  for (const op of ops) if (op.op === "splitClip") from.set(op.newClipId, from.get(op.clipId) ?? op.clipId);
-  return from;
+const linesIn = (doc: Production) => new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+const lineKey = (id: string) => `line ${id}`;
+
+/** The lines that are the person's, as `theirClips`. */
+export async function theirLines(desk: Desk, doc: Production): Promise<Map<string, string>> {
+  const { taken = {} } = await desk.record();
+  return new Map(
+    [...linesIn(doc).values()].flatMap(({ id, author }) => {
+      const by = !author ? undefined : author.by === "user" ? author.changeSetId : taken[author.changeSetId]?.[lineKey(id)];
+      return by === undefined ? [] : [[id, by] as const];
+    })
+  );
+}
+
+/** Which new line of a part stands for each of these that went: the one that says most of the same, or else the one in its place while there are as many. */
+function reworded(gone: readonly string[], prior: readonly string[], now: readonly string[], old: ReturnType<typeof linesIn>, after: ReturnType<typeof linesIn>): Map<string, string> {
+  const wordsOf = (text = "") => new Set(text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []);
+  const fresh = new Set(now.filter((id) => !old.has(id)));
+  const out = new Map<string, string>();
+  const pair = (from: string, to: string | undefined) => {
+    if (to === undefined || !fresh.delete(to)) return;
+    out.set(from, to);
+  };
+  for (const id of gone) {
+    const said = wordsOf(old.get(id)?.text);
+    const alike = [...fresh].map((f) => {
+      const says = wordsOf(after.get(f)?.text);
+      return { f, share: [...said].filter((w) => says.has(w)).length / Math.max(1, Math.min(said.size, says.size)) };
+    });
+    pair(id, alike.filter((a) => a.share >= 0.4).sort((a, b) => b.share - a.share)[0]?.f);
+  }
+  if (prior.length === now.length) for (const id of gone) if (!out.has(id)) pair(id, now[prior.indexOf(id)]);
+  return out;
 }
 
 /** So many of Claude's changes of what is a person's are remembered beside those the video is made of now, for an undo to come back to. */
@@ -195,32 +200,28 @@ const TAKEN_KEPT = 200;
 
 /**
  * Keeps whose the things are that this change of Claude's took over: clips and
- * lines of the person's it changed as they asked, which stay theirs. It is kept
- * under the change set that they now name as their own, so an undo needs nothing.
+ * lines of the person's it changed as they asked, or laid again, stay theirs,
+ * and so does each piece of one it cut. It is kept under the change set they
+ * now name as their own, so an undo needs nothing. `released` are those that
+ * went or were replaced: what has their id now is another thing.
  */
-export async function rememberTaken(desk: Desk, before: Production, after: Production, ops: readonly ProductionOp[], changeSetId: string): Promise<void> {
-  const cutFrom = splitsIn(ops);
-  // A clip that was taken out and laid anew is another one under the same name.
-  const anew = new Set(ops.flatMap((op) => (op.op === "removeClip" ? [op.clipId] : [])));
-  const clips = clipsOf(after).flatMap(({ clip }) => (clip.provenance.changeSetId === changeSetId && !anew.has(clip.id) ? [clip.id] : []));
-  const source = (id: string) => cutFrom.get(id) ?? id;
-  const were = new Map(clipsOf(before).map(({ clip }) => [clip.id, clip]));
-  const held = await heldClips(desk, before, new Set(clips.map(source)));
+export async function rememberTaken(desk: Desk, before: Production, after: Production, ops: readonly ProductionOp[], changeSetId: string, released: ReadonlySet<string>): Promise<void> {
+  /** The clip each half that is new was cut from. */
+  const cutFrom = new Map<string, string>();
+  for (const op of ops) if (op.op === "splitClip") cutFrom.set(op.newClipId, cutFrom.get(op.clipId) ?? op.clipId);
+  const clips = await theirClips(desk, before);
   const mine: Record<string, string> = {};
-  for (const id of clips) {
-    const was = were.get(source(id));
-    const by = was?.provenance.by === "user" ? was.provenance.changeSetId : held.get(source(id));
-    if (by !== undefined) mine[id] = by;
+  for (const { clip } of clipsOf(after)) {
+    const by = released.has(clip.id) ? undefined : clips.get(cutFrom.get(clip.id) ?? clip.id);
+    if (by !== undefined && clip.provenance.by !== "user" && clip.provenance.changeSetId === changeSetId) mine[clip.id] = by;
   }
   const [old, now] = [linesIn(before), linesIn(after)];
-  const lines = new Map([...now.values()].flatMap((l) => (l.author?.changeSetId === changeSetId && old.has(l.id) ? [[l.id, l.id]] : [])));
-  // A line of a part that is worded anew is a new one in the place of the old.
+  const lines = await theirLines(desk, before);
+  for (const [id, by] of lines) if (now.get(id)?.author?.changeSetId === changeSetId) mine[lineKey(id)] = by;
   for (const scene of after.storyboard?.scenes ?? []) {
     const prior = before.storyboard?.scenes.find((s) => s.id === scene.id)?.scriptLineIds ?? [];
-    if (prior.length === scene.scriptLineIds.length) scene.scriptLineIds.forEach((id, i) => (!old.has(id) && !now.has(prior[i]) ? lines.set(id, prior[i]) : undefined));
+    for (const [was, is] of reworded(prior.filter((id) => lines.has(id) && !now.has(id)), prior, scene.scriptLineIds, old, now)) mine[lineKey(is)] = lines.get(was)!;
   }
-  const theirs = await theirLines(desk, before, new Set(lines.values()));
-  for (const [id, was] of lines) if (theirs.has(was)) mine[lineKey(id)] = theirs.get(was)!;
   if (Object.keys(mine).length === 0) return;
   const inUse = new Set([...clipsOf(after).map(({ clip }) => clip.provenance.changeSetId), ...[...now.values()].flatMap((l) => l.author?.changeSetId ?? [])]);
   await desk.deps.files.update(desk.productionId, (r) => {
@@ -232,6 +233,7 @@ export async function rememberTaken(desk: Desk, before: Production, after: Produ
 /** What was done to the video's parts on the timeline since they were laid. */
 export async function sinceLaid(desk: Desk, doc: Production): Promise<Map<string, SinceLaid>> {
   const out = new Map<string, SinceLaid>();
+  const theirs = await theirClips(desk, doc);
   for (const { id } of doc.storyboard?.scenes ?? []) {
     const kept = await keptPart(desk, doc, id);
     if (!kept) continue;
@@ -249,9 +251,8 @@ export async function sinceLaid(desk: Desk, doc: Production): Promise<Map<string
         if (!there || start === undefined) return { ...t, now: null };
         const marks = marksOf(there.clip);
         const changed = new Set((Object.keys(marks) as Array<keyof Marks>).filter((k) => marks[k] !== t.marks[k]));
-        return { ...t, now: { ...there, moved: there.clip.start - t.at - start, changed, theirs: there.clip.provenance.by === "user" || kept.held[t.id] !== undefined } };
+        return { ...t, now: { ...there, moved: there.clip.start - t.at - start, changed, theirs: theirs.has(t.id) } };
       }),
-      held: kept.held,
       slot: start === undefined ? null : { start, end: start + kept.frames },
       title: kept.title,
     });
@@ -344,7 +345,9 @@ export function between(clip: NewClip, from: number, to: number, fps: FrameRate)
   };
   const fades = <T extends { fadeInFrames?: number; fadeOutFrames?: number }>(of: T): T => ({ ...of, ...(of.fadeInFrames === undefined ? {} : { fadeInFrames: Math.min(of.fadeInFrames, Math.floor(duration / 2)) }), ...(of.fadeOutFrames === undefined ? {} : { fadeOutFrames: Math.min(of.fadeOutFrames, Math.floor(duration / 2)) }) });
   const inUs = at.source.inUs + framesToSourceSpanUs(from, fps, at.speed);
-  const source = { ...at.source, inUs, outUs: inUs + framesToSourceSpanUs(duration, fps, at.speed) };
+  const outUs = inUs + framesToSourceSpanUs(duration, fps, at.speed);
+  // A piece never ends after what it was cut from, which may be all there is of its media.
+  const source = { ...at.source, inUs, outUs: to > clip.duration ? outUs : Math.min(outUs, at.source.outUs) };
   if (at.kind === "audio") return fades({ ...at, source, gainDb: keys(at.gainDb) });
   return { ...at, source, ...(at.framing ? { framing: stretched(at.framing, clip.duration, duration) ?? at.framing.slice(0, 1).map((k) => ({ ...k, frame: 0 })) } : {}), ...(at.audio ? { audio: fades({ ...at.audio, gainDb: keys(at.audio.gainDb) }) } : {}) };
 }
@@ -390,7 +393,9 @@ export function withChanges(fresh: NewClip, thing: ThingNow, slotStart: number, 
       const { speed: _own, ...rest } = fresh;
       void _own;
       const from = { ...rest, ...(was.speed === undefined ? {} : { speed: was.speed }), start: stands.start, duration: was.duration, source: { ...fresh.source, inUs, outUs: was.source.outUs } } as NewClip;
-      clip = lasting(from, stands.duration, fps, fresh.source.outUs);
+      // What the part says of its sound was for another length: fades and levels are kept within this one.
+      const most = lasting(from, stands.duration, fps, fresh.source.outUs);
+      clip = between(most, 0, most.duration, fps);
       if (clip.duration < stands.duration) lost.push("its end, past which its film is not known to go on");
     } else clip = { ...between(fresh, 0, stands.duration, fps), start: stands.start };
   } else if (cut) lost.push(spoken ? "where it was cut (a pause in the line does that)" : "where it begins or ends");

@@ -261,6 +261,41 @@ describe("stopping and going on", () => {
     expect(claude.requests[1].input).toContain("Go on.");
   });
 
+  it("says that it is the end when the most a video may use is used", async () => {
+    await start([async () => ({ how: "cap", usd: 100 }) as StretchEnd]);
+    await ws.begin({}, { allowanceUsd: 100 });
+    expect((await settled("held")).held?.message).toContain("the most one video may use");
+    await expect(ws.directors.goOn(ID, ORIGIN, { allowanceUsd: 101 })).rejects.toMatchObject({ code: "invalid" });
+  });
+
+  it("tells Claude what paid narration the person allows now, while it works and after it was refused an answer", async () => {
+    const heard: string[] = [];
+    const claude = await start([
+      async ({ call }) => {
+        await ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 700 });
+        heard.push(await call("notes", { text: "One." }), await call("notes", { text: "Two." }));
+        return "WAIT";
+      },
+      async () => ({ how: "refused", code: "paid_usage", usd: null, begun: false }) as StretchEnd,
+      async () => "WAIT",
+      async () => "WAIT",
+    ]);
+    await ws.begin({ task: "help" }, { narrationCharacters: 0 });
+    await ws.directors.say(ID, "Write an opening.", {}, ORIGIN);
+    await settled("waiting");
+    expect(heard[0]).toContain("now allows 700 characters");
+    expect(heard[1]).not.toContain("now allows");
+    await ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 900 });
+    await settled("held");
+    await ws.directors.goOn(ID, ORIGIN);
+    await vi.waitFor(() => expect(claude.requests).toHaveLength(3));
+    await settled("waiting");
+    expect(claude.requests[2].input).toContain("now allows 900 characters");
+    await ws.directors.goOn(ID, ORIGIN);
+    await vi.waitFor(() => expect(claude.requests).toHaveLength(4));
+    expect(claude.requests[3].input).not.toContain("now allows");
+  });
+
   it("goes on by itself when the plan answers again", async () => {
     const claude = await start([async () => ({ how: "plan_limit", usd: 1, until: Date.now() - 120_000 }) as StretchEnd, async () => "WAIT"]);
     await ws.begin();

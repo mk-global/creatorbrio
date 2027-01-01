@@ -14,8 +14,8 @@ export const lengthOf = (doc: Pick<Production, "timeline">): number => Math.max(
 
 const time = (us: number) => `${Math.floor(us / 60_000_000)}:${((us / 1_000_000) % 60).toFixed(2).padStart(5, "0")}`;
 /** What a clip shows or plays, without where it is. */
-export function clipInWords(clip: Clip): string {
-  const by = clip.provenance.by === "user" ? ", made by the person" : "";
+export function clipInWords(clip: Clip, theirs = clip.provenance.by === "user"): string {
+  const by = theirs ? ", made by the person" : "";
   if (clip.kind === "video" || clip.kind === "audio") {
     const heard = clip.kind === "video" ? clip.audio : clip;
     const levels = [...new Set((heard?.gainDb ?? []).map((k) => k.value))];
@@ -48,20 +48,20 @@ export function editTouches(doc: Production, e: PictureEdit, partId: string): bo
 }
 
 /** The parts in order with their times and lines; `id` reads one of them, or the clips of none, in full. */
-export function videoInWords(doc: Production, only?: { part?: string; loose?: boolean }): string {
+export function videoInWords(doc: Production, only?: { part?: string; loose?: boolean } | null, theirs?: { clips: { has(id: string): boolean }; lines: { has(id: string): boolean } }): string {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
   const scenes = doc.storyboard?.scenes ?? [];
   const known = new Set(scenes.map((s) => s.id));
   const out: string[] = [`"${doc.name}", ${seconds(lengthOf(doc), doc)} s, ${doc.format.width}x${doc.format.height} at ${doc.format.fps} fps, revision ${doc.revision}.`];
   const clipLines = (own: ReturnType<typeof clipsOf>) =>
-    [...own].sort((a, b) => a.clip.start - b.clip.start).map(({ track, clip }) => `  ${seconds(clip.start, doc)}-${seconds(clip.start + clip.duration, doc)} (${clip.start}-${clip.start + clip.duration}) [${track.id}] ${clip.id}: ${clipInWords(clip)}`);
+    [...own].sort((a, b) => a.clip.start - b.clip.start).map(({ track, clip }) => `  ${seconds(clip.start, doc)}-${seconds(clip.start + clip.duration, doc)} (${clip.start}-${clip.start + clip.duration}) [${track.id}] ${clip.id}: ${clipInWords(clip, theirs?.clips.has(clip.id))}`);
   for (const scene of scenes) {
     if (only && only.part !== scene.id) continue;
     const span = sceneSpan(doc, scene.id);
     out.push(`\n## ${scene.id}: ${scene.title} (${span ? `${seconds(span.start, doc)}-${seconds(span.end, doc)}` : "nothing laid"})${scene.visual.description ? `\n  For: ${scene.visual.description}` : ""}`);
     for (const id of scene.scriptLineIds) {
       const line = lines.get(id);
-      if (line) out.push(`  ${line.speaker === "narrator" ? "NARRATOR" : "FILM"}: ${line.text}${line.author?.by === "user" ? " [the person's own words]" : ""}`);
+      if (line) out.push(`  ${line.speaker === "narrator" ? "NARRATOR" : "FILM"}: ${line.text}${(theirs ? theirs.lines.has(line.id) : line.author?.by === "user") ? " [the person's own words]" : ""}`);
     }
     if (only) out.push(...clipLines(clipsOf(doc).filter(({ clip }) => clip.sceneId === scene.id)));
   }

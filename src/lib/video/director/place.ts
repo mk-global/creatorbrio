@@ -126,6 +126,8 @@ export interface PlaceOptions {
   replace?: ReadonlySet<string>;
   /** What became of the parts since they were laid, by id. */
   since?: ReadonlyMap<string, SinceLaid>;
+  /** The clips that are the person's (`theirClips`). */
+  theirs?: { has(id: string): boolean };
   /** The part is written whole: what Claude had adjusted on the timeline itself is replaced with it. */
   whole?: boolean;
 }
@@ -148,6 +150,7 @@ const told = (theirs: boolean) => (theirs ? ": tell them" : "");
 /** Makes room on each track, so that no two clips lie over each other: the earlier one ends sooner, or the later begins later, and narration is never cut for anything else. Returns what had no room left. */
 function settle(all: Standing[], fps: FrameRate, notes: string[]): Set<Standing> {
   const out = new Set<Standing>();
+  for (const s of all) if (s.clip.start < 0) s.clip = { ...s.clip, start: 0 };
   for (const track of new Set(all.map((s) => s.track))) {
     let before: Standing | null = null;
     for (const s of all.filter((o) => o.track === track).sort((a, b) => a.clip.start - b.clip.start)) {
@@ -206,7 +209,7 @@ function slotsOf(doc: Production, since: ReadonlyMap<string, SinceLaid> | undefi
  * thing where it is laid now, what they took out stays out, and what Claude
  * adjusted on the timeline is carried over where the same thing is laid again.
  */
-export function placeOps(doc: Production, written: readonly Written[], { after, replace = new Set(), since, whole = false }: PlaceOptions = {}): Placed {
+export function placeOps(doc: Production, written: readonly Written[], { after, replace = new Set(), since, theirs: owned = new Set(), whole = false }: PlaceOptions = {}): Placed {
   const { fps } = doc.format;
   const scenes = doc.storyboard?.scenes ?? [];
   if (after !== undefined && after !== "start" && !scenes.some((s) => s.id === after)) throw new ToolRefusal(`Nothing was changed. There is no part "${after}" to come after; the parts are ${scenes.map((s) => s.id).join(", ") || "none yet"}.`);
@@ -240,10 +243,10 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
   /** The part something that belongs to none stands in, where it goes along with what it stands beside. */
   const standsIn = (clip: Clip) => {
     const i = clip.sceneId === undefined ? places.findIndex(({ was }) => clip.start >= was.start && clip.start < was.end) : -1;
-    return i >= 0 && (clip.provenance.by === "user" || endOf(clip) <= places[i].was.end) ? i : undefined;
+    return i >= 0 && (owned.has(clip.id) || endOf(clip) <= places[i].was.end) ? i : undefined;
   };
   for (const id of replace) {
-    const theirs = own.some(({ clip }) => clip.id === id && (partOf(clip) ?? standsIn(clip)) !== undefined && (clip.provenance.by === "user" || since?.get(clip.sceneId ?? "")?.held[id] !== undefined));
+    const theirs = own.some(({ clip }) => clip.id === id && (partOf(clip) ?? standsIn(clip)) !== undefined && owned.has(id));
     const gone = written.flatMap((w) => since?.get(w.spec.id)?.things ?? []).find((t) => t.gone && t.id === id);
     if (gone?.gone!.by === "person") back.add(gone.gone!.clip);
     if (!theirs && !gone) throw new ToolRefusal(`Nothing was changed. "${id}" is no clip the person made, changed or took out in this part; read_video with the part names them.`);
@@ -294,7 +297,7 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
   const cutUp = new Set<ThingNow>();
   for (const { track, clip } of own) {
     const was = since?.get(clip.sceneId ?? "");
-    const theirs = clip.provenance.by === "user" || was?.held[clip.id] !== undefined;
+    const theirs = owned.has(clip.id);
     const part = partOf(clip);
     const on = part ?? standsIn(clip);
     if (on === undefined) {
@@ -338,8 +341,7 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
   const loose: Array<{ part: number; track: string; clip: NewClip; thing: LaidThing }> = [];
   const voices: Array<{ s: Standing; fresh: number }> = [];
   written.forEach(({ spec, laid }, i) => {
-    const was = since?.get(spec.id);
-    const as: LaidAs = { title: spec.title, frames: laid.frames, things: [], held: {} };
+    const as: LaidAs = { title: spec.title, frames: laid.frames, things: [] };
     laidAs.set(spec.id, as);
     for (const l of laid.clips) {
       const { track, clip: fresh, key, spec: how, of } = l;
@@ -377,7 +379,6 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
       voices.push({ s, fresh: fresh.start + starts[i] });
       as.things.push({ ...thing, id });
     }
-    for (const [id, by] of Object.entries(was?.held ?? {})) if (standing.some((s) => s.was?.id === id && s.was.provenance.by !== "user")) as.held[id] = by;
   });
   // Words are never said over others: where somebody moved a line into another, it is laid where it belongs.
   for (let again = true; again; ) {
@@ -431,8 +432,8 @@ export function placeOps(doc: Production, written: readonly Written[], { after, 
     }
     const was = since?.get(spec.id);
     // A name the person gave the part is theirs.
-    const named = scene && was && scene.title !== was.title && scene.title !== spec.title ? scene.title : null;
-    if (named !== null && was!.title !== spec.title) kept.push(`the part keeps the title the person gave it, "${named}"`);
+    const named = scene && was && scene.title !== was.title ? scene.title : null;
+    if (named !== null && named !== spec.title && was!.title !== spec.title) kept.push(`the part keeps the title the person gave it, "${named}"`);
     const ms = Math.round(framesToMs(laid.frames, fps));
     const plan = { title: named ?? spec.title, scriptLineIds: now.map((n) => n.line.id), durationTargetMs: { min: ms, max: ms }, visual: { mode: "mixed" as const, description: spec.intent || spec.title, layers: [] } };
     if (scene) ops.push({ op: "editScene", sceneId: spec.id, patch: plan });
@@ -454,7 +455,7 @@ export interface Arranged extends Theirs {
 }
 
 /** The video's parts in another order, without those left out, back to back. What lies wholly inside a part's time without belonging to it goes with it; what reaches over several stays where it is, and is named. */
-export function arrangeOps(doc: Production, order: readonly string[], since?: ReadonlyMap<string, SinceLaid>): Arranged {
+export function arrangeOps(doc: Production, order: readonly string[], since?: ReadonlyMap<string, SinceLaid>, owned: { has(id: string): boolean } = new Set()): Arranged {
   const scenes = doc.storyboard?.scenes ?? [];
   const unknown = order.filter((id) => !scenes.some((s) => s.id === id));
   if (unknown.length > 0 || new Set(order).size !== order.length) throw new ToolRefusal(`Nothing was changed. ${unknown.length > 0 ? `There is no part ${unknown.join(", ")}` : "A part is named twice"}; the parts are ${scenes.map((s) => s.id).join(", ")}.`);
@@ -475,7 +476,7 @@ export function arrangeOps(doc: Production, order: readonly string[], since?: Re
   const ids = new Set(scenes.map((s) => s.id));
   for (const { track, clip } of clipsOf(doc)) {
     const part = clip.sceneId !== undefined && ids.has(clip.sceneId) ? clip.sceneId : [...slots].find(([, s]) => clip.start >= s.start && endOf(clip) <= s.end)?.[0];
-    const theirs = clip.provenance.by === "user" || since?.get(clip.sceneId ?? "")?.held[clip.id] !== undefined;
+    const theirs = owned.has(clip.id);
     if (part === undefined) {
       left.push(clip.id);
       standing.push({ track: track.id, clip: bare(clip), was: clip, theirs });

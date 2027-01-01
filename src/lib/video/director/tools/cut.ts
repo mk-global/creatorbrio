@@ -22,7 +22,7 @@ import { Desk } from "../desk";
 import { readPart, type PartSpec } from "../parts";
 import { clock, isRecord, Reading, ToolRefusal, type Fields } from "../read";
 import { arrangeOps, placeOps, tracksFor, type Arranged, type Placed } from "../place";
-import { rememberAdjusted, rememberedPart, rememberPart, sinceLaid } from "../remember";
+import { rememberAdjusted, rememberedPart, rememberPart, sinceLaid, theirClips, theirLines } from "../remember";
 import { ChangedMeanwhile, partState, prepare, type Written } from "../write";
 import { TIMELINE_OPS } from "./help";
 import { ASKED, bounded, inputOf, said, words, type Tool } from "./tool";
@@ -46,11 +46,12 @@ const readVideo: Tool = {
       if (!found) throw new ToolRefusal(`There is no clip "${clipId}".`);
       return `On ${found.track.id}:\n${JSON.stringify(found.clip)}`;
     }
-    if (!part) return bounded(videoInWords(doc, loose ? { loose: true } : undefined).split("\n"), () => "More follows; read a part at a time.");
+    const theirs = { clips: await theirClips(desk, doc), lines: await theirLines(desk, doc) };
+    if (!part) return bounded(videoInWords(doc, loose ? { loose: true } : null, theirs).split("\n"), () => "More follows; read a part at a time.");
     if (!doc.storyboard?.scenes.some((s) => s.id === part)) throw new ToolRefusal(`There is no part "${part}".`);
     const written = await rememberedPart(desk, doc, part);
     const as = written ? `WRITTEN AS${written.changed ? " (the timeline was changed since: the clips above are what is true)" : ""}\n${JSON.stringify(written.input)}` : "It was made or changed by hand, so there are no beats to show; the clips below are what it is.";
-    return `${videoInWords(doc, { part })}\n\n${as}`;
+    return `${videoInWords(doc, { part }, theirs)}\n\n${as}`;
   },
 };
 
@@ -77,10 +78,10 @@ export async function layParts(desk: Desk, summary: string, written: readonly Wr
   const build = async (doc: Production): Promise<ProductionOp[]> => {
     const moved = written.find((w) => partState(doc, w.spec.id) !== w.seen);
     if (moved) throw new ChangedMeanwhile(`Nothing was changed. The part "${moved.spec.id}" was changed by somebody else while you wrote it. See it with read_video, and make your change to what is there now.`);
-    placed = placeOps(doc, written, { ...(options.after !== undefined ? { after: options.after } : {}), replace, since: await sinceLaid(desk, doc), whole: options.whole ?? false });
+    placed = placeOps(doc, written, { ...(options.after !== undefined ? { after: options.after } : {}), replace, since: await sinceLaid(desk, doc), theirs: await theirClips(desk, doc), whole: options.whole ?? false });
     return placed.ops;
   };
-  const after = await desk.edit(summary, build, { moves: true, theirs: () => new Set([...(placed?.again ?? []), ...(placed?.went ?? [])]), back: () => placed?.back ?? new Set(), ...(options.asked !== undefined ? { asked: options.asked } : {}) });
+  const after = await desk.edit(summary, build, { moves: true, theirs: () => new Set([...(placed?.again ?? []), ...(placed?.went ?? [])]), back: () => placed?.back ?? new Set(), released: () => new Set([...replace, ...(placed?.went ?? [])]), ...(options.asked !== undefined ? { asked: options.asked } : {}) });
   for (const [i, w] of written.entries()) await rememberPart(desk, after, w.spec.id, inputs[i], placed!.laidAs.get(w.spec.id)!);
   return report(after, written, placed!);
 }
@@ -212,7 +213,7 @@ const arrangeParts: Tool = {
     const why = r.text(args, "why", "the request", 160, false);
     r.done();
     let made: Arranged | null = null;
-    const arranged = async (d: Production) => (made = arrangeOps(d, parts, await sinceLaid(desk, d))).ops;
+    const arranged = async (d: Production) => (made = arrangeOps(d, parts, await sinceLaid(desk, d), await theirClips(desk, d))).ops;
     const doc = await desk.edit(why || "Rearranged the parts", arranged, { moves: true, theirs: () => new Set([...(made?.again ?? []), ...(made?.went ?? [])]), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
     const { left, kept } = made!;
     return `${videoInWords(doc)}${kept.map((k) => `\nNote: ${k}.`).join("")}${left.length > 0 ? `\n\nThese reach over more than one part and were left where they were: ${left.join(", ")}.` : ""}`;
@@ -397,7 +398,7 @@ const editTimeline: Tool = {
     const { named, listed } = await withMedia(desk, ops as Fields[]);
     let before: Production | null = null;
     const doc = await desk.edit(why, (d) => ((before = d), [...listed.flatMap(({ record, role }) => desk.listing(d, record, role, record.kind === "video" ? Desk.title(record) : record.originalName)), ...named]), typeof args.they_asked === "string" ? { asked: args.they_asked } : {});
-    await rememberAdjusted(desk, before!, doc, named);
+    await rememberAdjusted(desk, before!, doc);
     return `Done. The video is ${secs(lengthOf(doc), doc)} s, revision ${doc.revision}.`;
   },
 };
