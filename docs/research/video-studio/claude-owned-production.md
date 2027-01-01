@@ -107,6 +107,12 @@ It also asked whether the CLI's own limit counts a resumed session from its begi
 Measured with CLI 2.1.358 in four calls without tools, for US$0.01: the cost it reports goes on counting, and the limit does not.
 A stretch given a third of what the session had used went through, and one given less than it needed itself was stopped.
 
+Last, the browser tests were run again with a real browser, because a run without one had skipped them, and every screen was looked at from 1440 down to 390 pixels wide.
+That found what no reading had.
+The conversation with Claude waited for an answer about automatic production, and did not appear when that answer failed.
+A turn that ended without a word said nothing to the person who was waiting.
+And a video that had used its allowance told them to press a button that was off.
+
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
 And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
