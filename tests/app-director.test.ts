@@ -225,6 +225,24 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     await until("its turn to end", async () => !(await director(id)).working);
   });
 
+  it("leads to the allowance when it is used up, and goes on once it is given more", { timeout: 120_000 }, async () => {
+    await rm(path.join(dir, "started.jsonl"), { force: true });
+    await script([{ calls: [["write_part", part("one", "One", 1, "First")]], text: "", usd: 1.2 }, { calls: [["write_part", part("two", "Two", 9, "Second")]], text: "Both are there. Shall I end it here?", usd: 1.3 }]);
+    const { productionId: id } = await api<{ productionId: string }>("/api/video/director", { instruction: "Two parts.", format: "youtube", collectionId: "signal-shorts", mediaIds: [film], narration: false, budgetUsd: 1 });
+    await until("its allowance to be used up", async () => (await director(id)).held?.code === "allowance");
+    await page.setViewport({ width: 390, height: 844 });
+    await page.goto(`${app.url}/studio?production=${id}`, { waitUntil: "networkidle0" });
+    await says("Allow it more to go on.");
+    await press("Continue");
+    await page.waitForFunction(() => document.activeElement?.matches("[data-allowance]") && document.activeElement.getBoundingClientRect().bottom < innerHeight, { timeout: 30_000 });
+    await page.keyboard.type("3");
+    await page.keyboard.press("Enter");
+    await says("Shall I end it here?");
+    await until("its turn to end", async () => !(await director(id)).working);
+    expect((await director(id)).spent.allowanceUsd).toBe(3);
+    await page.setViewport({ width: 1440, height: 900 });
+  });
+
   it("helps with a video made by hand once it is asked", { timeout: 120_000 }, async () => {
     await rm(path.join(dir, "started.jsonl"), { force: true });
     await script([{ calls: [["write_part", { part: { id: "card", title: "Opening", beats: [{ card: "Mine", subtitle: "By hand", seconds: 3 }] } }]], text: "There is an opening card now.", usd: 1 }]);

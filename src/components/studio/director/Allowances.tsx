@@ -41,7 +41,7 @@ export function Allowances({ view, disabled, onContinue }: { view: DirectorView;
       <div className="flex flex-wrap items-end gap-3">
         <div>
           <label htmlFor={`${id}-usd`} className="mb-1 block text-xs font-semibold">Claude may use (USD)</label>
-          <input id={`${id}-usd`} className="field num w-28" inputMode="decimal" autoComplete="off" placeholder={String(more)} value={usd} onChange={(e) => setUsd(e.target.value)} />
+          <input id={`${id}-usd`} data-allowance className="field num w-28" inputMode="decimal" autoComplete="off" placeholder={String(more)} value={usd} onChange={(e) => setUsd(e.target.value)} />
         </div>
         {view.narration && (
           <div>

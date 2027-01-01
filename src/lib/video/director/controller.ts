@@ -42,7 +42,7 @@ const HELD: Record<HeldCode, string> = {
   paid_usage: "Your Claude plan is at or near its limit, and what follows would be paid extra usage, which CreatorBrio never uses. Continue when the plan has reset, or turn extra usage off in your claude.ai settings.",
   no_subscription: "Claude Code is not signed in with a Claude plan on this computer. Sign in, then continue.",
   unavailable: "Claude Code could not be asked on this computer. Check that it is installed and signed in, then continue.",
-  allowance: "This video has used what it may use of your Claude plan. Everything made so far is here. Continue to allow it more.",
+  allowance: "This video has used what it may use of your Claude plan. Everything made so far is here. Allow it more to go on.",
   repeating: "Claude was going round in circles, so the work was stopped. Say what you would like, or continue.",
   failed: "Claude could not be reached several times. Everything made so far is here. Continue to try again.",
   interrupted: "CreatorBrio was closed while Claude worked. Everything made so far is here. Continue when you like.",

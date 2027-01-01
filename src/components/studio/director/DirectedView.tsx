@@ -28,12 +28,13 @@ export function DirectedView({ productionId, onHome, onOpenEditor }: { productio
   const production = state.view?.production ?? null;
   const view = read.status === "ready" ? read.view : null;
   const scroll = useRef<HTMLDivElement>(null);
-  const foot = useRef<HTMLDivElement>(null);
-  // Follows what is new only while the person is at the end, so reading what was said before is never interrupted.
+  const page = useRef<HTMLDivElement>(null);
+  // Follows what is new only while the person is at the end, so reading what was said before is never interrupted, and
+  // only within the conversation: on a narrow page somebody may be watching the video below it.
   const atEnd = useRef(true);
   const newest = `${view?.messages.length}|${view?.activity.at(-1)?.at}`;
   useEffect(() => {
-    if (atEnd.current) foot.current?.scrollIntoView({ block: "end" });
+    if (atEnd.current) scroll.current?.scrollTo({ top: scroll.current.scrollHeight });
   }, [newest]);
 
   if (!production || !view) {
@@ -58,10 +59,18 @@ export function DirectedView({ productionId, onHome, onOpenEditor }: { productio
   }
 
   const control = directedControl(view);
+  // Going on takes an amount first: Continue leads to where it is given, which a narrow page has further down.
+  const toAllowance = () => {
+    const field = page.current?.querySelector<HTMLInputElement>("[data-allowance]");
+    const part = field?.closest("details");
+    if (part) part.open = true;
+    field?.focus();
+    field?.scrollIntoView({ block: "center" });
+  };
   const line = directedLine(view);
   const final = !view.working && view.whole && !view.whole.draft && view.whole.revision === view.revision ? view.whole : null;
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div ref={page} className="flex min-h-0 flex-1 flex-col">
       <div className="flex min-h-14 shrink-0 flex-wrap items-center gap-3 border-b border-rule bg-sheet px-4 py-2 sm:px-6">
         <button type="button" onClick={onHome} className="btn btn-ghost btn-sm -ml-2 gap-1.5 text-graphite">
           <ArrowLeft className="size-4" aria-hidden />
@@ -69,7 +78,7 @@ export function DirectedView({ productionId, onHome, onOpenEditor }: { productio
         </button>
         <span className="ml-auto flex flex-wrap items-center gap-2">
           {control && (
-            <button type="button" className="btn btn-quiet btn-sm" disabled={sending || view.held?.code === "allowance"} onClick={() => void work({ action: control })}>
+            <button type="button" className="btn btn-quiet btn-sm" disabled={sending} onClick={() => (view.held?.code === "allowance" ? toAllowance() : void work({ action: control }))}>
               {control === "stop" ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
               {control === "stop" ? "Stop" : "Continue"}
             </button>
@@ -117,7 +126,6 @@ export function DirectedView({ productionId, onHome, onOpenEditor }: { productio
                 </details>
               )}
               <Conversation view={view} />
-              <div ref={foot} />
             </div>
             <div className="shrink-0 border-t border-rule pt-3">
               <Composer placeholder={view.working ? "Write at any time; Claude reads it at its next step…" : "Say what you would change, or what to do next…"} disabled={sending} problem={problem} onSend={(text) => say(text)} />
