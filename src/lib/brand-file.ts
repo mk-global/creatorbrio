@@ -41,7 +41,7 @@ const HELP = [
   `narration: engine is ${NARRATION_ENGINES.join(" or ")}; voiceId is the engine's own id for the voice; pronunciations maps one word to how it is said, like "Nguyen": "win".`,
   `narration.direction: rate 0.8 to 1.25; energy calm, neutral or energetic; tone ${NARRATION_TONES.join(", ")}; pitchShift -12 to 12 semitones.`,
   `playbook: each text at most ${PLAYBOOK_LIMITS.text} characters, examples ${PLAYBOOK_LIMITS.examples}. mix: whole seconds of a ${MIX_SECONDS}-second video, the rest is narration. mix.pictures: whole percents that add up to 100, all five or none; dialogue is the film with its own words, moving the film with the sound off, stills held frames of it, graphics original cards and drawings, other any other original or licensed pictures. graphics, for the motion graphics chosen for a video: energy ${GRAPHIC_ENERGIES.join(", ")}; pace ${GRAPHIC_PACES.join(", ")}; size ${GRAPHIC_SIZES.join(", ")}; each of kinds never or allowed. lessons: at most ${PLAYBOOK_LIMITS.lessons} of { "text": at most ${PLAYBOOK_LIMITS.lesson} characters, "example": at most ${PLAYBOOK_LIMITS.example} }.`,
-  `thumbnails: direction, at most ${THUMBNAIL_LIMITS.direction} characters, says what makes a thumbnail recognisably this channel's. prefer and avoid: patterns of the Thumbnail Library as { "id", "name" }; an id belongs to one CreatorBrio.`,
+  `thumbnails: direction, at most ${THUMBNAIL_LIMITS.direction} characters, says what makes a thumbnail recognisably this channel's. prefer and avoid: patterns of the Thumbnail Library as { "id", "name" }; an id belongs to one CreatorBrio. kept: at most ${THUMBNAIL_LIMITS.kept} decisions its next thumbnails follow. automatic: true prepares concepts by itself when a video of the brand is finished.`,
 ];
 
 /** The file of a brand, as the object it holds. */
@@ -82,6 +82,8 @@ export function brandFile({ name, colors, fonts, customFonts, logoPath, styleKey
         direction: thumbnails?.direction ?? "",
         prefer: (thumbnails?.prefer ?? []).map((p) => ({ id: p.id, name: p.name }) satisfies Every<BrandPattern>),
         avoid: (thumbnails?.avoid ?? []).map((p) => ({ id: p.id, name: p.name }) satisfies Every<BrandPattern>),
+        kept: thumbnails?.kept ?? [],
+        automatic: thumbnails?.automatic ?? false,
       } satisfies Every<BrandThumbnails>,
     } satisfies Every<BrandSettings>),
   };

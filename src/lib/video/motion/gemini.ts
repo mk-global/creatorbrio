@@ -37,6 +37,8 @@ export interface Watch {
   stretch?: { startUs: number; endUs: number };
   perSecond: number;
   detail: "high" | "medium";
+  /** It also hears the video; without it only the pictures are looked at. */
+  hears?: boolean;
   signal: AbortSignal;
   /** Told of every request that is sent. */
   sent?(): void;
@@ -164,7 +166,7 @@ const pause = (ms: number, signal: AbortSignal): Promise<void> =>
 const seconds = (us: number) => `${(us / 1e6).toFixed(3)}s`;
 
 export function geminiWatcher(options: { env?: Readonly<Record<string, string | undefined>>; send?: Send; pause?: typeof pause } = {}): Watcher {
-  return async ({ system, schema, input, videoId, stretch, perSecond, detail, signal, sent, waiting }) => {
+  return async ({ system, schema, input, videoId, stretch, perSecond, detail, hears, signal, sent, waiting }) => {
     const key = keyOf(options.env ?? process.env);
     if (!key) throw new WatchFailure("watch_not_set_up");
     const body = JSON.stringify({
@@ -176,7 +178,7 @@ export function geminiWatcher(options: { env?: Readonly<Record<string, string | 
             {
               fileData: { mimeType: "video/*", fileUri: addressOf(videoId) },
               mediaProcessing: "STATIC",
-              videoMetadata: { ...(stretch ? { startOffset: seconds(stretch.startUs), endOffset: seconds(stretch.endUs) } : {}), fps: perSecond, contentLayers: ["FRAMES"] },
+              videoMetadata: { ...(stretch ? { startOffset: seconds(stretch.startUs), endOffset: seconds(stretch.endUs) } : {}), fps: perSecond, contentLayers: hears ? ["FRAMES", "AUDIO"] : ["FRAMES"] },
             },
             { text: input },
           ],

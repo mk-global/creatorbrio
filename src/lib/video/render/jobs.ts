@@ -157,6 +157,7 @@ export class RenderJobs {
   private readonly backoff: (attempt: number) => number;
   private readonly progressIntervalMs: number;
   private readonly log: (event: string, fields: Record<string, unknown>) => void;
+  private readonly onExported: (productionId: string) => void;
   private readonly queue: { productionId: string; renderId: string }[] = [];
   /** The controller of the render this process is working on, by render id, from its claim to its last write. */
   private readonly active = new Map<string, AbortController>();
@@ -177,6 +178,7 @@ export class RenderJobs {
     this.backoff = options.backoff ?? ((attempt) => 2000 * 2 ** (attempt - 2));
     this.progressIntervalMs = options.progressIntervalMs ?? 1000;
     this.log = options.log ?? ((event, fields) => console.info(`[video render] ${event}`, fields));
+    this.onExported = options.onExported ?? (() => undefined);
   }
 
   private iso(): string {
@@ -691,6 +693,7 @@ export class RenderJobs {
         await this.write(this.event(job, "succeeded", { attempt: job.attempts }));
         this.active.delete(job.renderId);
         this.log("render_succeeded", ids);
+        if (!job.draft) this.onExported(job.productionId);
         return "done";
       }
       outcome = { ok: false, failure: { failureClass: "permanent", code: "verification_failed", message: `the exported file failed these checks: ${failedChecks.join(", ")}` } };

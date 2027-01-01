@@ -118,6 +118,8 @@ export interface RenderJobsOptions {
   backoff?: (attempt: number) => number;
   progressIntervalMs?: number;
   log?: (event: string, fields: Record<string, unknown>) => void;
+  /** Told of every finished export, never of a draft; what it does is its own and cannot hold a render up. */
+  onExported?: (productionId: string) => void;
 }
 
 export type CancelResult = { ok: true; job: RenderJob; pending: boolean } | { ok: false; code: "not_found" | "not_cancellable"; job?: RenderJob };

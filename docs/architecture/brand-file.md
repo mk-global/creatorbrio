@@ -59,6 +59,8 @@ For a starter that already tells stories, choose **Fill the gaps with the commen
 | `playbook.lessons` | At most 30 of `{ "text", "example" }`, at most 400 and 600 characters. |
 | `thumbnails.direction` | What makes a thumbnail recognisably this brand's, at most 1,000 characters. |
 | `thumbnails.prefer`, `thumbnails.avoid` | At most 60 each of `{ "id", "name" }`: patterns of the [Thumbnail Library](video-thumbnail-library.md). An id belongs to one CreatorBrio; on another the name still says what was meant. |
+| `thumbnails.kept` | At most 20 texts of at most 240 characters: what was decided while [making thumbnails](video-thumbnail-making.md) and kept for the next ones. |
+| `thumbnails.automatic` | `true` when thumbnails and titles are prepared by themselves once a video of the brand is finished. |
 
 What each part of the playbook is for is in [video-playbook.md](video-playbook.md).
 
@@ -175,7 +177,11 @@ CreatorBrio stores custom fonts with the brand but does not use them in designs 
         "name": "Two rival verdicts, pick one"
       }
     ],
-    "avoid": []
+    "avoid": [],
+    "kept": [
+      "Words stay on the left."
+    ],
+    "automatic": false
   }
 }
 ```

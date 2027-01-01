@@ -7,7 +7,7 @@ import { mkdir, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import sharp from "sharp";
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { PUT as PUT_BRAND } from "@/app/api/brands/[id]/route";
 import { createBrand, getBrandById } from "@/lib/brand";
@@ -15,12 +15,13 @@ import { pickBrandThumbnails, withPattern } from "@/lib/brand-thumbnails";
 import { wantedOf } from "@/lib/video/thumbnails/address";
 import { answerWith } from "@/lib/video/thumbnails/api";
 import { ask, type Answer } from "@/lib/video/thumbnails/ask";
+import { begun, edited, keepInViewing, momentName, viewing, viewingId } from "@/lib/video/thumbnails/inside/viewings";
 import { Learner } from "@/lib/video/thumbnails/learn";
+import { checkPicture } from "@/lib/video/thumbnails/local";
 import { combinedWith, matching, NO_FILTER, ranked, waysOf } from "@/lib/video/thumbnails/search";
 import { all, change } from "@/lib/video/thumbnails/store";
-import { begin, readableOn, readTemplate, within } from "@/lib/video/thumbnails/templates";
-import type { Pattern, Source, Template, ThumbnailLibraryView } from "@/lib/video/thumbnails/types";
-import { effortOf, outcomeOf } from "@/lib/video/studio/thumbnails";
+import type { Pattern, Source, ThumbnailLibraryView } from "@/lib/video/thumbnails/types";
+import { effortOf, outcomeOf, pictureOf } from "@/lib/video/studio/thumbnails";
 import { address, claudeStandIn, drawn, wordsOf, youtubeStandIn, type ClaudeStandIn, type YouTubeStandIn } from "./helpers/thumbnail-stand-ins";
 import { STUDIO_ORIGIN } from "./helpers/studio-routes";
 
@@ -33,9 +34,9 @@ const load = {
   picture: () => import("@/app/api/video/thumbnails/pictures/[id]/route"),
   reference: () => import("@/app/api/video/thumbnails/references/[id]/route"),
   pattern: () => import("@/app/api/video/thumbnails/patterns/[id]/route"),
+  lesson: () => import("@/app/api/video/thumbnails/lessons/[id]/route"),
+  moment: () => import("@/app/api/video/thumbnails/moments/[id]/route"),
   ask: () => import("@/app/api/video/thumbnails/ask/route"),
-  templates: () => import("@/app/api/video/thumbnails/templates/route"),
-  template: () => import("@/app/api/video/thumbnails/templates/[id]/route"),
 } as const;
 
 let workdir: string;
@@ -72,6 +73,10 @@ beforeEach(async () => {
   learner = (globalThis as { __creatorbrioThumbnails?: Learner }).__creatorbrioThumbnails = new Learner({ caller: claude.call });
   answerWith(claude.call);
 });
+// Nothing is left learning when the next test takes the data away.
+afterEach(async () => {
+  await learner.idle();
+});
 afterAll(async () => {
   answerWith(null);
   delete (globalThis as { __creatorbrioThumbnails?: Learner }).__creatorbrioThumbnails;
@@ -84,14 +89,14 @@ afterAll(async () => {
 
 describe("who may use it", () => {
   it("is the person on this app's own page, for every route", async () => {
-    const routes: [keyof typeof load, string][] = [["library", "GET"], ["sources", "GET"], ["sources", "POST"], ["source", "POST"], ["source", "DELETE"], ["pictures", "POST"], ["picture", "GET"], ["reference", "PUT"], ["reference", "POST"], ["reference", "DELETE"], ["pattern", "PUT"], ["pattern", "POST"], ["pattern", "DELETE"], ["ask", "POST"], ["templates", "POST"], ["template", "PUT"], ["template", "DELETE"]];
+    const routes: [keyof typeof load, string][] = [["library", "GET"], ["sources", "GET"], ["sources", "POST"], ["source", "POST"], ["source", "DELETE"], ["pictures", "POST"], ["picture", "GET"], ["reference", "PUT"], ["reference", "POST"], ["reference", "DELETE"], ["pattern", "PUT"], ["pattern", "POST"], ["pattern", "DELETE"], ["lesson", "PUT"], ["lesson", "DELETE"], ["moment", "GET"], ["ask", "POST"]];
     const { apiContext } = await import("@/lib/video/production/api/handlers");
     const agent = { authorization: `Bearer ${apiContext().authority.mintRunToken("prod-any", "run-any")}` };
     for (const [route, method] of routes) {
       expect((await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers: agent })).status, `${method} ${route} by an agent`).toBe(403);
       for (const headers of [{ "sec-fetch-site": "cross-site" }, { "x-creatorbrio-request": "" }, { authorization: "Bearer not-a-run" }, { host: "evil.example" }] as Record<string, string>[]) {
         const { status } = await call(route, method, { id: "ref-00000000-0000-0000-0000-000000000000", body: method === "GET" ? undefined : {}, headers });
-        if (route === "picture" && "x-creatorbrio-request" in headers) continue;
+        if ((route === "picture" || route === "moment") && "x-creatorbrio-request" in headers) continue;
         expect([401, 403], `${method} ${route} ${JSON.stringify(headers)}`).toContain(status);
       }
     }
@@ -149,6 +154,16 @@ describe("what to learn from", () => {
     expect((await call<{ error: { code: string } }>("pictures", "POST", { raw: Buffer.from("no"), headers: { "content-type": "image/jpeg" } })).body.error.code).toBe("not_a_picture");
   });
 
+  it("opens only the kinds of picture the page offers, whatever one calls itself, and TIFF only from a folder", async () => {
+    const markup = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#c33"/></svg>');
+    const tiff = await sharp(await drawn(4)).tiff().toBuffer();
+    const add = async (raw: Buffer) => (await call<{ error?: { code: string } }>("pictures", "POST", { raw, headers: { "content-type": "image/jpeg" } })).body.error?.code ?? "taken";
+    expect([await add(markup), await add(tiff)]).toEqual(["not_a_picture", "not_a_picture"]);
+    for (const [n, kind] of (["png", "webp", "gif", "avif"] as const).entries()) expect(await add(await sharp(await drawn(5 + n)).toFormat(kind).toBuffer())).toBe("taken");
+    await expect(checkPicture(markup)).rejects.toThrow("not a JPEG");
+    await expect(checkPicture(tiff)).resolves.toBe(tiff);
+  });
+
   it("forgets a collection and keeps what was learned from it", async () => {
     const { id } = await learn({ kind: "videos", addresses: [address(1), address(2)] });
     expect((await call("source", "DELETE", { id })).status).toBe(200);
@@ -196,6 +211,23 @@ describe("what the person makes of it", () => {
     expect((await getBrandById(brand.id))!.thumbnails).toBeUndefined();
   });
 
+  it("changes what a brand prefers and leaves the rest of its thumbnail settings", async () => {
+    const { patterns: [a, b] } = await four();
+    const rest = { direction: "Calm and plain.", kept: ["No arrows."], automatic: true as const };
+    const { id } = await createBrand({ name: "A Channel", thumbnails: rest });
+    const its = async () => (await getBrandById(id))!.thumbnails;
+    const set = (pattern: Pattern, as: string | null) => call("pattern", "PUT", { id: pattern.id, body: { brand: { brandId: id, as } } });
+    const named = (p: Pattern) => [{ id: p.id, name: p.name }];
+    await set(a, "prefer");
+    expect(await its()).toEqual({ ...rest, prefer: named(a) });
+    await set(a, "avoid");
+    expect(await its()).toEqual({ ...rest, avoid: named(a) });
+    expect((await call("pattern", "POST", { id: a.id, body: { action: "merge", into: b.id } })).status).toBe(200);
+    expect(await its()).toEqual({ ...rest, avoid: named(b) });
+    await set(b, null);
+    expect(await its()).toEqual(rest);
+  });
+
   it("refuses one pattern too many for a brand, which could not be saved any more", async () => {
     const { patterns: [a, b] } = await four();
     const full = Array.from({ length: 60 }, (_, i) => ({ id: `pat-${i}`, name: `Pattern ${i}` }));
@@ -223,7 +255,7 @@ describe("what the person makes of it", () => {
     const brand = await createBrand({ name: "A Channel" });
     await call("pattern", "PUT", { id: patterns[1].id, body: { brand: { brandId: brand.id, as: "avoid" } } });
     const { body } = await call<{ answer: Answer }>("ask", "POST", { body: { request: "very little text", brandId: brand.id } });
-    expect(body.answer).toEqual({ patterns: [{ id: patterns[0].id, why: "It fits." }], references: [{ id: references[0].id, why: "It shows it." }], note: "" });
+    expect(body.answer).toEqual({ patterns: [{ id: patterns[0].id, why: "It fits." }], references: [{ id: references[0].id, why: "It shows it." }], lessons: [], note: "" });
     const told = wordsOf(claude.calls.at(-1)!.call);
     expect(told).toContain("THE CHANNEL IT IS FOR: A Channel");
     expect(told).toContain(`Avoids: ${patterns[1].name}`);
@@ -272,31 +304,6 @@ it("says how a pattern is staged and what it is combined with, more than once", 
   expect(combinedWith("p", shown)).toEqual([{ patternId: "a", count: 2 }]);
 });
 
-describe("templates", () => {
-  it("begin from a pattern's layout in the brand's colours, are changed, and refuse what cannot be drawn", async () => {
-    await learn({ kind: "videos", addresses: [address(1), address(2), address(3)] });
-    const pattern = (await library()).patterns.find((p) => p.make)!;
-    const brand = await createBrand({ name: "A Channel" });
-    const { status, body } = await call<{ template: Template }>("templates", "POST", { body: { patternId: pattern.id, brandId: brand.id } });
-    expect(status).toBe(201);
-    expect(body.template).toMatchObject({ name: pattern.name, patternId: pattern.id, font: brand.fonts.heading, colours: { ground: brand.colors.background, accent: brand.colors.accent }, parts: [{ role: "headline", text: "Your words", picture: null }] });
-    const { id, name, colours, font, parts } = body.template;
-    const changed = { name, colours, font, parts: [{ ...parts[0], x: 95, w: 60, text: "Two words" }] };
-    expect((await call<{ template: Template }>("template", "PUT", { id, body: changed })).body.template.parts[0]).toMatchObject({ x: 40, w: 60, text: "Two words" });
-    for (const bad of [{ name: " " }, { colours: { ...colours, ink: "red" } }, { font: "x; } body {" }, { parts: [{ ...parts[0], role: "script" }] }, { parts: [{ ...parts[0], role: "subject", picture: { mediaId: "../x" } }] }, { parts: [parts[0], parts[0]] }]) expect((await call("template", "PUT", { id, body: { ...changed, ...bad } })).status).toBe(400);
-    expect((await call("template", "DELETE", { id })).status).toBe(200);
-    expect((await library()).templates).toEqual([]);
-  });
-
-  it("have something to begin with without a pattern, and words that can be read on their ground", () => {
-    const empty = begin(null, null);
-    expect(empty.parts.map((p) => p.role)).toEqual(["subject", "headline"]);
-    expect(readTemplate(empty)).toMatchObject({ name: "New template" });
-    expect([readableOn("#ffffff"), readableOn("#101010")]).toEqual(["#14161a", "#ffffff"]);
-    expect(within({ x: -5, y: 99, w: 1, h: 200 })).toEqual({ x: 0, y: 0, w: 4, h: 100 });
-  });
-});
-
 describe("what a brand wants of its thumbnails", () => {
   const put = (id: string, body: unknown) => PUT_BRAND(new Request(`${STUDIO_ORIGIN}/api/brands/${id}`, { method: "PUT", headers: { host: "127.0.0.1:3000", "content-type": "application/json", origin: STUDIO_ORIGIN }, body: JSON.stringify(body) }), { params: Promise.resolve({ id }) });
 
@@ -328,4 +335,109 @@ it("says of a collection what it gave, and nothing it did not", async () => {
   const odd = { ...source, unstudied: 2, usage: { ...source.usage, outside: 1 } };
   expect(outcomeOf(odd)).toBe("3 references · 2 new ideas and patterns · 2 could not be studied");
   expect(effortOf(odd)).toMatch(/One was stopped because it did not run on your plan alone, which may have cost a little\.$/);
+});
+
+describe("what a video taught (#613)", () => {
+  const VIEWED = viewingId("a file");
+  const seed = async (known: string | null = null) => {
+    const moment = await sharp({ create: { width: 360, height: 640, channels: 3, background: "#203040" } }).composite([{ input: await drawn(8, { width: 320, height: 180 }), left: 20, top: 100 }]).jpeg().toBuffer();
+    await begun(VIEWED, { name: "lesson.mp4", videoId: null, durationUs: 9e6 });
+    await keepInViewing(VIEWED, "1", await drawn(8, { width: 200, height: 112 }));
+    await keepInViewing(VIEWED, momentName(2e6), moment);
+    await edited(VIEWED, (v) => Object.assign(v, {
+      heard: "speech", said: [], complete: true,
+      examples: [{ n: 1, what: "Coloured blocks", as: "example", set: null, atUs: 2e6, fromUs: 2e6, untilUs: 3e6, box: [10, 10, 60, 20], covered: "", sure: false, title: null, channel: null, says: "", known }],
+      lessons: [{ n: 1, text: "Show one thing.", basis: "claimed", performance: false, applies: "", atUs: 2e6, examples: [1], patterns: [], technique: "" }],
+    }));
+    const { id } = await learner.start({ kind: "video_file", name: "lesson.mp4", request: "", viewing: VIEWED, limit: 9 });
+    await learner.idle();
+    return id;
+  };
+
+  it("is put right, removed, and asked about again without coming back", async () => {
+    const id = await seed();
+    const { references, lessons } = await library();
+    expect(lessons).toMatchObject([{ text: "Show one thing.", examples: [{ referenceId: references[0].id }] }]);
+    expect(lessons[0]).not.toHaveProperty("unplaced");
+    expect((await call("lesson", "PUT", { id: lessons[0].id, body: { text: "Show one thing only.", applies: "Shorts" } })).status).toBe(200);
+    expect((await call("lesson", "PUT", { id: lessons[0].id, body: { text: "" } })).status).toBe(400);
+    expect((await call("lesson", "PUT", { id: lessons[0].id, body: { basis: "seen" } })).status).toBe(400);
+    expect((await call("lesson", "PUT", { id: lessons[0].id, body: { patterns: ["pat-none"] } })).status).toBe(400);
+    expect((await library()).lessons[0]).toMatchObject({ text: "Show one thing only.", applies: "Shorts", corrected: ["text", "applies"] });
+    // Asked again, the person's words stay.
+    expect((await call("source", "POST", { id, body: { action: "ask", wish: "Everything" } })).status).toBe(200);
+    await learner.idle();
+    expect((await library()).lessons).toMatchObject([{ text: "Show one thing only." }]);
+    expect((await call("lesson", "DELETE", { id: lessons[0].id })).status).toBe(200);
+    await call("source", "POST", { id, body: { action: "ask", wish: "Everything" } });
+    await learner.idle();
+    expect((await library()).lessons).toEqual([]);
+    expect((await call("lesson", "DELETE", { id: lessons[0].id })).status).toBe(404);
+  });
+
+  it.each([["reference", "lesson"], ["lesson", "reference"]] as const)("forgets what is kept of a video whose collection went first, with the last thing learned from it: the %s, then the %s", async (first, last) => {
+    const id = await seed();
+    const { references, lessons } = await library();
+    const ids = { reference: references[0].id, lesson: lessons[0].id };
+    expect((await call("source", "DELETE", { id })).status).toBe(200);
+    expect((await call(first, "DELETE", { id: ids[first] })).status).toBe(200);
+    expect(await viewing(VIEWED)).not.toBeNull();
+    expect((await call(last, "DELETE", { id: ids[last] })).status).toBe(200);
+    expect(await viewing(VIEWED)).toBeNull();
+  });
+
+  it.each([["reference", "lesson"], ["lesson", "reference"]] as const)("forgets it too when one of the two was a thumbnail the library had and recognised in it: the %s, then the %s", async (first, last) => {
+    const had = await learn({ kind: "videos", addresses: [address(8)] });
+    const [published] = (await library()).references;
+    const id = await seed(published.id);
+    const { references, lessons } = await library();
+    expect(references).toMatchObject([{ id: published.id, kind: "published", shown: [{ viewing: VIEWED, n: 1 }] }]);
+    const ids = { reference: published.id, lesson: lessons[0].id };
+    for (const source of [had.id, id]) expect((await call("source", "DELETE", { id: source })).status).toBe(200);
+    expect((await call(first, "DELETE", { id: ids[first] })).status).toBe(200);
+    expect(await viewing(VIEWED)).not.toBeNull();
+    // Removed here, it does not come back as another one with a further question about the video.
+    if (first === "reference") expect((await viewing(VIEWED))!.examples[0].dropped).toBe(true);
+    expect((await call(last, "DELETE", { id: ids[last] })).status).toBe(200);
+    expect(await viewing(VIEWED)).toBeNull();
+    expect((await call("moment", "GET", { id: VIEWED, query: "?at=2000" })).status).toBe(404);
+  });
+
+  it("shows the moment, and cuts a thumbnail anew where the person says it ends", async () => {
+    await seed();
+    const [before] = (await library()).references;
+    expect(before.shown![0].sure).toBe(false);
+    const moment = await call("moment", "GET", { id: VIEWED, query: "?at=2000" });
+    expect(moment.response.headers.get("content-type")).toBe("image/jpeg");
+    for (const [id, query] of [[VIEWED, "?at=2001"], [VIEWED, ""], ["../../brands", "?at=2000"], ["viw-0", "?at=2000"]]) expect((await call("moment", "GET", { id, query })).status, id + query).toBe(404);
+    const put = (showing: object) => call("reference", "PUT", { id: before.id, body: { showing: { viewing: VIEWED, n: 1, ...showing } } });
+    for (const wrong of [{ box: [1, 2, 3] }, { as: "best" }, { sure: false }]) expect((await put(wrong)).status).toBe(400);
+    expect((await put({ n: 5, sure: true })).status).toBe(404);
+    const box = [(20 / 360) * 100, (100 / 640) * 100, (320 / 360) * 100, (180 / 640) * 100];
+    expect((await put({ box, as: "after" })).status).toBe(200);
+    const [after] = (await library()).references;
+    expect(after.shown![0]).toMatchObject({ sure: true, as: "after", box });
+    const picture = sharp(Buffer.from(await (await call("picture", "GET", { id: after.id })).response.arrayBuffer()));
+    const { width, height } = await picture.metadata();
+    expect(width! / height!).toBeCloseTo(16 / 9, 1);
+    expect(after.look).not.toEqual(before.look);
+    // The browser holds a picture for a day: the new cut has an address of its own, and one only a mark apart does not.
+    expect(pictureOf(after)).not.toBe(pictureOf(before));
+    expect(pictureOf({ ...after, verdict: "kept" } as typeof after)).toBe(pictureOf(after));
+    // Removed by the person, another question does not bring it back.
+    expect((await call("reference", "DELETE", { id: after.id })).status).toBe(200);
+    expect((await library()).lessons[0].examples[0].referenceId).toBeNull();
+    expect((await viewing(VIEWED))!.examples[0].dropped).toBe(true);
+  });
+
+  it("answers a question with lessons too, and refuses one about a video that was not looked inside", async () => {
+    const id = await seed();
+    claude.instead = (kind) => (kind === "ask" ? { techniques: [], references: [], lessons: [{ n: "L1", why: "It says so." }, { n: "L9", why: "None." }], note: "" } : undefined);
+    const { body } = await call<{ answer: Answer }>("ask", "POST", { body: { request: "advice on simplicity" } });
+    expect(body.answer.lessons).toEqual([{ id: (await library()).lessons[0].id, why: "It says so." }]);
+    expect(wordsOf(claude.calls.at(-1)!.call)).toContain("L1. Show one thing. [a presenter's opinion]");
+    const other = await learn({ kind: "videos", addresses: [address(1)] });
+    expect((await call("source", "POST", { id: other.id, body: { action: "ask", wish: "More" } })).status).toBe(400);
+    expect((await call("source", "POST", { id, body: { action: "ask", wish: "" } })).status).toBe(400);
+  });
 });

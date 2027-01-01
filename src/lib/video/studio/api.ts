@@ -447,6 +447,17 @@ export class StudioApi {
    * carry the Studio header, so downloads go through here; the whole file is
    * read into memory, which a reel of at most 90 seconds allows.
    */
+  /** A file the app makes when it is asked for, with the name the server gives it (#614). */
+  async file(path: string): Promise<{ blob: Blob; name: string }> {
+    try {
+      const res = await this.send("GET", path);
+      return { blob: await res.blob(), name: /filename="([^"]+)"/.exec(res.headers.get("content-disposition") ?? "")?.[1] ?? "file" };
+    } catch (error) {
+      if (error instanceof StudioApiError) throw error;
+      throw new StudioApiError(0, "network_error", "The download was interrupted. Check that CreatorBrio is still running.");
+    }
+  }
+
   async renderFile(productionId: string, renderId: string, name: RenderView["files"][number]): Promise<Blob> {
     try {
       return await (await this.send("GET", renderFileUrl(productionId, renderId, name))).blob();

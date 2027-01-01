@@ -82,7 +82,7 @@ export function PictureField({ label, optional, value, onChange }: { label: stri
 
 const SHOWN = 60;
 
-function PictureChooser({ onChoose, onClose }: { onChoose: (picture: ImageValue) => void; onClose: () => void }) {
+export function PictureChooser({ onChoose, onClose }: { onChoose: (picture: ImageValue) => void; onClose: () => void }) {
   const api = useStudioApi();
   const id = useId();
   const file = useRef<HTMLInputElement>(null);

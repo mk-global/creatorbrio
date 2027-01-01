@@ -2,15 +2,17 @@
 
 /** One pattern (#609): the technique in words anyone can use, where it was seen, and what the person and their brands think of it. */
 import { useState } from "react";
-import { LayoutTemplate, Loader2, ThumbsDown, ThumbsUp } from "lucide-react";
+import { Loader2, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { cn } from "@/lib/utils";
 import { references as referencesSaid } from "@/lib/video/studio/thumbnails";
 import { FIELD_LABELS } from "@/lib/video/thumbnails/search";
 import type { Pattern, PatternText } from "@/lib/video/thumbnails/types";
 import { SectionPage } from "../StudioNav";
 import { Correctable } from "./Correctable";
+import { LessonsHere } from "./LessonCard";
 import { BackLink, Choice, LayoutSketch } from "./parts";
 import { PatternExamples } from "./PatternExamples";
 import type { Loaded, OpenThumbnail } from "./ThumbnailLibrary";
@@ -25,10 +27,9 @@ const TEXTS: [PatternText, string, number][] = [
 export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded; onOpen: OpenThumbnail }) {
   const { library, patterns, members, thumbnails } = loaded;
   const [writing, setWriting] = useState(false);
-  const [opening, setOpening] = useState(false);
   const [removing, setRemoving] = useState(false);
   const [into, setInto] = useState<Pattern | null>(null);
-  const { selectedBrandId, reload: reloadBrands } = useApp();
+  const { reload: reloadBrands } = useApp();
   const p = patterns.get(id);
   const back = <BackLink onClick={() => onOpen({ view: "patterns" })}>Patterns</BackLink>;
   if (!p)
@@ -47,15 +48,6 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
     await thumbnails.act((c) => c.writeUp(id));
     setWriting(false);
   };
-  const openTemplate = async () => {
-    setOpening(true);
-    await thumbnails.act(async (c) => {
-      const t = await c.addTemplate(id, selectedBrandId);
-      await thumbnails.reload();
-      onOpen({ template: t.id });
-    });
-    setOpening(false);
-  };
   const others = library.patterns.filter((o) => o.id !== id).sort((a, b) => a.name.localeCompare(b.name, "en"));
   const written = p.make !== "";
   return (
@@ -68,11 +60,15 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
           </p>
           <h1 className="type-title mt-1 break-words">{p.name}</h1>
           <div className="mt-4 flex flex-wrap items-center gap-2">
-            <button type="button" className={p.preference === "preferred" ? "btn btn-primary btn-sm" : "btn btn-quiet btn-sm"} aria-pressed={p.preference === "preferred"} onClick={() => prefer("preferred")}>
+            <button type="button" className="btn btn-primary btn-sm" onClick={() => onOpen({ view: "make", with: id })}>
+              <Sparkles className="size-4" aria-hidden />
+              Make one with this
+            </button>
+            <button type="button" className={cn("btn btn-quiet btn-sm", p.preference === "preferred" && "!bg-ink !text-sheet")} aria-pressed={p.preference === "preferred"} onClick={() => prefer("preferred")}>
               <ThumbsUp className="size-4" aria-hidden />
               {p.preference === "preferred" ? "Preferred" : "Prefer it"}
             </button>
-            <button type="button" className={p.preference === "avoided" ? "btn btn-primary btn-sm" : "btn btn-quiet btn-sm"} aria-pressed={p.preference === "avoided"} onClick={() => prefer("avoided")}>
+            <button type="button" className={cn("btn btn-quiet btn-sm", p.preference === "avoided" && "!bg-ink !text-sheet")} aria-pressed={p.preference === "avoided"} onClick={() => prefer("avoided")}>
               <ThumbsDown className="size-4" aria-hidden />
               {p.preference === "avoided" ? "Avoided" : "Avoid it"}
             </button>
@@ -105,18 +101,15 @@ export function PatternPage({ id, loaded, onOpen }: { id: string; loaded: Loaded
               <h2 id="layout" className="text-[15px] font-semibold text-ink">
                 Where things stand
               </h2>
-              <p className="mt-0.5 mb-3 text-[13px] text-graphite">A sketch of the arrangement, not a design. Open it as a template to put in your own words, colours and pictures.</p>
+              <p className="mt-0.5 mb-3 text-[13px] text-graphite">A sketch of the arrangement, not a design.</p>
               <LayoutSketch layout={p.layout} label={`Sketch of the layout: ${p.layout.map((s) => s.note).join("; ")}`} />
-              <button type="button" className="btn btn-primary btn-sm mt-3" disabled={opening} onClick={() => void openTemplate()}>
-                {opening ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <LayoutTemplate className="size-4" aria-hidden />}
-                Open as a template
-              </button>
             </section>
           )}
           <BrandChoices pattern={p} onChoose={(brandId, as) => change({ brand: { brandId, as } })} />
         </div>
       </div>
       <PatternExamples id={id} loaded={loaded} onOpen={onOpen} />
+      <LessonsHere lessons={library.lessons.filter((l) => l.patterns.includes(id))} loaded={loaded} onOpen={onOpen} />
       <section className="mt-12 border-t border-rule pt-6" aria-labelledby="organise">
         <h2 id="organise" className="text-[15px] font-semibold text-ink">
           Organise

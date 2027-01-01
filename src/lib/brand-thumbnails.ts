@@ -6,7 +6,7 @@
  */
 import type { BrandPattern, BrandThumbnails } from "@/types/brand";
 
-export const THUMBNAIL_LIMITS = { direction: 1_000, patterns: 60, id: 60, name: 80 } as const;
+export const THUMBNAIL_LIMITS = { direction: 1_000, patterns: 60, id: 60, name: 80, kept: 20, keptText: 240 } as const;
 type Picked = { ok: true; thumbnails?: BrandThumbnails | null } | { ok: false; error: string };
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
@@ -29,7 +29,7 @@ export function pickBrandThumbnails(body: unknown): Picked {
   if (value === undefined) return { ok: true };
   if (value === null) return { ok: true, thumbnails: null };
   if (!isObject(value)) return { ok: false, error: "thumbnails must be a group of settings" };
-  const unknown = Object.keys(value).find((k) => !["direction", "prefer", "avoid"].includes(k));
+  const unknown = Object.keys(value).find((k) => !["direction", "prefer", "avoid", "kept", "automatic"].includes(k));
   if (unknown) return { ok: false, error: `thumbnails has no setting "${unknown}"` };
   const { direction = "" } = value;
   if (!plain(direction, THUMBNAIL_LIMITS.direction)) return { ok: false, error: `thumbnails.direction must be text of at most ${THUMBNAIL_LIMITS.direction} characters` };
@@ -39,7 +39,11 @@ export function pickBrandThumbnails(body: unknown): Picked {
   if (typeof avoid === "string") return { ok: false, error: avoid };
   const both = prefer.find((p) => avoid.some((a) => a.id === p.id));
   if (both) return { ok: false, error: `thumbnails both prefers and avoids "${both.name}"` };
-  const thumbnails: BrandThumbnails = { ...(direction.trim() ? { direction: direction.trim() } : {}), ...(prefer.length > 0 ? { prefer } : {}), ...(avoid.length > 0 ? { avoid } : {}) };
+  const { kept = [], automatic = false } = value;
+  if (!Array.isArray(kept) || kept.length > THUMBNAIL_LIMITS.kept || !kept.every((k) => plain(k, THUMBNAIL_LIMITS.keptText) && k.trim() !== "")) return { ok: false, error: `thumbnails.kept must be a list of at most ${THUMBNAIL_LIMITS.kept} texts of at most ${THUMBNAIL_LIMITS.keptText} characters` };
+  if (typeof automatic !== "boolean") return { ok: false, error: "thumbnails.automatic must be true or false" };
+  const decided = [...new Set((kept as string[]).map((k) => k.trim()))];
+  const thumbnails: BrandThumbnails = { ...(direction.trim() ? { direction: direction.trim() } : {}), ...(prefer.length > 0 ? { prefer } : {}), ...(avoid.length > 0 ? { avoid } : {}), ...(decided.length > 0 ? { kept: decided } : {}), ...(automatic ? { automatic } : {}) };
   return { ok: true, thumbnails: Object.keys(thumbnails).length > 0 ? thumbnails : null };
 }
 
@@ -47,5 +51,8 @@ export function pickBrandThumbnails(body: unknown): Picked {
 export function withPattern(thumbnails: BrandThumbnails | undefined, pattern: BrandPattern, as: "prefer" | "avoid" | null): BrandThumbnails {
   const others = (list: BrandPattern[] | undefined) => (list ?? []).filter((p) => p.id !== pattern.id);
   const { id, name } = pattern;
-  return { direction: thumbnails?.direction ?? "", prefer: [...others(thumbnails?.prefer), ...(as === "prefer" ? [{ id, name }] : [])], avoid: [...others(thumbnails?.avoid), ...(as === "avoid" ? [{ id, name }] : [])] };
+  return { ...thumbnails, direction: thumbnails?.direction ?? "", prefer: [...others(thumbnails?.prefer), ...(as === "prefer" ? [{ id, name }] : [])], avoid: [...others(thumbnails?.avoid), ...(as === "avoid" ? [{ id, name }] : [])] };
 }
+
+/** A brand's settings with one more decision kept, the oldest going when there are too many. */
+export const withKept = (thumbnails: BrandThumbnails | undefined, text: string): BrandThumbnails => ({ ...thumbnails, kept: [...(thumbnails?.kept ?? []).filter((k) => k !== text), text].slice(-THUMBNAIL_LIMITS.kept) });

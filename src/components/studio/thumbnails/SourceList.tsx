@@ -7,11 +7,13 @@ import { Loader2 } from "lucide-react";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { effortOf, leftOutSaid, outcomeOf, stageOf } from "@/lib/video/studio/thumbnails";
 import type { Source } from "@/lib/video/thumbnails/types";
+import { AskVideo } from "./AskVideo";
 import type { Thumbnails } from "./useThumbnails";
 
 const KINDS: Record<Source["kind"], string> = { videos: "Videos", channel: "Channel", pictures: "Pictures", folder: "Folder", video_file: "Video file", research: "Research" };
 
-export function SourceList({ sources, thumbnails, onShow, label }: { sources: readonly Source[]; thumbnails: Thumbnails; onShow: (sourceId: string) => void; label: string }) {
+export function SourceList({ sources, thumbnails, onShow, onLessons, label }: { sources: readonly Source[]; thumbnails: Thumbnails; onShow: (sourceId: string) => void; onLessons: (sourceId: string) => void; label: string }) {
+  const [asking, setAsking] = useState<string | null>(null);
   const [forgetting, setForgetting] = useState<Source | null>(null);
   if (sources.length === 0) return null;
   return (
@@ -24,6 +26,7 @@ export function SourceList({ sources, thumbnails, onShow, label }: { sources: re
               <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
                 <div className="min-w-0 flex-1 basis-[280px]">
                   <p className="line-clamp-2 text-[15px] font-semibold break-words text-ink">{s.name}</p>
+                  {s.wish && s.wish !== s.name && <p className="mt-0.5 line-clamp-2 text-[14px] break-words text-ink">&ldquo;{s.wish}&rdquo;</p>}
                   <p className="mt-0.5 flex items-center gap-2 text-[14px] text-graphite" role={going ? "status" : undefined}>
                     {going && <Loader2 className="size-3.5 shrink-0 animate-spin" aria-hidden />}
                     <span>
@@ -54,6 +57,16 @@ export function SourceList({ sources, thumbnails, onShow, label }: { sources: re
                       Show them
                     </button>
                   )}
+                  {!!s.lessons && (
+                    <button type="button" className="btn btn-quiet btn-sm" onClick={() => onLessons(s.id)}>
+                      Lessons
+                    </button>
+                  )}
+                  {s.status === "done" && s.viewing && asking !== s.id && (
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => setAsking(s.id)}>
+                      Ask it something else
+                    </button>
+                  )}
                   {going && (
                     <button type="button" className="btn btn-ghost btn-sm" onClick={() => void thumbnails.act((c) => c.control(s.id, "stop"))}>
                       Stop
@@ -75,12 +88,13 @@ export function SourceList({ sources, thumbnails, onShow, label }: { sources: re
                     </button>
                   )}
                   {!going && (
-                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => (s.found > 0 ? setForgetting(s) : void thumbnails.act((c) => c.forgetSource(s.id)))}>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => (s.found > 0 || s.lessons ? setForgetting(s) : void thumbnails.act((c) => c.forgetSource(s.id)))}>
                       Remove
                     </button>
                   )}
                 </div>
               </div>
+              {asking === s.id && <AskVideo sourceId={s.id} thumbnails={thumbnails} onClose={() => setAsking(null)} />}
             </li>
           );
         })}
@@ -89,7 +103,7 @@ export function SourceList({ sources, thumbnails, onShow, label }: { sources: re
         open={forgetting !== null}
         onOpenChange={(open) => !open && setForgetting(null)}
         title={`Remove ${forgetting?.name ?? ""} from the list?`}
-        description="Its references, and everything learned from them, stay in the library. Only the entry in this list goes."
+        description="Its references and lessons, and everything learned from them, stay in the library. Only the entry in this list goes."
         confirmLabel="Remove from the list"
         onConfirm={() => {
           const { id } = forgetting!;
