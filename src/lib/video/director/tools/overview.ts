@@ -4,6 +4,7 @@ import { NARRATION_ENGINE_CHARGES } from "@/lib/video/narration/config";
 import { libraryGraphics } from "@/lib/video/motion/store";
 import { listTechniques } from "@/lib/video/motion/technique-store";
 import { looksOf } from "@/lib/video/picture/catalogue";
+import type { Brand } from "@/types/brand";
 import type { Production } from "@/types/production";
 import { Desk } from "../desk";
 import { measureInWords, STRENGTH_LABELS } from "../rules";
@@ -11,10 +12,13 @@ import type { DirectorRecord } from "../types";
 import { Narrator } from "../voice";
 import { inputOf, type Tool } from "./tool";
 
+/** How the video is told: its own copy, or, for a video made by hand, which has none, the brand's as it is now. */
+const playbookOf = (doc: Production, brand: Brand | null, record: DirectorRecord) => doc.brief.playbook ?? (record.brief.task === "help" ? brand?.playbook : undefined);
+
 /** The brand and what it asks of its videos, in the order of how binding it is. */
 export async function brandInWords(desk: Desk, doc: Production, record: DirectorRecord): Promise<string> {
   const brand = await desk.deps.brand(doc.brandId);
-  const book = doc.brief.playbook;
+  const book = playbookOf(doc, brand, record);
   const mix = book?.mix;
   const graphics = book?.graphics;
   const out = [
@@ -41,16 +45,17 @@ export const overview: Tool = {
     const own = await narrator.ownVoice(doc);
     const draft = await narrator.draftVoice(own);
     const watched = (await desk.deps.finder.understood(films.map((f) => f.mediaId))).length;
-    const lessons = doc.brief.playbook?.lessons ?? [];
+    const lessons = playbookOf(doc, await desk.deps.brand(doc.brandId), record)?.lessons ?? [];
     const { narration, spent, brief } = record;
     const left = Math.max(0, narration.cap - narration.used - narration.uncertain);
     const looks = [...looksOf(techniques).values()];
     return [
       await brandInWords(desk, doc, record),
       ...(lessons.length > 0 ? [`WHAT THE CREATOR SAID OF EARLIER VIDEOS\n${lessons.map((l) => `- ${l.text}${l.example ? ` (for example: ${l.example})` : ""}`).join("\n")}`] : []),
-      `FOOTAGE: ${films.length === 0 ? "none" : `${films.length} ${films.length === 1 ? "film" : "films"}, ${watched} watched by the library with moments and stories. list_films, read_story, find_moments, search_words, read_film, look_at_film, listen_to_film.`}`,
-      `THE CREATOR'S OWN: ${images.length} pictures, ${sounds.length} pieces of music or sound. list_media.`,
-      `LIBRARY: ${graphics.length} motion graphics (list_graphics, make_graphic), ${looks.filter((l) => l.recipe.kind === "transition").length} transitions, ${looks.filter((l) => l.recipe.kind === "effect").length} effects and ${techniques.filter((t) => t.works?.how).length} editing techniques (list_looks).`,
+      `FOOTAGE: ${films.length === 0 ? "none chosen; choose_footage lists what the library has" : `${films.length} ${films.length === 1 ? "film" : "films"}, ${watched} watched by the library with moments and stories. list_films, read_story, find_moments, search_words, read_film, look_at_film, listen_to_film.`}`,
+      `THE CREATOR'S OWN: ${images.length} pictures, ${sounds.length} pieces of music or sound. list_media, look_at_images.`,
+      `LIBRARY: ${graphics.length} motion graphics (list_graphics, make_graphic), ${looks.filter((l) => l.recipe.kind === "transition").length} transitions, ${looks.filter((l) => l.recipe.kind === "effect").length} effects and ${techniques.filter((t) => t.works?.how).length} editing techniques (list_looks). thumbnail_ideas for the title and its promise.`,
+      "THE WEB: you can search it, and read_page reads a page in full.",
       `VOICE: ${!brief.narrated ? "the person asked for no narrator's voice" : own ? `${own.voiceId} (${own.engine})${NARRATION_ENGINE_CHARGES[own.engine!] ? `, paid: ${left} of ${narration.cap} characters left` : ", free"}. Drafts ${draft ? "are spoken by a free voice" : "are silent, with estimated times, because no free voice is set up"}.` : draft ? "none was chosen for this video or its brand. A free voice of this computer speaks it, and stays unless the person chooses another" : "none is set up, so lines are silent with estimated times. Tell the person."}`,
       `PLAN: about $${spent.usd.toFixed(2)} of $${spent.allowanceUsd.toFixed(0)} used, as it would cost outside the person's Claude plan. When it is used up the work waits for the person.`,
     ].join("\n\n");

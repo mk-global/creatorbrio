@@ -13,6 +13,7 @@ import path from "node:path";
 import { planResetsAt, runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
 import { parseStructuredResult, WEB_SEARCH_TOOL } from "@/lib/structured-claude";
 import { DIRECTOR_PROMPT } from "./prompt";
+import { isRecord } from "./read";
 
 export const DIRECTOR_MODEL = "claude-opus-5-6";
 const TOKEN_VARIABLE = "CREATORBRIO_DIRECTOR_TOKEN";
@@ -38,9 +39,14 @@ export interface StretchRequest {
   toolsAtWork(): number;
   /** Something Claude wrote while it goes on working. */
   onThought(text: string): void;
+  /**
+   * Each time Claude answered: which answer it is, so what it was given before
+   * has reached it, and about what this stretch has used so far.
+   */
+  onAnswer(id: string, usd: number): void;
 }
 
-/** `begun`: Claude answered something, so the session exists and has what it was given. `usd`: all the session used, when it said so. */
+/** `begun`: Claude answered something, so the session exists and has what it was given. `usd`: all the session used, when it said so; null when it was ended before, and only the estimate is known. */
 export type StretchEnd = { begun: boolean; usd: number | null } & (
   | /** Claude ended its turn; `text` is its last word. */ { how: "turn"; text: string }
   /** Its share of the allowance is used. */
@@ -83,10 +89,30 @@ export function stretchArgs(r: Pick<StretchRequest, "sessionId" | "resume" | "ca
     "--mcp-config",
     mcpConfig,
     "--settings",
-    JSON.stringify({ autoMemoryEnabled: false }),
+    JSON.stringify({ autoMemoryEnabled: false, enableArtifact: false }),
     r.resume ? "--resume" : "--session-id",
     r.sessionId,
   ];
+}
+
+/** US dollars for a million tokens of `DIRECTOR_MODEL`, as published by Anthropic (read 2027-01-01). */
+const PRICE = { input: 4, output: 20, read: 0.2, write5m: 5, write1h: 8 } as const;
+/** What is thought before an answer is paid for and not shown: about so many tokens. */
+const THOUGHT_TOKENS = 1_000;
+
+/**
+ * About what one answer cost, for as long as the session has not said it
+ * itself. Its output is counted from what it wrote, because the CLI gives the
+ * count from before it was written.
+ */
+export function estimatedUsd(message: unknown): number {
+  const { usage, content } = (isRecord(message) ? message : {}) as { usage?: unknown; content?: unknown };
+  const u = isRecord(usage) ? usage : {};
+  const n = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : 0);
+  const made = isRecord(u.cache_creation) ? u.cache_creation : null;
+  const hour = n(made?.ephemeral_1h_input_tokens);
+  const written = Math.max(n(u.output_tokens), Math.ceil(JSON.stringify(content ?? "").length / 3.5)) + THOUGHT_TOKENS;
+  return (n(u.input_tokens) * PRICE.input + n(u.cache_read_input_tokens) * PRICE.read + hour * PRICE.write1h + Math.max(0, n(u.cache_creation_input_tokens) - hour) * PRICE.write5m + written * PRICE.output) / 1_000_000;
 }
 
 const textOf = (message: Record<string, unknown>): string => {
@@ -102,6 +128,8 @@ export const runStretch: RunStretch = async (r) => {
   let heard = Date.now();
   let begun = false;
   let thought = "";
+  /** By answer: one comes in several pieces, each with the same id and the same count of what it read. */
+  const answers = new Map<string, { usd: number; content: unknown[] }>();
   const watchdog = setInterval(() => {
     if (r.toolsAtWork() > 0) heard = Date.now();
     else if (Date.now() - heard > SILENT_MS) silent.abort();
@@ -114,6 +142,11 @@ export const runStretch: RunStretch = async (r) => {
       heard = Date.now();
       if (message.type !== "assistant") return;
       begun = true;
+      const answer = (isRecord(message.message) ? message.message : {}) as { id?: unknown; content?: unknown };
+      const id = typeof answer.id === "string" ? answer.id : `answer-${answers.size + 1}`;
+      const content = [...(answers.get(id)?.content ?? []), ...(Array.isArray(answer.content) ? answer.content : [])];
+      answers.set(id, { content, usd: estimatedUsd({ ...answer, content }) });
+      r.onAnswer(id, [...answers.values()].reduce((sum, a) => sum + a.usd, 0));
       // The last thing it says is its answer and comes with the result; what comes before is said on the way.
       if (thought) r.onThought(thought);
       thought = textOf(message);
@@ -121,7 +154,8 @@ export const runStretch: RunStretch = async (r) => {
     if (made.refused === "cancelled") return { how: "stopped", usd: null, begun };
     if (made.refused) return { how: "refused", code: made.refused, usd: null, begun };
     const result = parseStructuredResult(made.outcome.stdout) as { subtype?: string; is_error?: boolean; result?: unknown; total_cost_usd?: number } | null;
-    const usd = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) ? result.total_cost_usd : null;
+    // Nothing is not what it used: a session that failed to begin again says so of itself.
+    const usd = typeof result?.total_cost_usd === "number" && Number.isFinite(result.total_cost_usd) && result.total_cost_usd > 0 ? result.total_cost_usd : null;
     if (made.atLimit) return { how: "plan_limit", usd, begun, until: planResetsAt() };
     if (r.signal.aborted) return { how: "stopped", usd, begun };
     if (result?.subtype === "error_max_budget_usd") return { how: "cap", usd, begun };

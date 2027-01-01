@@ -1,0 +1,113 @@
+# One Claude session owns the video
+
+Recorded 2027-01-01 for [#622](https://github.com/mk-global/creatorbrio/issues/622), built on `feat/creative-direction` at `b374958d` ([#615](https://github.com/mk-global/creatorbrio/issues/615)).
+
+The question: how should the Video Studio be built so that Claude is its filmmaker, with everything the studio can do as its tools?
+
+> **Status.** Built and tested as software.
+> No video was made with it, on the founder's instruction: the founder makes and judges the first one in the app.
+> Nothing here says that its videos are better.
+
+How it works now is in [Claude makes the video](../../architecture/video-director.md). This record is why.
+
+**Objectives.** Replace the way new videos are made, keep what the studio does well, and let a person work with Claude in the app as they would outside it.
+**Scope.** Making and editing videos: architecture, server, Studio pages, tests.
+**Not in scope.** Making any video, narration, music, thumbnail or picture; removing automatic production.
+
+**Earlier records this one starts from:** the assessment of 2027-01-01 (#620, its record not merged when this was written), [videos worth finishing](videos-worth-finishing.md) (#576), [creative direction](creative-direction.md) (#553) and [autonomous video production](autonomous-video-production.md) (#272).
+
+## The answer in short
+
+1. **Give the video one owner.** Not a better order of calls: no order. One session reads, looks, writes, cuts, watches and changes its mind.
+2. **Give it tools, not summaries.** What a call can know is otherwise fixed by whoever wrote the call.
+3. **Keep the timeline as the only truth.** Then a person can edit, undo and export as they always could, while Claude works.
+4. **Let checks speak and never act.** A repair nobody decided is how a video loses its author.
+5. **Keep every protection that is not about taste:** spending, privacy, evidence, what is the person's.
+
+## What was known before
+
+Measured in #620 on stored records of two automatic runs, and not measured again here.
+
+| Finding | What it led to here |
+|---|---|
+| 97 calls made one video, and 81 of them checked something | Checks are one tool, used when there is something to check, and a critic is asked by the one who owns the work |
+| No call that planned, wrote or chose footage saw a picture | `look_at_film`, `watch`, `preview_graphic` |
+| One call read at most 120,000 characters; 57 of 115 chosen moments were never read | Nothing is preloaded. Any part of any film can be read when it is wanted |
+| A finding could change only what a closed list allowed | The one who made it changes anything |
+| About 21,500 words of instructions in some 35 prompts | One prompt of about 600 words, and advice that is asked for |
+| One session with tools made a film in about 75 calls | The evidence that this is worth building. It is one film |
+
+## What was decided
+
+| Decision | Instead of | Why |
+|---|---|---|
+| The installed Claude CLI, one session a video | Calls to the API with our own loop | It has context management, resuming, web search and the person's plan. Our loop would be a second-rate copy, paid by key |
+| Tools over a local connection to the running app | Letting Claude use a shell with the app's routes, as the slide designer does | A session that reads pages and subtitles from anywhere must not hold a shell |
+| Every change is a change set of the production, kept at once | A draft of Claude's own, handed over at the end | The person sees and edits the real video all along, and every step can be undone |
+| Parts of beats, laid on ordinary clips | Giving Claude only the timeline's operations | One line of narration with its pictures is some twenty operations with frame numbers. Claude should think in lines and pictures. The operations are there for the rest |
+| Each line of narration is a take of its own | One take for each scene | A changed line costs that line, and a cut stays on its word |
+| A person's clip is protected in one place, and only their own words open it | Trusting the prompt | A prompt is a request. Who changed what must hold when Claude is wrong |
+| A rule is a sentence with a strength, and a figure if it has one | Fields for each preference | Brands differ in what they care about, and a field is a limit somebody chose for them |
+| Length left to Claude, if the person likes | A length always | A number nobody cares about makes padding |
+| One conversation, on the video's page and in the editor | A page for progress and an assistant that forgets | It is the same Claude, who knows why the cut is as it is |
+| The old way stays for videos made with it | Moving them over, or deleting it | Those videos are laid out again by its code whenever they change |
+
+## Tried and left out
+
+- **Keeping the old steps as tools** ("write a script", "choose the footage"). It would have put the same chain behind another door.
+- **Several agents with roles.** The published results read for #620 favour one agent with tools and its own view of the result. The critic is the exception, because it is useful for not having made the video.
+- **A plan document that Claude must fill in first.** Its notebook is free text. What it decided is in the video.
+- **Stopping for approval of a treatment or a script.** The founder asked not to be a mandatory step. Claude can ask, and goes on with what does not depend on the answer.
+- **A default balance of narration and footage.** The start screen sent one that nobody had chosen, and Claude would have read it as a wish. It now says "Claude decides" until the person chooses.
+- **Blank timelines as footage only.** They could never be narrated, so Claude could not have helped with one. New ones can be. Older ones cannot, and it says so.
+
+## What was found while building
+
+- The CLI gives up on a tool after about a minute without a first byte, so an answer begins at once and is kept open.
+- The CLI writes an answer that is too long for it to a file, which this session could not read, so the tool says how long its answers may be.
+- The cost the CLI reports goes on counting when a session is resumed. Adding it up again each time would have charged the person's allowance several times.
+- A draft of a stretch is not normalised as an export is, and was refused for its loudness by the check of exports.
+
+## What remains, and why
+
+| Still a limit | Why |
+|---|---|
+| The engine admits what a production may be: known clip kinds, no overlap on a track, media with rights | The editor, the preview and the export depend on it |
+| A quotation must be found in the film or page it is from | An invented quotation is the one mistake that cannot be edited away |
+| Library animations are data and not code | They are drawn in the same document as the preview, and must not be able to act |
+| An allowance, and the plan only | It is the person's money |
+| No shell and no files | It reads text from strangers |
+| Claude cannot hear | No model it has can. It is given words and loudness |
+
+## What was removed
+
+Of the way a new video is made: the fixed order of steps, the fixed amount of reading, the lists of allowed repairs, automatic repairs, the gates between steps, the limit to three looks, and the split into a progress page and an assistant that did not know how the video came about.
+
+Of the code: nothing yet.
+Automatic production is about 23,000 lines and stays while videos depend on it.
+What replaces it for new videos is about 4,700 lines, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+It can be removed when no video needs it, and that is a decision of its own.
+
+## Verification
+
+- A scripted stand-in for Claude makes a video through the real tools, answers a finding, goes back on an earlier decision, is stopped, is interrupted and goes on, in the built app and below it, with no step of automatic production involved.
+- It shows that Claude **can** do these things. It does not show that it will do them well.
+- The installed CLI was connected to the tool connection once by hand, with a made-up tool and no video: it found the tools, called one, and remembered the answer when the session was resumed. It used US$0.09 of the plan at API prices.
+- Media in the tests are flat pictures and tones. No voice service was called.
+- The independent acceptance of this record is the audit and review of its pull request.
+
+**Not verified:** a real video from beginning to end; a session of hours; a real plan limit; a library of many seasons; how a narrator's voice sounds; whether the videos are good.
+
+## Left out of this record
+
+The founder's message of 2027-01-01 that asked for this is private and is kept by the repository's maintainer outside every repository.
+SHA-256: `d3329bdf884c1a63c62a17b28dfc94ea2a53b261c4406e03edf7de71558e1dda`.
+
+**Missing:** the working notes of the session that built this exist only in its private transcript, which has no checksum and may not be kept.
+
+## Starting again
+
+Start with the founder's first video made this way, and what they said of it.
+Then read three things of its record: what Claude looked at before it wrote, what it changed after it had watched its own draft, and what the person had to ask for twice.
+
+These conclusions stop holding when videos made this way are weaker than those of automatic production on the same briefs, when sessions of real length lose their thread, or when a person finds themselves making the decisions Claude was given.

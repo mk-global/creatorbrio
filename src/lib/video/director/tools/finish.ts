@@ -14,8 +14,8 @@ import { NARRATION_ENGINE_CHARGES } from "@/lib/video/narration/config";
 import { NarrationError } from "@/lib/video/narration/types";
 import { sceneSpan } from "@/lib/video/production/scene-span";
 import type { Production } from "@/types/production";
-import { check, findingsInWords, unanswered } from "../checks";
-import { askCritic, CRITICS, narrationDigest } from "../critic";
+import { check, findingsInWords, foundIn, unanswered } from "../checks";
+import { askCritic, CRITICS, factInWords, narrationDigest } from "../critic";
 import { lengthOf } from "../describe";
 import { Desk } from "../desk";
 import { readPart, type SayBeat } from "../parts";
@@ -24,7 +24,7 @@ import { excerptOf, render, renderedFile } from "../render";
 import { MEASURE_LABELS, sharesOf } from "../rules";
 import { DIRECTOR_LIMITS, type Fact } from "../types";
 import { Narrator } from "../voice";
-import { prepare, rememberedPart, type Written } from "../write";
+import { ChangedMeanwhile, partStates, prepare, rememberedPart, type Written } from "../write";
 import { layParts } from "./cut";
 import { stretchOnSheets } from "./footage";
 import { inputOf, picture, words, type Answer, type Tool } from "./tool";
@@ -42,20 +42,23 @@ const recordFinalVoice: Tool = {
     const only = r.list(args, "parts", "the request", 400).map(String);
     const price = r.flag(args, "only_price", "the request") ?? false;
     r.done();
-    const doc = await desk.doc();
     const narrator = new Narrator(desk);
-    const own = await narrator.ownVoice(doc);
+    const own = await narrator.ownVoice(await desk.doc());
     if (!own) throw new ToolRefusal("No voice is set up for this video. Tell the person: a voice is chosen with the brand or in Settings. The draft stands until then.");
     if (!(await desk.record()).brief.narrated) throw new ToolRefusal("The person asked for a video without a narrator's voice.");
-    const scenes = (doc.storyboard?.scenes ?? []).filter((s) => only.length === 0 || only.includes(s.id));
-    const parts: Array<{ id: string; input: unknown; gone: ReadonlySet<string>; beats: SayBeat[] }> = [];
-    const byHand: string[] = [];
-    for (const scene of scenes) {
-      const was = await rememberedPart(desk, doc, scene.id);
-      const narrated = scene.scriptLineIds.some((id) => doc.script?.sections.some((s) => s.lines.some((l) => l.id === id && l.speaker === "narrator")));
-      if (was) parts.push({ id: scene.id, input: was.input, gone: was.gone, beats: readPart(was.input).beats.filter((b): b is SayBeat => b.kind === "say") });
-      else if (narrated) byHand.push(scene.id);
-    }
+    const toSpeak = async () => {
+      const doc = await desk.doc();
+      const parts: Array<{ id: string; input: unknown; beats: SayBeat[] }> = [];
+      const byHand: string[] = [];
+      for (const scene of (doc.storyboard?.scenes ?? []).filter((s) => only.length === 0 || only.includes(s.id))) {
+        const was = await rememberedPart(desk, doc, scene.id);
+        const narrated = scene.scriptLineIds.some((id) => doc.script?.sections.some((s) => s.lines.some((l) => l.id === id && l.speaker === "narrator")));
+        if (was) parts.push({ id: scene.id, input: was.input, beats: readPart(was.input).beats.filter((b): b is SayBeat => b.kind === "say") });
+        else if (narrated) byHand.push(scene.id);
+      }
+      return { doc, parts, byHand };
+    };
+    let { doc, parts, byHand } = await toSpeak();
     const all = parts.flatMap((p) => p.beats);
     const cost = await narrator.cost(doc, all);
     const { narration } = await desk.record();
@@ -72,9 +75,20 @@ const recordFinalVoice: Tool = {
         throw new ToolRefusal(`The voice service stopped at "${beat.text.slice(0, 80)}": ${error.message}. What was recorded before it is kept and is not paid again.`);
       }
     }
-    const written: Written[] = [];
-    for (const p of parts) written.push(await prepare(desk, doc, readPart(p.input)));
-    const told = written.length > 0 ? await layParts(desk, "Recorded the narration", written, parts.map((p) => p.input), { gone: new Set(parts.flatMap((p) => [...p.gone])) }) : "There is no narration to record.";
+    let written: Written[] = [];
+    let told = "There is no narration to record.";
+    for (let attempt = 0; parts.length > 0; attempt++) {
+      written = [];
+      for (const p of parts) written.push(await prepare(desk, doc, readPart(p.input)));
+      try {
+        told = await layParts(desk, "Recorded the narration", written, parts.map((p) => p.input));
+        break;
+      } catch (error) {
+        // The person changed a part meanwhile: laid again as it is now. What was recorded is there.
+        if (!(error instanceof ChangedMeanwhile) || attempt >= 3) throw error;
+        ({ doc, parts, byHand } = await toSpeak());
+      }
+    }
     // Heard once, so a word the voice got wrong is known before anybody watches.
     const wrong: string[] = [];
     for (const w of written) {
@@ -88,6 +102,16 @@ const recordFinalVoice: Tool = {
     return [told, ...(wrong.length > 0 ? [`Listen to these, they may not say what is written:\n${wrong.join("\n")}`] : []), ...(byHand.length > 0 ? [`These were changed by hand and keep the voice they have: ${byHand.join(", ")}. Write them whole to record them.`] : [])].join("\n");
   },
 };
+
+/** Renders all of the video as it is now and makes that what is watched and heard next. */
+async function renderWhole(desk: Desk, doc: Production, draft: boolean): Promise<string> {
+  const { renderId } = await render(desk, doc, draft);
+  await desk.deps.files.update(desk.productionId, (rec) => {
+    rec.render = { renderId, revision: doc.revision, draft, parts: partStates(doc) };
+    rec.whole = { renderId, revision: doc.revision, draft };
+  });
+  return renderId;
+}
 
 const renderTool: Tool = {
   name: "render",
@@ -111,35 +135,39 @@ const renderTool: Tool = {
     range = [Math.max(0, range[0]), Math.min(end, range[1])];
     if (range[1] - range[0] < 1) throw new ToolRefusal(`The video is ${secs(end, doc)} s long.`);
     const whole = range[0] === 0 && range[1] === end;
-    const { renderId } = await render(desk, whole ? doc : excerptOf(doc, ...range), true);
-    await desk.deps.files.update(desk.productionId, (rec) => {
-      rec.render = { renderId, revision: doc.revision, draft: true, ...(whole ? {} : { fromFrame: range[0] }) };
-      if (whole) rec.whole = { renderId, revision: doc.revision, draft: true };
-    });
+    if (whole) await renderWhole(desk, doc, true);
+    else {
+      const { renderId } = await render(desk, excerptOf(doc, ...range), true);
+      await desk.deps.files.update(desk.productionId, (rec) => void (rec.render = { renderId, revision: doc.revision, draft: true, fromFrame: range[0], parts: partStates(doc) }));
+    }
     return `Rendered ${whole ? "all of it" : `${secs(range[0], doc)}-${secs(range[1], doc)} s`}. Watch it with watch, hear it with listen.`;
   },
 };
 
 /** The file Claude asked for last, with where in the video it begins. */
-async function latest(desk: Desk): Promise<{ file: string; from: number; doc: Production; stale: boolean; seconds: number; facts: Awaited<ReturnType<typeof probeFile>>; whole: boolean }> {
+async function latest(desk: Desk): Promise<{ file: string; from: number; doc: Production; stale: boolean; seconds: number; facts: Awaited<ReturnType<typeof probeFile>>; parts: Parts }> {
   const [record, doc] = [await desk.record(), await desk.doc()];
   if (!record.render) throw new ToolRefusal("Nothing was rendered yet. Use render first.");
   const job = await desk.deps.service.readRender(desk.productionId, record.render.renderId);
   if (job?.state !== "succeeded") throw new ToolRefusal("The last render is not there any more. Render it again.");
   const file = desk.deps.service.renderFile(desk.productionId, record.render.renderId, "video.mp4");
   const facts = await probeFile(file, desk.signal);
-  return { file, facts, doc, from: (record.render.fromFrame ?? 0) / doc.format.fps, seconds: (facts.durationUs ?? 0) / 1e6, stale: record.render.revision !== doc.revision, whole: record.render.fromFrame === undefined };
+  return { file, facts, doc, from: (record.render.fromFrame ?? 0) / doc.format.fps, seconds: (facts.durationUs ?? 0) / 1e6, stale: record.render.revision !== doc.revision, parts: record.render.parts };
 }
 
 const STALE = "The video was changed since this was rendered.";
 const MOST_PICTURES = 320;
+/** Pictures further apart than this do not show what a part looks like. */
+const WATCHED_EVERY_S = 10;
+type Parts = ReturnType<typeof partStates>;
 
 /** The rendered video on sheets, each picture under its time in the video, with its loudness and what is where. */
-async function seen(desk: Desk, from: number | undefined, to: number | undefined, pictures: number): Promise<{ sheets: Buffer[]; text: string; stale: boolean; whole: boolean }> {
+async function seen(desk: Desk, from: number | undefined, to: number | undefined, wanted: number | undefined): Promise<{ sheets: Buffer[]; text: string; parts: Parts }> {
   const v = await latest(desk);
   const [start, end] = [Math.max(0, (from ?? v.from) - v.from), Math.min(v.seconds, (to ?? v.from + v.seconds) - v.from)];
   if (end - start < 0.1) throw new ToolRefusal(`The render holds ${v.from.toFixed(1)}-${(v.from + v.seconds).toFixed(1)} s of the video.`);
   const whole = start === 0 && end === v.seconds;
+  const pictures = wanted ?? Math.min(MOST_PICTURES, Math.max(whole ? 120 : 32, Math.ceil((end - start) / 6)));
   const film = await asReference(v.file, "render", v.facts);
   const loud = loudnessOf(v.file, desk.signal);
   let sheets: Buffer[];
@@ -157,22 +185,40 @@ async function seen(desk: Desk, from: number | undefined, to: number | undefined
   });
   const perLine = 20;
   const levels = Array.from({ length: Math.ceil(inside.length / perLine) }, (_, i) => `${(v.from + start + i * perLine * everyS).toFixed(0)} s: ${inside.slice(i * perLine, (i + 1) * perLine).join(" ")}`);
-  return { sheets, stale: v.stale, whole: whole && v.whole, text: `${v.stale ? `${STALE} ` : ""}Times are the video's own.\nPARTS ${parts.join("; ")}\nHOW LOUD each half second is, in dB:\n${levels.join("\n")}` };
+  const shown = (end - start) / pictures > WATCHED_EVERY_S ? [] : Object.entries(v.parts).filter(([, p]) => p.from >= v.from + start - 0.25 && p.to <= v.from + end + 0.25);
+  return { sheets, parts: Object.fromEntries(shown), text: `${v.stale ? `${STALE} ` : ""}Times are the video's own.\nPARTS ${parts.join("; ")}\nHOW LOUD each half second is, in dB:\n${levels.join("\n")}` };
+}
+
+const HEARD_AT_ONCE_S = 60;
+/** What is heard in the whole file, a minute at a time. */
+async function wordsHeard(desk: Desk): Promise<string> {
+  const v = await latest(desk);
+  if (!v.facts.audio) return "nothing: the file has no sound";
+  const out: string[] = [];
+  for (let at = 0; at < v.seconds; at += HEARD_AT_ONCE_S) {
+    const to = Math.min(v.seconds, at + HEARD_AT_ONCE_S);
+    const heard = await hearClip(v.file, v.facts.audio, { mediaId: "", inUs: Math.round(at * 1e6), outUs: Math.round(to * 1e6) }, desk.signal);
+    if (!heard) return "nothing here can listen for words, so judge them from the script";
+    out.push(`${clock(at * 1e6)}-${clock(to * 1e6)}: ${heard.join(" ") || "no words"}`);
+  }
+  return out.join("\n");
 }
 
 const watch: Tool = {
   name: "watch",
-  description: `The rendered video as it is seen: pictures at even steps with their times, and how loud it is. Watch all of it at least once, then the places you doubt closely. Up to ${MOST_PICTURES} pictures; 120 when left out.`,
+  description: `The rendered video as it is seen: pictures at even steps with their times, and how loud it is. Every part has to be watched as it finally is before the video can be finished: all of it once, then what you changed since, and the places you doubt closely. Up to ${MOST_PICTURES} pictures; as many as it needs when left out.`,
   input: inputOf({ from: { type: "number", description: "Seconds of the video." }, to: { type: "number" }, pictures: { type: "integer" } }),
   doing: () => "Watching what was made",
   async run(desk, args) {
     const r = new Reading();
     const from = r.number(args, "from", "the request", 0, 100_000);
     const to = r.number(args, "to", "the request", 0, 100_000);
-    const pictures = Math.round(r.number(args, "pictures", "the request", 1, MOST_PICTURES) ?? (from === undefined && to === undefined ? 120 : 32));
+    const pictures = r.number(args, "pictures", "the request", 1, MOST_PICTURES);
     r.done();
-    const { sheets, text, whole } = await seen(desk, from, to, pictures);
-    if (whole) await desk.deps.files.update(desk.productionId, (rec) => void (rec.watched = rec.render?.revision ?? null));
+    const { sheets, text, parts } = await seen(desk, from, to, pictures === undefined ? undefined : Math.round(pictures));
+    await desk.deps.files.update(desk.productionId, (rec) => {
+      for (const [id, { state }] of Object.entries(parts)) rec.watched[id] = state;
+    });
     return [{ type: "text", text }, ...sheets.map(picture)];
   },
 };
@@ -228,8 +274,15 @@ const askCriticTool: Tool = {
     const question = r.text(args, "question", "the request", 2_000, false);
     if (!about) r.problem("about", "is missing");
     r.done();
-    const shown = about === "film" ? await seen(desk, undefined, undefined, 160) : null;
-    const digest = narrationDigest(await desk.doc());
+    const doc = await desk.doc();
+    const digest = narrationDigest(doc);
+    let shown: { sheets: Buffer[]; text: string } | null = null;
+    if (about === "film") {
+      // Always the whole video as it is now, whatever was rendered last.
+      await renderWhole(desk, doc, true);
+      const [pictures, heard] = await Promise.all([seen(desk, undefined, undefined, 160), wordsHeard(desk)]);
+      shown = { sheets: pictures.sheets, text: `${pictures.text}\nWHAT A LISTENER HEARS IN IT\n${heard}` };
+    }
     const answer = await askCritic(desk, await desk.record(), about!, question, shown && { text: shown.text, files: new Map(shown.sheets.map((b, i) => [`sheet-${String(i + 1).padStart(2, "0")}.jpg`, b])) });
     if (about === "facts") await desk.deps.files.update(desk.productionId, (rec) => void (rec.factsChecked = digest));
     return answer;
@@ -238,7 +291,7 @@ const askCriticTool: Tool = {
 
 const acceptFinding: Tool = {
   name: "accept_finding",
-  description: "Keeps something a check found as it is, with your reason, which the person can read. For what is meant, never to be done with it.",
+  description: "Keeps something a check found as it is, with your reason, which the person can read. For what is meant, never to be done with it. It holds for what was found: when that becomes something else, it is asked again.",
   input: inputOf({ id: words("The finding's id."), reason: words("Why the video is better this way, or why it cannot be helped.") }, ["id", "reason"]),
   doing: () => null,
   async run(desk, args) {
@@ -249,7 +302,7 @@ const acceptFinding: Tool = {
     const finding = (await desk.record()).findings?.list.find((f) => f.id === id);
     if (!finding) throw new ToolRefusal(`The last check found nothing called "${id}".`);
     await desk.deps.files.update(desk.productionId, (rec) => {
-      rec.accepted = [...rec.accepted.filter((a) => a.id !== id), { id, about: `${finding.about}: ${finding.evidence}`.slice(0, 600), reason, at: desk.deps.now() }].slice(-DIRECTOR_LIMITS.accepted);
+      rec.accepted = [...rec.accepted.filter((a) => a.id !== id), { id, about: foundIn(finding), reason, at: desk.deps.now() }].slice(-DIRECTOR_LIMITS.accepted);
     });
     return "Kept as it is.";
   },
@@ -257,11 +310,19 @@ const acceptFinding: Tool = {
 
 const keepEvidence: Tool = {
   name: "keep_evidence",
-  description: "Keeps what a statement of the narration rests on: words of a film or of a page you read, copied exactly and found there by the server. The person sees them as the video's sources, and the facts are checked against them.",
-  input: inputOf({ statement: words("What the narration states."), quote: words("The words that support it, copied exactly."), film: words("The film they are said in,"), page: words("or the address of the page, as you read it.") }, ["statement", "quote"]),
+  description: "Keeps what a statement of the narration rests on: words of a film or of a page you read, copied exactly and found there by the server. The person sees them as the video's sources, and the facts are checked against them. With nothing it reads you what is kept; with remove it takes one out that the video does not rest on any more.",
+  input: inputOf({ statement: words("What the narration states."), quote: words("The words that support it, copied exactly."), film: words("The film they are said in,"), page: words("or the address of the page, as you read it."), remove: words("Instead: the id of one to take out.") }),
   doing: () => null,
   async run(desk, args) {
     const r = new Reading();
+    if (Object.keys(args).length === 0) return (await desk.record()).facts.map(factInWords).join("\n") || "Nothing is kept yet.";
+    const remove = r.text(args, "remove", "the request", 20, false);
+    if (remove) {
+      const { facts } = await desk.record();
+      if (!facts.some((f) => f.id === remove)) throw new ToolRefusal(`Nothing is kept as "${remove}".`);
+      await desk.deps.files.update(desk.productionId, (rec) => void (rec.facts = rec.facts.filter((f) => f.id !== remove)));
+      return "Taken out.";
+    }
     const statement = r.text(args, "statement", "the request", 600);
     const quote = r.text(args, "quote", "the request", 1_200);
     const film = r.text(args, "film", "the request", 80, false);
@@ -330,20 +391,20 @@ const finish: Tool = {
     const r = new Reading();
     const summary = r.text(args, "summary", "the request", 2_000);
     r.done();
-    const record = await desk.record();
-    if (record.watched === null) throw new ToolRefusal("Not finished: you have not watched the whole of it once. Render it and watch it first.");
+    const { watched } = await desk.record();
+    const unseen = Object.entries(partStates(await desk.doc())).filter(([id, p]) => watched[id] !== p.state).map(([id, p]) => `${id ? `"${id}" ` : ""}${p.from.toFixed(1)}-${p.to.toFixed(1)} s`);
+    if (unseen.length > 0) throw new ToolRefusal(`Not finished: you have not watched this as it is now: ${unseen.slice(0, 30).join(", ")}. Render it and watch it first; a stretch is enough for what you changed.`);
     const before = await checked(desk);
     if (before.open > 0) return `NOT FINISHED. ${before.open} must be fixed, or answered with accept_finding:\n${before.text}`;
     const doc = await desk.doc();
-    const { renderId } = await render(desk, doc, false);
-    await desk.deps.files.update(desk.productionId, (rec) => void (rec.render = rec.whole = { renderId, revision: doc.revision, draft: false }));
+    const renderId = await renderWhole(desk, doc, false);
     const { open, text } = await checked(desk);
     if (open > 0) return `NOT FINISHED. The finished file shows ${open} more that must be fixed, or answered with accept_finding:\n${text}`;
     const now = await desk.doc();
     if (now.revision !== doc.revision) return "NOT FINISHED. The video was changed while it was rendered. Look at what changed with read_video, and finish again.";
-    await desk.keepVersion(`Finished ${desk.deps.now().slice(0, 16).replace("T", " ")} ${renderId.slice(-4)}`);
+    const kept = await desk.keepVersion(`finished-${doc.revision}-${renderId.slice(-4)}`);
     await desk.deps.files.update(desk.productionId, (rec) => void (rec.finished = { revision: doc.revision, at: desk.deps.now(), summary }));
-    return `Finished. The person has the video and your summary. What was measured, for your last words to them:\n${text}`;
+    return `Finished. The person has the video and your summary.${kept ? "" : " It could not be kept as a version to go back to; undo still reaches it."} What was measured, for your last words to them:\n${text}`;
   },
 };
 

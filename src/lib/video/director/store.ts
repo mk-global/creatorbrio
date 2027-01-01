@@ -6,20 +6,31 @@
  *   parts/<digest>.json  a part as it was written, by the content of its clips
  *   pages/<sha>.json  a page Claude read, for checking what it quotes from it
  *   takes/<fp>.json   a narration take that was paid for, before it is registered
+ *   voices/<media>.json  whose voice a take is in
+ *   claims/<n>.json   which server works on it; the highest number holds
  *   work/             the folder the Claude session runs in; always empty
  *
  * Nothing here is part of the production document, so a video opens, edits and
  * exports without it.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { appendFile, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { appendFile, link, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { Mutex } from "async-mutex";
 
 import { ID_PATTERN } from "@/lib/video/production/primitives";
+import { ownerAlive, type ProcessOwner } from "@/lib/video/process-owner";
 import { DIRECTOR_LIMITS, type DirectorActivity, type DirectorRecord } from "./types";
 
 const DIGEST = /^[0-9a-f]{64}$/;
+
+export class AlreadyDirected extends Error {}
+
+/** What the video has used of the plan, kept whenever a part of it changes. */
+export function counted(r: DirectorRecord): void {
+  const { usdBefore, usd, cut, running } = r.session;
+  r.spent.usd = usdBefore + usd + cut + running;
+}
 
 export class DirectorStore {
   readonly root: string;
@@ -45,7 +56,7 @@ export class DirectorStore {
 
   async create(record: DirectorRecord): Promise<void> {
     await this.lock(record.productionId).runExclusive(async () => {
-      if (await this.read(record.productionId)) throw new Error("the video has a director already");
+      if (await this.read(record.productionId)) throw new AlreadyDirected();
       await mkdir(this.dir(record.productionId, "work"), { recursive: true });
       await this.write(this.dir(record.productionId, "director.json"), record);
     });
@@ -129,6 +140,50 @@ export class DirectorStore {
 
   writeTake(productionId: string, fingerprint: string, take: unknown): Promise<void> {
     return this.write(this.dir(productionId, "takes", `${fingerprint}.json`), take);
+  }
+
+  readVoice(productionId: string, mediaId: string): Promise<unknown> {
+    return DIGEST.test(mediaId) ? this.json(this.dir(productionId, "voices", `${mediaId}.json`)) : Promise.resolve(null);
+  }
+
+  writeVoice(productionId: string, mediaId: string, voice: unknown): Promise<void> {
+    return this.write(this.dir(productionId, "voices", `${mediaId}.json`), voice);
+  }
+
+  /**
+   * Takes the video for this server; false while another one that runs has it.
+   * Each claim is a new file that only one can make, so two that find the same
+   * dead owner cannot both follow it.
+   */
+  async claim(productionId: string, owner: ProcessOwner & { instance: string }): Promise<boolean> {
+    const folder = this.dir(productionId, "claims");
+    await mkdir(folder, { recursive: true });
+    const held = (await readdir(folder)).flatMap((n) => (/^\d+\.json$/.test(n) ? [parseInt(n, 10)] : [])).sort((a, b) => b - a);
+    const last = held.length > 0 ? ((await this.json(path.join(/*turbopackIgnore: true*/ folder, `${held[0]}.json`))) as (ProcessOwner & { instance: string; released?: true }) | null) : null;
+    if (last?.instance === owner.instance && !last.released) return true;
+    if (last && !last.released && ownerAlive(last) === true) return false;
+    const mine = path.join(/*turbopackIgnore: true*/ folder, `${(held[0] ?? 0) + 1}.json`);
+    const tmp = `${mine}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(tmp, JSON.stringify(owner), { mode: 0o600 });
+      await link(tmp, mine);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") return false;
+      throw error;
+    } finally {
+      await rm(tmp, { force: true });
+    }
+    for (const n of held) await rm(path.join(/*turbopackIgnore: true*/ folder, `${n}.json`), { force: true });
+    return true;
+  }
+
+  async release(productionId: string, instance: string): Promise<void> {
+    const folder = this.dir(productionId, "claims");
+    const last = (await readdir(folder).catch(() => [])).flatMap((n) => (/^\d+\.json$/.test(n) ? [parseInt(n, 10)] : [])).sort((a, b) => b - a)[0];
+    if (last === undefined) return;
+    const file = path.join(/*turbopackIgnore: true*/ folder, `${last}.json`);
+    const owner = (await this.json(file)) as (ProcessOwner & { instance: string }) | null;
+    if (owner?.instance === instance) await this.write(file, { ...owner, released: true });
   }
 
   private lock(productionId: string): Mutex {

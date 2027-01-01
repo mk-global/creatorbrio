@@ -5,6 +5,7 @@
  */
 import { captionTexts } from "@/lib/video/production/caption-source";
 import { sceneSpan } from "@/lib/video/production/scene-span";
+import type { PictureEdit } from "@/types/picture";
 import type { Clip, Production, Track } from "@/types/production";
 
 const seconds = (frames: number, doc: Pick<Production, "format">) => (frames / doc.format.fps).toFixed(2);
@@ -16,8 +17,10 @@ const time = (us: number) => `${Math.floor(us / 60_000_000)}:${((us / 1_000_000)
 export function clipInWords(clip: Clip): string {
   const by = clip.provenance.by === "user" ? ", made by the person" : "";
   if (clip.kind === "video" || clip.kind === "audio") {
-    const db = (clip.kind === "video" ? clip.audio?.gainDb : clip.gainDb)?.[0]?.value;
-    const sound = db === undefined ? "" : db <= -90 ? ", silent" : `, ${db} dB`;
+    const heard = clip.kind === "video" ? clip.audio : clip;
+    const levels = [...new Set((heard?.gainDb ?? []).map((k) => k.value))];
+    const fades = [heard?.fadeInFrames ? `in over ${heard.fadeInFrames}` : "", heard?.fadeOutFrames ? `out over ${heard.fadeOutFrames}` : ""].filter(Boolean).join(" and ");
+    const sound = levels.length === 0 ? "" : levels.every((v) => v <= -90) ? ", silent" : `, ${levels.slice(0, 6).join(" to ")} dB${fades ? `, fades ${fades} frames` : ""}`;
     return `${clip.kind} ${clip.source.mediaId.slice(0, 8)} ${time(clip.source.inUs)}-${time(clip.source.outUs)}${sound}${by}`;
   }
   if (clip.kind === "still") return `still ${clip.mediaId.slice(0, 8)}${clip.frameUs === undefined ? "" : ` at ${time(clip.frameUs)}`}${clip.framing?.length ? ", moving" : ""}${by}`;
@@ -28,6 +31,22 @@ export function clipInWords(clip: Clip): string {
   return `${clip.capability.id}${typeof from?.name === "string" ? ` "${from.name}"` : typeof params?.title === "string" ? ` "${params.title}"` : ""}${by}`;
 }
 
+const placeOf = (e: PictureEdit): string => {
+  if (e.kind === "transition") return "clip" in e.into ? `into the clip ${e.into.clip.clipId}` : `into ${e.into.scene}`;
+  return "video" in e.over ? "over all of it" : "clip" in e.over ? `over the clip ${e.over.clip.clipId}` : `over ${e.over.scenes.from === e.over.scenes.to ? e.over.scenes.from : `${e.over.scenes.from} to ${e.over.scenes.to}`}`;
+};
+
+/** Whether a transition or an effect is seen in a part. */
+export function editTouches(doc: Production, e: PictureEdit, partId: string): boolean {
+  const place = e.kind === "transition" ? e.into : e.over;
+  if ("video" in place) return true;
+  if ("clip" in place) return clipsOf(doc).find(({ clip }) => clip.id === place.clip.clipId)?.clip.sceneId === partId;
+  if ("scene" in place) return place.scene === partId;
+  const order = (doc.storyboard?.scenes ?? []).map((s) => s.id);
+  const at = order.indexOf(partId);
+  return at >= order.indexOf(place.scenes.from) && at <= order.indexOf(place.scenes.to);
+}
+
 /** The parts in order with their times and lines; `id` reads one of them, or the clips of none, in full. */
 export function videoInWords(doc: Production, only?: { part?: string; loose?: boolean }): string {
   const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
@@ -35,7 +54,7 @@ export function videoInWords(doc: Production, only?: { part?: string; loose?: bo
   const known = new Set(scenes.map((s) => s.id));
   const out: string[] = [`"${doc.name}", ${seconds(lengthOf(doc), doc)} s, ${doc.format.width}x${doc.format.height} at ${doc.format.fps} fps, revision ${doc.revision}.`];
   const clipLines = (own: ReturnType<typeof clipsOf>) =>
-    [...own].sort((a, b) => a.clip.start - b.clip.start).map(({ track, clip }) => `  ${seconds(clip.start, doc)}-${seconds(clip.start + clip.duration, doc)} [${track.id}] ${clip.id}: ${clipInWords(clip)}`);
+    [...own].sort((a, b) => a.clip.start - b.clip.start).map(({ track, clip }) => `  ${seconds(clip.start, doc)}-${seconds(clip.start + clip.duration, doc)} (${clip.start}-${clip.start + clip.duration}) [${track.id}] ${clip.id}: ${clipInWords(clip)}`);
   for (const scene of scenes) {
     if (only && only.part !== scene.id) continue;
     const span = sceneSpan(doc, scene.id);
@@ -48,7 +67,9 @@ export function videoInWords(doc: Production, only?: { part?: string; loose?: bo
   }
   const loose = clipsOf(doc).filter(({ clip }) => clip.sceneId === undefined || !known.has(clip.sceneId));
   if (loose.length > 0 && (!only || only.loose)) out.push(`\n## On the timeline outside any part`, ...clipLines(loose));
-  for (const edit of doc.timeline.picture ?? []) if (!only) out.push(`${edit.kind} ${edit.id}: "${edit.recipe.name}"${edit.by === "user" ? ", made by the person" : ""}`);
+  const edits = (doc.timeline.picture ?? []).filter((e) => !only || (only.part !== undefined && editTouches(doc, e, only.part)));
+  if (edits.length > 0) out.push("\nTransitions and effects:", ...edits.map((e) => `  ${e.id}: ${e.kind} "${e.recipe.name}" ${placeOf(e)}${e.by === "user" ? ", made by the person" : ""}`));
+  if (!only && doc.timeline.markers.length > 0) out.push("\nMarkers:", ...doc.timeline.markers.map((m) => `  ${m.id} at ${seconds(m.fromFrame, doc)}: ${m.note}${m.by === "user" ? " (the person's)" : ""}`));
   return out.join("\n");
 }
 

@@ -38,6 +38,9 @@ Every part is optional.
   `energy` (`calm`, `medium`, `high`, or `any` for none) is advice to the editor that chooses them.
   `pace` (`slower`, `as-designed`, `faster`) and `size` (`smaller`, `as-designed`, `larger`, only for graphics that leave the film in view) change the graphic in the video, and a kind that is `never` is never chosen; the server applies these three itself.
   Colours and fonts are not part of it, because a graphic takes the brand's own ([Chosen automatically](video-motion-graphics.md#chosen-automatically)).
+- **Rules** (`rules`, #622): at most 40 sentences of at most 400 characters, each **Must**, **Prefer** or **Idea**, with an optional figure that is measured on the finished video ([Rules](video-director.md#rules)).
+  They are given to Claude with a new video and are not part of the production's copy of the playbook, so automatic production never reads them.
+  A video can have rules of its own beside them, which never change the brand.
 - **Lessons**: up to 30 notes the creator chose to keep, each with an optional example.
 - **Channel name and link**: for the creator's reference.
   The link is never opened and is not copied into a video.
@@ -46,6 +49,9 @@ The narrator is not part of it: the voice, its model and its usual tone are the 
 A playbook never holds a key, and the carousel design agent never reads it.
 
 ## How it reaches a video
+
+A video [Claude makes](video-director.md) has the same copy, and Claude reads all of it with `studio_overview`, as preferences beside the rules.
+What follows is how automatic production reads it.
 
 1. `POST /api/video/autopilot` copies the brand's playbook, lessons included, into the new production's `brief.playbook` (`playbookSnapshot`).
    Where the brand says nothing about its motion graphics, the copy also holds what its videos taught (`withLearned`).
@@ -67,8 +73,9 @@ A production without a playbook is asked exactly what it was before, and its fin
 ## The balance of one video
 
 The creative direction screen shows the balance a video from footage starts with, under **Balance** (#514).
-The creator keeps the brand's (**Playbook**), chooses **Mostly narration**, **Balanced** or **More from the footage** (`BALANCES` in `creative-presets.ts`), or presses **Set my own numbers**.
-The choice is sent as numbers in `mix`, the brand's own included, so the video keeps the balance that was on screen even if the brand changes meanwhile.
+The creator leaves it to Claude (**Claude decides**, where a brand without a balance starts, #622), keeps the brand's (**Playbook**), chooses **Mostly narration** or **More from the footage** (`BALANCES` in `creative-presets.ts`), or presses **Set my own numbers**.
+Left to Claude, no numbers are sent, and a brand's own are left out of this video (`mix: null`).
+Any other choice is sent as numbers in `mix`, the brand's own included, so the video keeps the balance that was on screen even if the brand changes meanwhile.
 A brand that describes its dialogue or pictures in words and has no mix also starts on **Playbook**, and then no numbers are sent: numbers win over words, so they are only sent when somebody chose them.
 Nothing about it is written into the instruction, and the brand is never changed.
 To change where every video starts, edit the brand.
@@ -76,7 +83,6 @@ To change where every video starts, edit the brand.
 | Choice | Narration, dialogue, breathing room (of 300 s) | Film with its words, moving, stills, graphics, other |
 | --- | --- | --- |
 | Mostly narration (the starter) | 255, 30, 15 | 10%, 25%, 30%, 20%, 15% |
-| Balanced | 210, 75, 15 | 25%, 25%, 25%, 15%, 10% |
 | More from the footage | 150, 135, 15 | 45%, 30%, 15%, 5%, 5% |
 
 A simple choice is remembered for a brand that says nothing of its balance; numbers typed for one video are not.

@@ -54,13 +54,13 @@ function Work({ items, live }: { items: readonly DirectorActivity[]; live: boole
   );
 }
 
-function Said({ message }: { message: DirectorMessage }) {
+function Said({ message, working }: { message: DirectorMessage; working: boolean }) {
   if (message.from === "claude") return <p className="break-words whitespace-pre-wrap">{message.text}</p>;
   return (
     <div className="ml-8 rounded-lg bg-muted px-3 py-2">
       {message.context?.words && <p className="mb-1 truncate text-xs text-muted-foreground">“{message.context.words}”</p>}
       <p className="break-words whitespace-pre-wrap">{message.text}</p>
-      {message.waiting && <p className="mt-1 text-xs text-muted-foreground">Claude reads this at its next step.</p>}
+      {message.waiting && <p className="mt-1 text-xs text-muted-foreground">{working ? "Claude reads this at its next step." : "Claude reads this when it goes on."}</p>}
     </div>
   );
 }
@@ -72,9 +72,11 @@ export const Conversation = memo(function Conversation({ view }: { view: Pick<Di
   const work = entries.findLastIndex((e) => e.kind === "work");
   const live = view.working && work > entries.findLastIndex((e) => e.kind === "message" && e.message.from === "claude") ? work : -1;
   return (
+    <>
+    <p className="sr-only" aria-live="polite">{view.messages.findLast((m) => m.from === "claude")?.text}</p>
     <ol className="space-y-4 text-[13.5px] leading-relaxed" aria-label="Conversation with Claude">
       {entries.map((entry, i) => (
-        <li key={entry.id}>{entry.kind === "message" ? <Said message={entry.message} /> : <Work items={entry.items} live={i === live} />}</li>
+        <li key={entry.id}>{entry.kind === "message" ? <Said message={entry.message} working={view.working} /> : <Work items={entry.items} live={i === live} />}</li>
       ))}
       {view.working && live === -1 && (
         <li className="flex items-center gap-2 text-[12.5px] text-muted-foreground">
@@ -83,5 +85,6 @@ export const Conversation = memo(function Conversation({ view }: { view: Pick<Di
         </li>
       )}
     </ol>
+    </>
   );
 });

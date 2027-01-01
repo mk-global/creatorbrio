@@ -120,7 +120,7 @@ export function createRenderPipeline(options: PipelineOptions): RenderPipeline {
         throw new RenderFailure("permanent", "snapshot_invalid", message);
       }
       // A draft (#603) is the same plan and overlay, drawn at a third of the size and encoded quickly.
-      const [plan, profile] = request.draft ? [draftPlan(compiled.plan), draftProfile(exported)] : [compiled.plan, exported];
+      const [plan, profile] = request.draft ? [draftPlan(compiled.plan), draftProfile(exported, request.anyLoudness)] : [compiled.plan, exported];
       const { width, height } = compiled.plan.canvas;
       const small = request.draft
         ? { overlayLayout: { width, height } }

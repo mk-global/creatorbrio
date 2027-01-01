@@ -35,7 +35,8 @@ export function DirectedPanel({ directed, words, onWordsUsed }: { directed: Dire
   if (read.status === "loading") return <p className="px-4 py-3 text-xs text-muted-foreground">Reading the conversation…</p>;
   if (read.status === "error") return <p role="alert" className="px-4 py-3 text-[13px] text-destructive">{read.message}</p>;
   const control = view && directedControl(view);
-  const line = view && !view.working && !view.finished ? directedLine(view) : null;
+  // What it finished with is the last thing it said; why it stands still is not.
+  const line = view && !view.working && (view.held || !view.finished) ? directedLine(view) : null;
   const send = async (text: string) => {
     const sent = await say(text, { frame: playhead.getSnapshot().frame, ...(selectedClipId ? { clipId: selectedClipId } : {}), ...(words ? { words } : {}) });
     if (sent) onWordsUsed();

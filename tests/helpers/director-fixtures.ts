@@ -113,6 +113,8 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
     pages: async (urls) => urls.map((url) => ({ url, status: "failed", reason: "not_reachable" }) as never),
     brand: async () => null,
     library: async () => library,
+    collections: async () => library.collections(),
+    keepLesson: async (_brand, lesson) => ({ id: "lesson-1", at: new Date().toISOString(), ...lesson }),
     now: () => new Date().toISOString(),
     retryWaitsMs: [1, 1, 1],
     // Without a scripted one Claude is at work and does nothing: these tests call the tools themselves.
@@ -165,13 +167,14 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
   return ws;
 }
 
-/** One stretch as a test writes it: what Claude does with its tools, and how it ends. */
-export type Act = (claude: { call: (name: string, args?: unknown) => Promise<string>; request: StretchRequest }) => Promise<Partial<StretchEnd> | string | void>;
+/** One stretch as a test writes it: what Claude does with its tools, and how it ends. `answer` is another answer of Claude's, with what the stretch has used by then. */
+export type Act = (claude: { call: (name: string, args?: unknown) => Promise<string>; request: StretchRequest; answer: (usd?: number) => void }) => Promise<Partial<StretchEnd> | string | void>;
 
 /** A Claude that does in each stretch what the next act says; a stretch without one is a failure of the test. */
 export function scripted(toolsOf: (token: string) => ((name: string, args: unknown) => Promise<ToolAnswer>) | null, acts: Act[]): { run: NonNullable<DirectorOptions["run"]>; requests: StretchRequest[] } {
   const requests: StretchRequest[] = [];
   let usd = 0;
+  let answers = 0;
   return {
     requests,
     run: async (request) => {
@@ -180,11 +183,16 @@ export function scripted(toolsOf: (token: string) => ((name: string, args: unkno
       if (!act) throw new Error("nobody wrote this stretch");
       const call = toolsOf(request.token)!;
       usd = request.resume ? usd + 1 : 1;
+      // As the CLI does: an answer, then the tools it asks for, then another answer.
+      let running = 0;
+      const answer = (used = running) => request.onAnswer(`answer-${++answers}`, (running = used));
       try {
-        const end = await act({ request, call: async (name, args = {}) => textOf(await call(name, args)) });
+        const end = await act({ request, answer, call: async (name, args = {}) => (answer(), textOf(await call(name, args))) });
+        if (typeof end !== "object" || end?.begun !== false) answer();
         return { how: "turn", text: typeof end === "string" ? end : "", usd, begun: true, ...(typeof end === "object" ? end : {}) } as StretchEnd;
       } catch (error) {
-        if (request.signal.aborted) return { how: "stopped", usd, begun: true };
+        // A session that is ended does not say what it used.
+        if (request.signal.aborted) return { how: "stopped", usd: null, begun: true };
         throw error;
       }
     },

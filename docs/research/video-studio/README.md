@@ -22,6 +22,8 @@ The recommendation is based on source-code study of the open-source ecosystem an
 > **Directing the cut, and editing by conversation:** what was measured, chosen and rejected is in the [evidence record](creative-direction.md) ([#553](https://github.com/mk-global/creatorbrio/issues/553)).
 >
 > **Videos worth finishing:** why accurate automatic videos do not hold a stranger, what was proposed, a film made by hand to test it, what was built and what four videos showed are in the [assessment](videos-worth-finishing.md) ([#576](https://github.com/mk-global/creatorbrio/issues/576)).
+>
+> **One Claude session owns the video:** why new videos are made by one session with the studio as its tools, what was decided and left out, and what is not verified, is in the [record](claude-owned-production.md) ([#622](https://github.com/mk-global/creatorbrio/issues/622)).
 
 ## The recommendation in one paragraph
 

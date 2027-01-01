@@ -74,10 +74,9 @@ A typed length is remembered like a quick choice; a range is only that video's, 
    The source library's collections are listed newest first, each with a frame, its number of videos and whether its rights keep it internal.
    The chosen collection shows whether its rights keep it internal and its videos by season: a frame a fifth of the way in (the stored poster is the first frame, often black), the episode code and title read from the imported file's name (`media-labels.ts`), its running time and what it is ready for (transcript words, shots, scenes), from its analyses.
    A video is choosable once its transcript has words and its shots are found; one still being prepared, failed or without speech says so.
-   A collection opens with its ready videos chosen: all of them when one video's research is estimated to read them all from their transcripts' word counts (`footage-fit.ts`), otherwise all those CreatorBrio has watched, since any number can be searched (#537), and with none watched, in order, as many as research is estimated to read; the person may choose others, and only those are researched and used (the run's `mediaIds`, always sent, so a collection that grows afterwards does not change the video).
-   In a collection longer than research reads, nothing is chosen until the server knows which of its videos were watched, and a selection the person made, cleared or comes back to is never replaced.
-   Clicking the collection already open keeps its chosen videos; choosing another starts from its own default (#502).
-   For a selection estimated to be more than research reads, the screen says how many of its videos will be [searched for the scenes that fit the story](video-autopilot.md#finding-what-to-research), or, when none has been watched, that it is too much; **Clear selection** starts again; the server is the authority: more than one research call reads, with none of it watched, is refused when the video is started, before anything is created, and the page asks for fewer videos (or, for one, a shorter one), keeping what the person wrote.
+   A collection opens with all its ready videos chosen, and the person may choose others; only the chosen ones are used (`mediaIds`, always sent, so a collection that grows afterwards does not change the video).
+   A selection the person made, cleared or comes back to is never replaced; choosing another collection starts from its own default (#502).
+   There is no limit to how many are chosen (#622): Claude looks up what it needs, and the screen only says how many it can search by meaning because they were watched.
    **Find a moment**, above the videos, takes a description of what happens, what is shown or what it should mean and gives the moments that [answer it](video-source-library.md#finding-moments), each with its picture, its times, who is there and why, and with how it is told when it is a dream, a memory or a recap (#535).
    A result opens at the picture that answers best, when there is one, and a request that asks how something changes is answered in the order of the episodes.
    As **Exact line**, it searches what is said in the collection's transcripts and plays the moment from just before the line, with the episode, time and scene summary.
@@ -101,10 +100,16 @@ A typed length is remembered like a quick choice; a range is only that video's, 
    With no list, a brand without a working voice cannot narrate, and the panel says to set one on the Brands screen.
    Narration is on by default; it needs no character budget, since the server derives the allowance from the length (`defaultNarrationCharacters`), and it is off, with the reason, when no voice can narrate here.
    **Advanced settings** holds the model spending limit, $30 for up to ten minutes and more for a longer one unless changed (a ceiling the run stops before; the API's default of $8 leaves a video from footage too little room for the calls it reserves), and the narration allowance; for ElevenLabs the visible note says how many characters one narration of that length is billed and the most the video may bill, revisions included (the allowance, three narrations of the length unless changed).
-   **Generate draft** sends exactly what `buildStartRequest()` builds (`video-start.ts`) and opens the progress view; beside it the panel states the model spending limit the video starts with.
+   **Length** can be left to Claude (**Let Claude decide**, #622), and **Rules for this video** holds what this video must, should or might do, beside the brand's own ([Rules](video-director.md#rules)).
+   **Make this video** sends exactly what `buildStartRequest()` builds (`video-start.ts`) with those rules to `POST /api/video/director`, and opens the video's page; beside it the panel says what Claude may use and what is sent to it.
    A refusal is said in the creator's terms (`startErrorMessage`), and brands that cannot be read leave the panel saying so with **Try again**, never a placeholder.
    A video from footage is never sent without its collection, which would research the web instead: while the footage is read the panel says so, and when it cannot be found (a tab opened on this step, or a collection gone) it says no footage is chosen and offers **Choose footage**, with Generate held.
-3. **Generating.**
+3. **Claude at work** (#622).
+   The video's page (`DirectedView`) has the conversation on the left: what Claude does as it does it, what it says, and what the person says at any time.
+   On the right is the newest whole version Claude rendered, and under it what was measured and how Claude answered, its notes, what its facts rest on and what was used.
+   Stop and Continue are in the header; what holds it up, and what would help, is said in a sentence above the conversation.
+   How it works is in [video-director.md](video-director.md).
+4. **Generating, for a video of automatic production.**
    The progress view (`GenerationView`) shows the run's stages from its real steps: while a pass runs, from the steps it has done so far and the phase it is in (the run view's `progress`), otherwise from its latest report, with counts such as points checked and scenes narrated; no percentage is invented.
    Stop, Resume and Continue are the run panel's own; the person can leave and come back, and the view shows the run as it is.
    When the editorial review holds the script, the view names what it could not fix and offers **Accept the script as it is**, which, after a confirmation, approves the script (`setScriptStatus`, the person's own change): narration and the render go on, the review's points stay as notes, automatic production does not rewrite the script's lines again, and lines held because a fact was not confirmed stay held until edited.
@@ -186,7 +191,8 @@ All stay mounted, so an unsaved draft and a scroll position are kept; the ones n
 - **Media** is the media bin: the person's own files first, then the narration takes and backgrounds CreatorBrio made, named for what they are.
   A video there also has **Use a frame** ([Held frames](#held-frames)).
 - **Properties** is the Inspector: the selected clip's properties, or what can be added.
-- **Assistant** changes the video from what the person says in ordinary words (#556, [video-assistant.md](video-assistant.md)).
+- **Claude** is the conversation with the Claude that makes the video, or helps with one made by hand (#622, [video-director.md](video-director.md)).
+  In a video of automatic production the tab is the **Assistant** (#556, [video-assistant.md](video-assistant.md)).
 
 A video with a script or an automatic run opens on Story, any other on Media.
 Selecting a clip opens Properties, except when placing media selects it, so several files can be placed one after another, and while the Assistant is open, where the selected clip goes along with what is asked.

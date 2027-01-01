@@ -36,12 +36,12 @@ export function DirectedRecord({ view, fps, disabled, onContinue }: { view: Dire
     <div className="panel overflow-hidden">
       {view.narration && view.draftParts > 0 && (
         <p className="border-b border-rule px-5 py-3 text-[13.5px] text-graphite">
-          {view.draftParts === 1 ? "1 line is" : `${view.draftParts} lines are`} in a free draft voice or not spoken yet. Claude records the video&apos;s own voice once the words stand.
+          Narration in {view.draftParts === 1 ? "1 part is" : `${view.draftParts} parts is`} {view.ownVoice ? "in a free draft voice or not spoken yet. Claude records the video’s own voice once the words stand." : "not spoken yet. Set up a voice for the brand or on this computer, and ask Claude to record it."}
         </p>
       )}
-      <Part title="Checks" said={view.findings.length === 0 ? "Nothing found yet" : `${count(open.length, "open", "open")}, ${view.findings.length - open.length} answered`}>
+      <Part title="Checks" said={view.findings.length === 0 ? (view.measured ? "Nothing found" : "Not measured yet") : `${count(open.length, "open", "open")}, ${view.findings.length - open.length} answered`}>
         {view.findings.length === 0 ? (
-          <p className="text-graphite">The video is measured when Claude asks for it. What is found goes to Claude, who decides what to do about it; nothing is changed by itself.</p>
+          <p className="text-graphite">{view.measured && view.findingsCurrent ? "Nothing stands out in the video as it is now." : "The video is measured when Claude asks for it."} What is found goes to Claude, who decides what to do about it; nothing is changed by itself.</p>
         ) : (
           <>
             {!view.findingsCurrent && <p className="mb-3 text-graphite">Measured before the last change.</p>}

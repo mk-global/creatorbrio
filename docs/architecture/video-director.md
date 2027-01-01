@@ -1,0 +1,147 @@
+# Claude makes the video
+
+A video started in the Studio is made by one Claude session that owns it from the brief to the finished edit ([#622](https://github.com/mk-global/creatorbrio/issues/622)).
+It decides what the video is about, how it is researched and written, what footage it uses, how it is narrated, cut and titled, and when it is good enough.
+CreatorBrio gives it tools, keeps what it makes, measures it, and keeps the person in charge.
+No code decides the order of its work.
+
+Why it is made this way, and what was measured before it, is in the [record](../research/video-studio/claude-owned-production.md).
+Videos made before #622 keep [automatic production](video-autopilot.md) and [its assistant](video-assistant.md).
+
+## What a person sees
+
+1. They choose footage or a topic, a brand, and say what they want. The length can be left to Claude. Rules can be given for this video only.
+2. **Make this video** opens its page: what Claude is doing, the newest version it rendered, what was measured and what it answered, its notebook, what its facts rest on, and what was used.
+3. They write to Claude at any time. It reads that with its next step.
+4. The editor is open all along. In its **Claude** tab is the same conversation, with the moment and the clip they are looking at.
+5. They can stop it, and go on later. After a restart of CreatorBrio, or a limit of their Claude plan, the page says what happened and offers Continue.
+
+A video made by hand has the same tab: the first thing said there asks Claude to help with that video, which stays the person's.
+
+## The parts
+
+| Part | What it does | Where |
+|---|---|---|
+| Controller | Starts the session, goes on with it, stops it. Decides nothing about the video | `src/lib/video/director/controller.ts` |
+| Session | One Claude CLI process for a stretch of work, on the person's subscription | `session.ts` |
+| Tool connection | Answers that process, and no one else | `mcp.ts`, `/api/video/director/mcp` |
+| Desk | The only way a tool changes the production | `desk.ts` |
+| Tools | What Claude can see and do | `tools/` |
+| Record | What has to outlive a session | `store.ts`, `data/video-director/<productionId>/` |
+
+**The production's timeline is the only record of the video.**
+Claude edits it through the same [change sets](video-production-api.md) as a person, as the engine's `agent` actor, in runs that are kept at once, each one step to undo.
+What the record holds besides is the brief, the conversation, the notebook, the facts with their quotations, the answers to findings, and the accounts.
+A video opens, edits and exports without it.
+
+## The session
+
+- It is the installed Claude CLI with a system prompt of its own of about 600 words (`prompt.ts`): who owns the video, what may not be crossed, and where things are. How a good video is made is advice it can ask for, not a rule it is given.
+- It has the studio's tools and a web search. It has no shell, no files, no personal settings, memory or connections of the person's.
+- It runs on the person's Claude subscription or not at all (`runOnSubscription`): never on paid extra usage, never with an API key.
+- It works in stretches. A stretch ends when Claude ends its turn, the person stops it, the allowance or the plan is used up, six hours have passed, or nothing was heard for twenty minutes with no tool at work. The next one goes on with the same session.
+- A session that cannot be gone on with is replaced. The new one is given the brief, the notebook, what was said and the video as it is.
+- `CREATORBRIO_DIRECTOR_MODEL` and `CREATORBRIO_DIRECTOR_EFFORT` choose the model and how hard it thinks; `claude-opus-5-6` and `high` when unset.
+
+### When its turn ends
+
+| | |
+|---|---|
+| Something was said meanwhile | It goes on with that |
+| The video is finished | `finished` |
+| It is not finished | It is told so, and goes on. Told twice without changing anything, or when it answers that only the person can help: `waiting` |
+| It helps with a video made by hand | `waiting` |
+| Something broke | Tried again after 20 seconds, 2 minutes and 10 minutes, the last time with a new session; then `held` |
+| The plan's limit | `held`, and it goes on by itself when the plan says it can |
+| The allowance is used up | `held`, until the person gives it more |
+
+## The tools
+
+Nothing of the library is put in the first message. `studio_overview` says what there is, and Claude looks up what it needs.
+
+| For | Tools |
+|---|---|
+| Finding its way | `studio_overview`, `help` |
+| Footage | `list_films`, `read_story`, `find_moments`, `search_words`, `read_film`, `look_at_film`, `listen_to_film` |
+| The creator's own | `list_media` |
+| The Creative Library | `list_graphics`, `preview_graphic`, `make_graphic`, `list_looks` |
+| The web | `read_page`, and the CLI's web search |
+| Writing and cutting | `read_video`, `write_part`, `revise_part`, `arrange_parts`, `lay_sound`, `set_looks`, `edit_timeline` |
+| The voice | `record_final_voice` |
+| Judging | `render`, `watch`, `listen`, `check`, `ask_critic`, `accept_finding` |
+| Facts | `keep_evidence` |
+| Working | `notes`, `tell_person`, `finish` |
+
+Each tool is described where it is defined. To add one, add it to `tools/index.ts`; nothing else knows the list.
+
+**Hearing.** Claude cannot hear. `listen` and `listen_to_film` give it what whisper.cpp makes out on this computer and how loud each moment is. They say nothing of how a voice performs.
+
+### Parts
+
+A part is a stretch of the video as its editor writes it: beats, one after another.
+A beat is a line of narration with the pictures under it, or film with its own words, a held frame, an image, a card, or nothing.
+Pictures, graphics and sounds are placed by the words they belong to, so a part laid again with another voice keeps its cuts on them.
+
+`write.ts` finds what a part needs, `parts.ts` lays it, and the result is ordinary clips in one scene.
+The editor, the preview and the export know nothing of parts.
+Writing a part again moves what follows, keeps the ids and authorship of lines that say the same, and keeps the clips the person made.
+`edit_timeline` has every typed operation an agent may use, for what parts do not cover.
+
+There is no limit to the number of parts and no structure they have to follow.
+
+## What is the person's
+
+- A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
+- It is changed only when the tool is given the person's own words that ask for it (`they_asked`), which the server looks up in what they wrote.
+- What others changed since Claude last looked is told to it with its next tool's answer.
+- Each change is made on the newest revision. A change that no longer fits is refused and nothing of it is kept.
+
+## Rules
+
+A brand can hold rules for its videos (`playbook.rules`), and a video its own beside them.
+Each is **Must**, **Prefer** or **Idea**, in the person's words, and can have a figure that is measured: how much is narrated, how much is the film's own dialogue, and so on.
+None is built in. A brand without rules has none.
+A rule for one video never changes the brand.
+
+## Checks
+
+A check says what was found, when, and on what evidence. **It never changes the video.**
+
+- `check` measures the timeline, and the rendered file when there is one of exactly this state: black and frozen pictures, silence, jumps in loudness, words cut in two, lines nobody speaks, repeated footage, captions, and the rules that have a figure.
+- `ask_critic` is one fresh call that did not make the video, for its facts, its story or the finished film.
+- A finding keeps its id while the same thing is wrong in the same place. It is gone when it is solved, or answered with a reason (`accept_finding`) that the person can read.
+- Only what nobody could want, or what the person said must hold, is a **must**. `finish` renders the full export, measures that file, and does not finish while a must is open. What is a matter of taste never stops it.
+
+## Money
+
+| | |
+|---|---|
+| Claude | An allowance for the video, counted at API prices although the plan pays: the starting budget the founder approved for the length, and the one for the longest video when the length is left open. The CLI is given what is left of it as its own limit |
+| Draft voices | Free, on this computer |
+| The video's own voice | Only through `record_final_voice`, within the person's characters. Every line is a take of its own, kept by what it says, so nothing is bought twice. A request that may have been charged is never sent again |
+| Renders | The same video is never rendered twice |
+
+## API
+
+A person only; agents are refused. The same rules for the page's own requests hold as in the [Production API](video-production-api.md).
+
+| Route | |
+|---|---|
+| `POST /api/video/director` | Gives Claude a video to make: what the Studio's start screen sends, and `rules`. Without `durationSeconds` the length is left to Claude |
+| `GET /api/video/director` | How each video Claude works on stands |
+| `GET /api/video/productions/[id]/director` | The conversation, what is done, what was measured and used; null when Claude does not work on it |
+| `POST /api/video/productions/[id]/director` | `{ text, context? }` says something; in a video made by hand the first time begins the help. Refused for a video of automatic production |
+| `POST /api/video/productions/[id]/director/work` | `{ action: "stop" }`, or `{ action: "continue", allowanceUsd?, narrationCharacters? }` |
+| `POST /api/video/director/mcp` | The session's tools. Only a token this server made for a stretch that is going on |
+
+## Limits
+
+- Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.
+- A long video can use much of a Claude plan. That is the price of one session that looks at its own work.
+- Only one server at a time should work on a data folder; a second one leaves a video another is working on alone.
+- How good the videos are is not shown by any test. The founder's first video made this way is that test.
+
+## Tests
+
+`tests/director-tools.test.ts` (the tools on a production), `director-work.test.ts` (the controller with a scripted Claude), `director-session.test.ts` (the CLI's arguments, its stream and its ends), `director-api.test.ts` (who may do what), `director-page.test.ts` (the page's words and forms) and `app-director.test.ts` (the whole path in the built app, with a stand-in for the CLI that calls the real tools).
+They use flat pictures and tones made for them. None calls Claude, a voice service or the web.

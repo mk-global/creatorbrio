@@ -4,8 +4,10 @@
  * mind; it is stopped, interrupted, out of its allowance and brought back; and
  * what a person made stays theirs. No FFmpeg, no model and no network.
  */
+import { hostname } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { directedLine } from "@/lib/video/studio/director";
 import { stepLabel } from "@/lib/video/studio/history-labels";
 import { Desk } from "@/lib/video/director/desk";
 import { Toolbox } from "@/lib/video/director/tools";
@@ -147,7 +149,9 @@ describe("what a person made", () => {
     expect(await clip("open-p1")).toMatchObject({ provenance: { by: "user" } });
 
     await ws.files.update(ID, (r) => void r.messages.push({ id: "m1", from: "person", text: "Please take my picture out again.", at: "2027-01-01T00:00:00.000Z" }));
-    expect(await call("edit_timeline", { ops: [{ op: "removeClip", clipId: "open-p1", ripple: false }], why: "As asked", they_asked: "take my picture out" })).not.toContain("Nothing was changed");
+    // A few words out of what they said allow nothing.
+    expect(await call("edit_timeline", { ops: [{ op: "removeClip", clipId: "open-p1", ripple: false }], why: "As asked", they_asked: "take my picture out" })).toContain("the person made");
+    expect(await call("edit_timeline", { ops: [{ op: "removeClip", clipId: "open-p1", ripple: false }], why: "As asked", they_asked: "Please take my picture out again" })).not.toContain("Nothing was changed");
     expect(await clip("open-p1")).toBeUndefined();
   });
 
@@ -236,7 +240,7 @@ describe("stopping and going on", () => {
     await ws.begin({ task: "help" });
     await ws.files.update(ID, (r) => {
       r.state = "working";
-      r.owner = { pid: process.pid, host: (process.env.HOSTNAME = ""), instance: "other" } as never;
+      r.owner = { pid: process.pid, host: hostname(), instance: "other" };
     });
     await expect(ws.directors.say(ID, "Hello?", {}, ORIGIN)).rejects.toMatchObject({ code: "elsewhere" });
   });
@@ -293,6 +297,76 @@ describe("stopping and going on", () => {
     expect(claude.requests[2].input).toContain("Shorter, please.");
   });
 
+  it("counts what a stretch had used when it is stopped before it says so", async () => {
+    let begun = false;
+    await start([async ({ call, answer, request }) => {
+      await call("read_video");
+      answer(0.7);
+      begun = true;
+      await new Promise((_, reject) => request.signal.addEventListener("abort", () => reject(new Error("stopped"))));
+    }]);
+    await ws.begin();
+    await vi.waitFor(() => expect(begun).toBe(true));
+    await vi.waitFor(async () => expect((await ws.directors.view(ID))!.spent.usd).toBeCloseTo(0.7));
+    await ws.directors.stop(ID);
+    expect((await ws.directors.view(ID))!.spent.usd).toBeCloseTo(0.7);
+  });
+
+  it("stops when its allowance is used up in the middle of a stretch", async () => {
+    const claude = await start([async ({ call, answer }) => {
+      await call("read_video");
+      answer(50);
+      for (let i = 0; i < 200; i++) await call("read_video", { part: `p${i}` });
+    }]);
+    await ws.begin();
+    expect((await settled("held")).held?.code).toBe("allowance");
+    expect(claude.requests).toHaveLength(1);
+  });
+
+  it("does not begin again and again with an allowance nothing can be done with", async () => {
+    const claude = await start([async () => ({ how: "cap", usd: 0, begun: true }) as StretchEnd]);
+    await ws.begin();
+    expect((await settled("held")).held?.code).toBe("allowance");
+    expect(claude.requests).toHaveLength(1);
+  });
+
+  it("keeps what the person said waiting until Claude has answered after it", async () => {
+    const claude = await start([
+      // It is handed over with a tool's answer, and the connection breaks before Claude says anything to it.
+      async ({ call }) => {
+        await ws.directors.say(ID, "Shorter, please.", {}, ORIGIN);
+        expect(await call("read_video")).toContain("Shorter, please.");
+        return { how: "broke", usd: 1, begun: false } as StretchEnd;
+      },
+      async () => "WAIT",
+    ]);
+    await ws.begin();
+    await settled("waiting");
+    expect(claude.requests[1].input).toContain("Shorter, please.");
+    expect((await ws.directors.view(ID))!.messages.filter((m) => m.waiting)).toEqual([]);
+  });
+
+  it("is worked on by one server at a time", async () => {
+    await start([async ({ request }) => new Promise((_, reject) => request.signal.addEventListener("abort", () => reject(new Error("stopped"))))]);
+    await ws.begin();
+    await vi.waitFor(async () => expect((await ws.files.read(ID))!.owner).not.toBeNull());
+    const first = ws.directors;
+    const second = ws.restart();
+    await expect(second.goOn(ID, ORIGIN)).rejects.toMatchObject({ code: "elsewhere" });
+    await first.stop(ID);
+    await second.goOn(ID, ORIGIN).catch((e: unknown) => expect(e).toBeUndefined());
+    await second.stop(ID);
+  });
+
+  it("says why it stands still, also after it had finished", async () => {
+    await start([async () => ({ how: "refused", code: "no_subscription", usd: null, begun: false }) as StretchEnd]);
+    await ws.begin({ task: "help" });
+    await ws.files.update(ID, (r) => void (r.finished = { revision: 1, at: "2027-01-01T00:00:00.000Z", summary: "A short one." }));
+    await ws.directors.say(ID, "One more thing.", {}, ORIGIN);
+    const view = await settled("held");
+    expect(directedLine(view)).toBe(view.held!.message);
+  });
+
   it("ends going round in circles", async () => {
     await start([async ({ call }) => { for (;;) await call("read_video"); }]);
     await ws.begin();
@@ -304,6 +378,6 @@ describe("stopping and going on", () => {
     await start([async ({ call }) => (await call("write_part", part("open", "One.")), (first = await call("finish", { summary: "Done." })), "WAIT")]);
     await ws.begin();
     expect((await settled("waiting")).finished).toBeNull();
-    expect(first).toContain("you have not watched");
+    expect(first).toContain("you have not watched this as it is now");
   });
 });

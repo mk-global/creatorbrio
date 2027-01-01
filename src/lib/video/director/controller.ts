@@ -12,14 +12,15 @@ import { mkdir } from "node:fs/promises";
 
 import { currentProcess, ownerAlive } from "@/lib/video/process-owner";
 import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
-import { unrecorded } from "./checks";
+import { answerTo, unrecorded } from "./checks";
 import { videoInWords } from "./describe";
 import { Desk, type DirectorDeps } from "./desk";
 import type { CallTool } from "./mcp";
-import { briefInWords, GO_ON, handover, NOT_FINISHED, WAIT } from "./prompt";
+import { briefInWords, GO_ON, handover, NOT_FINISHED, PRESSED, WAIT } from "./prompt";
 import { ToolRefusal } from "./read";
 import { runStretch, type RunStretch, type StretchEnd } from "./session";
-import { Repeating, takeMessages, Toolbox } from "./tools";
+import { AlreadyDirected, counted } from "./store";
+import { Handing, Repeating, Toolbox } from "./tools";
 import { DIRECTOR_LIMITS, type DirectedState, type DirectorBrief, type DirectorMessage, type DirectorRecord, type DirectorView, type HeldCode } from "./types";
 import { Narrator } from "./voice";
 
@@ -31,9 +32,13 @@ const RETRY_WAITS_MS = [20_000, 120_000, 600_000];
 const AFTER_RESET_MS = 60_000;
 /** Less than this is not worth a stretch. */
 const LEAST_CAP_USD = 0.5;
+/** A stretch that used less than this did nothing. */
+const NOTHING_USD = 0.01;
+/** How long a tool that was at work when its stretch ended is waited for. */
+const TOOLS_END_MS = 30_000;
 
 const HELD: Record<HeldCode, string> = {
-  plan_limit: "Your Claude plan's limit is reached. Claude goes on by itself when it resets, while CreatorBrio runs.",
+  plan_limit: "Your Claude plan's limit is reached. Claude goes on by itself when it resets, while CreatorBrio is open.",
   paid_usage: "Your Claude plan is at or near its limit, and what follows would be paid extra usage, which CreatorBrio never uses. Continue when the plan has reset, or turn extra usage off in your claude.ai settings.",
   no_subscription: "Claude Code is not signed in with a Claude plan on this computer. Sign in, then continue.",
   unavailable: "Claude Code could not be asked on this computer. Check that it is installed and signed in, then continue.",
@@ -43,7 +48,10 @@ const HELD: Record<HeldCode, string> = {
   interrupted: "CreatorBrio was closed while Claude worked. Everything made so far is here. Continue when you like.",
 };
 
-export type DirectorRefusalCode = "not_directed" | "already_directed" | "elsewhere" | "nothing_to_continue" | "invalid";
+/** The plan does not always say when it resets; then nothing goes on by itself. */
+const RESET_UNKNOWN = "Your Claude plan's limit is reached. Everything made so far is here. Continue when your plan has reset.";
+
+export type DirectorRefusalCode = "not_directed" | "already_directed" | "elsewhere" | "invalid";
 export class DirectorRefused extends Error {
   constructor(
     readonly code: DirectorRefusalCode,
@@ -59,8 +67,12 @@ export interface DirectorOptions extends DirectorDeps {
   retryWaitsMs?: readonly number[];
 }
 
+const ELSEWHERE = "Another CreatorBrio on this computer works on this video. Use that one, or close it.";
+
 interface Work {
   stop: AbortController;
+  /** What Claude is told first, when there is something to tell. */
+  input: string | null;
   /** Why it was stopped from in here, when it was not the person. */
   held: HeldCode | null;
   done: Promise<void>;
@@ -86,11 +98,13 @@ export class Directors {
     this.waits = deps.retryWaitsMs ?? RETRY_WAITS_MS;
   }
 
-  /** Takes up the waits for the plan that a restart broke off. */
-  async start(): Promise<void> {
+  /** Takes up the waits for the plan that a restart broke off; `origin` is where this server answers now. */
+  async start(origin?: string): Promise<void> {
     for (const id of await this.deps.files.list()) {
-      const record = await this.deps.files.read(id).catch(() => null);
-      if (record?.state === "held" && record.held?.code === "plan_limit") this.resumeAt(record);
+      let record = await this.deps.files.read(id).catch(() => null);
+      if (record?.state !== "held" || record.held?.code !== "plan_limit") continue;
+      if (origin !== undefined && record.origin !== origin) record = await this.deps.files.update(id, (r) => void (r.origin = origin));
+      this.resumeAt(record);
     }
   }
 
@@ -103,7 +117,7 @@ export class Directors {
     const loaded = await store.load(productionId);
     if (loaded.status !== "ok") throw new DirectorRefused("not_directed", "The video cannot be read.");
     const at = now();
-    await files.create({
+    const record: DirectorRecord = {
       format: 1,
       productionId,
       createdAt: at,
@@ -112,7 +126,7 @@ export class Directors {
       state: "waiting",
       held: null,
       owner: null,
-      session: { id: randomUUID(), started: false, usdBefore: 0, usd: 0 },
+      session: { id: randomUUID(), started: false, usdBefore: 0, usd: 0, cut: 0, running: 0 },
       spent: { usd: 0, allowanceUsd: settings.allowanceUsd },
       narration: { cap: settings.narrationCharacters, used: 0, uncertain: 0, reserved: {} },
       messages: [],
@@ -122,11 +136,15 @@ export class Directors {
       accepted: [],
       render: null,
       whole: null,
-      watched: null,
+      watched: {},
       factsChecked: null,
       finished: null,
       seenGeneration: loaded.state.generation,
       origin: settings.origin,
+    };
+    await files.create(record).catch((error: unknown) => {
+      if (error instanceof AlreadyDirected) throw new DirectorRefused("already_directed", "Claude works on this video already.");
+      throw error;
     });
     if (brief.task === "make") await this.go(productionId);
   }
@@ -163,14 +181,20 @@ export class Directors {
   async goOn(productionId: string, origin: string, more: { allowanceUsd?: number; narrationCharacters?: number } = {}): Promise<void> {
     const record = await this.mine(productionId);
     if (more.allowanceUsd !== undefined && (!Number.isFinite(more.allowanceUsd) || more.allowanceUsd <= record.spent.usd || more.allowanceUsd > MAX_BUDGET_USD)) throw new DirectorRefused("invalid", `The allowance must be more than what is used and at most $${MAX_BUDGET_USD}.`);
+    const cap = record.narration.cap;
     await this.deps.files.update(productionId, (r) => {
       r.origin = origin;
       if (more.allowanceUsd !== undefined) r.spent.allowanceUsd = more.allowanceUsd;
       if (more.narrationCharacters !== undefined) r.narration.cap = more.narrationCharacters;
     });
-    if (this.working.has(productionId)) return;
+    const work = this.working.get(productionId);
+    if (work) {
+      if ((await this.deps.files.read(productionId))?.state === "working") return;
+      await work.done; // It rests already and is only putting its things away.
+    }
     if (record.state === "held" && record.held?.code === "allowance" && (more.allowanceUsd ?? record.spent.allowanceUsd) - record.spent.usd < LEAST_CAP_USD) throw new DirectorRefused("invalid", "Allow this video more first.");
-    await this.go(productionId);
+    const voice = more.narrationCharacters !== undefined && more.narrationCharacters !== cap ? ` They now allow ${more.narrationCharacters} characters of paid narration for it.` : "";
+    await this.go(productionId, `${record.state === "waiting" || record.state === "finished" ? PRESSED : GO_ON}${voice}`);
   }
 
   async view(productionId: string): Promise<DirectorView | null> {
@@ -179,11 +203,12 @@ export class Directors {
     if (!record) return null;
     const working = this.working.has(productionId);
     const lost = record.state === "working" && !working && !this.elsewhere(record);
+    const desk = new Desk(this.deps, productionId, new AbortController().signal);
     const loaded = await store.load(productionId);
     const doc = loaded.status === "ok" ? loaded.state.history.current : null;
+    const own = doc ? await new Narrator(desk).ownVoice(doc) : null;
     const voices = doc ? [...new Set(doc.timeline.tracks.flatMap((t) => (t.kind === "audio" && t.role === "voice" ? t.clips.map((c) => c.source.mediaId) : [])))] : [];
     const takes = new Map((await Promise.all(voices.map((id) => media.get(id).catch(() => null)))).flatMap((r) => (r ? [[r.mediaId, r] as const] : [])));
-    const accepted = new Map(record.accepted.map((a) => [a.id, a.reason]));
     return {
       revision: doc?.revision ?? null,
       state: lost ? "held" : record.state,
@@ -193,12 +218,14 @@ export class Directors {
       messages: record.messages,
       activity: (await files.activity(productionId)).slice(-120),
       notes: record.notes,
-      findings: (record.findings?.list ?? []).map((f) => ({ ...f, ...(accepted.has(f.id) ? { accepted: accepted.get(f.id)! } : {}) })),
+      findings: (record.findings?.list ?? []).map((f) => ({ ...f, ...(answerTo(f, record.accepted) !== null ? { accepted: answerTo(f, record.accepted)! } : {}) })),
+      measured: record.findings !== null,
+      ownVoice: own !== null,
       findingsCurrent: record.findings !== null && record.findings.revision === doc?.revision,
       facts: record.facts,
       spent: record.spent,
       narration: record.brief.narrated ? { cap: record.narration.cap, used: record.narration.used, uncertain: record.narration.uncertain } : null,
-      draftParts: doc ? unrecorded(doc, takes, await new Narrator(new Desk(this.deps, productionId, new AbortController().signal)).ownVoice(doc)).length : 0,
+      draftParts: doc ? (await unrecorded(desk, doc, takes, own)).length : 0,
       whole: record.whole,
       finished: record.finished,
     };
@@ -235,28 +262,30 @@ export class Directors {
   // -- Keeping it going ------------------------------------------------------
 
   private elsewhere(record: DirectorRecord): boolean {
-    return record.owner !== null && record.owner.instance !== this.instance && ownerAlive(record.owner) !== false;
+    return record.owner !== null && record.owner.instance !== this.instance && ownerAlive(record.owner) === true;
   }
 
   private async mine(productionId: string): Promise<DirectorRecord> {
     const record = await this.deps.files.read(productionId);
     if (!record) throw new DirectorRefused("not_directed", "Claude does not work on this video.");
-    if (record.state === "working" && !this.working.has(productionId) && this.elsewhere(record)) throw new DirectorRefused("elsewhere", "Another CreatorBrio on this computer works on this video. Use that one, or close it.");
+    if (record.state === "working" && !this.working.has(productionId) && this.elsewhere(record)) throw new DirectorRefused("elsewhere", ELSEWHERE);
     return record;
   }
 
-  private async go(productionId: string): Promise<void> {
+  private async go(productionId: string, input: string | null = null): Promise<void> {
     if (this.working.has(productionId)) return;
     this.forgetTimer(productionId);
     let settle = () => {};
-    const work: Work = { stop: new AbortController(), held: null, done: new Promise((resolve) => (settle = resolve)) };
+    const work: Work = { stop: new AbortController(), input, held: null, done: new Promise((resolve) => (settle = resolve)) };
     // Taken before anything is awaited, so two requests cannot both start it.
     this.working.set(productionId, work);
+    const owner = { ...currentProcess(), instance: this.instance };
     try {
+      if (!(await this.deps.files.claim(productionId, owner))) throw new DirectorRefused("elsewhere", ELSEWHERE);
       await this.deps.files.update(productionId, (r) => {
         r.state = "working";
         r.held = null;
-        r.owner = { ...currentProcess(), instance: this.instance };
+        r.owner = owner;
       });
     } catch (error) {
       this.working.delete(productionId);
@@ -268,7 +297,9 @@ export class Directors {
         console.error("[video director] work_failed", { productionId, error: error instanceof Error ? error.name : "unknown", code: (error as NodeJS.ErrnoException)?.code ?? null });
         await this.end(productionId, "held", "failed").catch(() => undefined);
       })
-      .finally(() => {
+      .finally(async () => {
+        // Given back first: whoever goes on next takes it anew.
+        await this.deps.files.release(productionId, this.instance).catch(() => undefined);
         this.working.delete(productionId);
         settle();
         // Something said in the very last moment wakes it again.
@@ -279,27 +310,42 @@ export class Directors {
   private async work(productionId: string, work: Work): Promise<void> {
     const { files } = this.deps;
     const signal = work.stop.signal;
+    // What a server that stopped had used, as far as it was known.
+    await files.update(productionId, (r) => {
+      if (r.session.running === 0) return false;
+      r.session.cut += r.session.running;
+      r.session.running = 0;
+    });
     await new Narrator(new Desk(this.deps, productionId, signal)).settleReservations();
     let nudges = 0;
     let broken = 0;
     let brokeAt = -1;
     let revision = -1;
-    let input: string | null = null;
+    let { input } = work;
     while (!signal.aborted) {
-      const desk = new Desk(this.deps, productionId, signal);
+      // What still works for a stretch ends with it.
+      const over = new AbortController();
+      const desk = new Desk(this.deps, productionId, AbortSignal.any([signal, over.signal]));
+      const handing = new Handing(desk);
       const record = await desk.record();
       const left = record.spent.allowanceUsd - record.spent.usd;
       if (left < LEAST_CAP_USD) return this.end(productionId, "held", "allowance");
       const resume = record.session.started;
-      const said = await takeMessages(desk);
-      const first = resume ? (said?.text ?? input ?? GO_ON) : [await this.opening(desk, record), ...(said ? [said.text] : [])].join("\n\n---\n\n");
+      const said = await handing.take({ news: false });
+      const given = [...(input ? [input] : []), ...said];
+      const first = (resume ? (given.length > 0 ? given : [GO_ON]) : [await this.opening(desk, record), ...given]).join("\n\n---\n\n");
       // What others changed while nobody was at work comes with the first tool's answer.
-      const ended = await this.stretch(desk, record, work, first, left);
-      await this.account(productionId, ended, said?.ids ?? new Set());
-      input = null;
+      const ended = await this.stretch({ desk, handing, over }, record, work, first, left);
+      await this.account(productionId, ended);
+      // What it never heard is said again.
+      if (ended.begun) input = null;
       if (work.held) return this.end(productionId, "held", work.held);
       if (ended.how === "stopped" || signal.aborted) return;
-      if (ended.how === "cap") continue; // What is left says whether it goes on.
+      if (ended.how === "cap") {
+        // What is left says whether it goes on, unless it can do nothing with it.
+        if ((await desk.record()).spent.usd - record.spent.usd < NOTHING_USD) return this.end(productionId, "held", "allowance");
+        continue;
+      }
       if (ended.how === "refused") return this.end(productionId, "held", ended.code);
       if (ended.how === "plan_limit") return this.end(productionId, "held", "plan_limit", ended.until);
       if (ended.how === "broke") {
@@ -328,41 +374,48 @@ export class Directors {
   }
 
   private async opening(desk: Desk, record: DirectorRecord): Promise<string> {
-    const begun = record.notes !== "" || record.session.usdBefore > 0 || record.messages.some((m) => m.from === "claude");
-    if (begun) return handover(record, videoInWords(await desk.doc()));
+    const doc = await desk.doc();
+    const begun = record.notes !== "" || record.messages.some((m) => m.from === "claude" || !m.waiting) || (record.brief.task === "make" && (doc.storyboard?.scenes.length ?? 0) > 0);
+    if (begun) return handover(record, videoInWords(doc));
     return `${briefInWords(record)}\n\nBegin with studio_overview.`;
   }
 
-  private async stretch(desk: Desk, record: DirectorRecord, work: Work, input: string, capUsd: number): Promise<StretchEnd> {
+  private async stretch({ desk, handing, over }: { desk: Desk; handing: Handing; over: AbortController }, record: DirectorRecord, work: Work, input: string, capUsd: number): Promise<StretchEnd> {
     const { files } = this.deps;
     const { productionId } = desk;
-    const tools = new Toolbox(desk);
-    let busy = 0;
+    const tools = new Toolbox(desk, handing);
+    const atWork = new Set<Promise<unknown>>();
+    let noted: Promise<unknown> = Promise.resolve();
     const halt = (code: HeldCode) => {
       work.held ??= code;
       work.stop.abort();
     };
-    const call: CallTool = async (name, args) => {
-      busy++;
+    const answer: CallTool = async (name, args) => {
       try {
-        const answer = await tools.call(name, args);
+        const made = await tools.call(name, args);
         // What critics and searches used counts at once, not only when the stretch ends.
         const { spent } = await desk.record();
         if (spent.usd >= spent.allowanceUsd) halt("allowance");
-        return answer;
+        return made;
       } catch (error) {
         if (error instanceof Repeating) halt("repeating");
         else if (error instanceof ToolRefusal) return { content: error.message, refused: true };
         else console.error("[video director] call_failed", { productionId, tool: name, error: error instanceof Error ? error.name : "unknown" });
         throw error;
-      } finally {
-        busy--;
       }
     };
-    const token = randomBytes(32).toString("base64url");
-    this.grants.set(digest(token), { productionId, call });
+    const call: CallTool = (name, args) => {
+      const made = answer(name, args);
+      const settled = made.catch(() => undefined).finally(() => atWork.delete(settled));
+      atWork.add(settled);
+      return made;
+    };
     const workDir = files.dir(productionId, "work");
     await mkdir(workDir, { recursive: true });
+    // Stopped before it began: nothing is started to be ended at once.
+    if (desk.signal.aborted) return { how: "stopped", usd: null, begun: false };
+    const token = randomBytes(32).toString("base64url");
+    this.grants.set(digest(token), { productionId, call });
     try {
       return await this.run({
         origin: record.origin,
@@ -373,41 +426,66 @@ export class Directors {
         input,
         capUsd,
         signal: desk.signal,
-        toolsAtWork: () => busy,
+        toolsAtWork: () => atWork.size,
         onThought: (text) => void files.note(productionId, "thought", text).catch(() => undefined),
+        onAnswer: (id, usd) => {
+          handing.answered(id);
+          // Kept as it goes, so what was used is known however the stretch ends.
+          noted = noted
+            .then(() =>
+              files.update(productionId, (r) => {
+                r.session.started = true;
+                r.session.running = usd;
+                counted(r);
+              })
+            )
+            .then(({ spent }) => (spent.usd >= spent.allowanceUsd ? halt("allowance") : undefined))
+            .catch(() => undefined);
+        },
       });
     } finally {
       this.grants.delete(digest(token));
+      over.abort();
+      let late: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.all(atWork), new Promise((resolve) => (late = setTimeout(resolve, TOOLS_END_MS)))]);
+      clearTimeout(late);
+      await noted;
+      await handing.settled();
     }
   }
 
   /**
    * What the session says it used is the whole of it, earlier stretches
-   * included. A stretch Claude never answered in leaves nothing behind: what
-   * it was given is given again, to a new session when this was its first.
+   * included, and takes the place of what was estimated. A stretch that was
+   * ended before it said so leaves its estimate; whether the session counts
+   * that one too is told from how much more it says than the last time.
    */
-  private async account(productionId: string, ended: StretchEnd, given: ReadonlySet<string>): Promise<void> {
+  private async account(productionId: string, ended: StretchEnd): Promise<void> {
     await this.deps.files.update(productionId, (r) => {
-      if (ended.begun) r.session.started = true;
+      const s = r.session;
+      if (ended.begun) s.started = true;
+      else if (!s.started) s.id = randomUUID(); // Nobody heard the first one: its name is not used twice.
+      const { running } = s;
+      s.running = 0;
+      if (ended.usd === null) s.cut += running;
       else {
-        for (const m of r.messages) if (given.has(m.id)) m.waiting = true;
-        if (!r.session.started) r.session.id = randomUUID();
+        if (ended.usd < s.usd) s.usdBefore += s.usd + s.cut; // It counts from nothing again.
+        else if (ended.usd - s.usd < running + s.cut / 2) s.usdBefore += s.cut;
+        s.cut = 0;
+        s.usd = ended.usd;
       }
-      if (ended.usd === null) return;
-      if (ended.usd < r.session.usd) r.session.usdBefore += r.session.usd; // It counts from nothing again.
-      r.session.usd = ended.usd;
-      r.spent.usd = r.session.usdBefore + ended.usd;
+      counted(r);
     });
   }
 
   private async replaceSession(productionId: string): Promise<void> {
-    await this.deps.files.update(productionId, (r) => void (r.session = { id: randomUUID(), started: false, usdBefore: r.session.usdBefore + r.session.usd, usd: 0 }));
+    await this.deps.files.update(productionId, (r) => void (r.session = { id: randomUUID(), started: false, usdBefore: r.session.usdBefore + r.session.usd + r.session.cut + r.session.running, usd: 0, cut: 0, running: 0 }));
   }
 
   private async end(productionId: string, state: DirectorRecord["state"], code?: HeldCode, until: number | null = null): Promise<void> {
     const record = await this.deps.files.update(productionId, (r) => {
       r.state = state;
-      r.held = code ? { code, message: HELD[code], until: until === null ? null : new Date(until).toISOString() } : null;
+      r.held = code ? { code, message: code === "plan_limit" && until === null ? RESET_UNKNOWN : HELD[code], until: until === null ? null : new Date(until).toISOString() } : null;
       r.owner = null;
     });
     console.info("[video director] rested", { productionId, state, code: code ?? null });
@@ -422,7 +500,9 @@ export class Directors {
     // A timer holds at most 24 days; a plan resets within one week.
     const timer = setTimeout(() => {
       this.timers.delete(productionId);
-      void this.deps.files.read(productionId).then((r) => (r?.state === "held" && r.held?.code === "plan_limit" ? this.go(productionId) : undefined)).catch(() => undefined);
+      // A limit that is over by now: the stretch it ended is still putting its things away.
+      const before = this.working.get(productionId)?.done ?? Promise.resolve();
+      void before.then(() => this.deps.files.read(productionId)).then((r) => (r?.state === "held" && r.held?.code === "plan_limit" ? this.go(productionId) : undefined)).catch(() => undefined);
     }, Math.min(wait, 2 ** 31 - 1));
     timer.unref();
     this.timers.set(productionId, timer);

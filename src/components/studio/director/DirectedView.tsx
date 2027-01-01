@@ -110,10 +110,12 @@ export function DirectedView({ productionId, onHome, onOpenEditor }: { productio
               }}
               className="mt-5 min-h-40 flex-1 overflow-y-auto border-t border-rule py-5 pr-2"
             >
-              <details className="mb-5 text-[13px] text-graphite">
-                <summary className="cursor-pointer font-medium hover:text-ink">What you asked for</summary>
-                <p className="mt-2 break-words whitespace-pre-wrap">{view.brief.instruction}</p>
-              </details>
+              {view.brief.instruction.trim() !== "" && (
+                <details className="mb-5 text-[13px] text-graphite">
+                  <summary className="cursor-pointer font-medium hover:text-ink">What you asked for</summary>
+                  <p className="mt-2 break-words whitespace-pre-wrap">{view.brief.instruction}</p>
+                </details>
+              )}
               <Conversation view={view} />
               <div ref={foot} />
             </div>

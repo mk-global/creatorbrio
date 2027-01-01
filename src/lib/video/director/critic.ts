@@ -8,6 +8,7 @@ import type { Production } from "@/types/production";
 import { lengthOf, videoInWords } from "./describe";
 import type { Desk } from "./desk";
 import { clock, isRecord, ToolRefusal } from "./read";
+import { measureInWords, STRENGTH_LABELS } from "./rules";
 import type { DirectorRecord, Fact } from "./types";
 import { MotionFailure } from "@/lib/video/motion/assistant";
 
@@ -45,14 +46,14 @@ const SYSTEM: Record<Critic, string> = {
 For every statement the narrator makes about the world, about the film shown, about what somebody does, says, wants or causes, decide whether the evidence given supports it as it is worded. Report a statement that is wrong, that says more than its evidence, that puts an event in the wrong order or gives a line to the wrong person, or that has no evidence here and is not common knowledge. An opinion or a reading is allowed when it is worded as one and the evidence does not contradict it. Do not report style.`,
   story: `You are an experienced story editor reading the script of a video, with what is seen beside it. ${COMMON}
 Judge it as a viewer who owes it nothing: why stay after the first ten seconds, what is the one idea, does each part change what the viewer knows or feels, where does it repeat itself, explain what is being seen, or go soft, does it end on something. Judge it against what was asked for. Say what works too, in the verdict, so it is not lost in a rewrite.`,
-  film: `You watch a finished video as its first viewer: pictures at even steps with their times, the words heard with their times, and how loud it is. ${COMMON}
-Report what a viewer would notice: a picture that does not belong to the words or contradicts them, the same picture again, a face or a shot held too long or cut too soon, words that cannot be read or cover a face, black or empty pictures, a graphic that is still leaving or has lost its text, sound that stops or jumps, a voice that is covered. Between two pictures you see nothing, so do not claim movement you did not see.`,
+  film: `You watch a finished video as its first viewer: pictures at even steps with their times, the words a listener makes out minute by minute, what was written to be said, and how loud it is. ${COMMON}
+Report what a viewer would notice: a picture that does not belong to the words or contradicts them, the same picture again, a face or a shot held too long or cut too soon, words that cannot be read or cover a face, black or empty pictures, a graphic that is still leaving or has lost its text, sound that stops or jumps, a voice that is covered. Between two pictures you see nothing, so do not claim movement you did not see. The listener is a program and mishears names and quiet words: a difference from the script is worth saying only where a viewer would miss the sense.`,
 };
 
 /** The narration as one text, to tell whether it changed since its facts were checked. */
 export const narrationDigest = (doc: Production): string => createHash("sha256").update(JSON.stringify((doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => l.speaker === "narrator").map((l) => l.text))).digest("hex");
 
-const factInWords = (f: Fact): string => `[${f.id}] ${f.statement}\n    "${f.quote}" (${f.from.kind === "film" ? `film ${f.from.mediaId.slice(0, 8)} ${clock(f.from.inUs)}-${clock(f.from.outUs)}` : `${f.from.title}, ${f.from.url}`})`;
+export const factInWords = (f: Fact): string => `[${f.id}] ${f.statement}\n    "${f.quote}" (${f.from.kind === "film" ? `film ${f.from.mediaId.slice(0, 8)} ${clock(f.from.inUs)}-${clock(f.from.outUs)}` : `${f.from.title}, ${f.from.url}`})`;
 
 /** What is said and seen in the film a video shows, so its statements about it can be checked. */
 async function filmEvidence(desk: Desk, doc: Production): Promise<string> {
@@ -75,10 +76,14 @@ async function filmEvidence(desk: Desk, doc: Production): Promise<string> {
 export async function askCritic(desk: Desk, record: DirectorRecord, about: Critic, question: string, watched: { files: ReadonlyMap<string, Buffer>; text: string } | null): Promise<string> {
   const doc = await desk.doc();
   if (lengthOf(doc) === 0) throw new ToolRefusal("There is nothing in the video yet.");
+  const wishes = record.messages.filter((m) => m.from === "person" && !m.waiting).slice(-20);
   const input = [
     `WHAT WAS ASKED FOR\n${record.brief.instruction}`,
+    ...(wishes.length > 0 ? [`WHAT THE PERSON SAID SINCE, the later before the earlier and before the first request\n${wishes.map((m) => `- ${m.text}`).join("\n")}`] : []),
+    ...(record.brief.rules.length > 0 ? [`THE CREATOR'S RULES. Report where the video breaks a MUST, or a PREFER for no reason you can see\n${record.brief.rules.map((r) => `- ${STRENGTH_LABELS[r.strength].toUpperCase()}: ${r.text}${r.measure ? ` (${measureInWords(r.measure)})` : ""}`).join("\n")}`] : []),
     `THE VIDEO\n${videoInWords(doc)}`,
-    ...(about === "facts" ? [`EVIDENCE THE DIRECTOR KEPT\n${record.facts.map(factInWords).join("\n") || "none"}`, `THE FILM SHOWN, AS THE LIBRARY UNDERSTANDS IT\n${await filmEvidence(desk, doc)}`] : []),
+    ...(about === "facts" ? [`EVIDENCE THE DIRECTOR KEPT\n${record.facts.map(factInWords).join("\n") || "none"}`] : []),
+    `THE FILM IT SHOWS, AS THE LIBRARY UNDERSTANDS IT\n${(await filmEvidence(desk, doc)) || "nothing is known of it"}`,
     ...(watched ? [`THE FINISHED FILE\n${watched.text}`] : []),
     ...(question ? [`THE DIRECTOR ASKS IN PARTICULAR\n${question}`] : []),
   ].join("\n\n");

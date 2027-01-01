@@ -43,7 +43,11 @@ interface KeptLine {
   lost?: true;
 }
 
+/** Whose voice a take is in, kept beside it: the take's own record names only the model. */
+type TakeVoice = Pick<VoiceSettings, "voiceId" | "engine" | "model">;
+
 const locks = new Map<string, Mutex>();
+const takes = new Map<string, { words: string[]; voice: TakeVoice | null }>();
 const quiet = new Map<string, readonly Quiet[]>();
 
 /** About how a narrator speaks, for a line nobody has spoken: seconds a word, and after a sentence. */
@@ -142,8 +146,9 @@ export class Narrator {
       const there = await this.kept(fp);
       if (there) return there;
       const before = (await deps.files.readTake(productionId, fp)) as (KeptLine & { transcript?: Transcript }) | null;
-      if (before?.lost) throw new ToolRefusal(`The voice service was asked for "${beat.text.slice(0, 80)}" before and may have charged for it without answering, so it is not asked again. Word the line differently.`);
-      if (before?.transcript) return this.register(beat.text, fp, inputs, before.mediaId, before.transcript, voice.model ?? "");
+      if (before?.transcript) return this.register(beat.text, fp, inputs, before.mediaId, before.transcript, voice, voice.model ?? "");
+      // A reservation nobody settled is a request whose end was never written down.
+      if (before?.lost || (await this.desk.record()).narration.reserved[fp] !== undefined) throw new ToolRefusal(`The voice service was asked for "${beat.text.slice(0, 80)}" before and may have charged for it without giving a take that can be used, so it is not asked again. Word the line differently.`);
       const charges = NARRATION_ENGINE_CHARGES[voice.engine!];
       if (charges) {
         const { narration } = await this.desk.record();
@@ -158,19 +163,28 @@ export class Narrator {
           r.narration.used += used;
           r.narration.uncertain += uncertain;
         });
+      let paid: number | null = null;
+      let stored = false;
       try {
         const take = await deps.narration.engine(voice.engine!).narrate({ text: beat.text, voiceId: voice.voiceId, ...(voice.model ? { model: voice.model } : {}), direction, usage: doc.usageIntent, previousText: previous, nextText: next, signal });
+        paid = take.provenance.characters;
         const mediaId = createHash("sha256").update(take.wav).digest("hex");
         const transcript = takeTranscript(mediaId, take);
         await writeNarration(deps.service.generatedDir, productionId, fp, take.wav);
         // Kept before it is settled: what was paid for is never lost to a stop in between.
         await deps.files.writeTake(productionId, fp, { mediaId, durationUs: take.durationMs * 1000, transcript });
-        await settle(charges ? take.provenance.characters : 0);
-        return await this.register(beat.text, fp, inputs, mediaId, transcript, take.provenance.model);
+        stored = true;
+        await settle(paid);
+        return await this.register(beat.text, fp, inputs, mediaId, transcript, voice, take.provenance.model);
       } catch (error) {
-        if (!(error instanceof NarrationError)) throw error;
-        if (error.possiblyCharged) await deps.files.writeTake(productionId, fp, { mediaId: "", durationUs: 0, lost: true });
-        await settle(charges && !error.possiblyCharged ? error.charactersCharged : 0, charges && error.possiblyCharged ? Math.max(expected, error.charactersCharged) : 0);
+        // What is kept is used the next time.
+        if (stored || !charges) throw error;
+        const failed = error instanceof NarrationError ? error : null;
+        const charged = paid ?? failed?.charactersCharged ?? 0;
+        const unsure = paid === null && (failed === null || failed.possiblyCharged);
+        // Paid for and not usable, or nobody knows: asking again would pay again.
+        if (unsure || charged > 0) await deps.files.writeTake(productionId, fp, { mediaId: "", durationUs: 0, lost: true });
+        await settle(unsure ? 0 : charged, unsure ? Math.max(expected, charged) : 0);
         throw error;
       }
     });
@@ -190,8 +204,9 @@ export class Narrator {
     }
   }
 
-  private async register(text: string, fp: string, inputs: Record<string, unknown>, mediaId: string, transcript: Transcript, model: string): Promise<KeptLine> {
+  private async register(text: string, fp: string, inputs: Record<string, unknown>, mediaId: string, transcript: Transcript, { voiceId, engine, model: asked }: VoiceSettings, model: string): Promise<KeptLine> {
     const { deps, productionId } = this.desk;
+    await deps.files.writeVoice(productionId, mediaId, { voiceId, engine, model: asked } satisfies TakeVoice);
     await deps.service.writeTranscript(productionId, transcript);
     const { record } = await deps.service.registerGenerated(narrationFile(deps.service.generatedDir, productionId, fp), { ...NARRATION_GENERATOR, model, inputSha256: digest(inputs) });
     if (record.mediaId !== mediaId) throw new ToolRefusal("The narration changed on disk before it could be used. Try again.");
@@ -226,6 +241,18 @@ export class Narrator {
     const pieces = takePieces(take, stretches, new Map(ends.map((end, i) => [i, cuts.get(end)! * 1000])), silences);
     return { mediaId: kept.mediaId, words, ...withHeardEnd(take, pieces, silences, beat.pauseAfter * 1000, true), voice, lufs: await service.loudness(kept.mediaId) };
   }
+}
+
+/** What a take says and whose voice it is in; null for a sound nobody narrated. */
+export async function takeOf(desk: Desk, mediaId: string): Promise<{ words: readonly string[]; voice: TakeVoice | null } | null> {
+  const known = takes.get(mediaId);
+  if (known) return known;
+  const transcript = await desk.deps.service.readTranscript(desk.productionId, mediaId);
+  if (!transcript) return null;
+  const take = { words: wordsOf(transcript).map((w) => w.text), voice: (await desk.deps.files.readVoice(desk.productionId, mediaId)) as TakeVoice | null };
+  if (takes.size > 2_000) takes.clear();
+  takes.set(mediaId, take);
+  return take;
 }
 
 export const takeLabel = narrationLabel;

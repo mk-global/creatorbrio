@@ -147,14 +147,13 @@ describe("what Claude can look up", () => {
       .flatMap((l) => l.split(/(?<=\}), (?=\{"op")/))
       .map((l) =>
         l
-          .replace(/the whole 64-character id/, `"${"a".repeat(64)}"`)
+          .replace(/"the film's name"/, `"${"a".repeat(64)}"`)
           .replace(/"in" or "out"/, '"in"')
           .replace(/"note" or "question"/, '"note"')
-          .replace(/the whole of its parameters/, "{}")
+          .replace(/all of its parameters/, "{}")
           .replace(/"the part, or null"|"the part"/, '"part"')
           .replace(/"\.\.\."/g, '"x1"')
           .replace(/"optional"/, '"t-images"')
-          .replace(/\}\}\}\}$/, "}}}")
       );
     expect(made.length).toBeGreaterThan(10);
     for (const text of made) {
@@ -168,7 +167,7 @@ describe("what Claude can look up", () => {
   it("promises no tool there is not", () => {
     const names = new Set(TOOLS.map((t) => t.name));
     const said = [...TOOLS.map((t) => t.description), ...Object.values(TOPICS)].join("\n");
-    const meant = said.match(/\b(?:list|read|find|search|look_at|listen_to|write|revise|arrange|lay|set|edit|record|preview|make|ask|accept|keep|tell)_[a-z_]+\b/g) ?? [];
+    const meant = said.match(/\b(?:list|read|find|search|look_at|listen_to|write|revise|arrange|lay|set|edit|record|preview|make|ask|accept|keep|tell|choose|thumbnail)_[a-z_]+\b/g) ?? [];
     expect(meant.filter((n) => !names.has(n))).toEqual([]);
   });
 });

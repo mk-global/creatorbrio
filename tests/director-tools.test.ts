@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
+import { createFilmHearing } from "@/lib/video/media/film-listener";
 import { createRenderPipeline } from "@/lib/video/render/pipeline";
 import type { Clip } from "@/types/production";
 import { directorWorkspace, PAID_VOICE, type DirectorWorkspace } from "./helpers/director-fixtures";
@@ -74,9 +75,14 @@ describe.skipIf(FFMPEG_MISSING)("Claude's tools on a real film", () => {
     const again = await call("check");
     expect(again).not.toContain("Nothing to see");
     expect(again).not.toContain("MUST");
+    // What was changed since it was watched has to be seen as it is now.
+    expect(await call("finish", { summary: "A short one." })).toMatch(/not watched this as it is now: "cold".*"open"/);
+    await call("watch", {});
     expect(await call("finish", { summary: "A short one." })).toMatch(/^Finished/);
     const record = (await ws.files.read("dir-video"))!;
     expect(record.finished?.revision).toBe((await ws.doc()).revision);
+    const kept = await ws.store.load("dir-video");
+    expect(kept.status === "ok" && Object.entries(kept.state.history.labels).map(([name, l]) => [name.startsWith("auto-finished-"), l.revision])).toEqual([[true, record.finished?.revision]]);
     // The same video is not rendered again.
     const jobs = (await ws.options.renders.list("dir-video")).length;
     await call("finish", { summary: "A short one." });
@@ -107,6 +113,55 @@ describe.skipIf(FFMPEG_MISSING)("Claude's tools on a real film", () => {
     await call("write_part", part("This is a much longer line than what is left of the person's allowance for paid words."));
     expect(await call("record_final_voice", {})).toContain("allows 31 more");
     expect(ws.engine.requests.filter((r) => r.voiceId === "voice-paid")).toHaveLength(1);
+  });
+
+  it("keeps its finer work when the voice is recorded, and knows which line nobody says", { timeout: 120_000 }, async () => {
+    await ws.create({ voice: PAID_VOICE });
+    await ws.begin();
+    const { call } = ws.tools();
+    const film = ws.film.slice(0, 8);
+    await call("write_part", {
+      part: { id: "open", title: "Open", beats: [{ say: "The signal came back at dawn.", pictures: [{ film, from: 0, sound: "silent" }] }, { say: "Somebody had answered.", pictures: [{ film, from: 9, sound: "silent" }] }], sounds: [{ film, from: 1, at: { beat: 1 }, seconds: 2 }] },
+    });
+    const level = [{ frame: 0, value: -25 }, { frame: 20, value: -12 }];
+    await call("edit_timeline", { why: "Softer", ops: [{ op: "setClipKeyframes", clipId: "open-s1", property: "gainDb", keyframes: level }] });
+    expect(await call("record_final_voice", {})).not.toContain("is lost");
+    expect((await clips()).find((c) => c.id === "open-s1")).toMatchObject({ gainDb: level });
+    expect(await call("check")).not.toMatch(/Nobody speaks the narration|Still in the draft voice/);
+
+    const spoken = (await clips()).filter((c) => c.track === "t-narration");
+    const loaded = await ws.store.load("dir-video");
+    if (loaded.status !== "ok") throw new Error(loaded.status);
+    await ws.store.apply("dir-video", { id: "hand-1", baseRevision: loaded.state.history.current.revision, at: new Date().toISOString(), by: "user", summary: "By hand", ops: [{ op: "removeClip", clipId: spoken.at(-1)!.id, ripple: false }] });
+    const found = await call("check");
+    expect(found).toContain('nobody is heard saying "Somebody had answered."');
+    expect(found).not.toContain('nobody is heard saying "The signal');
+  });
+
+  it("listens to the footage, watches only what changed, and has the whole file looked at by somebody else", { timeout: 240_000 }, async () => {
+    await ws.create();
+    await ws.begin();
+    const { call } = ws.tools();
+    const film = ws.film.slice(0, 8);
+    ws.options.hearing = createFilmHearing(ws.media);
+    expect(await call("listen_to_film", { film, from: 0, to: 10 })).toMatch(/LUFS[\s\S]*each tenth of a second/);
+    const card = (id: string, title: string) => ({ part: { id, title, beats: [{ film, from: 12.4, to: 13.9 }, { card: title, seconds: 1.5 }] } });
+    await call("write_part", card("one", "First"));
+    await call("write_part", card("two", "Second"));
+    await call("render", {});
+    await call("watch", {});
+    await call("write_part", card("two", "Another"));
+    expect(await call("finish", { summary: "Short." })).toMatch(/not watched this as it is now: "two"/);
+    expect(await call("render", { from: 3, to: 6 })).toContain("Rendered");
+    await call("watch", {});
+    expect(await call("finish", { summary: "Short." })).not.toContain("not watched");
+
+    asked.length = 0;
+    await call("render", { from: 3, to: 6 });
+    await call("ask_critic", { about: "film" });
+    // The whole of it, whatever stretch was rendered last.
+    expect(asked[0]).toContain("WHAT A LISTENER HEARS IN IT");
+    expect((await ws.files.read("dir-video"))!.render).not.toHaveProperty("fromFrame");
   });
 
   it("answers a requirement it cannot meet with a reason, and not with silence", { timeout: 120_000 }, async () => {

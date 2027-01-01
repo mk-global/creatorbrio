@@ -59,6 +59,7 @@ export interface DirectorFinding {
 
 export interface AcceptedFinding {
   id: string;
+  /** What was found when it was answered: the answer holds for that and not for something worse. */
   about: string;
   reason: string;
   at: string;
@@ -91,8 +92,13 @@ export interface DirectorRecord {
   state: DirectorState;
   held: { code: HeldCode; message: string; until: string | null } | null;
   owner: (ProcessOwner & { instance: string }) | null;
-  /** The Claude session that owns the video, and what the sessions before it used. */
-  session: { id: string; started: boolean; usdBefore: number; /** What this session had used when it last said so. */ usd: number };
+  /**
+   * The Claude session that owns the video, and its use in dollars: `usdBefore`
+   * by the sessions before it and by calls beside it, `usd` as it last said
+   * itself, `cut` estimated for stretches that were stopped before they said
+   * so, `running` for the one under way.
+   */
+  session: { id: string; started: boolean; usdBefore: number; usd: number; cut: number; running: number };
   spent: { usd: number; allowanceUsd: number };
   narration: NarrationAccount;
   messages: DirectorMessage[];
@@ -101,11 +107,11 @@ export interface DirectorRecord {
   findings: { revision: number; renderId: string | null; at: string; list: DirectorFinding[] } | null;
   accepted: AcceptedFinding[];
   /** The latest render Claude asked for; `fromFrame` is where in the video a render of a stretch begins. */
-  render: { renderId: string; revision: number; draft: boolean; fromFrame?: number } | null;
+  render: { renderId: string; revision: number; draft: boolean; fromFrame?: number; /** Each part as it was then, and where, in seconds. */ parts: Record<string, { state: string; from: number; to: number }> } | null;
   /** The latest one of the whole video, which the person can play. */
   whole: { renderId: string; revision: number; draft: boolean } | null;
-  /** The revision Claude last watched as a file. */
-  watched: number | null;
+  /** What each part was when Claude last watched it in a file (`partState`). */
+  watched: Record<string, string>;
   /** The narration whose facts a fresh pair of eyes last checked, as its digest. */
   factsChecked: string | null;
   finished: { revision: number; at: string; summary: string } | null;
@@ -146,6 +152,10 @@ export interface DirectorView {
   findings: (DirectorFinding & { accepted?: string })[];
   /** The findings are of the video as it is now. */
   findingsCurrent: boolean;
+  /** Whether it was measured at all. */
+  measured: boolean;
+  /** Whether a voice of the video's own is set up for its narration. */
+  ownVoice: boolean;
   facts: Fact[];
   spent: { usd: number; allowanceUsd: number };
   narration: { cap: number; used: number; uncertain: number } | null;

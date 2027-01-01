@@ -7,7 +7,7 @@
 import { randomUUID } from "node:crypto";
 
 import { AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
-import type { LoadedProduction, ProductionStore } from "@/lib/video/production/store";
+import type { JournalEntry, LoadedProduction, ProductionStore } from "@/lib/video/production/store";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import type { FilmHearing } from "@/lib/video/media/film-hearing";
 import type { MediaRecord, MediaRegistry } from "@/lib/video/media/registry";
@@ -20,9 +20,10 @@ import { displaySize } from "@/lib/video/render/placement";
 import { mediaLabel } from "@/lib/video/studio/media-labels";
 import type { Brand } from "@/types/brand";
 import type { Clip, MediaRole, Production } from "@/types/production";
-import type { SourceLibrary } from "@/types/source-library";
+import type { LessonNote, PlaybookLesson } from "@/types/playbook";
+import type { SourceCollection, SourceLibrary } from "@/types/source-library";
 import type { NarrationSetup } from "./voice";
-import type { DirectorStore } from "./store";
+import { counted, type DirectorStore } from "./store";
 import type { DirectorRecord } from "./types";
 import { ToolRefusal } from "./read";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
@@ -46,16 +47,29 @@ export interface DirectorDeps {
   sheet?: typeof contactSheet;
   brand(id: string): Promise<Brand | null>;
   library(collectionId: string): Promise<SourceLibrary>;
+  /** Every collection of footage the creator has. */
+  collections(): Promise<SourceCollection[]>;
+  /** Keeps a lesson for a brand's next videos (`addBrandLesson`). */
+  keepLesson(brandId: string, lesson: LessonNote): Promise<PlaybookLesson | "full" | null>;
   now(): string;
 }
 
 const TRIES = 6;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
-const flat = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+/** Words without case, and without the marks around a sentence. */
+const flat = (text: string) => text.toLowerCase().replace(/\s+/g, " ").replace(/^[\s"'“”‘’.,;:!?…-]+|[\s"'“”‘’.,;:!?…-]+$/g, "");
+const sentences = (text: string) => text.split(/(?<=[.!?…])\s+|\n+/).map(flat).filter(Boolean);
+/** Shorter than this it says nothing by itself ("yes", "do it"), so it must be their latest word. */
+const STANDS_ALONE = 16;
+
+/** A step of Claude's own in the store's journal; keeping a name for a version changes nothing. */
+const ownStep = (e: JournalEntry) => isDirectorRun(e.runId ?? "") || (e.event.kind === "end_run" && isDirectorRun(e.event.id)) || e.event.kind === "label";
 
 export class Desk {
   private libraryRead: Promise<SourceLibrary> | null = null;
   private records: Promise<Map<string, MediaRecord>> | null = null;
+  /** The store's generation Claude was told of or made itself; the record follows once that is known to have reached it. */
+  told: number | null = null;
 
   constructor(
     readonly deps: DirectorDeps,
@@ -85,9 +99,10 @@ export class Desk {
     return (this.records ??= this.deps.media.list().then((all) => new Map(all.map((r) => [r.mediaId, r]))));
   }
 
-  /** Media may have been added since. */
+  /** Media may have been added since, or other footage chosen. */
   forget(): void {
     this.records = null;
+    this.libraryRead = null;
   }
 
   /** The library of the chosen footage, or null for a video without any. */
@@ -156,7 +171,8 @@ export class Desk {
       if (attempt > 0) await pause(150 * attempt);
       const state = await this.loaded();
       if (state.run) {
-        if (isDirectorRun(state.run.runId) && state.run.ownerAlive === false) await this.recover(state);
+        // An owner nobody can ask after counts as gone: this server holds the video's claim.
+        if (isDirectorRun(state.run.runId) && state.run.ownerAlive !== true) await this.recover(state);
         continue;
       }
       const doc = state.history.current;
@@ -177,8 +193,10 @@ export class Desk {
         throw new ToolRefusal(`Nothing was changed. ${issues.length > 0 ? issues.join("; ") : "The video could not be stored"}.`);
       }
       const { generation } = ended;
-      // What others did before this edit has still to be told.
-      await this.deps.files.update(this.productionId, (r) => (r.seenGeneration === state.generation ? void (r.seenGeneration = generation) : false));
+      // What others did before this edit has still to be told, and is told without this edit.
+      const { seenGeneration } = await this.record();
+      if (this.told === state.generation || (this.told === null && seenGeneration === state.generation)) this.told = generation;
+      if (seenGeneration === state.generation) await this.deps.files.update(this.productionId, (r) => void (r.seenGeneration = Math.max(r.seenGeneration, generation)));
       const after = await this.doc();
       await this.deps.files.note(this.productionId, "changed", summary);
       return after;
@@ -191,12 +209,18 @@ export class Desk {
     await this.deps.store.resolveInterruptedRun(this.productionId, { runId: state.run!.runId, decision: "discard", changeSetId: `drop-${randomUUID()}`, at: this.deps.now() });
   }
 
-  /** Refuses to change what a person made, unless `asked` is what they said. */
+  /** Refuses to change what a person made, unless `asked` is what they said. A change that moves the clips after it changes those too. */
   private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves }: { asked?: string; moves?: boolean }): Promise<void> {
     const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const theirs = new Set<string>();
     for (const op of ops) {
+      if (op.op === "removeClip" && op.ripple) {
+        const track = doc.timeline.tracks.find((t) => t.clips.some((c) => c.id === op.clipId));
+        const from = clips.get(op.clipId)?.start ?? 0;
+        for (const c of (track?.clips ?? []) as Clip[]) if (c.provenance.by === "user" && c.start > from) theirs.add(`the clip "${c.id}", which would move`);
+      }
+      if (op.op === "removeMarker" && doc.timeline.markers.find((m) => m.id === op.markerId)?.by === "user") theirs.add(`the marker "${op.markerId}"`);
       if ("clipId" in op && clips.get(op.clipId)?.provenance.by === "user" && !(moves && op.op === "moveClip")) theirs.add(`the clip "${op.clipId}"`);
       if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && lines.get(op.lineId)?.author?.by === "user") theirs.add(`the line "${lines.get(op.lineId)!.text.slice(0, 80)}"`);
       if (op.op === "setPictureEdits") {
@@ -211,23 +235,36 @@ export class Desk {
     );
   }
 
-  /** Whether these are words the person wrote, in the brief or in the conversation. */
+  /**
+   * Whether this is what the person said in the conversation: a whole message
+   * of theirs or whole sentences of one, so that no few words out of another
+   * meaning allow anything. What they wrote before there was a video does not.
+   */
   async saidByPerson(quote: string): Promise<boolean> {
-    const wanted = flat(quote);
-    if (wanted.length < 6) return false;
-    const { brief, messages } = await this.record();
-    return [brief.instruction, ...messages.filter((m) => m.from === "person").map((m) => m.text)].some((text) => flat(text).includes(wanted));
+    const wanted = sentences(quote).join(" ");
+    if (wanted === "") return false;
+    const said = (await this.record()).messages.filter((m) => m.from === "person").map((m) => sentences(m.text));
+    return (wanted.length < STANDS_ALONE ? said.slice(-1) : said).some((all) => all.some((_, i) => all.slice(i).some((_, n) => all.slice(i, i + n + 1).join(" ") === wanted)));
   }
 
-  /** What somebody else changed since Claude last looked, in words, once; null when nothing. */
+  /** What somebody else changed since Claude last looked, in words, once; null when nothing. Claude's own changes among them are left out. */
   async news(): Promise<string | null> {
-    const record = await this.record();
+    const since = this.told ?? (await this.record()).seenGeneration;
     const state = await this.loaded();
-    if (state.generation === record.seenGeneration) return null;
+    if (state.generation <= since) return null;
+    this.told = state.generation;
     const journal = await this.deps.store.journal(this.productionId, { maxRecords: 200 });
-    await this.deps.files.update(this.productionId, (r) => void (r.seenGeneration = state.generation));
-    const before = journal.status === "ok" ? journal.entries.find((e) => e.generation === record.seenGeneration)?.document : undefined;
-    const changes = before ? changesBetween(before, state.history.current) : ["the video was changed"];
+    const entries = journal.status === "ok" ? journal.entries.filter((e) => e.generation >= since).reverse() : [];
+    const changes: string[] = [];
+    if (entries[0]?.generation !== since) changes.push("the video was changed");
+    let before = entries[0];
+    for (const [i, entry] of entries.entries()) {
+      if (i === 0) continue;
+      // Steps of others that follow one another are told as one, from before the first to after the last.
+      if (!ownStep(entry) && entries[i + 1] && !ownStep(entries[i + 1])) continue;
+      if (!ownStep(entry)) changes.push(...changesBetween(before.document, entry.document));
+      before = entry;
+    }
     return changes.length > 0 ? `The person changed the video since you last looked:\n${changes.map((c) => `- ${c}`).join("\n")}\nKeep what they did and build on it.` : null;
   }
 
@@ -236,13 +273,41 @@ export class Desk {
     if (!usd || usd <= 0) return;
     await this.deps.files.update(this.productionId, (r) => {
       r.session.usdBefore += usd;
-      r.spent.usd += usd;
+      counted(r);
     });
   }
 
-  /** Keeps the video as it is now under a name the person can go back to. */
-  async keepVersion(name: string): Promise<void> {
+  /** Whether everything since this revision was Claude's own work. */
+  async onlyMineSince(revision: number): Promise<boolean> {
+    const journal = await this.deps.store.journal(this.productionId, { maxRecords: 1_000 });
+    if (journal.status !== "ok") return false;
+    const from = journal.entries.find((e) => e.document.revision <= revision);
+    return from !== undefined && journal.entries.every((e) => e.document.revision <= revision || ownStep(e));
+  }
+
+  /** Makes the video what it was under a name, as one step. */
+  async restore(label: string, changeSetId: string): Promise<void> {
+    await this.news();
     const state = await this.loaded();
-    await this.deps.store.label(this.productionId, `${AUTO_LABEL_PREFIX}${name}`, { expectedGeneration: state.generation });
+    const done = await this.deps.store.restoreLabel(this.productionId, label, { changeSetId, at: this.deps.now() }, { expectedGeneration: state.generation });
+    if (done.status !== "applied") throw new ToolRefusal("Nothing was changed: somebody else is changing the video at this moment. Try again.");
+    if (this.told === state.generation) this.told = done.generation;
+    await this.deps.files.note(this.productionId, "changed", `Went back to an earlier version`);
+  }
+
+  /** Keeps the video as it is now under a name one can go back to, in small letters, digits and dashes; false when it could not be kept. */
+  async keepVersion(name: string): Promise<boolean> {
+    for (let attempt = 0; attempt < TRIES; attempt++) {
+      if (attempt > 0) await pause(150 * attempt);
+      const state = await this.loaded();
+      const kept = await this.deps.store.label(this.productionId, `${AUTO_LABEL_PREFIX}${name}`, { expectedGeneration: state.generation });
+      if (kept.status === "applied") {
+        if (this.told === state.generation) this.told = kept.generation;
+        return true;
+      }
+      // Somebody changed the video in between: it is kept as it is now.
+      if (kept.status !== "generation_mismatch" && kept.status !== "contended") return false;
+    }
+    return false;
   }
 }

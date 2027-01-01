@@ -53,7 +53,7 @@ export async function render(desk: Desk, doc: Production, draft: boolean): Promi
   if (there) return done(there);
   const { compiled } = await compileForExport(desk.deps, doc);
   if (!compiled.ok) throw new ToolRefusal(`It cannot be rendered: ${compiled.issues.slice(0, 10).map((i) => `${i.clipId ? `${i.clipId}: ` : ""}${i.message}`).join("; ")}.`);
-  const { job: asked, created } = await service.requestRender(doc, draft);
+  const { job: asked, created } = await service.requestRender(doc, draft, draft);
   for (;;) {
     const job = await service.readRender(doc.id, asked.renderId);
     if (!job) throw new ToolRefusal("The render is not there any more. Ask for it again.");

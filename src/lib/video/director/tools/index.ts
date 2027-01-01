@@ -1,13 +1,15 @@
 /**
  * Everything Claude can do with a video (#622), and how a call is made: what
- * the person said or changed meanwhile comes with the answer, changes are
- * made one at a time, and the same question asked over and over is told so.
+ * the person said or changed meanwhile comes with the answer and counts as
+ * given once Claude has answered after it, changes are made one at a time, and
+ * the same question asked over and over is told so.
  */
 import { Mutex } from "async-mutex";
 import type { Answer, Tool } from "./tool";
 import type { Desk } from "../desk";
 import { isRecord, ToolRefusal } from "../read";
 import type { DirectorMessage } from "../types";
+import { CREATOR_TOOLS } from "./creator";
 import { CUT_TOOLS } from "./cut";
 import { FINISH_TOOLS } from "./finish";
 import { FOOTAGE_TOOLS } from "./footage";
@@ -15,10 +17,10 @@ import { help } from "./help";
 import { LIBRARY_TOOLS } from "./library";
 import { overview } from "./overview";
 
-export const TOOLS: readonly Tool[] = [overview, ...FOOTAGE_TOOLS, ...LIBRARY_TOOLS, ...CUT_TOOLS, ...FINISH_TOOLS, help];
+export const TOOLS: readonly Tool[] = [overview, ...FOOTAGE_TOOLS, ...CREATOR_TOOLS, ...LIBRARY_TOOLS, ...CUT_TOOLS, ...FINISH_TOOLS, help];
 const BY_NAME = new Map(TOOLS.map((t) => [t.name, t]));
 /** These change the video, and wait for one another. */
-const CHANGES = new Set([...CUT_TOOLS.map((t) => t.name).filter((n) => n !== "read_video"), "record_final_voice", "finish"]);
+const CHANGES = new Set([...CUT_TOOLS.map((t) => t.name).filter((n) => n !== "read_video"), "record_final_voice", "finish", "versions", "choose_footage"]);
 
 /** The same call on the same video: told at the third, and the work is held at the last. */
 const TOLD_AT = 3;
@@ -36,7 +38,10 @@ export class Toolbox {
   private asked = new Map<string, number>();
   private at = -1;
 
-  constructor(private readonly desk: Desk) {}
+  constructor(
+    private readonly desk: Desk,
+    private readonly handing: Handing = new Handing(desk)
+  ) {}
 
   async call(name: string, args: unknown): Promise<ToolAnswer> {
     const tool = BY_NAME.get(name);
@@ -45,8 +50,9 @@ export class Toolbox {
     const again = await this.repeated(name, input);
     const doing = tool.doing(input);
     if (doing) await this.desk.deps.files.note(this.desk.productionId, "doing", doing);
-    const meanwhile = await this.meanwhile();
     const answer = await this.run(tool, input);
+    // After the tool: what was said while it ran comes with its answer.
+    const meanwhile = await this.handing.take();
     const extra = [...meanwhile, ...(again >= TOLD_AT ? [`You have asked exactly this ${again} times and nothing changed in between. Do something else.`] : [])];
     if (extra.length === 0) return answer;
     const text = extra.join("\n\n");
@@ -82,25 +88,60 @@ export class Toolbox {
     if (n >= HELD_AT) throw new Repeating();
     return n;
   }
-
-  /** What the person changed or said since Claude last heard of them. */
-  private async meanwhile(): Promise<string[]> {
-    const news = await this.desk.news();
-    const said = await takeMessages(this.desk);
-    return [...(news ? [news] : []), ...(said ? [said.text] : [])];
-  }
 }
 
-/** Messages nobody gave Claude yet, in words, and marks them as given; null when there are none. */
-export async function takeMessages(desk: Desk): Promise<{ text: string; ids: ReadonlySet<string> } | null> {
-  const waiting = (await desk.record()).messages.filter((m) => m.waiting);
-  if (waiting.length === 0) return null;
-  const ids = new Set(waiting.map((m) => m.id));
-  const { format } = await desk.doc();
-  await desk.deps.files.update(desk.productionId, (r) => {
-    for (const m of r.messages) if (ids.has(m.id)) delete m.waiting;
-  });
-  return { text: waiting.map((m) => messageInWords(m, format.fps)).join("\n\n"), ids };
+/**
+ * What the person said and changed, on its way to Claude. Handed over once in
+ * a stretch, and kept as waiting until Claude gave another answer after it: a
+ * stretch that is stopped or breaks in between has not lost it, and the next
+ * one hands it over again.
+ */
+export class Handing {
+  private readonly handed = new Set<string>();
+  private open: Array<{ during: string | null; ids: string[]; generation: number | null }> = [];
+  /** The answer Claude is giving. */
+  private current: string | null = null;
+  private written: Promise<unknown> = Promise.resolve();
+  private readonly taking = new Mutex();
+
+  constructor(private readonly desk: Desk) {}
+
+  /** What Claude has not been given yet, in words. */
+  async take({ news = true }: { news?: boolean } = {}): Promise<string[]> {
+    return this.taking.runExclusive(async () => {
+      const changed = news ? await this.desk.news() : null;
+      const waiting = (await this.desk.record()).messages.filter((m) => m.waiting && !this.handed.has(m.id));
+      if (!changed && waiting.length === 0) return [];
+      const { format } = await this.desk.doc();
+      for (const m of waiting) this.handed.add(m.id);
+      this.open.push({ during: this.current, ids: waiting.map((m) => m.id), generation: changed ? this.desk.told : null });
+      return [...(changed ? [changed] : []), ...waiting.map((m) => messageInWords(m, format.fps))];
+    });
+  }
+
+  /** Claude gives this answer: what it was handed during an earlier one has reached it. */
+  answered(id: string): void {
+    if (id === this.current) return;
+    this.current = id;
+    const reached = this.open.filter((h) => h.during !== id);
+    if (reached.length === 0) return;
+    this.open = this.open.filter((h) => h.during === id);
+    const ids = new Set(reached.flatMap((h) => h.ids));
+    const generation = this.open.some((h) => h.generation !== null) ? Math.max(-1, ...reached.map((h) => h.generation ?? -1)) : (this.desk.told ?? -1);
+    this.written = this.written
+      .then(() =>
+        this.desk.deps.files.update(this.desk.productionId, (r) => {
+          for (const m of r.messages) if (ids.has(m.id)) delete m.waiting;
+          r.seenGeneration = Math.max(r.seenGeneration, generation);
+        })
+      )
+      .catch(() => undefined);
+  }
+
+  /** Until what reached Claude is on record. */
+  async settled(): Promise<void> {
+    await this.written;
+  }
 }
 
 export function messageInWords(m: DirectorMessage, fps: number): string {

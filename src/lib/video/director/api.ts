@@ -13,12 +13,13 @@
  *
  * Logs hold ids, times and codes, never what was asked, written or found.
  */
-import { getBrandById } from "@/lib/brand";
+import { addBrandLesson, getBrandById } from "@/lib/brand";
 import { resolveAppOrigin } from "@/lib/request-origin";
 import { retrieveLinks } from "@/lib/source-retrieval";
 import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, defaultNarrationCharacters } from "@/lib/video/autopilot/budget-limits";
 import { defaultNarration, readCollectionLibrary } from "@/lib/video/autopilot/controller";
 import { ProductionService } from "@/lib/video/autopilot/service";
+import { CollectionStore } from "@/lib/video/media/collections";
 import { createFilmHearing } from "@/lib/video/media/film-listener";
 import { claudeMotionCaller } from "@/lib/video/motion/assistant";
 import { autopilotFor, prepareStart, START_FIELDS } from "@/lib/video/production/api/autopilot-handlers";
@@ -44,7 +45,8 @@ export const setDirectorStandIns = (given: Partial<DirectorOptions>): void => {
   all.clear();
 };
 
-export function directorsFor(ctx: ApiContext): Directors {
+/** `origin`, where this server answers, is what work that waits for the plan goes on with after a restart. */
+export function directorsFor(ctx: ApiContext, origin?: string): Directors {
   let directors = all.get(ctx.dataDir);
   if (!directors) {
     const narration = defaultNarration();
@@ -62,16 +64,18 @@ export function directorsFor(ctx: ApiContext): Directors {
       pages: (urls) => retrieveLinks(urls),
       brand: getBrandById,
       library: (collectionId) => readCollectionLibrary(ctx.media, collectionId),
+      collections: () => new CollectionStore(ctx.media).list(),
+      keepLesson: addBrandLesson,
       now: ctx.now,
       ...standIns,
     });
     all.set(ctx.dataDir, directors);
-    void directors.start().catch((error) => console.error("[video director] start_failed", { name: (error as Error)?.name }));
+    void directors.start(origin).catch((error) => console.error("[video director] start_failed", { name: (error as Error)?.name }));
   }
   return directors;
 }
 
-const STATUS = { not_directed: 404, already_directed: 409, elsewhere: 409, nothing_to_continue: 409, invalid: 400 } as const;
+const STATUS = { not_directed: 404, already_directed: 409, elsewhere: 409, invalid: 400 } as const;
 const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
 
 const answering = (work: () => Promise<Response>): Promise<Response> =>
@@ -110,7 +114,7 @@ export function startDirector(request: Request): Promise<Response> {
     };
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
-    const directors = directorsFor(ctx);
+    const directors = directorsFor(ctx, resolveAppOrigin(request));
     // A length left to Claude may turn out the longest there is, so what it may use covers that.
     const seconds = brief.length ? prepared.length : NEW_PRODUCTION_FORMATS[format].askSeconds.max;
     await directors.begin(document.id, brief, {
@@ -125,14 +129,14 @@ export function startDirector(request: Request): Promise<Response> {
 export function listDirected(request: Request): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    return okResponse({ videos: await directorsFor(ctx).states() });
+    return okResponse({ videos: await directorsFor(ctx, resolveAppOrigin(request)).states() });
   });
 }
 
 export function readDirector(request: Request, productionId: string): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    return okResponse({ director: await directorsFor(ctx).view(productionId) });
+    return okResponse({ director: await directorsFor(ctx, resolveAppOrigin(request)).view(productionId) });
   });
 }
 
@@ -165,9 +169,14 @@ export function tellDirector(request: Request, productionId: string): Promise<Re
       context.clipId = c.clipId;
     }
     if (c.words !== undefined) context.words = words(c.words, "context.words", 300).replace(/\s+/g, " ");
-    const directors = directorsFor(ctx);
     const origin = resolveAppOrigin(request);
-    if ((await directors.view(productionId)) === null) await helpWith(ctx, directors, productionId, origin);
+    const directors = directorsFor(ctx, origin);
+    if ((await directors.view(productionId)) === null) {
+      await helpWith(ctx, directors, productionId, origin).catch(async (error: unknown) => {
+        // Two first messages at once: the other one asked for help already, and this one is said to the same Claude.
+        if (!(error instanceof DirectorRefused && error.code === "already_directed") || (await directors.view(productionId)) === null) throw error;
+      });
+    }
     await directors.say(productionId, text, context, origin);
     return okResponse({ director: await directors.view(productionId) }, 202);
   });
@@ -204,7 +213,7 @@ export function workDirector(request: Request, productionId: string): Promise<Re
   return answering(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
     const { action, allowanceUsd, narrationCharacters } = selectFields(await readJsonObject(request), ["action"], ["allowanceUsd", "narrationCharacters"]);
-    const directors = directorsFor(ctx);
+    const directors = directorsFor(ctx, resolveAppOrigin(request));
     if (action === "stop") await directors.stop(productionId);
     else if (action === "continue") {
       if (allowanceUsd !== undefined && (typeof allowanceUsd !== "number" || !Number.isFinite(allowanceUsd) || allowanceUsd <= 0 || allowanceUsd > MAX_BUDGET_USD)) throw invalid(`allowanceUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);

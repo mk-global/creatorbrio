@@ -50,7 +50,8 @@ flowchart LR
 | Media library | Imports media by path into read-only content-addressed copies and prepares preview files as durable jobs | `src/lib/video/media/` |
 | App shell and screens | The persistent sidebar and the Home, Projects, Templates, Brands, Settings and New project screens; project formats over one carousel engine; brands loaded once for every screen | `src/app/(app)/`, `src/components/app/`, `src/lib/formats.ts` |
 | Video Studio page | The `/studio` editor: opens without pairing or a key on this computer (#493), imports media by path, previews a production against one clock, edits it one change set at a time with undo and redo, and exports a verified Reel; it owns no state and calls only the Production API | `src/app/(app)/studio/`, `src/components/studio/`, `src/lib/video/studio/` |
-| Automatic production | Turns one instruction, brand and format into a verified video; reconciles incrementally so only work whose inputs changed runs, within a per-production model budget (#283) | `src/lib/video/autopilot/` |
+| Claude makes the video | One Claude session owns a video started in the Studio from the brief to the finished edit, with the studio as its tools, and goes on with it in conversation (#622, [video-director.md](video-director.md)) | `src/lib/video/director/` |
+| Automatic production | Videos made before #622: turns one instruction, brand and format into a verified video; reconciles incrementally so only work whose inputs changed runs, within a per-production model budget (#283) | `src/lib/video/autopilot/` |
 | Video rendering | Compiles an admitted production revision into a render plan, captures its script-free caption and graphics overlay in hardened Chromium, cuts and mixes the originals in FFmpeg, and verifies the Instagram MP4 before publishing it, as durable render jobs | `src/lib/video/render/`, `src/lib/video/capabilities/` |
 
 ## How a request flows

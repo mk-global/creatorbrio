@@ -55,12 +55,14 @@ export function handover(record: DirectorRecord, video: string): string {
     briefInWords(record),
     "YOU HAVE WORKED ON THIS BEFORE, in a conversation that is not here any more. This is what is left of it.",
     `YOUR NOTEBOOK\n${record.notes || "empty"}`,
+    ...(record.facts.length > 0 ? [`You kept evidence for ${record.facts.length} ${record.facts.length === 1 ? "statement" : "statements"}; keep_evidence with nothing reads it to you.`] : []),
     ...(talk.length > 0 ? [`WHAT WAS SAID\n${talk.map((m) => `${m.from === "person" ? "The person" : "You"}: ${m.text}`).join("\n\n")}`] : []),
     `THE VIDEO NOW\n${video}`,
   ].join("\n\n");
 }
 
-export const GO_ON = "You were interrupted. Go on where you were; read_video shows the video as it is now.";
+export const GO_ON = "You were interrupted. The person may have changed the video meanwhile: see it with read_video first, then go on where you were.";
 /** The one word Claude answers with when only the person can help it on. */
 export const WAIT = "WAIT";
+export const PRESSED = `The person pressed Continue and said nothing more. Go on with what you would still do for the video. When there is nothing, reply with the single word ${WAIT}.`;
 export const NOT_FINISHED = `The video is not finished yet, and it is yours to finish. Go on until finish says it is done. Only if nothing can go on without the person's answer, reply with the single word ${WAIT}.`;

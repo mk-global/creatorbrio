@@ -15,12 +15,13 @@ import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { EffectEdit, PictureEdit, TransitionEdit } from "@/types/picture";
 import { CLOSENESS, STILL_MOVES } from "@/lib/video/still-motion";
-import { NARRATION_TONES, type Production } from "@/types/production";
+import type { MediaRecord } from "@/lib/video/media/registry";
+import { NARRATION_TONES, type MediaRole, type Production } from "@/types/production";
 import { clipsOf, lengthOf, videoInWords } from "../describe";
 import { Desk } from "../desk";
 import { readPart, type PartSpec } from "../parts";
 import { clock, isRecord, Reading, ToolRefusal, type Fields } from "../read";
-import { arrangeOps, placeOps, prepare, rememberedPart, rememberPart, tracksFor, type Placed, type Written } from "../write";
+import { arrangeOps, ChangedMeanwhile, partState, placeOps, prepare, rememberedPart, rememberPart, sinceLaid, tracksFor, type Placed, type Written } from "../write";
 import { TIMELINE_OPS } from "./help";
 import { ASKED, bounded, inputOf, said, words, type Tool } from "./tool";
 
@@ -28,15 +29,21 @@ const secs = (frames: number, doc: Pick<Production, "format">) => (frames / doc.
 
 const readVideo: Tool = {
   name: "read_video",
-  description: "The video as it is on the timeline now, whoever changed it last: its parts in order with their times and words. With a part's id, that part in full: the beats it was written as, to change and send again, and every clip with its id.",
-  input: inputOf({ part: words("One part, in full."), loose: { type: "boolean", description: "Instead, every clip outside the parts." } }),
+  description: "The video as it is on the timeline now, whoever changed it last: its parts in order with their times and words. With a part's id, that part in full: the beats it was written as, to change and send again, and every clip with its id. With a clip's id, that clip exactly as it is kept, with every value.",
+  input: inputOf({ part: words("One part, in full."), clip: words("One clip, exactly."), loose: { type: "boolean", description: "Instead, every clip outside the parts." } }),
   doing: () => null,
   async run(desk, args) {
     const r = new Reading();
     const part = r.text(args, "part", "the request", 40, false);
     const loose = r.flag(args, "loose", "the request");
+    const clipId = r.text(args, "clip", "the request", 120, false);
     r.done();
     const doc = await desk.doc();
+    if (clipId) {
+      const found = clipsOf(doc).find(({ clip }) => clip.id === clipId);
+      if (!found) throw new ToolRefusal(`There is no clip "${clipId}".`);
+      return `On ${found.track.id}:\n${JSON.stringify(found.clip)}`;
+    }
     if (!part) return bounded(videoInWords(doc, loose ? { loose: true } : undefined).split("\n"), () => "More follows; read a part at a time.");
     if (!doc.storyboard?.scenes.some((s) => s.id === part)) throw new ToolRefusal(`There is no part "${part}".`);
     const written = await rememberedPart(desk, doc, part);
@@ -61,11 +68,17 @@ function report(doc: Production, written: readonly Written[], placed: Placed): s
 }
 
 /** Lays parts as one step and keeps how they were written. */
-export async function layParts(desk: Desk, summary: string, written: readonly Written[], inputs: readonly unknown[], options: { after?: string; asked?: string; gone?: ReadonlySet<string> } = {}): Promise<string> {
+export async function layParts(desk: Desk, summary: string, written: readonly Written[], inputs: readonly unknown[], options: { after?: string; asked?: string; whole?: boolean } = {}): Promise<string> {
   const replaceTheirs = options.asked !== undefined && (await desk.saidByPerson(options.asked));
   let placed: Placed | null = null;
-  const after = await desk.edit(summary, (doc) => (placed = placeOps(doc, written, { ...(options.after !== undefined ? { after: options.after } : {}), replaceTheirs, ...(options.gone ? { gone: options.gone } : {}) })).ops, { moves: true, ...(options.asked !== undefined ? { asked: options.asked } : {}) });
-  for (const [i, w] of written.entries()) await rememberPart(desk, after, w.spec.id, inputs[i]);
+  const build = async (doc: Production): Promise<ProductionOp[]> => {
+    const moved = written.find((w) => partState(doc, w.spec.id) !== w.seen);
+    if (moved) throw new ChangedMeanwhile(`Nothing was changed. The part "${moved.spec.id}" was changed by somebody else while you wrote it. See it with read_video, and make your change to what is there now.`);
+    placed = placeOps(doc, written, { ...(options.after !== undefined ? { after: options.after } : {}), replaceTheirs, since: await sinceLaid(desk, doc, written.map((w) => w.spec.id)), whole: options.whole ?? false });
+    return placed.ops;
+  };
+  const after = await desk.edit(summary, build, { moves: true, ...(options.asked !== undefined ? { asked: options.asked } : {}) });
+  for (const [i, w] of written.entries()) await rememberPart(desk, after, w.spec.id, inputs[i], placed!.laidAs.get(w.spec.id)!, placed!.spans.get(w.spec.id)!.from);
   return report(after, written, placed!);
 }
 
@@ -76,10 +89,11 @@ A part is {"id": "cold-open", "title": "...", "intent": "what it does for the vi
 A beat is a line the narrator says, with what is seen while it is said:
 {"say": "The line.", "pictures": [...], "pause_after": 0.35, "pauses": [{"after": "some words", "seconds": 0.6}], "tone": "${NARRATION_TONES.join("|")}", "energy": "calm|neutral|energetic", "rate": 1, "voice_db": 0, "captions": true}
 or something that plays by itself:
-{"film": "3f2a9c01", "from": "12:04.10", "to": "12:09.80", "sound": 0, "quote": "the words it is played for", "captions": true, "fade_in": 0, "fade_out": 0}
+{"film": "3f2a9c01", "from": "12:04.10", "to": "12:09.80", "sound": 0, "quote": "the words it is played for", "captions": true, "fade_in": 0, "fade_out": 0, "pictures": []}
 {"film": "3f2a9c01", "at": "12:04.10", "seconds": 2, "move": "push-in"} (one held frame), {"image": "9b01c2d3", "seconds": 3}, {"card": "Words on the brand's ground", "subtitle": "", "seconds": 2.5}, {"black": true, "seconds": 1}.
 
 Pictures under a line are the same four things, each coming in on words of the line: {"film": "3f2a9c01", "from": "12:04.10", "on_words": "the words it comes on", "sound": "silent"}. The first needs no on_words. Film plays on until the next picture. A line without pictures keeps what was on screen.
+Film that is heard can have "pictures" too, seen in front of it while it goes on speaking: {"film": "3f2a9c01", "at": "13:20", "on_words": "words the film says", "seconds": 2}. Each stays for its "seconds", or to the next one or the beat's end.
 "sound" is decibels beside the narrator: 0 as loud, -18 barely there, "silent". Film that has the word is levelled to the narrator for you.
 Held frames and images can "move" (${STILL_MOVES.join(", ")}), with "closeness" (${Object.keys(CLOSENESS).join(", ")}) and "focus": [across, down] from 0 to 1.
 "quote" is checked against the film's transcript, so the words you build on are the words that are heard.
@@ -100,7 +114,7 @@ const writePart: Tool = {
     const spec = readPart(args.part);
     const after = typeof args.after === "string" ? args.after : undefined;
     const written = await prepare(desk, await desk.doc(), spec);
-    return layParts(desk, `Wrote "${spec.title}"`, [written], [args.part], { ...(after !== undefined ? { after } : {}), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
+    return layParts(desk, `Wrote "${spec.title}"`, [written], [args.part], { whole: true, ...(after !== undefined ? { after } : {}), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
   },
 };
 
@@ -171,9 +185,7 @@ const revisePart: Tool = {
     const input = revised(was.input as Fields, set, add, args);
     const spec = readPart(input);
     const written = await prepare(desk, doc, spec);
-    // A clip taken out by hand stays out while nothing else took its number.
-    const gone = set.every((s) => s.to !== null) && add.length === 0 ? was.gone : undefined;
-    return layParts(desk, `Reworked "${spec.title}"`, [written], [input], { ...(gone ? { gone } : {}), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
+    return layParts(desk, `Reworked "${spec.title}"`, [written], [input], { ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
   },
 };
 
@@ -187,8 +199,14 @@ const arrangeParts: Tool = {
     const parts = r.list(args, "parts", "the request", 400).map(String);
     const why = r.text(args, "why", "the request", 160, false);
     r.done();
-    const doc = await desk.edit(why || "Rearranged the parts", (d) => arrangeOps(d, parts), { moves: true, ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
-    return videoInWords(doc);
+    let left: string[] = [];
+    const arranged = (d: Production) => {
+      const made = arrangeOps(d, parts);
+      left = made.left;
+      return made.ops;
+    };
+    const doc = await desk.edit(why || "Rearranged the parts", arranged, { moves: true, ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
+    return `${videoInWords(doc)}${left.length > 0 ? `\n\nThese reach over more than one part and were left where they were: ${left.join(", ")}.` : ""}`;
   },
 };
 
@@ -208,6 +226,7 @@ const laySound: Tool = {
       fade_in: { type: "number" },
       fade_out: { type: "number" },
       remove: { type: "boolean", description: "Takes the sound with this id away." },
+      they_asked: ASKED,
     },
     ["id"]
   ),
@@ -226,8 +245,9 @@ const laySound: Tool = {
     if (!remove && (music === "") === (film === "")) r.problem("the request", "must name a piece of music or a film");
     r.done();
     const clipId = `sound-${id}`;
+    const allowed = typeof args.they_asked === "string" ? { asked: args.they_asked } : {};
     if (remove) {
-      const doc = await desk.edit(`Took out the sound "${id}"`, (d) => clipsOf(d).filter(({ clip }) => clip.id === clipId).map(({ clip }): ProductionOp => ({ op: "removeClip", clipId: clip.id, ripple: false })));
+      const doc = await desk.edit(`Took out the sound "${id}"`, (d) => clipsOf(d).filter(({ clip }) => clip.id === clipId).map(({ clip }): ProductionOp => ({ op: "removeClip", clipId: clip.id, ripple: false })), allowed);
       return `The sound "${id}" is gone. ${videoInWords(doc, { loose: true })}`;
     }
     const record = music ? await desk.own(music, "audio") : await desk.film(film);
@@ -261,7 +281,7 @@ const laySound: Tool = {
         ...clipsOf(d).filter(({ clip }) => clip.id === clipId).map(({ clip }): ProductionOp => ({ op: "removeClip", clipId: clip.id, ripple: false })),
         { op: "insertClip", trackId: track, clip: { id: clipId, kind: "audio", start, duration, source: { mediaId: record.mediaId, inUs: from, outUs: Math.min(durationUs, from + framesToSourceSpanUs(duration, d.format.fps)) }, gainDb: [{ frame: 0, value: gain }], fadeInFrames: fade(fadeIn), fadeOutFrames: fade(fadeOut) } },
       ];
-    });
+    }, allowed);
     const laid = clipsOf(doc).find(({ clip }) => clip.id === clipId)!.clip;
     return `"${id}" plays ${secs(laid.start, doc)}-${secs(laid.start + laid.duration, doc)} s.${note}`;
   },
@@ -329,6 +349,29 @@ const setLooks: Tool = {
   },
 };
 
+/** Operations with the short names of media made whole, and the media they bring in. */
+async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: ProductionOp[]; listed: Array<{ record: MediaRecord; role: MediaRole }> }> {
+  const listed: Array<{ record: MediaRecord; role: MediaRole }> = [];
+  const named: ProductionOp[] = [];
+  for (const op of ops) {
+    const clip = op.op === "insertClip" && isRecord(op.clip) ? op.clip : null;
+    const source = clip && isRecord(clip.source) ? clip.source : null;
+    const name = source ? source.mediaId : clip?.kind === "still" ? clip.mediaId : undefined;
+    if (!clip || typeof name !== "string") {
+      named.push(op as unknown as ProductionOp);
+      continue;
+    }
+    // A clip's sound may be a film's, and a still one of its frames.
+    const own = clip.kind === "audio" ? ("audio" as const) : clip.kind === "still" && clip.frameUs === undefined ? ("image" as const) : null;
+    const record = (own && (await desk.own(name, own).catch(() => null))) ?? (await desk.film(name).catch(() => null)) ?? [...(await desk.media()).values()].find((m) => m.mediaId === name) ?? null;
+    const held = record !== null && (await desk.doc()).media.some((m) => m.mediaId === record.mediaId);
+    if (!record || (!held && !(await desk.films()).includes(record) && !(await desk.ownMedia("image")).includes(record) && !(await desk.ownMedia("audio")).includes(record))) throw new ToolRefusal(`Nothing was changed. "${name.slice(0, 80)}" is no film, picture or sound this video may use; list_films and list_media name them.`);
+    listed.push({ record, role: record.kind === "audio" ? "music" : record.kind === "image" ? "b-roll" : "a-roll" });
+    named.push({ ...op, clip: { ...clip, ...(source ? { source: { ...source, mediaId: record.mediaId } } : { mediaId: record.mediaId }) } } as unknown as ProductionOp);
+  }
+  return { named, listed };
+}
+
 const editTimeline: Tool = {
   name: "edit_timeline",
   description: 'The timeline\'s own operations, for whatever the other tools do not do: a clip trimmed, moved, split or taken out, its level over time, its framing, its fades, a graphic\'s values, markers, the video\'s name. All of them are one step, and either all are made or none. help("timeline") lists them. Read the part first: clips are named by id, and times are in frames.',
@@ -341,7 +384,8 @@ const editTimeline: Tool = {
     for (const [i, op] of ops.entries()) if (!isRecord(op) || typeof op.op !== "string" || !TIMELINE_OPS.includes(op.op)) r.problem(`ops[${i}]`, `is not one of ${TIMELINE_OPS.join(", ")}`);
     if (ops.length === 0) r.problem("the request", "has no operations");
     r.done();
-    const doc = await desk.edit(why, () => ops as unknown as ProductionOp[], typeof args.they_asked === "string" ? { asked: args.they_asked } : {});
+    const { named, listed } = await withMedia(desk, ops as Fields[]);
+    const doc = await desk.edit(why, (d) => [...listed.flatMap(({ record, role }) => desk.listing(d, record, role, record.kind === "video" ? Desk.title(record) : record.originalName)), ...named], typeof args.they_asked === "string" ? { asked: args.they_asked } : {});
     return `Done. The video is ${secs(lengthOf(doc), doc)} s, revision ${doc.revision}.`;
   },
 };

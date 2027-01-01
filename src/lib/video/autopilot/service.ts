@@ -266,9 +266,9 @@ export class ProductionService {
     return compile(production, media, { profile: profileFor(production.format), catalog: DEFAULT_CATALOG, narration: await takeWordsOf(this.#store.root, production), handles: await filmHandles(production, media, this.#media) });
   }
 
-  /** `draft` asks for the small, quick one a review looks at (#603), which is never the video itself. */
-  requestRender(production: Production, draft = false): Promise<{ created: boolean; job: RenderJob }> {
-    return this.#renders.request(production, profileFor(production.format).id, draft);
+  /** `draft` asks for the small, quick one a review looks at (#603), which is never the video itself; `anyLoudness`, for one that is made whatever loudness it comes out at (#622). */
+  requestRender(production: Production, draft = false, anyLoudness = false): Promise<{ created: boolean; job: RenderJob }> {
+    return this.#renders.request(production, profileFor(production.format).id, draft, anyLoudness);
   }
 
   /** The finished render of exactly this document, when there is one (#556). */

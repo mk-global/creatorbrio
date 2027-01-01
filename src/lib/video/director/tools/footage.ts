@@ -8,9 +8,11 @@ import { TOLD_AS, partKind, toWhom } from "@/lib/video/library/understanding/mom
 import { asReference, drawnSheet, eachPicture, fittedSize, ReferenceFailure, type Sheet } from "@/lib/video/motion/reference";
 import type { SheetCell } from "@/lib/video/motion/document";
 import type { MediaRecord } from "@/lib/video/media/registry";
+import { spokenWords } from "@/lib/video/production/narration";
 import type { MediaAnalysis } from "@/types/source-library";
 import type { MediaUnderstanding, Moment } from "@/types/understanding";
 import { clipsOf } from "../describe";
+import { findWords } from "../parts";
 import { Desk } from "../desk";
 import { clock, Reading, ToolRefusal, type Fields } from "../read";
 import { ANSWER_CHARS, bounded, inputOf, picture, said, TIME, words, type Tool } from "./tool";
@@ -22,6 +24,22 @@ const FILM = words("The film's name as list_films gives it, such as 3f2a9c01.");
 async function known(desk: Desk, film: MediaRecord): Promise<{ analysis: MediaAnalysis | null; story: MediaUnderstanding | null }> {
   const [library, understood] = await Promise.all([desk.library(), desk.deps.finder.understood([film.mediaId])]);
   return { analysis: library?.analysis(film.mediaId) ?? null, story: understood[0] ?? null };
+}
+
+/** Every place a film says the words, by its first and last word. */
+function placesOf(analysis: MediaAnalysis, query: string): Array<{ fromWordId: string; toWordId: string; startUs: number; endUs: number }> {
+  const words = readable(analysis);
+  const texts = words.map((w) => w.text);
+  const long = spokenWords(query).filter((w) => /[\p{L}\p{N}]/u.test(w)).length;
+  const out: ReturnType<typeof placesOf> = [];
+  for (let from = 0; long > 0 && from < texts.length; ) {
+    const at = findWords(texts.slice(from), query);
+    if (at < 0) break;
+    const [first, last] = [words[from + at], words[from + at + long - 1]];
+    out.push({ fromWordId: first.id, toWordId: last.id, startUs: first.startUs, endUs: last.endUs });
+    from += at + 1;
+  }
+  return out;
 }
 
 const readable = (a: MediaAnalysis) => a.transcript.words.filter((w) => w.kind !== "breath");
@@ -61,7 +79,7 @@ const listFilms: Tool = {
   doing: () => "Looking at which footage there is",
   async run(desk) {
     const films = await desk.films();
-    if (films.length === 0) return "No footage was chosen for this video. It can be made of narration, graphics, cards and the creator's own pictures (list_media).";
+    if (films.length === 0) return "No footage was chosen for this video. It can be made of narration, graphics, cards and the creator's own pictures (list_media). choose_footage shows what the library has.";
     const [library, understood, away, doc] = await Promise.all([desk.library(), desk.deps.finder.understood(films.map((f) => f.mediaId)), desk.deps.media.unreachable(films.map((f) => f.mediaId)), desk.doc()]);
     const watched = new Set(understood.map((u) => u.mediaId));
     const lines = films.map((f) => {
@@ -150,7 +168,7 @@ const findMoments: Tool = {
           const film = films.find((x) => x.mediaId === f.mediaId)!;
           const moments = f.momentIds.flatMap((id) => u.moments.find((m) => m.id === id) ?? []);
           const best = f.picture === null ? "" : `\nBest picture: ${clock(moments[0]?.pictures[f.picture - 1]?.atUs ?? moments[0]?.startUs ?? 0)}`;
-          return `## ${i + 1}. ${Desk.short(f.mediaId)} ${Desk.title(film)}${f.part ? ` (${partKind(u.story, f.part)})` : ""}\nWhy: ${f.why}${best}${moments.slice(0, 6).flatMap((m) => momentLines(m, library?.analysis(f.mediaId) ?? null, u)).join("\n")}`;
+          return `## ${i + 1}. ${Desk.short(f.mediaId)} ${Desk.title(film)}${f.part ? ` (${partKind(u.story, f.part)})` : ""}\nWhy: ${f.why}${best}${moments.slice(0, 6).flatMap((m) => momentLines(m, library?.analysis(f.mediaId) ?? null, u)).join("\n")}${moments.length > 6 ? `\nAlso part of it: ${moments.slice(6).map((m) => `${m.id} ${clock(m.startUs)}-${clock(m.endUs)}`).join(", ")}` : ""}`;
         })
         .join("\n\n");
     } catch (error) {
@@ -176,14 +194,17 @@ const searchWords: Tool = {
     const library = await desk.library();
     if (!library) return "This video has no footage chosen for it.";
     const films = new Map((names.length > 0 ? await Promise.all(names.map((n) => desk.film(n))) : await desk.films()).map((f) => [f.mediaId, f]));
-    const hits = library.searchText(query, { limit: 500 }).filter((h) => films.has(h.mediaId));
+    const hits = [...films.values()].flatMap((f) => {
+      const analysis = library.analysis(f.mediaId);
+      return analysis ? placesOf(analysis, query).map((p) => ({ film: f, ...p })) : [];
+    });
     if (hits.length === 0) return `Nobody says "${query}" in these films, as far as their transcripts go.`;
     const shown = hits.slice(0, most).map((h) => {
-      const around = library.contextOf(h.anchor, { sentences: 1 });
-      const text = [...(around?.before ?? []), ...(around?.at ?? [h]), ...(around?.after ?? [])].map((s) => s.text).join(" ");
-      return `${Desk.short(h.mediaId)} ${Desk.title(films.get(h.mediaId)!)} ${clock(h.range.inUs)}-${clock(h.range.outUs)}: ${text}`;
+      const around = library.contextOf({ mediaId: h.film.mediaId, fromWordId: h.fromWordId, toWordId: h.toWordId }, { sentences: 1 });
+      const text = [...(around?.before ?? []), ...(around?.at ?? []), ...(around?.after ?? [])].map((s) => s.text).join(" ") || query;
+      return `${Desk.short(h.film.mediaId)} ${Desk.title(h.film)} ${clock(h.startUs)}-${clock(h.endUs)}: ${text}`;
     });
-    return `${hits.length}${hits.length === 500 ? " or more" : ""} ${hits.length === 1 ? "place" : "places"}${hits.length > shown.length ? `, the first ${shown.length}` : ""}\n${shown.join("\n")}`;
+    return `${hits.length} ${hits.length === 1 ? "place" : "places"}${hits.length > shown.length ? `, the first ${shown.length}` : ""}\n${shown.join("\n")}`;
   },
 };
 

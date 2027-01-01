@@ -8,22 +8,23 @@ export const TIMELINE_OPS: readonly string[] = [
 ];
 
 export const TOPICS = {
-  timeline: `Times are whole frames of the video; read_video gives seconds, so multiply by its fps. Clips on one track never overlap.
+  timeline: `Times are whole frames of the video; read_video gives a part's clips in seconds and, in brackets, in frames, and one clip exactly as it is kept. Clips on one track never overlap.
 {"op": "trimClip", "clipId": "...", "edge": "in" or "out", "toFrame": 120} moves one edge to that frame of the video; the film shown stays in step.
 {"op": "moveClip", "clipId": "...", "start": 300, "trackId": "optional"}
 {"op": "splitClip", "clipId": "...", "atFrame": 200, "newClipId": "..."}
 {"op": "removeClip", "clipId": "...", "ripple": false}; with ripple true what follows on the same track closes up.
-{"op": "insertClip", "trackId": "t-images", "clip": {"id": "...", "kind": "video", "sceneId": "the part", "start": 300, "duration": 90, "source": {"mediaId": the whole 64-character id, "inUs": 724100000, "outUs": 727100000}}}: source is in microseconds and must be as long as duration. The media must be in the video already; write_part is easier.
+{"op": "insertClip", "trackId": "t-images", "clip": {"id": "...", "kind": "video", "sceneId": "the part", "start": 300, "duration": 90, "source": {"mediaId": "the film's name", "inUs": 724100000, "outUs": 727100000}}}: source is in microseconds and must be as long as duration. write_part is easier.
+{"op": "insertClip", "trackId": "t-captions", "clip": {"id": "...", "kind": "graphics", "start": 300, "duration": 90, "layer": "front", "capability": {"id": "captions.timed", "version": "1.0.0", "params": {"preset": "sentence", "position": "lower", "cues": [{"start": 0, "end": 45, "text": "words as they are heard"}]}}}}: captions for film somebody placed themselves, each cue in frames from the clip's start; write_part captions its own film and lines by itself.
 {"op": "setClipKeyframes", "clipId": "...", "property": "gainDb", "keyframes": [{"frame": 0, "value": -12}, {"frame": 30, "value": 0}]}: frames count from the clip's start, decibels from -96 to 24.
 {"op": "setClipKeyframes", "clipId": "...", "property": "framing", "keyframes": [{"frame": 0, "value": {"x": 0, "y": 0, "width": 1920, "height": 1080}}]}: which part of a held picture is seen, in its own pixels; only for stills.
 {"op": "setClipFades", "clipId": "...", "fadeInFrames": 10, "fadeOutFrames": 20}: for sound.
-{"op": "setGraphicParams", "clipId": "...", "params": the whole of its parameters}
+{"op": "setGraphicParams", "clipId": "...", "params": all of its parameters}: read the clip, and send them whole with what you change.
 {"op": "editScriptLine", "lineId": "...", "text": "..."}: changes what the script says, not what is heard; revise_part does both.
 {"op": "setClipScene", "clipId": "...", "sceneId": "the part, or null"}
 {"op": "addMarker", "marker": {"id": "...", "fromFrame": 300, "toFrame": 330, "note": "...", "kind": "note" or "question"}}, {"op": "removeMarker", "markerId": "..."}
 {"op": "renameProduction", "name": "The video's title"}
 Tracks: t-footage film that has the word; t-images every other picture, in front of it; t-titles cards; t-labels and t-motion graphics; t-captions; t-narration; t-room, t-beside and t-sounds film sound; t-music.
-What you change here stays when you read the part, but writing that part again replaces it.`,
+What you change here is kept when the part is revised or its narration recorded, as far as the same thing is still there, and you are told what was not. Writing the part whole replaces it.`,
   sound: `The finished video is brought to the right loudness as a whole, so set levels beside the narrator and not in the absolute. Film that is played for its words is levelled to the narrator by itself: "sound": 0 is as loud, 2 or 3 makes a shout feel like one.
 Music and the sound of film in the background are turned down by about 12 dB while the narrator or film with the word speaks, and come back after it. So "sound": -12 is clear in a pause and low under a voice.
 Silence between two sounds is heard as a mistake when it is total: a room's sound under a pause makes it a pause. listen_to_film tells you what a stretch holds.
