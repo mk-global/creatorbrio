@@ -15,6 +15,7 @@
 import { useCallback, useState } from "react";
 
 import { timelineEndFrame } from "@/lib/video/studio/frames";
+import { planWithout } from "@/lib/video/studio/picture-edits";
 import { PreviewIssues } from "./PreviewIssues";
 import { PreviewNotices } from "./PreviewNotices";
 import { PreviewStage } from "./PreviewStage";
@@ -22,7 +23,7 @@ import { PreviewTransport } from "./PreviewTransport";
 import { useWorkspace } from "./workspace";
 
 export function Preview() {
-  const { state, playhead, playheadState, media, select } = useWorkspace();
+  const { session, state, playhead, playheadState, media, select } = useWorkspace();
   const { preview } = state.preview;
   const production = state.view.production;
   const [undrawn, setUndrawn] = useState(false);
@@ -30,6 +31,10 @@ export function Preview() {
   const notices = preview.ok ? (preview.notices ?? []) : [];
   const fps = preview.ok ? preview.plan.canvas.fps : production.format.fps;
   const durationFrames = preview.ok ? preview.plan.durationFrames : timelineEndFrame(production);
+  const removeTreatment = (id: string) => {
+    const plan = planWithout(production, [id]);
+    if (plan.ok) void session.apply(plan.edit.summary, plan.edit.ops);
+  };
 
   return (
     <section aria-label="Preview" data-studio-preview="" data-frame={playheadState.frame} className="flex min-h-0 min-w-0 flex-col bg-muted">
@@ -40,7 +45,7 @@ export function Preview() {
           <PreviewIssues issues={preview.issues} onSelectClip={select} />
         )}
       </div>
-      {preview.ok && <PreviewNotices notices={notices} undrawn={undrawn && preview.plan.picture !== undefined} onSelectClip={select} />}
+      {preview.ok && <PreviewNotices notices={notices} undrawn={undrawn && preview.plan.picture !== undefined} onSelectClip={select} onRemoveTreatment={removeTreatment} busy={state.busy} />}
       <PreviewTransport playhead={playhead} state={playheadState} fps={fps} durationFrames={durationFrames} canPlay={preview.ok} />
     </section>
   );

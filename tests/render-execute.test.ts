@@ -326,7 +326,8 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     const check = (film: ReturnType<typeof filmSpans>, sceneFrames: ReturnType<typeof sceneMiddles>) =>
       checkRender({ state: "succeeded", verificationOk: true, videoPath: videoFile, canvas: treated.canvas, durationFrames: treated.durationFrames, sceneFrames, film });
     expect((await check(filmSpans(doc, treated), sceneMiddles(doc, treated))).map((f) => [f.code, f.clipId, f.sceneId])).toEqual([["black_frame", shots[3].clipId, "scene-3"]]);
-    expect(sceneMiddles(doc, treated).map((s) => s.sceneId)).toEqual(["scene-2", "scene-3"]);
+    // The first scene is looked at beside its dip, in the finished file too, and found to have its picture (#627).
+    expect(sceneMiddles(doc, treated).map((s) => s.sceneId)).toEqual(["scene-1", "scene-2", "scene-3"]);
     // The opening and the dips are really in the file: read as ordinary film, each is a stretch without a picture.
     expect((await check([{ startFrame: 0, endFrame: 360 }], [])).length).toBe(4);
   });

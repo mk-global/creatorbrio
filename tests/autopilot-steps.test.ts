@@ -396,8 +396,11 @@ describe("checks", () => {
     const clip = (id: string, start: number) => ({ id, start, duration: 90, kind: "video", sceneId: "scene-1" });
     const doc = { timeline: { tracks: [{ id: "t", clips: [clip("a", 0), clip("b", 90)] }] }, storyboard: { scenes: [{ id: "scene-1", scriptLineIds: [] }] } } as never;
     expect(filmSpans(doc, plan([into("starter-dip-to-black")])).map((s) => [s.startFrame, s.endFrame, s.clipId])).toEqual([[0, 72, "a"], [108, 180, "b"]]);
-    // The scene's middle is the cut: not looked at by itself while it is dark on purpose.
-    expect(sceneMiddles(doc, plan([into("starter-dip-to-black")]))).toEqual([]);
+    // The scene's middle is the cut: while that is dark on purpose, the nearest frame that is not is looked at instead (#627).
+    expect(sceneMiddles(doc, plan([into("starter-dip-to-black")]))).toEqual([{ sceneId: "scene-1", frame: 108 }]);
+    expect(sceneMiddles(doc, plan([into("starter-dip-to-black", { startFrame: 75, durationFrames: 105 })]))).toEqual([{ sceneId: "scene-1", frame: 74 }]);
+    // A scene that is hidden whole has nothing to look at.
+    expect(sceneMiddles(doc, plan([into("starter-dip-to-black", { startFrame: 0, durationFrames: 180 })]))).toEqual([]);
     expect(sceneMiddles(doc, plan([into("starter-dissolve")]))).toEqual([{ sceneId: "scene-1", frame: 90 }]);
   });
 

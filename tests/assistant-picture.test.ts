@@ -12,10 +12,10 @@ import { creativeLibraryOf, libraryInWords } from "@/lib/video/assistant/looks";
 import { placed, placesShown, placesWanted } from "@/lib/video/assistant/places";
 import { replacedBy, unchanged } from "@/lib/video/assistant/unchanged";
 import { looksOf, shortlist, type Look } from "@/lib/video/picture/catalogue";
-import { applyChangeSet, applyToHistory, createHistory, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, applyToHistory, createHistory, realizationDigest, undo, type ProductionHistory, type ProductionOp } from "@/lib/video/production/changes";
 import { newAutopilotProduction } from "@/lib/video/production/new-production";
-import type { EffectRecipe } from "@/types/picture";
-import type { Production } from "@/types/production";
+import type { EffectEdit, EffectRecipe, PictureEdit, TransitionRecipe } from "@/types/picture";
+import type { Production, VideoClip } from "@/types/production";
 
 const AT = "2027-01-01T10:00:00.000Z";
 const FILM = "a".repeat(64);
@@ -103,6 +103,16 @@ describe("transitions and effects asked for in words (#615)", () => {
     expect((await reasoned("The night ends here.")).draft.picture[1]).toMatchObject({ why: "The night ends here." });
     const same = await make(history.current, [read({ do: "adjust", treatment: "T1" })], refs);
     expect(same).toMatchObject({ changes: [], idle: [{ at: 0 }], ops: [] });
+  });
+
+  it("says what a look takes the place of (#627)", async () => {
+    const history = apply(video(), (await make(video().current, [dissolve("S2")])).ops);
+    const again = await make(history.current, [dissolve("S2", { look: "starter-iris" }), read({ do: "effect", over: "P1", look: "starter-old-film", why: "" })]);
+    expect(again.changes).toEqual(["Iris into “Then the oven fails.”, in place of Dissolve there before", "Old film over the shot at “The bakery opens at four.”"]);
+    expect(again.draft.picture.map((e) => e.from?.name)).toEqual(["Iris", "Old film"]);
+    // Where two ideas of one review want the same cut, the second is known to take the first one's away.
+    const both = await make(video().current, [dissolve("S2"), dissolve("S2", { look: "starter-iris" })]);
+    expect(both.undone).toEqual([{ by: 1, of: 0 }]);
   });
 
   it("refuses what is not there, what cannot lie there, and an effect that has lost its thing", async () => {
@@ -227,5 +237,151 @@ describe("a library of any size is read in bounds (#615)", () => {
     const kinds = (looks: Iterable<Look>) => new Set([...looks].map((l) => (l.recipe.kind === "transition" ? l.recipe.mix.shape : "effect")));
     expect(kinds(read)).toEqual(kinds(many.values()));
     expect(shortlist(LOOKS, "anything")).toHaveLength(LOOKS.size);
+  });
+});
+
+describe("transitions and effects on a scene that is not the actor's to change (#626)", () => {
+  /** The video as automatic production makes it: every scene's film laid by it, with its record. */
+  const produced = (): Production => {
+    const doc = structuredClone(video().current);
+    for (const clip of shots(doc)) clip.provenance = { by: "system", changeSetId: "cs-0" };
+    for (const s of doc.storyboard!.scenes) recorded(doc, s.id);
+    return doc;
+  };
+  const shots = (doc: Production) => doc.timeline.tracks.find((t) => t.kind === "video")!.clips as VideoClip[];
+  const sceneOf = (doc: Production, id: string) => doc.storyboard!.scenes.find((s) => s.id === id)!;
+  const recorded = (doc: Production, id: string) =>
+    Object.assign(sceneOf(doc, id), { status: "realized", realization: { clipIds: shots(doc).filter((c) => c.sceneId === id).map((c) => c.id), materializedAtRevision: doc.revision, fingerprint: realizationDigest(doc, id), diverged: false } });
+
+  const old = LOOKS.get("starter-old-film")!.recipe as EffectRecipe;
+  const soft = LOOKS.get("starter-dissolve")!.recipe as TransitionRecipe;
+  const over = (clipId: string, sceneId: string, id = `on-${clipId}`): EffectEdit => ({ id, kind: "effect", over: { clip: { clipId, sceneId } }, recipe: old, by: "system" });
+  const into = (clipId: string, sceneId: string): PictureEdit => ({ id: `into-${clipId}`, kind: "transition", into: { clip: { clipId, sceneId } }, recipe: soft, by: "system" });
+  const range = (from: string, to: string): PictureEdit => ({ id: "on-scenes", kind: "effect", over: { scenes: { from, to } }, recipe: old, by: "system" });
+  const whole: PictureEdit = { id: "on-all", kind: "effect", over: { video: true }, recipe: old, by: "system" };
+
+  const set = (doc: Production, edits: PictureEdit[], by: "user" | "agent" | "system" = "system", scope?: object) =>
+    applyChangeSet(doc, { id: "cs-look", baseRevision: doc.revision, at: AT, by, summary: "A look", ops: [{ op: "setPictureEdits", edits }], ...(by === "user" ? {} : { runId: "run-1" }), ...(scope ? { scope } : {}) }, by === "user" ? {} : { run: { runId: "run-1", scope: null } });
+  const outcome = (...args: Parameters<typeof set>) => {
+    const r = set(...args);
+    return r.status === "rejected" ? `${r.stage}:${r.issues.map((i) => i.code).join()}` : r.status;
+  };
+
+  const HELD: Array<[string, (doc: Production) => void]> = [
+    ["approved", (doc) => void (sceneOf(doc, "scene-2").status = "approved")],
+    ["locked", (doc) => void (sceneOf(doc, "scene-2").status = "locked")],
+    ["edited by hand", (doc) => void Object.assign(shots(doc)[2].source, { inUs: shots(doc)[2].source.inUs + 500_000, outUs: shots(doc)[2].source.outUs + 500_000 })],
+    ["made by hand", (doc) => {
+      shots(doc)[2].provenance = { by: "user", changeSetId: "cs-hand" };
+      Object.assign(sceneOf(doc, "scene-2"), { status: video().current.storyboard!.scenes[1].status });
+      delete sceneOf(doc, "scene-2").realization;
+    }],
+  ];
+
+  it.each(HELD)("automatic production puts none on a scene that is %s, at either of its cuts or over it, and still treats the others", (_, hold) => {
+    const doc = produced();
+    for (const edit of [over("clip-c", "scene-2"), into("clip-c", "scene-2"), into("clip-d", "scene-3"), whole, range("scene-1", "scene-2")]) {
+      expect(outcome(doc, [edit]), `its own scene: ${edit.id}`).toBe("applied");
+    }
+    hold(doc);
+    for (const edit of [over("clip-c", "scene-2"), into("clip-c", "scene-2"), into("clip-d", "scene-3"), whole, range("scene-1", "scene-2")]) {
+      expect(outcome(doc, [edit]), edit.id).toBe("scope:forbidden");
+    }
+    for (const edit of [over("clip-a", "scene-1"), over("clip-d", "scene-3"), into("clip-b", "scene-1"), range("scene-1", "scene-1")]) expect(outcome(doc, [edit]), edit.id).toBe("applied");
+  });
+
+  it("says which scene and why, and changes nothing", () => {
+    const doc = produced();
+    sceneOf(doc, "scene-2").status = "approved";
+    const was = structuredClone(doc);
+    const r = set(doc, [over("clip-a", "scene-1"), over("clip-c", "scene-2")]);
+    expect(r).toMatchObject({ status: "rejected", issues: [{ opIndex: 0, path: "ops[0].edits", message: 'the scene "Title of scene-2" was marked approved by the person, so the transitions and effects on it stay as they are' }] });
+    expect(doc).toEqual(was);
+  });
+
+  it("keeps what lies on a held scene as it is: it may be neither changed, removed nor drawn in another order, and is in nobody's way", () => {
+    const doc = produced();
+    const [mine, warm] = [over("clip-c", "scene-2"), { ...over("clip-c", "scene-2", "warm"), recipe: LOOKS.get("starter-warm-memory")!.recipe as EffectRecipe }];
+    doc.timeline.picture = [mine, warm];
+    sceneOf(doc, "scene-2").status = "approved";
+    expect(outcome(doc, [mine, warm, over("clip-a", "scene-1")])).toBe("applied");
+    for (const edits of [[mine], [{ ...mine, strength: 0.2 }, warm], [warm, mine]]) expect(outcome(doc, edits)).toBe("scope:forbidden");
+    // Nor does one that has lost its film stop anything, or its own removal.
+    const idle = { ...over("clip-x", "scene-2", "lost"), over: { clip: { clipId: "clip-x", sceneId: "scene-2", source: { mediaId: FILM, atUs: 900_000_000 } } } } as unknown as PictureEdit;
+    doc.timeline.picture = [mine, warm, idle];
+    expect(outcome(doc, [mine, warm])).toBe("applied");
+  });
+
+  it("keeps a look on the very shot, frames and cut of a held scene where it lies, though it is the same look", () => {
+    const doc = produced();
+    const part = (clipId: string, from: number, seconds: number): PictureEdit => ({ ...over(clipId, "scene-1", "part"), over: { clip: { clipId, sceneId: "scene-1" }, from, seconds } });
+    const cut = (clipId: string): PictureEdit => ({ ...into(clipId, "scene-1"), id: "cut" });
+    doc.timeline.picture = [part("clip-a", 0, 0.5), cut("clip-b")];
+    const moves: PictureEdit[][] = [[part("clip-b", 0, 0.5), cut("clip-b")], [part("clip-a", 0.5, 0.5), cut("clip-b")], [part("clip-a", 0, 1), cut("clip-b")], [part("clip-a", 0, 0.5), cut("clip-a")]];
+    for (const edits of moves) expect(outcome(doc, edits)).toBe("applied");
+    sceneOf(doc, "scene-1").status = "approved";
+    for (const edits of moves) {
+      expect(outcome(doc, edits)).toBe("scope:forbidden");
+      expect(outcome(doc, edits, "agent")).toBe("scope:out_of_scope");
+      expect(outcome(doc, edits, "user")).toBe("applied");
+    }
+    expect(outcome(doc, [...doc.timeline.picture, over("clip-d", "scene-3")])).toBe("applied");
+    sceneOf(doc, "scene-1").status = "locked";
+    for (const edits of moves) expect(outcome(doc, edits, "user")).toBe("scope:forbidden");
+  });
+
+  it("holds an agent to approved and made scenes unless its scope names them, and never counts film as made by hand against it", () => {
+    const doc = video().current;
+    expect(outcome(doc, [over("clip-c", "scene-2")], "agent")).toBe("applied");
+    sceneOf(doc, "scene-2").status = "approved";
+    expect(outcome(doc, [over("clip-c", "scene-2")], "agent")).toBe("scope:out_of_scope");
+    expect(outcome(doc, [over("clip-c", "scene-2")], "agent", { sceneIds: ["scene-2"] })).toBe("applied");
+    const made = produced();
+    expect(outcome(made, [over("clip-c", "scene-2")], "agent")).toBe("scope:out_of_scope");
+    sceneOf(made, "scene-2").status = "locked";
+    expect(outcome(made, [over("clip-c", "scene-2")], "agent", { sceneIds: ["scene-2"] })).toBe("scope:forbidden");
+  });
+
+  it("is not got round by an edit that only comes to lie there later in the same change", () => {
+    const doc = produced();
+    sceneOf(doc, "scene-2").status = "locked";
+    const run = (ops: ProductionOp[], by: "user" | "agent" | "system") => {
+      const r = applyChangeSet(doc, { id: "cs-round", baseRevision: doc.revision, at: AT, by, summary: "Round", ops, ...(by === "user" ? {} : { runId: "run-1" }) }, by === "user" ? {} : { run: { runId: "run-1", scope: null } });
+      return r.status === "rejected" ? [r.stage, r.issues.find((i) => i.message.includes("is locked"))?.code] : r.status;
+    };
+    // The scenes stand the other way round while the range is set, so it is on nothing then.
+    const order = (ids: string[]): ProductionOp => ({ op: "reorderScenes", sceneIds: ids.map((n) => `scene-${n}`) });
+    const ops: ProductionOp[] = [order(["3", "2", "1"]), { op: "setPictureEdits", edits: [range("scene-1", "scene-3")] }, order(["1", "2", "3"])];
+    for (const by of ["user", "agent"] as const) expect(run(ops, by), by).toEqual(["scope", "forbidden"]);
+  });
+
+  it("is refused, and not fallen over, when the clip a change set takes out again was never well formed", () => {
+    const doc = produced();
+    const track = doc.timeline.tracks.find((t) => t.kind === "video")!.id;
+    const ops = [
+      { op: "insertClip", trackId: track, clip: { kind: "video", id: "clip-bad", start: 9_000, duration: 30 } },
+      { op: "setPictureEdits", edits: [{ ...over("clip-gone", "scene-1"), over: { clip: { clipId: "clip-gone", film: { mediaId: FILM, us: 1 } } } }] },
+      { op: "removeClip", clipId: "clip-bad", ripple: false },
+    ];
+    expect(() => applyChangeSet(doc, { id: "cs-bad", baseRevision: doc.revision, at: AT, by: "user", summary: "Bad", ops })).not.toThrow();
+  });
+
+  it("leaves the person free in every scene they have not locked", () => {
+    const doc = produced();
+    sceneOf(doc, "scene-2").status = "approved";
+    for (const edit of [over("clip-c", "scene-2"), whole, into("clip-d", "scene-3")]) expect(outcome(doc, [{ ...edit, by: "user" }], "user")).toBe("applied");
+    sceneOf(doc, "scene-2").status = "locked";
+    expect(outcome(doc, [{ ...whole, by: "user" }], "user")).toBe("scope:forbidden");
+    expect(outcome(doc, [{ ...over("clip-a", "scene-1"), by: "user" }], "user")).toBe("applied");
+  });
+
+  it("keeps automatic production off a shot the person placed outside the scenes", () => {
+    const doc = produced();
+    const last = shots(doc)[3];
+    const loose = { ...structuredClone(last), id: "clip-loose", start: last.start + last.duration, provenance: { by: "user" as const, changeSetId: "cs-hand" } };
+    delete (loose as { sceneId?: string }).sceneId;
+    shots(doc).push(loose);
+    const on = { ...over("clip-loose", ""), over: { clip: { clipId: "clip-loose" } } } as PictureEdit;
+    expect([outcome(doc, [on]), outcome(doc, [whole]), outcome(doc, [over("clip-d", "scene-3")]), outcome(doc, [on], "user")]).toEqual(["scope:forbidden", "scope:forbidden", "applied", "applied"]);
   });
 });
