@@ -6,7 +6,10 @@ import { clipsOf } from "@/lib/video/director/describe";
 import { knownParts, slotsOf, theirClips } from "@/lib/video/director/remember";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { wordsOf } from "@/lib/video/narration/transcripts";
-import { playedWords } from "@/lib/video/production/narration";
+import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
+import type { NarrationRequest, NarrationTake } from "@/lib/video/narration/types";
+import { writeWav } from "@/lib/video/narration/wav";
+import { playedWords, type TimedWord } from "@/lib/video/production/narration";
 import type { MediaView } from "@/lib/video/studio/types";
 import type { AudioClip, Clip, Production } from "@/types/production";
 import { directorWorkspace, ID, PAID_VOICE, type DirectorWorkspace, type WorkspaceOptions } from "./director-fixtures";
@@ -35,15 +38,62 @@ export function numbers(seed: number) {
   };
 }
 
+/** How a voice says one word: how long, against the stand-in's, and the milliseconds of quiet after it. */
+export type Saying = (voiceId: string, word: number, text: string) => { length: number; quiet: number };
+
+/** A voice with words and pauses of its own, heard in the sound as well. */
+class OwnPace extends StandInNarrationEngine {
+  constructor(private readonly saying: Saying) {
+    super({ plan: "creator" });
+  }
+  override async narrate(request: NarrationRequest): Promise<NarrationTake> {
+    const take = await super.narrate(request);
+    let at = 30;
+    const words = take.words.map((word, i) => {
+      const { length, quiet } = this.saying(request.voiceId, i, request.text);
+      const said = { ...word, startMs: at, endMs: at + Math.max(60, Math.round((word.endMs - word.startMs) * length)) };
+      at = said.endMs + Math.round(quiet);
+      return said;
+    });
+    const durationMs = at + 100;
+    const samples = new Int16Array(Math.round((durationMs / 1000) * take.sampleRate));
+    const sample = (ms: number) => Math.round((ms / 1000) * take.sampleRate);
+    for (const w of words) for (let i = sample(w.startMs); i < sample(w.endMs); i++) samples[i] = Math.round(1200 * Math.sin((2 * Math.PI * 220 * i) / take.sampleRate));
+    // No two voices make the same file.
+    samples[samples.length - 1] = request.voiceId.length;
+    return { ...take, wav: writeWav(samples, take.sampleRate), durationMs, words };
+  }
+}
+
+/** Words and pauses as uneven as a real voice's, and the same for the same line. */
+export const uneven: Saying = (voiceId, word, text) => {
+  const any = numbers([...`${voiceId}${word}${text}`].reduce((sum, c) => (sum * 31 + c.charCodeAt(0)) | 0, 7));
+  const some = () => 0.5 + any(1000) / 1000;
+  return { length: some(), quiet: some() * (any(4) === 0 ? 300 : 50) };
+};
+
 export class Hands {
   private constructor(readonly ws: DirectorWorkspace) {}
 
   /** A video whose own voice speaks at another pace than the draft's, unless `rate` is 1. */
-  static async begin({ rate = 1.15, ...options }: WorkspaceOptions & { rate?: number } = {}): Promise<Hands> {
+  static async begin({ rate = 1.15, saying, ...options }: WorkspaceOptions & { rate?: number; saying?: Saying } = {}): Promise<Hands> {
     const ws = await directorWorkspace({ voices: true, ...options });
     await ws.create({ voice: { ...PAID_VOICE, defaultDirection: { rate } } });
     await ws.begin({ task: "help" });
-    return new Hands(ws);
+    const hands = new Hands(ws);
+    if (saying) {
+      const engine = new OwnPace(saying);
+      ws.options.narration.engine = () => engine;
+      Object.assign(ws, { engine });
+      hands.restart();
+    }
+    return hands;
+  }
+
+  /** Only the video's own voice speaks from now on, and no free one. */
+  onlyOwnVoice() {
+    this.ws.options.narration.installation = () => ({ elevenlabs: { configured: true }, local: { configured: false } }) as never;
+    this.restart();
   }
 
   get film() {
@@ -75,12 +125,15 @@ export class Hands {
   theirs = async () => [...(await theirClips(this.tools.desk, await this.doc())).keys()].sort();
 
   /** The narrator's words in the order they are heard. */
-  async heard(): Promise<string[]> {
+  heard = async () => (await this.spoken()).map((w) => w.text);
+
+  /** The same, with the frame each begins at. */
+  async spoken(): Promise<TimedWord[]> {
     const { fps } = (await this.doc()).format;
-    const out: string[] = [];
+    const out: TimedWord[] = [];
     for (const take of await this.voices()) {
       const transcript = (await this.ws.options.service.readTranscript(ID, take.source.mediaId))!;
-      out.push(...playedWords(take, wordsOf(transcript), fps).map((w) => w.text));
+      out.push(...playedWords(take, wordsOf(transcript), fps));
     }
     return out;
   }

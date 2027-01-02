@@ -24,7 +24,7 @@ import { listMedia, sectionOf, tracksFor } from "./place";
 import { captionSaying, heardIn, laidLines } from "./remember";
 import { between, goAlong, inOrder, shift, TimeMap, type MomentPair } from "./timemap";
 import { narrationLabel } from "@/lib/video/autopilot/narration";
-import type { Spoken } from "./voice";
+import { estimatedLine, type Spoken } from "./voice";
 
 /** A line to be said again. */
 export interface Again {
@@ -49,6 +49,10 @@ interface Stretch {
 
 const bare = <T extends Clip>({ provenance: _by, ...clip }: T) => (void _by, structuredClone(clip) as unknown as NewClip);
 const isCaption = (clip: Clip): clip is GraphicsClip => clip.kind === "graphics" && captionTexts(clip) !== null;
+const plainWords = (text: string) => (text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []).join(" ");
+const shownIn = (clip: GraphicsClip) => plainWords((captionTexts(clip) ?? []).join(" "));
+/** Whether captions show these words, or some of them that follow each other. */
+const shows = (clip: GraphicsClip, text: string) => shownIn(clip) !== "" && ` ${plainWords(text)} `.includes(` ${shownIn(clip)} `);
 const ofNarrator = (clip: GraphicsClip) => (clip.capability.params as { voice?: unknown } | null)?.voice !== "film";
 
 /** The sound of a clip on another one in its place: its level over time, and its fades. */
@@ -71,6 +75,22 @@ function takeToTake(was: readonly TakeWord[], now: readonly TakeWord[], lastsWas
   return inOrder([[0, 0], ...was.flatMap((w, i) => [[w.startUs, now[i].startUs] as const, [w.endUs, now[i].endUs] as const]), [lastsWas, lastsNow]]);
 }
 
+/** What a cut piece of a take is in another take: about the same stretch of it, in whole frames that play the words it played and no other. */
+function sameStretch(clip: AudioClip, words: readonly TakeWord[], now: readonly TakeWord[], pairs: readonly MomentPair[], fps: FrameRate): { inUs: number; duration: number } {
+  const speed = clip.speed ?? 1;
+  const inUs = Math.max(0, Math.round(between(pairs, clip.source.inUs)));
+  const exact = ((between(pairs, clip.source.outUs) - inUs) * fps) / (1_000_000 * speed);
+  const before = (us: number, of: readonly TakeWord[]) => of.filter((w) => w.startUs < us).length;
+  const [first, next] = [before(clip.source.inUs, words), before(clip.source.outUs, words)];
+  const lengths = [Math.round(exact), Math.floor(exact), Math.ceil(exact)].map((f) => Math.max(1, f));
+  for (const duration of lengths) {
+    const span = framesToSourceSpanUs(duration, fps, speed);
+    // A frame longer than what is left before the next word begins a little earlier.
+    for (const from of [inUs, Math.min(inUs, (now[next]?.startUs ?? Infinity) - span)]) if (from >= 0 && before(from, now) === first && before(from + span, now) === next) return { inUs: from, duration };
+  }
+  return { inUs, duration: lengths[0] };
+}
+
 const asLaid = (had: ReadonlyArray<{ clip: AudioClip }>, { pieces }: LaidLine) =>
   had.length === pieces.length && had.every(({ clip }, i) => clip.start - had[0].clip.start === pieces[i].at - pieces[0].at && clip.duration === pieces[i].duration && clip.source.inUs === pieces[i].inUs && clip.source.outUs === pieces[i].outUs && (clip.speed ?? 1) === 1);
 
@@ -89,6 +109,7 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
   const inserts: Array<{ track: string; clip: NewClip }> = [];
   const voices = clipsOf(doc).filter(({ track }) => track.kind === "audio" && track.role === "voice");
 
+  const placed: Array<{ a: Again; was: LaidLine; lines: Record<string, LaidLine>; had: ReturnType<typeof heardIn>; from: number }> = [];
   for (const a of all) {
     const lines = draft.lines.get(a.part) ?? { ...(await laidLines(desk, draft.from, a.part, draft.known.get(a.part))) };
     draft.lines.set(a.part, lines);
@@ -101,6 +122,10 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
       unsaid.add(a.line);
       continue;
     }
+    placed.push({ a, was, lines, had, from: had[0]?.clip.start ?? silent! });
+  }
+
+  for (const { a, was, lines, had, from } of placed) {
     if (was.mediaId && a.spoken.mediaId) {
       const [old, now] = [await desk.deps.service.loudness(was.mediaId), a.spoken.lufs];
       if (old !== null && now !== null) loudness.set(a.part, [...(loudness.get(a.part) ?? []), [old, now]]);
@@ -112,40 +137,44 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
     if (mediaId) listMedia(draft, mediaId, "narration", narrationLabel(a.text));
     const change = a.changes ? draft.do.bind(draft) : draft.follow.bind(draft);
 
-    const pairs = had.length > 0 && !rewords && !asLaid(had, was) ? takeToTake(words, a.spoken.words, lasts(was.mediaId!) ?? 0, mediaId ? (lasts(mediaId) ?? 0) : 0) : null;
+    const own = new Set(had.map(({ clip }) => clip.id));
+    const until = Math.max(from, ...had.map(({ clip }) => endOf(clip)));
+    const fresh = playedFrom(a.spoken, 0, fps);
+    /** Another line is said in a pause of this one. */
+    const around = voices.some(({ track, clip }) => track.id === had[0]?.track && !own.has(clip.id) && clip.start > from && clip.start < until);
+    const byHand = had.length > 0 && !asLaid(had, was);
+    const pairs = had.length > 0 && !rewords && (byHand || around || fresh.pieces.length < had.length) ? takeToTake(words, a.spoken.words, lasts(was.mediaId!) ?? 0, mediaId ? (lasts(mediaId) ?? 0) : 0) : null;
     if (pairs && mediaId) {
-      // Somebody cut it: each piece says the same words in the new take.
-      notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" was cut by hand, and is cut at the same words in this voice: listen to it`);
+      // It lies in pieces that stay: each says the same words in the new take.
+      if (byHand) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" was cut by hand, and is cut at the same words in this voice: listen to it`);
+      else if (fresh.pieces.length < had.length) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" has a pause where this voice leaves no quiet, so it is cut between two words there: listen to it`);
       for (const { track, clip } of had) {
         const speed = clip.speed ?? 1;
-        const inUs = Math.max(0, Math.round(between(pairs, clip.source.inUs)));
-        const exact = ((between(pairs, clip.source.outUs) - inUs) * fps) / (1_000_000 * speed);
-        // Whole frames that play the words it played, and no other.
-        const count = (source: AudioClip["source"], of: readonly TakeWord[]) => of.filter((w) => w.startUs >= source.inUs && w.startUs < source.outUs).length;
-        const plays = count(clip.source, words);
-        const duration = Math.max(1, [Math.round(exact), Math.floor(exact), Math.ceil(exact)].find((f) => count({ mediaId, inUs, outUs: inUs + framesToSourceSpanUs(Math.max(1, f), fps, speed) }, a.spoken.words) === plays) ?? Math.round(exact));
+        const { inUs, duration } = sameStretch(clip, words, a.spoken.words, pairs, fps);
         const source = { mediaId, inUs, outUs: Math.min(lasts(mediaId) ?? Infinity, inUs + framesToSourceSpanUs(duration, fps, speed)) };
         const inner = speed === 1 ? sameWords(playedWords(clip, words, fps), playedWords({ start: 0, source }, a.spoken.words, fps), clip.start) : [];
         replaced.add(clip.id);
         change({ op: "removeClip", clipId: clip.id, ripple: false });
         stretches.push({ from: clip.start, to: endOf(clip), length: duration, inner, lay: (start) => inserts.push({ track, clip: { ...bare(clip), start, duration, source, ...soundOf(clip, duration) } as NewClip }) });
       }
-      lines[a.line] = { beat: a.beat, mediaId, clips: had.map(({ clip }) => clip.id), pieces: playedFrom(a.spoken, 0, fps).pieces, at: was.at, frames: was.frames };
+      lines[a.line] = { beat: a.beat, mediaId, clips: had.map(({ clip }) => clip.id), pieces: fresh.pieces, at: was.at, frames: fresh.frames };
       continue;
     }
 
-    const from = had[0]?.clip.start ?? silent!;
-    const until = Math.max(from, ...had.map(({ clip }) => endOf(clip)));
-    const own = new Set(had.map(({ clip }) => clip.id));
     const fullTo = had.length === 0 || asLaid(had, was) ? from + was.frames : until + was.frames - Math.max(...was.pieces.map((p) => p.at + p.duration));
-    const next = Math.min(...voices.flatMap(({ clip }) => (!own.has(clip.id) && clip.start >= until ? [clip.start] : [])));
+    // Up to whatever is said next, also by a line nobody has spoken yet.
+    const next = Math.min(...voices.flatMap(({ track, clip }) => (!own.has(clip.id) && (clip.start >= until || (clip.start > from && track.id === had[0]?.track)) ? [clip.start] : [])), ...placed.flatMap((p) => (p.from > from ? [p.from] : [])));
     const to = Math.max(from + 1, Math.min(fullTo, next));
-    const fresh = playedFrom(a.spoken, 0, fps);
     const length = Math.max(...fresh.pieces.map((p) => p.at + p.duration), fresh.frames - (fullTo - to));
     const captions = clipsOf(doc).flatMap(({ track, clip }) => (clip.sceneId === a.part && isCaption(clip) && ofNarrator(clip) && clip.start < Math.max(until, from + 1) && endOf(clip) > from ? [{ track: track.id, clip }] : []));
-    // Captions as they were laid are made again; any other go along, and only give way to other words.
-    const anew = captions.length > 0 && (rewords || (captions.length === 1 && !theirs.has(captions[0].clip.id) && captions[0].clip.start === from && captions[0].clip.duration === was.frames));
-    for (const id of [...own, ...(anew ? captions.map((c) => c.clip.id) : [])]) {
+    // Captions as they were laid are made again; any other go along, and only those that show the line's old words give way to its new ones.
+    const old = captions.filter(({ clip }) => shows(clip, was.beat.text));
+    const whole = (clip: GraphicsClip) => shownIn(clip) === plainWords(was.beat.text);
+    const gives = (c: (typeof captions)[number]) => (rewords ? a.changes || whole(c.clip) || !theirs.has(c.clip.id) : captions.length === 1 && !theirs.has(c.clip.id) && c.clip.start === from && c.clip.duration === was.frames);
+    const anew = (rewords ? (old.some(({ clip }) => !shows(clip, a.text)) ? old : []) : captions).filter(gives);
+    if (rewords) for (const { clip } of old) if (!shows(clip, a.text) && !anew.some((c) => c.clip.id === clip.id)) notes.push(`"${clip.id}", captions of the person's, show words the line "${a.text.slice(0, 80)}" does not say any more: tell them`);
+    if (fresh.pieces.length < had.length) for (const { clip } of had.slice(fresh.pieces.length)) if (theirs.has(clip.id)) notes.push(`"${clip.id}", a piece of "${was.beat.text.slice(0, 80)}" the person changed, went with the words it said: tell them`);
+    for (const id of [...own, ...anew.map((c) => c.clip.id)]) {
       replaced.add(id);
       change({ op: "removeClip", clipId: id, ripple: false });
     }
@@ -156,7 +185,7 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
       from,
       to,
       length,
-      inner: rewords ? [] : sameWords(had.length > 0 ? had.flatMap(({ clip }) => playedWords(clip, words, fps)) : playedFrom({ ...a.spoken, mediaId: null, words: [], pieces: [] }, from, fps).words, fresh.words, from),
+      inner: rewords ? [] : sameWords(had.length > 0 ? had.flatMap(({ clip }) => playedWords(clip, words, fps)) : playedFrom(estimatedLine(was.beat), from, fps).words, fresh.words, from),
       lay: (start) => {
         line.at = start - draft.slots.get(a.part)!.start;
         if (mediaId !== null) {
@@ -167,20 +196,32 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
             inserts.push({ track: had[0]?.track ?? STUDIO_TRACKS.narration, clip: { id, kind: "audio", sceneId: a.part, start: start + p.at, duration: p.duration, source: { mediaId, inUs: p.inUs, outUs: p.outUs }, ...(like ? soundOf(like, p.duration) : { gainDb: [{ frame: 0, value: a.beat.voiceDb }] }) } });
           });
         }
-        if (!anew) return;
-        const { track, clip } = captions[0];
-        // Not over the next ones, which somebody may have put there.
-        const room = Math.min(length, ...clipsOf(draft.doc).flatMap((o) => (o.track.id === track && o.clip.start >= start ? [o.clip.start - start] : [])));
-        const made = room < 1 ? null : (captionsOf(fresh.words.filter((w) => w.frame < room), 0, room, "narrator", "", fps) as { cues: JsonValue } | null);
+        if (anew.length === 0) return;
+        const { track, clip } = anew[0];
+        // Not over others, which somebody may have put there.
+        const beside = clipsOf(draft.doc).flatMap((o) => (o.track.id === track && endOf(o.clip) > start ? [{ from: o.clip.start - start, to: endOf(o.clip) - start }] : []));
+        const first = Math.max(0, ...beside.flatMap((o) => (o.from <= 0 ? [o.to] : [])));
+        const last = Math.min(length, ...beside.flatMap((o) => (o.from > 0 ? [o.from] : [])));
+        const shown = fresh.words.filter((w) => w.frame >= first && w.frame < last);
+        const made = last <= first ? null : (captionsOf(shown, first, last, "narrator", "", fps) as { cues: JsonValue } | null);
         if (!made) return void notes.push(`"${a.text.slice(0, 80)}" cannot be captioned whole, so it has no captions`);
-        inserts.push({ track, clip: { ...bare(clip), start, duration: room, capability: { ...clip.capability, params: { ...(clip.capability.params as object), cues: made.cues } as JsonValue } } as NewClip });
+        if (shown.length < fresh.words.length) notes.push(`the captions "${clip.id}" have no room for all of their words any more`);
+        inserts.push({ track, clip: { ...bare(clip), start: start + first, duration: last - first, capability: { ...clip.capability, params: { ...(clip.capability.params as object), cues: made.cues } as JsonValue } } as NewClip });
       },
     });
   }
   if (stretches.length === 0) return { notes, unsaid };
 
   const time = new TimeMap();
-  const starts = stretches.sort((a, b) => a.from - b.from).map((s) => time.stretch(s.from, s.to, s.length, s.inner));
+  let before = 0;
+  for (const s of stretches.sort((a, b) => a.from - b.from)) {
+    // One after the other, whatever lay over what.
+    s.from = Math.max(s.from, before);
+    before = s.to = Math.max(s.to, s.from + 1);
+    time.stretch(s.from, s.to, s.length, s.inner);
+  }
+  time.keepApart([...stretches.map((s) => s.from), ...clipsOf(draft.from).flatMap(({ clip }) => [clip.start, endOf(clip)])]);
+  const starts = stretches.map((s) => time.at(s.from));
   goAlong(draft, time, { except: replaced, lastsUs: lasts, notes });
   stretches.forEach((s, i) => s.lay(starts[i]));
   draft.follow(...tracksFor(draft.doc, new Set(inserts.map((i) => i.track))));

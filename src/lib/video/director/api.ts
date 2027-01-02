@@ -14,7 +14,7 @@
  * Logs hold ids, times and codes, never what was asked, written or found.
  */
 import { answerMcp } from "@/lib/claude-session/mcp";
-import { SessionRefused } from "@/lib/claude-session/sessions";
+import { LEAST_CAP_USD, SessionRefused } from "@/lib/claude-session/sessions";
 import { addBrandLesson, getBrandById } from "@/lib/brand";
 import { resolveAppOrigin } from "@/lib/request-origin";
 import { retrieveLinks } from "@/lib/source-retrieval";
@@ -104,6 +104,7 @@ export function startDirector(request: Request): Promise<Response> {
       if (problem) throw invalid(problem);
     }
     const prepared = await prepareStart(ctx, start);
+    if (prepared.budgetUsd !== undefined && prepared.budgetUsd < LEAST_CAP_USD) throw invalid(`budgetUsd must be at least ${LEAST_CAP_USD}: Claude cannot begin with less`);
     const { document, brand, format, instruction } = prepared;
     const extra = ((own as DirectionRule[] | undefined) ?? []).map((r) => ({ ...r, id: `video-${r.id}`.slice(0, 64), text: r.text.trim() }));
     const rules = [...(start.playbook === false ? [] : (brand.playbook?.rules ?? [])), ...extra];

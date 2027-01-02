@@ -17,7 +17,7 @@ import type { ProductionOp } from "@/lib/video/production/changes";
 import { planMove, planRemove, planReorder, planSplit, planTrim } from "@/lib/video/studio/edits";
 import { planFreeze } from "@/lib/video/studio/hold-edits";
 import { planLook } from "@/lib/video/studio/picture-edits";
-import { beatsOf, end, Hands, LINES, numbers, ONE, part, quieter, silent, THREE, title, TWO, type Cut } from "./helpers/director-hands";
+import { beatsOf, end, Hands, LINES, numbers, ONE, part, quieter, silent, THREE, title, TWO, uneven, type Cut, type Saying } from "./helpers/director-hands";
 import { ID, PAID_VOICE } from "./helpers/director-fixtures";
 
 let k: Hands;
@@ -380,6 +380,87 @@ describe("the video's own voice", () => {
     expect((await k.heard()).join(" ")).toBe([ONE, TWO, ONE, TWO].join(" "));
   });
 
+  it("keeps shots a frame long, however much quicker it is", async () => {
+    for (const at of [23, 29, 41]) {
+      await begin({ rate: 1.25 });
+      await k.call("write_part", part(k.film, "open"));
+      await k.studio((d) => planSplit(d, "open-p1", at));
+      const right = (await pictures())[1];
+      await k.studio((d) => planSplit(d, right.id, at + 1));
+      const before = (await pictures()).map((p) => p.id);
+      expect(await k.call("record_final_voice")).not.toMatch(/Nothing was|Note/);
+      const shown = await pictures();
+      expect(shown.map((p) => p.id)).toEqual(before);
+      for (const [i, p] of shown.entries()) expect(p.start).toBe(i === 0 ? 0 : shown[i - 1].end);
+      await k.ws.dispose();
+    }
+  });
+
+  it("leaves a line they put in the pause of another there, in a slower voice", async () => {
+    await begin({ rate: 0.8 });
+    await k.call("write_part", part(k.film, "open", { beats: [{ say: ONE, pauses: [{ after: "six", seconds: 3.5 }], captions: false, pictures: [silent(k.film, 0)] }, { say: TWO, captions: false, pictures: [silent(k.film, 8)] }] }));
+    const [first, , other] = await k.voices();
+    await k.studio((d) => planMove(d, other.id, end(first) + 2));
+    const words = await k.heard();
+    expect(words.slice(6, 8)).toEqual(["Alpha", "beta"]);
+    expect(await k.call("record_final_voice")).not.toContain("Nothing was");
+    expect(await k.heard()).toEqual(words);
+    await own();
+  });
+
+  it.each([0, 1.5])("comes in on the words of a draft nobody spoke (a pause of %i s)", async (seconds) => {
+    await begin({ voices: false, saying: uneven });
+    const shots = ["four", "seven", "eleven"];
+    await k.call("write_part", part(k.film, "open", { beats: [{ say: ONE, ...(seconds ? { pauses: [{ after: "six", seconds }] } : {}), pictures: [silent(k.film, 0), ...shots.map((on_words, i) => ({ ...silent(k.film, 3 * i + 3), on_words }))] }] }));
+    expect(await k.voices()).toEqual([]);
+    k.onlyOwnVoice();
+    await k.call("record_final_voice");
+    const said = await k.spoken();
+    expect((await pictures()).slice(1).map((p) => p.start)).toEqual(shots.map((word) => said.find((w) => w.text === word)!.frame));
+  });
+
+  it("gives way to no more captions than those of the words it replaces", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    const cues = (text: string, to: number) => ({ preset: "sentence", position: "raised", wrap: "balanced", voice: "narrator", accent: "#ff0000", cues: [{ start: 0, end: to, text }] });
+    await k.studio((d) => planSplit(d, "open-c1", 60));
+    const [one, two] = (await k.clips()).filter((c) => c.track === "t-captions").sort((a, b) => a.start - b.start);
+    // They word the line and its two captions, and pull the next line's caption over its end.
+    await k.hand(
+      { op: "editScriptLine", lineId: (await k.lines())[0].id, text: "Words of their own, all of them." },
+      { op: "setGraphicParams", clipId: one.id, params: cues("WORDS of their own", 50) },
+      { op: "trimClip", clipId: two.id, edge: "out", toFrame: 100 },
+      { op: "setGraphicParams", clipId: two.id, params: cues("ALL of them!", 30) },
+      { op: "moveClip", clipId: "open-c2", start: 104 }
+    );
+    await k.call("record_final_voice");
+    expect(wordsShown(await k.clips())).toEqual(["ALL of them!", TWO, "WORDS of their own"]);
+    // Captions they only moved say the line's new words.
+    await k.ws.dispose();
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    await k.studio((d) => planTrim(d, "open-c1", "out", 100));
+    await k.studio((d) => planMove(d, "open-c2", 104));
+    await k.hand({ op: "editScriptLine", lineId: (await k.lines())[0].id, text: "Words of their own." });
+    await k.call("record_final_voice");
+    expect(wordsShown(await k.clips())).toEqual([TWO, "Words of their own."]);
+  });
+
+  it("keeps a pause, and the level they set after it, where it leaves no quiet itself", async () => {
+    const runsOn: Saying = (voice, word) => ({ length: 1, quiet: voice === PAID_VOICE.voiceId && word === 5 ? 0 : 120 });
+    await begin({ rate: 1, saying: runsOn });
+    await k.call("write_part", part(k.film, "open", { beats: [{ say: ONE, pauses: [{ after: "six", seconds: 1 }], pictures: [silent(k.film, 0)] }] }));
+    const [first, second] = await k.voices();
+    await k.hand(quieter(second.id, -9));
+    const quiet = second.start - end(first);
+    expect(await k.call("record_final_voice")).toContain("a pause where this voice leaves no quiet");
+    const now = await k.voices();
+    expect(now.map((v) => [v.id, v.gainDb[0].value])).toEqual([[first.id, 0], [second.id, -9]]);
+    expect(now[1].start - end(now[0])).toBe(quiet);
+    expect((await k.heard()).join(" ")).toBe(ONE);
+    expect(await k.theirs()).toEqual([second.id]);
+  });
+
   it("is rehearsed before it is paid for, and keeps how the person wrote down what the film says", async () => {
     await begin();
     await k.call("write_part", part(k.film, "open", { beats: [...beatsOf(k.film, [ONE]), { film: k.film, from: 12.4, to: 13.9, quote: "Open the door, Theo." }] }));
@@ -411,17 +492,24 @@ describe("the video's own voice", () => {
 
 /** What captions show, whatever order they are in. */
 const wordsShown = (clips: readonly Cut[]) => clips.flatMap((c) => (c.kind === "graphics" && captionTexts(c) ? [captionTexts(c)!.join(" ")] : [])).sort();
-const SEEDS = Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 16) }, (_, i) => i + 1 + Number(process.env.CREATORBRIO_TEST_FROM ?? 0));
+const SEEDS = Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 20) }, (_, i) => i + 1 + Number(process.env.CREATORBRIO_TEST_FROM ?? 0));
 
 describe("any cut of a person's", () => {
   it.each(SEEDS)("stands whatever Claude does after it (%i)", async (seed) => {
-    await begin({ rate: [1.15, 0.85, 1][seed % 3] });
+    // Some voices are as uneven as real ones, some drafts are silent, and some people word the lines.
+    const [unspoken, words] = [seed % 5 === 4, seed % 4 === 3];
+    await begin({ rate: [1.15, 0.85, 1][seed % 3], ...(seed % 2 ? { saying: uneven } : {}), ...(unspoken ? { voices: false } : {}) });
     const media = await k.heardFilm();
     const any = numbers(seed);
     const talk = { film: k.film, from: 2, to: 6, sound: 0 };
     const orders = [[ONE, TWO], [TWO, ONE], [THREE, ONE, TWO], [ONE, THREE, TWO]];
     const sounds = [{ film: k.film, from: 1, at: { beat: 1 }, seconds: 2 }];
-    const spec = (id: string) => part(k.film, id, { ...(any(2) ? { sounds } : {}), beats: [...(any(3) === 0 ? [talk] : []), ...beatsOf(k.film, orders[any(orders.length)]), ...(any(3) === 0 ? [talk] : [])] });
+    /** With a pause, and with shots that come in on words, now and then. */
+    const told = (beat: ReturnType<typeof beatsOf>[number]) => {
+      const [, , third, , fifth] = beat.say.replace(".", "").split(" ");
+      return { ...beat, ...(any(4) === 0 ? { pauses: [{ after: third, seconds: 1 }] } : {}), ...(any(2) ? { pictures: [...beat.pictures, { ...silent(k.film, 11), on_words: fifth }] } : {}) };
+    };
+    const spec = (id: string) => part(k.film, id, { ...(any(2) ? { sounds } : {}), beats: [...(any(3) === 0 ? [talk] : []), ...beatsOf(k.film, orders[any(orders.length)]).map(told), ...(any(3) === 0 ? [talk] : [])] });
     const parts = ["one", "two", "three"];
     for (const id of parts) await k.call("write_part", spec(id));
     let edits = 0;
@@ -439,6 +527,7 @@ describe("any cut of a person's", () => {
         const inside = c.start + 1 + any(Math.max(1, c.duration - 1));
         const doc = await k.doc();
         const hold = planFreeze(doc, c.id, inside, media);
+        const lines = (doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => l.speaker === "narrator");
         const made = [
           planSplit(doc, c.id, inside),
           planTrim(doc, c.id, any(2) ? "in" : "out", inside),
@@ -449,26 +538,39 @@ describe("any cut of a person's", () => {
           hold.ok ? hold.edit : null,
           { ops: [title(`theirs-${round}-${n}`, inside, 5 + any(60))] as ProductionOp[] },
           c.kind === "audio" ? { ops: [quieter(c.id, -1 - any(12))] as ProductionOp[] } : null,
+          "sliver" as const,
+          words && lines.length > 0 ? { ops: [{ op: "editScriptLine", lineId: lines[any(lines.length)].id, text: ["Words of their own.", "They said so, and they said it twice, and then once more."][any(2)] }] as ProductionOp[] } : null,
           "undo" as const,
           "redo" as const,
-        ][any(11)];
+        ][any(13)];
         if (made === "undo" || made === "redo") await k.back(made);
+        else if (made === "sliver") {
+          // Cut twice, a frame apart.
+          for (const at of [inside, inside + 1]) {
+            const here = (await k.clips()).find((o) => o.track === c.track && o.start < at && end(o) > at);
+            const cut = here && planSplit(await k.doc(), here.id, at);
+            if (cut && (await k.byHand(...cut.ops)).status === "applied") edits++;
+          }
+        }
         else if (made && (await k.byHand(...made.ops)).status === "applied") edits++;
         if (any(8) === 0) k.restart();
       }
 
-      const before = { doc: await k.doc(), clips: new Map((await k.clips()).map((c) => [c.id, c])), theirs: await k.theirs(), heard: await k.heard(), shown: await pictures(), slots: await k.slots(), states: await states() };
+      const before = { doc: await k.doc(), clips: new Map((await k.clips()).map((c) => [c.id, c])), theirs: await k.theirs(), said: await k.spoken(), shown: await pictures(), slots: await k.slots(), states: await states() };
       const touched = (id: string) => !left.get(id)!.has(before.states.get(id)!);
       const scenes = before.doc.storyboard!.scenes.map((s) => s.id);
       if (scenes.length === 0) break;
       const act = any(4);
-      const told = await [
+      /** Every line was spoken, so what is heard can be compared. */
+      const drafted = !unspoken || before.said.length === (before.doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => l.speaker === "narrator").flatMap((l) => l.text.split(" ")).length;
+      if (act === 0 && unspoken) k.onlyOwnVoice();
+      const given = await [
         () => k.call("record_final_voice"),
         () => k.call("write_part", spec(scenes[any(scenes.length)])),
         () => k.call("arrange_parts", { parts: [...scenes.slice(1), scenes[0]] }),
         () => k.edit([{ op: "shift", from: any(400), by: 1 + any(60) }]),
       ][act]();
-      const answer = told.split("\n---\n")[0];
+      const answer = given.split("\n---\n")[0];
       expect(answer).not.toMatch(/rejected|inside CreatorBrio|must be/);
       if (answer.includes("Nothing was changed")) {
         expect(await k.doc()).toEqual(before.doc);
@@ -483,13 +585,25 @@ describe("any cut of a person's", () => {
       // Everything of theirs is there, shows the same, and is theirs.
       for (const id of before.theirs) {
         const [was, is] = [before.clips.get(id)!, now.get(id)!];
+        // A piece of a line they worded anew goes with the words it said, and that is told.
+        if (words && !is && was.kind === "audio" && answer.includes(`"${id}", a piece of`)) continue;
+        // Pieces of one caption all show its words, and are one again with the new ones.
+        if (words && !is && [...before.clips.values()].some((c) => c.id !== id && wordsShown([c])[0] !== undefined && wordsShown([c])[0] === wordsShown([was])[0])) continue;
         expect(is, id).toBeDefined();
         expect(is.kind, id).toBe(was.kind);
         if (was.kind === "video" && is.kind === "video") expect(is.source.inUs, id).toBe(was.source.inUs);
       }
-      expect(await k.theirs()).toEqual(expect.arrayContaining(before.theirs));
+      expect(await k.theirs()).toEqual(expect.arrayContaining(before.theirs.filter((id) => now.has(id))));
       if (act === 0) {
-        expect(await k.heard()).toEqual(before.heard);
+        const said = await k.spoken();
+        if (drafted && !words) {
+          expect(said.map((w) => w.text)).toEqual(before.said.map((w) => w.text));
+          // What came in on a word still does.
+          for (const p of before.shown) {
+            const word = before.said.findIndex((w) => w.frame === p.start);
+            if (word >= 0) expect(Math.abs(now.get(p.id)!.start - said[word].frame), `${p.id} on "${said[word].text}"`).toBeLessThanOrEqual(3);
+          }
+        }
         await own();
         // Pictures are in the same order, and those that met still do.
         const shown = await pictures();
@@ -497,7 +611,7 @@ describe("any cut of a person's", () => {
         for (const [i, p] of before.shown.entries()) if (i > 0 && p.start === before.shown[i - 1].end && !answer.includes("is over")) expect(shown[i].start, p.id).toBe(shown[i - 1].end);
       }
       // No word on the picture is shown twice or goes without a word of it.
-      if (act !== 1 && !answer.includes("no room for all")) expect(wordsShown([...now.values()])).toEqual(wordsShown([...before.clips.values()]));
+      if (act !== 1 && !words && !answer.includes("no room for all")) expect(wordsShown([...now.values()])).toEqual(wordsShown([...before.clips.values()]));
       if (act === 2) expect(after).toEqual(before.states);
       for (const id of parts) if (!touched(id)) left.get(id)!.add(after.get(id)!);
     }

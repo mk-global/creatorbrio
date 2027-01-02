@@ -33,16 +33,26 @@ export function inOrder(pairs: readonly MomentPair[]): MomentPair[] {
 
 export class TimeMap {
   private pairs: MomentPair[] = [[0, 0]];
+  /** Moments from which everything is a frame later. */
+  private later: number[] = [];
 
   at(frame: number): number {
-    return Math.round(between(this.pairs, frame));
+    return Math.round(between(this.pairs, frame)) + this.later.filter((from) => from <= frame).length;
   }
 
-  /** Gives a stretch another length, the later ones after the earlier; `inner` are moments inside it, counted from its beginning. Returns where it begins now. */
-  stretch(from: number, to: number, length: number, inner: readonly MomentPair[] = []): number {
+  /** Gives a stretch another length, the later ones after the earlier; `inner` are moments inside it, counted from its beginning. */
+  stretch(from: number, to: number, length: number, inner: readonly MomentPair[] = []): void {
     const start = this.at(from);
     this.pairs = inOrder([...this.pairs, [from, start], ...inner.filter(([was, now]) => was > 0 && from + was < to && now <= length).map(([was, now]) => [from + was, start + now] as const), [to, start + length]]);
-    return start;
+  }
+
+  /** Once every stretch is given: what was at two frames is not at one now, however short it was, so nothing is pressed into what follows it. */
+  keepApart(frames: Iterable<number>): void {
+    let last = -Infinity;
+    for (const frame of [...new Set(frames)].sort((a, b) => a - b)) {
+      if (this.at(frame) <= last) this.later.push(frame);
+      last = this.at(frame);
+    }
   }
 }
 

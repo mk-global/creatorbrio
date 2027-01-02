@@ -221,6 +221,8 @@ describe("the presets and the instruction (#498)", () => {
     expect(TOPIC_PRESETS.map((p) => p.label)).toEqual(["Explainer", "Documentary", "Educational", "Storytelling", "Custom"]);
     for (const kind of ["source", "topic"] as const) expect(new Set(presetsFor(kind).map((p) => p.id)).size).toBe(presetsFor(kind).length);
     expect(composeInstruction(direction({ presetId: "custom" }))).toBe("Follow the doctor who trusts no one.");
+    // A new video asks for nothing the person did not choose (#642).
+    for (const kind of ["source", "topic"] as const) expect(composeInstruction({ ...emptyDraft(kind), direction: "My words." })).toBe("My words.");
   });
 
   it("puts the person's words first and whole, the preset after them, and the additional instructions under a heading last", () => {

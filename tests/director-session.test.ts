@@ -23,6 +23,24 @@ import { isStep, STEPS } from "@/lib/video/director/tools/steps";
 import { validateChangeSet, OP_NAMES } from "@/lib/video/production/changes/validate";
 import { directorWorkspace, ID, type DirectorWorkspace } from "./helpers/director-fixtures";
 
+describe("a call of a tool", () => {
+  it("is answered at once and kept open while the tool works", async () => {
+    let finish!: () => void;
+    const call = async () => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      return { content: [{ type: "image" as const, source: { type: "base64" as const, media_type: "image/jpeg" as const, data: "AAAA" } }], refused: true as const };
+    };
+    const request = new Request("http://127.0.0.1:3000/api/video/director/mcp", { method: "POST", headers: { host: "127.0.0.1:3000", authorization: `Bearer ${"t".repeat(32)}`, "content-type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "render", arguments: {} } }) });
+    const answer = await answerMcp(request, () => ({ name: "studio", tools: [], call }));
+    expect(answer.headers.get("content-type")).toBe("text/event-stream");
+    const reader = answer.body!.getReader();
+    const next = async () => new TextDecoder().decode((await reader.read()).value);
+    expect(await next()).toBe(": working\n\n");
+    finish();
+    expect(JSON.parse((await next()).split("data: ")[1])).toMatchObject({ id: 1, result: { isError: true, content: [{ type: "image", data: "AAAA", mimeType: "image/jpeg" }] } });
+  });
+});
+
 describe("the whole way through the CLI", () => {
   let dir: string;
   let server: Server;

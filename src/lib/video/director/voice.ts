@@ -66,6 +66,13 @@ export function estimatedWords(text: string): TakeWord[] {
   });
 }
 
+/** A line nobody has spoken, with the times it would about take. */
+export function estimatedLine(beat: LineBeat): Spoken {
+  const words = estimatedWords(beat.text);
+  const durationUs = (words.at(-1)?.endUs ?? 0) + 50_000;
+  return { mediaId: null, words, pieces: [{ inUs: 0, outUs: durationUs, gapUs: 0 }], tailMs: beat.pauseAfter * 1000, voice: "none", lufs: null };
+}
+
 export class Narrator {
   constructor(private readonly desk: Desk) {}
 
@@ -102,9 +109,7 @@ export class Narrator {
       });
       if (take) return this.played(take, beat, draft === own ? "own" : "draft");
     }
-    const words = estimatedWords(beat.text);
-    const durationUs = (words.at(-1)?.endUs ?? 0) + 50_000;
-    return { mediaId: null, words, pieces: [{ inUs: 0, outUs: durationUs, gapUs: 0 }], tailMs: beat.pauseAfter * 1000, voice: "none", lufs: null };
+    return estimatedLine(beat);
   }
 
   /** What recording these lines in the video's own voice would still cost, in characters; 0 for a voice that charges nothing. */

@@ -113,8 +113,9 @@ export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | 
   };
 }
 
+/** Begins without a kind of video (#642): each other one asks for a structure, which would reach Claude as the person's wish though they chose nothing. */
 export function emptyDraft(kind: CreationKind): CreationDraft {
-  return { kind, collectionId: null, mediaIds: [], presetId: kind === "source" ? "character-analysis" : "explainer", title: "", direction: "", additional: "", rules: [] };
+  return { kind, collectionId: null, mediaIds: [], presetId: "custom", title: "", direction: "", additional: "", rules: [] };
 }
 
 /** The draft kept for this tab, or a new one when none is kept for this kind of video. */

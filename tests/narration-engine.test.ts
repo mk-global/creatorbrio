@@ -1211,7 +1211,6 @@ function secretSettingNames(source: string): string[] {
 const NOT_PROVIDER_SECRETS: Readonly<Record<string, string>> = {
   CLAUDE_CODE_OAUTH_TOKEN: "the contained Design Agent's own sign-in, put in that one run's environment on purpose (src/lib/design-agent-profile.ts), never a provider's key",
   CREATORBRIO_DESIGN_AGENT_TOKEN_FILE: "the path of the file that holds the Design Agent's own sign-in token (src/lib/agent-sign-in.ts): a path, not a secret, and the token is not a provider's key",
-  CREATORBRIO_DIRECTOR_TOKEN: "the key to one video's own tools on this computer, made for one stretch of Claude's work on it and put in that one process's environment on purpose (src/lib/video/director/session.ts), never a provider's key",
 };
 
 /** The secret-like settings in `sources` that are neither listed as provider secrets nor explained as not being one. */

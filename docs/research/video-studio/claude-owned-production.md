@@ -144,7 +144,7 @@ What each audit found, in short:
 | Audit | In keeping a person's change when a part is laid again | Elsewhere |
 |---|---|---|
 | First | A change made for them by Claude no longer counted as theirs | Paid narration nobody had been shown; a stretch that could run on into paid usage of the plan |
-| Second | Two records of whose a thing is, and a final voice bought and then refused | |
+| Second | Two records of whose a thing is, and a final voice bought and then refused | A start over HTTP that was given paid narration nobody asked for; music added while Claude worked, which it could not see; a used-up allowance that told the person to allow more than they can ([#628](https://github.com/mk-global/creatorbrio/issues/628)) |
 | Third | What they took out was known by a name another clip could get | |
 | Fourth, and the audit of its repair | Where a part begins; whose a moved clip is; words of a cut recording heard twice or left behind | A lost conversation told as not signed in; rules that refused joined letters and emoji, and were lost on Back |
 
@@ -173,7 +173,13 @@ This replaced both the merging and the rule that gave every clip a place.
 Measured before it was kept, on videos without any real footage: pictures cut on words, recordings cut in two and moved apart, holds inside and at the edges of quotations, two lines or two shots swapped, the first line of an opening taken out and the rest pulled forward, and a video of sixteen minutes in which a person had changed every part.
 Each is a test now.
 In the random test a person's edits go before everything Claude does, and it found three faults before any reviewer saw them: captions made anew over ones somebody had moved, a word won or lost where a recording was cut close to it, and a line left in the draft voice, and told as recorded, because another part said the same.
-After the last of them was mended no fault was found in the videos it cut; how many is in the pull request.
+
+The audit of #642, by three reviewers, passed without a fault that blocks it, and found that the rule holds: no part a person changed was laid again without their words.
+It found four faults of the new step all the same, each measured: shots a frame long or a line put in another's pause made it refuse after paying; captions a person had made went with a line they had worded; pictures came in up to 1.4 seconds off their words when the draft had been silent; and a pause was lost, with the level set after it, where the voice left no quiet.
+The cause was one: it replaced whole lines where it should have followed the pieces on the timeline.
+The random test had passed 480 videos over them, because its two voices differed by one constant pace, a draft was always spoken, no line had a pause and nobody worded one.
+It has all of these now and found one more fault at once, a word heard twice beside a cut.
+How many videos it has cut since without a fault is in the pull request.
 
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.

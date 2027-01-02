@@ -103,7 +103,7 @@ describe("giving Claude a video", () => {
   });
 
   it("refuses what it cannot take, before anything is made", async () => {
-    for (const wrong of [{ instruction: "" }, { format: "film" }, { rules: [{ id: "r", text: "", strength: "must" }] }, { rules: [{ id: "r", text: "x", strength: "always" }] }, { collectionId: "nothing-here" }, { budgetUsd: -1 }, { steps: [] }]) {
+    for (const wrong of [{ instruction: "" }, { format: "film" }, { rules: [{ id: "r", text: "", strength: "must" }] }, { rules: [{ id: "r", text: "x", strength: "always" }] }, { collectionId: "nothing-here" }, { budgetUsd: -1 }, { budgetUsd: 0.3 }, { steps: [] }]) {
       expect((await start(wrong)).status, JSON.stringify(wrong)).toBe(400);
     }
     expect((await call("all")).body.videos).toEqual({});

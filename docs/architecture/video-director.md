@@ -110,7 +110,10 @@ A state that is on record as nobody else's is Claude's, and any other is not.
 **The narration said anew** (`speak.ts`, `timemap.ts`), by the video's own voice or in other words, is laid in place, in every part alike.
 Each word of the new recording is set against the same word of the old one, and everything else, pictures, film, sounds, captions, the levels inside a sound, the parts after it, goes along with the moment it is at.
 Moments never change their order, so clips that met still meet and none come to lie over each other.
-A recording cut by hand is cut at the same words again, wherever its pieces are, and plays neither a word more nor a word less.
+A recording that lies in pieces keeps them, cut by hand or for a pause: each says the same words again, wherever it is, and neither a word more nor a word less, with the level it had. Where the new voice leaves no quiet for a pause it is cut between two words, which is told.
+Two moments that were apart stay apart, by a frame at least, so a shot of one frame is never pressed into the next.
+A draft nobody spoke is matched on the times its words were estimated at.
+Where a line has other words, captions that showed its old ones are made again, and others are left: what the person wrote on the picture themselves stays, and is named when it shows words that are no longer said.
 Film that is heard and comes to last longer or less is named, and so is a recording that is over before the place it ended at.
 
 **`edit_timeline`** has every typed operation an agent may use, and the steps above.
@@ -120,8 +123,8 @@ What is left without a picture that had one is told too.
 A person's clip that an agent only moves stays theirs: making room is not making the clip.
 Nothing is laid when a part was changed while Claude prepared it, and how a part was left is written down before the change is kept, so a stop in between forgets nothing.
 
-`tests/director-together.test.ts` holds the cases that broke earlier versions, and cuts parts at random with the Studio's own edits, holds, undoes and redoes before each thing Claude does (`CREATORBRIO_TEST_CUTS` sets how many videos).
-It asks that the video's own voice is never refused; that the same words are heard in the same order; that pictures keep their order and still meet; that no caption is shown twice or loses a word; that a part they changed is never laid again; and that everything of theirs is there and still theirs.
+`tests/director-together.test.ts` holds the cases that broke earlier versions, and cuts parts at random with the Studio's own edits, holds, undoes and redoes before each thing Claude does (`CREATORBRIO_TEST_CUTS` sets how many videos), with even and uneven voices, pauses, drafts nobody spoke and lines they worded.
+It asks that the video's own voice is never refused; that the same words are heard in the same order; that pictures keep their order, still meet, and come in on the words they came in on; that no caption is shown twice or loses a word; that a part they changed is never laid again; and that everything of theirs is there and still theirs.
 
 There is no limit to the number of parts and no structure they have to follow.
 
@@ -184,6 +187,7 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 - After a hold or a cut of theirs, what comes later in the same part and moved along with it counts as moved by them, and so does a clip of Claude's outside any part. Claude then needs their words to change it.
 - A person who makes a part by hand exactly what Claude had left it as before, such as by taking out the one sound Claude added last, has done what an undo does: the part is Claude's to lay again. It is told what they took out, as of every change.
+- A line nobody spoke, in a part the person changed and without captions, is not recorded, because nothing says where it belongs. Claude is told, and can say it anew.
 - In a part a person changed, Claude places pictures by time and not by words: a beat's `on_words` is there only for parts laid from beats. When each word is heard is in the cues of the line's captions, which `read_video` shows.
 - That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
 - A session that breaks for a reason the CLI does not name is replaced only with the last try, about twelve minutes after the first.
