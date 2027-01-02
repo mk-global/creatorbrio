@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { writeFile, mkdir } from "fs/promises";
 import path from "path";
-import sharp from "sharp";
+import { keepUploadedImage } from "@/lib/keep-upload";
 import { generateId } from "@/lib/utils";
 
 const UPLOAD_DIR = path.resolve(process.cwd(), "public/uploads");
@@ -90,10 +90,8 @@ export async function POST(request: Request) {
       );
     }
 
-    const id = generateId();
-    await mkdir(UPLOAD_DIR, { recursive: true });
-
     if (fileType === "font") {
+      const id = generateId();
       // Save fonts directly — no Sharp processing
       const fontExt = ext === ".woff2" ? ".woff2" : ".ttf";
       const fontDir = path.join(UPLOAD_DIR, "fonts");
@@ -107,22 +105,10 @@ export async function POST(request: Request) {
       });
     }
 
-    // Process image through Sharp: stand it upright from its EXIF orientation
-    // before EXIF is stripped (a phone portrait is often stored sideways with a
-    // rotation tag), enforce sRGB, max 1080px, convert to PNG
-    const processed = await sharp(Buffer.from(arrayBuffer))
-      .rotate()
-      .resize(1080, 1080, { fit: "inside", withoutEnlargement: true })
-      .toColorspace("srgb")
-      .png()
-      .toBuffer();
-
-    const filename = `${id}.png`;
-    await writeFile(path.join(UPLOAD_DIR, filename), processed);
-
+    const kept = await keepUploadedImage(Buffer.from(arrayBuffer));
     return NextResponse.json({
-      id,
-      url: `/uploads/${filename}`,
+      id: kept.id,
+      url: kept.url,
       type: "image",
     });
   } catch (error) {

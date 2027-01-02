@@ -6,8 +6,8 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import zlib from "node:zlib";
 import { isPublicAddress, parseSourceUrl } from "@/lib/source-address";
-import { extractText, MAX_SOURCE_TEXT_CHARS } from "@/lib/source-text";
-import { findSourceLinks, retrieveSources, type Dial, type RetrievalOptions } from "@/lib/source-retrieval";
+import { extractText, linksOf, MAX_SOURCE_TEXT_CHARS } from "@/lib/source-text";
+import { findSourceLinks, readPublic, retrieveSources, type Dial, type RetrievalOptions } from "@/lib/source-retrieval";
 
 // No real network: every "remote" host is one local test server. A stub
 // resolver gives hostnames public (or not) addresses, and a stub dial
@@ -124,6 +124,22 @@ describe("public address policy", () => {
   it("accepts default ports and drops the fragment", () => {
     const parsed = parseSourceUrl("https://news.example:443/a?b=1#c");
     expect(parsed.ok && parsed.url.href).toBe("https://news.example/a?b=1");
+  });
+});
+
+describe("what Claude reads in a conversation", () => {
+  const read = (address: string, table?: Record<string, string[]>) => {
+    const ports: number[] = [];
+    const { resolve } = options(table);
+    return readPublic(address, { types: ["text/html"], maxBytes: 10_000, timeoutMs: 5_000 }, new AbortController().signal, { resolve, dial: (to) => (ports.push(to.port), dial(to)) }).then((answer) => ({ answer, ports }));
+  };
+
+  it("may be on any port of a public address, and on none of a private one", async () => {
+    routes["/start"] = redirect("http://news.example:8081/a");
+    routes["/a"] = html(article());
+    const { answer, ports } = await read("http://news.example:8080/start");
+    expect([answer.ok && answer.file.status, ports, seen.map((s) => s.headers.host)]).toEqual([200, [8080, 8081], ["news.example:8080", "news.example:8081"]]);
+    expect(await read("http://intranet.example:8080/", { "intranet.example": ["127.0.0.1"] })).toEqual({ answer: { ok: false, reason: "non_public_address" }, ports: [] });
   });
 });
 
@@ -402,6 +418,19 @@ describe("extracting page text", () => {
       "- Nested",
     ]);
     expect(text).not.toMatch(/SCRIPT|TEMPLATE|COMMENT|Menu|\.x\{\}/);
+  });
+
+  it("keeps a sentence with a sign that begins no tag", () => {
+    expect(extractText("<title>a < b</title><p>Deaths fell (p < 0.05) in the treated group, 3 <4.</p><p>Next</p>")).toMatchObject({ title: "a < b", text: "a < b\nDeaths fell (p < 0.05) in the treated group, 3 <4.\nNext" });
+  });
+
+  it("lists a page's links with their words, also where a link is never closed", () => {
+    const links = linksOf('<a href="/one?x=1#part">The <b>first</b></a> <A HREF=\'https://other.example/\'>second<p>more <a href="/three">third</a><a href="javascript:x()">no</a><a name="here">no</a><!-- <a href="/hidden">no</a> -->', "https://page.example/");
+    expect(links).toEqual([
+      { text: "The first", url: "https://page.example/one?x=1" },
+      { text: "second more", url: "https://other.example/" },
+      { text: "third", url: "https://page.example/three" },
+    ]);
   });
 
   it("caps the text at 20,000 characters", () => {

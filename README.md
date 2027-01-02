@@ -64,6 +64,8 @@ The same idea is being extended to video: one production that you can edit by ha
 | Review and arrange | **Works.** Live preview in a sandboxed frame, an Instagram safe-zone overlay, full-window preview, drag to reorder, five undo steps per slide, delete, rename and duplicate. |
 | Recover an unfinished design | **Works.** If a design stops, the slides it saved are kept, Export waits for you to accept them, and **Continue** makes only the missing ones. |
 | Projects and templates | **Works.** Home shows recent work and templates for the current brand; Projects lists every project with search, a format filter and sorting. Save a project as a template and start new projects from it. |
+| Work with Claude in the app | **Early.** Say what you want to reach, on Home or under **Claude**. Claude looks through everything CreatorBrio keeps, searches the web, makes and changes documents, carousels, thumbnails, graphics and pictures, and saves each where you see it beside the conversation and can edit it or go back. A conversation goes on days later, after a restart too, and what Claude learns about a brand is known in the next one. It runs on your Claude plan. It cannot publish, buy or delete, and it does not change the cut of a video yet ([docs/architecture/conversations.md](./docs/architecture/conversations.md)). |
+| Work from your own Claude Code | **Early.** Settings, **Your own Claude**, gives one line for a terminal. Your Claude Code can then find, open and look at everything CreatorBrio keeps (work, brands, libraries and described footage) and save documents, pictures, carousels, motion graphics and thumbnails back as versions you can go back to. It cannot publish, buy or delete ([docs/architecture/workspace.md](./docs/architecture/workspace.md)). |
 | Captions and hashtags | **Works.** The agent writes them on request; the editor shows them with copy buttons but does not edit them. |
 | Export | **Works.** **Instagram · PNG ZIP** at exact pixel sizes (or one PNG for a one-slide carousel) and **LinkedIn · PDF**, printed natively so its text can be selected and searched. A slide the PDF cannot print faithfully is refused with the reason, not flattened into a picture. |
 | Edit a video by hand (Video Studio) | **Early.** Import by file path, preview with sound, move, trim, split and delete clips, hold a frame of a video and move gently over a still, add titles, lower thirds and typed captions, undo and redo, lay your own music under a narrated video, and export an MP4 checked against Instagram's Reel requirements or, for 16:9, a 1920x1080 YouTube profile. Verified with synthetic media only. |
@@ -102,7 +104,8 @@ CreatorBrio is developed on macOS, and CI runs on Linux.
 Windows has code paths for starting the app but is not tested, and `/stop` does not work there.
 
 The contained Design Agent profile, which is off by default, opt-in and not qualified, has stricter requirements.
-It is also the only way to design while a provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
+It is also the only way to use the chat in the carousel editor while a provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set: the default design agent is refused while one is, and Home and Settings say so.
+Conversations with Claude do not run on it and go on.
 If it is ever activated, macOS is the first platform ([AD-48](docs/roadmap/content-platform/DECISION-REGISTER.md)).
 On Linux it runs with **bubblewrap and socat** installed (for example `sudo apt install bubblewrap socat`), but it is unsupported there, because Claude Code's sandbox leaves the shared temporary folders writable on Linux; Debian 12 is the only Linux it has been tested on.
 It is not available on native Windows or WSL2, which have not been tested.
@@ -220,6 +223,11 @@ How the page works is described in [docs/architecture/video-studio-page.md](docs
   The default design agent profile runs under local trust and could read `.env.local`, where the key lives, so it is refused while any provider key (`ELEVENLABS_API_KEY`, `BRAVE_SEARCH_API_KEY`, `GEMINI_API_KEY` or `YOUTUBE_API_KEY`) is set in the environment or in an environment file, and the CLI of a run already going is sent the stop when one appears (SIGTERM, then SIGKILL after 5 seconds).
   The CLI ends the tool processes it runs when it exits on SIGTERM, but a process the agent detaches or starts in a new session can outlive the stop, so the contained profile is the isolation boundary.
   To keep a key, use the contained profile; otherwise remove the key ([docs/architecture/design-agent.md](docs/architecture/design-agent.md#provider-keys-and-the-legacy-profile), [docs/architecture/video-narration.md](docs/architecture/video-narration.md#no-provider-key-is-in-any-models-environment)).
+- **Conversations with Claude.** What you write, the files you add that Claude opens, and what it finds, opens and looks at in CreatorBrio go to Anthropic through Claude Code on your plan: your work, your brands, what your library knows, and the notes, lines and still pictures of your footage.
+  Its web searches go through Anthropic, and pages and files it asks for by address are fetched from this computer.
+  Its shell works in the conversation's own folder, without a network and without sight of anything else on your computer ([docs/architecture/conversations.md](docs/architecture/conversations.md#the-folder-and-the-shell)).
+- **Your own Claude.** When you connect it in Settings, what it finds, opens and looks at goes to Anthropic through your Claude Code: your work, your brands, what your library knows, and the notes, lines and still pictures of your footage.
+  Pages and pictures it asks for by address are fetched from this computer ([docs/architecture/workspace.md](docs/architecture/workspace.md)).
 - **Fonts.** CreatorBrio's server fetches the typefaces the preview and the export use from Google Fonts; the preview loads them from the server, never from Google itself.
   The brand font picker still loads the typefaces it shows from Google Fonts, in the app's own page.
 - **Generated images** go only to the image service on this machine; any other address is refused.
@@ -279,6 +287,8 @@ The preview and the export are compiled from the same timeline by the same compi
 More detail:
 
 - [docs/architecture/README.md](docs/architecture/README.md): goals, components and boundaries.
+- [docs/architecture/conversations.md](docs/architecture/conversations.md): conversations with Claude in the app, and the folder and shell it works in.
+- [docs/architecture/workspace.md](docs/architecture/workspace.md): how Claude finds, opens and saves everything the app keeps.
 - [docs/architecture/creative-workflow.md](docs/architecture/creative-workflow.md) and [visual-director.md](docs/architecture/visual-director.md): planning, the Creative Brief, retries, limits and the image lifecycle.
 - [docs/architecture/design-agent.md](docs/architecture/design-agent.md): how the design agent runs and reaches the app.
 - [docs/architecture/carousel-export.md](docs/architecture/carousel-export.md): export formats, how slides are printed, and the effects the native PDF refuses.
@@ -376,6 +386,7 @@ Application source and your data are kept apart: Git tracks only the source, and
 | `data/video-media/` | The Video Studio media library: a read-only copy of every file imported by itself and its preview copies; a folder's videos stay where they are, with their index beside the folder |
 | `data/video-renders/` | Exported videos, their captions and manifests |
 | `data/video-studio.key` | The local key scripts use to call the Video Studio API; keep it private (`data/video-auth/` holds browser sessions from before #493 and is no longer used) |
+| `data/workspace/` | Documents, the list of kept pictures, earlier versions of what Claude saved, a copy of the notes on your footage, and the connection of your own Claude (only a hash of its key) |
 | `public/uploads/` | Uploaded logos and reference images, and generated images |
 | `~/.creatorbrio/design-agent/` | Only with the contained Design Agent profile: each carousel's folder for its current conversation and its staged copies of reference images, and `.home`, the server-owned home of the agent's Claude Code, which holds the CLI's own state for contained conversations (account metadata and transcripts) and nothing of yours (`CREATORBRIO_DESIGN_AGENT_WORKSPACES` moves it); a new conversation replaces the previous folder; `/reset` does not remove it |
 | `~/.creatorbrio/design-agent-token` | Only with the contained Design Agent profile: its own Claude Code sign-in token, which you create (see Requirements); keep it private (`chmod 600`) |
@@ -388,7 +399,7 @@ Carousel exports are built in memory and downloaded, not stored; Video Studio ex
 
 `git pull` does not touch these files.
 To back up your work, copy `data/`, `public/uploads/` and `.env.local`.
-`/reset` deletes carousels, templates, brands, style presets and uploads and re-seeds empty defaults, after asking; it leaves Video Studio data, browser local storage and Claude Code's session records in place.
+`/reset` deletes carousels, templates, brands, style presets and uploads and re-seeds empty defaults, after asking; it leaves Video Studio data, documents and conversations in `data/workspace/`, browser local storage and Claude Code's session records in place.
 
 ## Commands and scripts
 

@@ -109,7 +109,7 @@ describe("isFontFamilyName (#249)", () => {
 
 describe("the request guard in front of the preview font route (#249)", () => {
   it("covers the route and refuses a request whose Host is not this machine", () => {
-    expect(config.matcher).toBe("/api/:path*");
+    expect("/api/fonts/css").toMatch(new RegExp(`^${config.matcher}$`));
     const refused = proxy(new NextRequest("http://evil.example/api/fonts/css?family=Inter", { headers: { host: "evil.example" } }));
     expect(refused.status).toBe(403);
     const allowed = proxy(new NextRequest("http://127.0.0.1:3000/api/fonts/css?family=Inter", { headers: { host: "127.0.0.1:3000" } }));

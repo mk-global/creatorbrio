@@ -30,7 +30,7 @@ import { captionIsTheirs } from "../caption-source";
 import type { ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue } from "./types";
 
-const PROTECTED: readonly SceneStatus[] = ["approved", "producing", "realized", "final"];
+export const PROTECTED: readonly SceneStatus[] = ["approved", "producing", "realized", "final"];
 
 function allClips(doc: Production): Clip[] {
   return doc.timeline.tracks.flatMap((t) => t.clips as Clip[]);

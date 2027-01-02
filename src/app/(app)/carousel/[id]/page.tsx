@@ -14,6 +14,7 @@ import { duplicateProject, saveProjectAsTemplate } from "@/components/library/us
 import { FORMATS, formatOf, primaryExportFor } from "@/lib/formats";
 import { clearDesignStart, clearDraft, readDesignStart, readDraft } from "@/lib/new-project-handoff";
 import { CaptionPanel } from "@/components/editor/CaptionPanel";
+import { useWhenLookedAt } from "@/components/workspace/useFresh";
 import { FullscreenPreview } from "@/components/editor/FullscreenPreview";
 import { useGenerationStatus } from "@/components/editor/useGenerationStatus";
 import type { Carousel, AspectRatio } from "@/types/carousel";
@@ -112,6 +113,9 @@ export default function CarouselEditorPage({ params }: PageProps) {
     };
     load();
   }, [fetchCarousel]);
+
+  // Read again when the window is looked at anew: Claude can save from a conversation or from outside the app (#630).
+  useWhenLookedAt(() => void fetchCarousel());
 
   // Poll for carousel updates while AI is generating slides
   useEffect(() => {

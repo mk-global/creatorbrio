@@ -1,5 +1,5 @@
 import { constants } from "node:fs";
-import { open, realpath } from "node:fs/promises";
+import { open, realpath, stat } from "node:fs/promises";
 import path from "node:path";
 import { MAX_IMAGE_BYTES } from "./image-service";
 
@@ -31,6 +31,13 @@ export function imageTypeOf(bytes: Uint8Array): "image/png" | "image/jpeg" | "im
   // RIFF, a four-byte size, then WEBP.
   if (starts([0x52, 0x49, 0x46, 0x46]) && starts([0x57, 0x45, 0x42, 0x50], 8)) return "image/webp";
   return null;
+}
+
+/** Whether an address under `/uploads/` names a file that is there, kept since the build or before it. */
+export async function isUpload(address: string): Promise<boolean> {
+  const segments = address.split("/").slice(2);
+  if (segments.length === 0 || segments.length > 2 || segments.some((s) => s === "" || s.startsWith("."))) return false;
+  return stat(path.join(/*turbopackIgnore: true*/ process.cwd(), "public", "uploads", ...segments)).then((s) => s.isFile(), () => false);
 }
 
 export interface ServedUpload {

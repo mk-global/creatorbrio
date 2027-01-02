@@ -5,10 +5,13 @@
  * pictures, folders and videos of this computer. What was understood is said
  * before anything is sent.
  */
+import { useRouter } from "next/navigation";
 import { useRef, useState, type ReactNode } from "react";
-import { Clapperboard, FolderOpen, Images, Loader2, Sparkles } from "lucide-react";
+import { Clapperboard, FolderOpen, Images, Loader2, MessagesSquare, Sparkles } from "lucide-react";
 
 import { useApp } from "@/components/app/AppContext";
+import { NEW_DRAFT } from "@/components/claude/withClaude";
+import { readDraft, writeDraft } from "@/components/workspace/drafts";
 import { cn } from "@/lib/utils";
 import { StudioApiError } from "@/lib/video/studio/api";
 import type { SourceAsk } from "@/lib/video/studio/thumbnails";
@@ -28,6 +31,7 @@ const IDEAS = [
 /** `small` is for a library that has something in it: the box then leaves the room to what was learned. */
 export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small: boolean }) {
   const { toast } = useApp();
+  const router = useRouter();
   const [text, setText] = useState("");
   const [limit, setLimit] = useState<number>(LIMITS.usual);
   const [busy, setBusy] = useState<string | null>(null);
@@ -79,7 +83,7 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
     said = watches
       ? "Claude reads your words first. If you mean the video's own thumbnail, that is studied. If you mean what is shown and explained inside it, Google's Gemini watches it on YouTube: it is sent the address and what to look for in every such video, not your words. On Gemini's free plan, Google may use what it is sent to improve its products."
       : "The video's own thumbnail is studied with its title. For what is shown and explained inside it, a free Gemini key is needed, see Settings, or choose the video as a file.";
-  else if (wanted?.kind === "elsewhere") said = `Nothing is taken from ${wanted.platform}. ${wanted.platform === "Instagram" ? "Save the reel in Instagram's own app, if its maker allows that, or record your screen while it plays." : "Record your screen while it plays, or use the file if you have it."} Then choose the file here: what is shown and said in it is studied.`;
+  else if (wanted?.kind === "elsewhere") said = `This library cannot look at ${wanted.platform} itself. Claude can try the address in a conversation, and look for the same elsewhere. Or ${wanted.platform === "Instagram" ? "save the reel in Instagram's own app, if its maker allows that, or record your screen while it plays." : "record your screen while it plays, or use the file if you have it."} Then choose the file here: what is shown and said in it is studied.`;
   else if (wanted?.kind === "videos") said = `${wanted.addresses.length === 1 ? "One video" : `${wanted.addresses.length} videos`}: each thumbnail is studied together with its title.`;
   else if (wanted?.kind === "channels") said = `${wanted.addresses.map((a) => channelSaid(youtubeChannel(a)!)).join(", ")}: ${youtube ? "its newest videos, from YouTube's own list." : "the videos a web search finds, which is not the whole channel. A free YouTube key gives its whole list; see Settings."}`;
   else if (wanted?.kind === "research") said = "Claude searches the web for channels and videos that fit, and studies their thumbnails.";
@@ -126,10 +130,24 @@ export function LearnBox({ thumbnails, small }: { thumbnails: Thumbnails; small:
             </label>
           )}
           {wanted?.kind === "elsewhere" && (
-            <button type="button" className="btn btn-primary ml-auto" onClick={() => setChoosing("file")}>
-              <Clapperboard className="size-4" aria-hidden />
-              Choose the file
-            </button>
+            <span className="ml-auto flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={() => {
+                  // After what they wrote there and did not send yet.
+                  writeDraft(NEW_DRAFT, [readDraft(NEW_DRAFT).trim(), text.trim()].filter(Boolean).join("\n\n"));
+                  router.push("/claude");
+                }}
+              >
+                <MessagesSquare className="size-4" aria-hidden />
+                Ask Claude about it
+              </button>
+              <button type="button" className="btn btn-primary" onClick={() => setChoosing("file")}>
+                <Clapperboard className="size-4" aria-hidden />
+                Choose the file
+              </button>
+            </span>
           )}
           <button type="submit" className={cn("btn btn-primary ml-auto", wanted?.kind === "elsewhere" && "hidden")} disabled={blocked || busy !== null}>
             {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Sparkles className="size-4" aria-hidden />}

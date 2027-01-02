@@ -205,7 +205,7 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
   it("says what can be done with a video from elsewhere, and takes the wish along", { timeout: 120_000 }, async () => {
     await open("&view=patterns");
     await page.type("#learn-from", "Find every thumbnail in https://www.instagram.com/reel/abc/");
-    await shows("Nothing is taken from Instagram.");
+    await shows("This library cannot look at Instagram itself.");
     await press("Choose the file");
     await shows("Learn from a video");
     expect(await page.$eval("#video-wish", (t) => (t as HTMLTextAreaElement).value)).toBe("Find every thumbnail in this video");
@@ -213,6 +213,12 @@ describe.skipIf(MISSING !== null && !inCi)(`the Thumbnail Library in the built a
     await page.keyboard.press("Escape");
     await page.locator("#learn-from").fill("What does he teach in https://www.youtube.com/watch?v=video000001");
     await shows("a free Gemini key is needed");
+    // No platform is a dead end: Claude is asked with the very words (#634).
+    await page.locator("#learn-from").fill("Find every thumbnail in https://www.instagram.com/reel/abc/");
+    // What they wrote to Claude before, and did not send, is not written over.
+    await page.evaluate(() => sessionStorage.setItem("creatorbrio:draft:new", "My own words."));
+    await press("Ask Claude about it");
+    await page.waitForFunction(() => location.pathname === "/claude" && document.querySelector<HTMLTextAreaElement>("form textarea")?.value === "My own words.\n\nFind every thumbnail in https://www.instagram.com/reel/abc/", { timeout: 20_000 });
   });
 
   it("fits a narrow window, and never ran into an error", { timeout: 120_000 }, async () => {

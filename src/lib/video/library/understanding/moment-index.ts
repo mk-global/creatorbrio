@@ -148,12 +148,12 @@ export function findablesOf({ mediaId, moments, story }: MediaUnderstanding, tit
   return [...single, ...parts];
 }
 
-export class MomentIndex {
+export class MomentIndex<T extends { text: string } = Findable> {
   private readonly postings = new Map<string, { at: number; count: number }[]>();
   private readonly lengths: number[] = [];
   private readonly average: number;
 
-  constructor(readonly items: readonly Findable[]) {
+  constructor(readonly items: readonly T[]) {
     items.forEach((item, at) => {
       const words = terms(item.text);
       this.lengths.push(words.length);
@@ -168,11 +168,13 @@ export class MomentIndex {
     this.average = this.lengths.reduce((a, b) => a + b, 0) / Math.max(1, items.length);
   }
 
-  /** The items that share the most telling words with `query`, best first. */
-  search(query: string, limit: number): Findable[] {
+  /** The items that share the most telling words with `query`, best first. `typing`: its last word may be only the beginning of one. */
+  search(query: string, limit: number, typing = false): T[] {
     const scores = new Map<number, number>();
     const wanted = new Map<string, number>();
     for (const w of terms(query)) wanted.set(w, (wanted.get(w) ?? 0) + 1);
+    const begun = typing ? query.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().match(/[\p{L}\p{N}]{2,}$/u)?.[0] : undefined;
+    if (begun) for (const w of this.postings.keys()) if (w.startsWith(begun) && !wanted.has(w)) wanted.set(w, 1);
     for (const [w, times] of wanted) {
       const list = this.postings.get(w);
       if (!list) continue;

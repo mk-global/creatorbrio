@@ -173,12 +173,12 @@ export const FACES: readonly (readonly [string, string])[] = [
 
 /* ----------------------------- reading ----------------------------- */
 
-type Loose = Record<string, unknown>;
-const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
+export type Loose = Record<string, unknown>;
+export const isObject = (v: unknown): v is Loose => typeof v === "object" && v !== null && !Array.isArray(v);
 const round = (n: number): number => Math.round(n * 100) / 100;
 const number = (v: unknown, min: number, max: number, otherwise: number): number => (typeof v === "number" && Number.isFinite(v) ? round(Math.min(max, Math.max(min, v))) : otherwise);
 const HEX = /^#(?:[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const colour = (v: unknown): Colour | null => {
+export const colour = (v: unknown): Colour | null => {
   if (typeof v !== "string") return null;
   const said = v.trim();
   if (HEX.test(said)) return said.toLowerCase();
@@ -194,7 +194,7 @@ const words = (v: unknown, max: number, lines = false): string => {
 };
 export const isFace = (v: unknown): v is string => typeof v === "string" && v.length <= 64 && /^[A-Za-z0-9]+(?: [A-Za-z0-9]+)*$/.test(v);
 
-function paint(v: unknown): Paint | null {
+export function paint(v: unknown): Paint | null {
   const plain = colour(v);
   if (plain || !isObject(v)) return plain;
   const [from, to, centre, edge] = [colour(v.from), colour(v.to), colour(v.centre), colour(v.edge)];
@@ -409,7 +409,7 @@ const spot: Takes = (v) => Array.isArray(v) && v.length === 2 && typeof v[0] ===
 const among = (all: readonly string[]): Takes => (v) => all.some((k) => k === v);
 
 /** What each setting of a layer can be changed to. */
-const TAKES: Record<string, Takes> = {
+export const TAKES: Record<string, Takes> = {
   name: named, x: finite, y: finite, w: finite, h: finite, turn: finite, opacity: finite, blend: among(BLENDS), hidden: yes,
   picture: (v, pictures) => typeof v === "string" && pictures.has(v), wanted: named, fit: among(["cover", "contain"]), zoom: finite, at: spot, flip: yes,
   round: finite, brightness: finite, contrast: finite, saturation: finite, warmth: finite, blur: finite,
@@ -419,7 +419,7 @@ const TAKES: Record<string, Takes> = {
   paper: spot, items: (v) => Array.isArray(v) && v.some((i) => readItem(i) !== null),
 };
 /** The settings made of settings, and what each of those can be. */
-const WITHIN: Record<string, Record<string, Takes>> = {
+export const WITHIN: Record<string, Record<string, Takes>> = {
   outline: { colour: tone, width: finite },
   shadow: { colour: tone, x: finite, y: finite, blur: finite, strength: finite },
   glow: { colour: tone, size: finite, strength: finite },
@@ -441,7 +441,7 @@ function within(key: string, was: unknown, v: unknown, pictures: ReadonlySet<str
 }
 /** Settings a part may be without, and the words besides null that say it is to have none. */
 const MAY_BE_WITHOUT = ["outline", "shadow", "glow", "tint", "fade", "box", "stroke", "fill"];
-const saysNone = (v: unknown): boolean => v === false || (typeof v === "string" && /^(none|transparent)$/i.test(v.trim()));
+export const saysNone = (v: unknown): boolean => v === false || (typeof v === "string" && /^(none|transparent)$/i.test(v.trim()));
 /** What of a change's settings is taken: one whose new value cannot be used is left out, so it stays as it was. */
 function takable(old: Layer, set: Loose, pictures: ReadonlySet<string>): Loose {
   const taken: Loose = Object.fromEntries(

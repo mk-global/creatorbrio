@@ -9,6 +9,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { DataFileCorruptError, listData, mutateData, readDataSafe, removeData } from "@/lib/data";
+import { forgetAll } from "@/lib/workspace/history";
 import { undrawable } from "./capability";
 import { readMotionGraphic } from "./design";
 import type { GraphicDetails, GraphicSummary, LibraryGraphic, MotionCategory, MotionContent, MotionEditorial, MotionVersion } from "./library-types";
@@ -193,12 +194,13 @@ export interface VersionNote {
 
 /**
  * Saves new content as the next version, keeping the one before. With
- * `expected`, only if nobody saved in between; content worked out from the
- * graphic as it is then takes in whatever was.
+ * `expected`, only if nobody saved in between: a revision, or whether the
+ * graphic is still as it is to be. Content worked out from the graphic as it
+ * is then takes in whatever was.
  */
-export function saveContent(id: string, content: MotionContent | ((now: MotionContent) => MotionContent), made: VersionNote, expected?: number, details: Partial<Pick<LibraryGraphic, "name" | "description" | "editorial">> = {}): Promise<LibraryGraphic> {
+export function saveContent(id: string, content: MotionContent | ((now: MotionContent) => MotionContent), made: VersionNote, expected?: number | ((now: LibraryGraphic) => boolean), details: Partial<Pick<LibraryGraphic, "name" | "description" | "category" | "tags" | "editorial">> = {}): Promise<LibraryGraphic> {
   return change(id, (graphic) => {
-    if (expected !== undefined && graphic.revision !== expected) throw new GraphicConflict(graphic.revision);
+    if (expected !== undefined && !(typeof expected === "number" ? graphic.revision === expected : expected(graphic))) throw new GraphicConflict(graphic.revision);
     const next = checked(typeof content === "function" ? content(graphic.content) : content);
     graphic.versions = [...graphic.versions, { revision: graphic.revision, ...(graphic.latest ?? { note: graphic.origin === "starter" ? "As it came" : "First version", by: graphic.origin === "starter" ? "starter" : "assistant" }), at: graphic.updatedAt, content: graphic.content } satisfies MotionVersion].slice(-KEPT_VERSIONS);
     graphic.latest = made;
@@ -233,4 +235,5 @@ export async function restoreVersion(id: string, revision: number): Promise<Libr
 export async function deleteGraphic(id: string): Promise<void> {
   await seed().catch(() => undefined);
   if (!(await removeData(fileOf(id)))) throw new GraphicNotFound();
+  await forgetAll([`graphic:${id}`]);
 }

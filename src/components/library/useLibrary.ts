@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import { useFresh } from "@/components/workspace/useFresh";
 import type { ProjectSummary } from "@/lib/project-summary";
 import type { Template } from "@/types/template";
 
@@ -24,17 +25,18 @@ async function readJson<T>(url: string, init?: RequestInit): Promise<T> {
 function useList<T>(url: string, pick: (body: unknown) => T[]) {
   const [state, setState] = useState<Loaded<T>>({ status: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const fresh = useFresh(null);
   useEffect(() => {
     let current = true;
     readJson<unknown>(url)
       .then((body) => current && setState({ status: "ready", items: pick(body) }))
-      .catch((err: unknown) => current && setState({ status: "error", message: err instanceof Error ? err.message : "The list could not be read." }));
+      .catch((err: unknown) => current && setState((s) => (s.status === "ready" && fresh > 0 ? s : { status: "error", message: err instanceof Error ? err.message : "The list could not be read." })));
     return () => {
       current = false;
     };
     // `pick` is a module-level function per caller; the URL and attempt decide reloads.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [url, attempt]);
+  }, [url, attempt, fresh]);
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
   const update = useCallback((change: (items: T[]) => T[]) => setState((s) => (s.status === "ready" ? { status: "ready", items: change(s.items) } : s)), []);
   return { state, reload, update };

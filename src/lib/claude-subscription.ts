@@ -29,8 +29,8 @@ const STATUS_WAIT_MS = 15_000;
 /** How long a warning holds, after which one call may ask again: the person may have turned extra usage off. Also how long use of it holds when no reset time is given. */
 const HOLD_MS = 3_600_000;
 
-/** The CLI's own variables that say nothing of an account: how long an answer may be, and where Git's shell is on Windows. */
-const HARMLESS = new Set(["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_GIT_BASH_PATH"]);
+/** The CLI's own variables that say nothing of an account: how long an answer may be, where Git's shell is on Windows, and how a confined shell is kept apart (#634). */
+const HARMLESS = new Set(["CLAUDE_CODE_MAX_OUTPUT_TOKENS", "CLAUDE_CODE_GIT_BASH_PATH", "CLAUDE_CODE_TMPDIR", "CLAUDE_CODE_SUBPROCESS_ENV_SCRUB"]);
 
 /**
  * `env` without what could replace the person's stored sign-in: a key, a token,
@@ -94,7 +94,7 @@ export const extraUsageNext = (): boolean => last !== null && Date.now() < last.
 /**
  * One structured call on the subscription, or why it was not made or was
  * stopped. `args` are those of `structuredClaudeArgs` with `stream`.
- * `onMessage` is given each message after it was checked here (#622).
+ * `onMessage` is given each message after it was checked here (#622, #634).
  */
 export async function runOnSubscription(args: string[], cwd: string, input: string, timeoutMs: number, signal: AbortSignal, env: NodeJS.ProcessEnv, onMessage?: (message: Record<string, unknown>, stop: () => void) => void): Promise<{ refused: SubscriptionRefusal; started: boolean } | { refused: null; outcome: StructuredCliOutcome; atLimit: boolean }> {
   if (extraUsageNext()) return { refused: "paid_usage", started: false };

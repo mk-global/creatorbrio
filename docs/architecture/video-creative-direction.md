@@ -30,13 +30,14 @@ So it follows its shot when the cut moves or automatic production makes the scen
 A trim or a split changes what film a clip shows, so the operation itself tells its transitions and effects anew (`picture/follow.ts`): a transition stays on its own cut, and an effect goes on across a split as if it were not there.
 An effect whose part of the shot is cut away goes with it, and Undo brings both back.
 A frame held in a treated shot keeps the look its moment had (`studio/hold-looks.ts`), and returning to motion puts the whole look back.
-When its film has left the video it lies on nothing, is never drawn on what came in its place, and the editor says why.
+When its film has left the video it lies on nothing, is never drawn on what came in its place, and the editor says why, with a button that removes it.
 
 **A transition moves nothing.**
 It lies over the cut, and what it shows beyond the cut is more of the same film.
 How much more there is before the film changes to another shot, goes black or ends is measured from the preview file (`filmHandles`), once for each place.
 The transition leans to the side that has more.
 Where neither side has any, the film runs a little slower under the transition, because a picture that stops while the other moves reads as a fault.
+It ends where another shot of its track begins, and begins after one that ends there.
 A transition whose pictures change at once needs no film beyond its cut, and each shot plays at its own speed up to it.
 Words, narration, captions, sound and every length stay as they were.
 
@@ -44,6 +45,45 @@ The preview draws them with WebGL; a browser that has none, or loses it, shows t
 Only the frames that are treated are drawn by the export's own Chromium; the rest of the video is made as before, and a video without treatments exactly as before.
 That browser may use the graphics chip: treated frames repeat on one machine and may differ slightly between graphics chips, so the manifest records its flags ([video-rendering.md](video-rendering.md#the-executor)).
 The check of the finished video does not take a picture a transition hides on purpose, such as the dark of a dip to black, for missing film ([Film without a picture](video-autopilot.md#film-without-a-picture)).
+
+## Using it from anywhere
+
+None of this belongs to automatic production.
+Whatever decides about a video, a director, a request in words or a page, uses the same few functions, and needs no run, no model and no other part of direction.
+
+| To | Use |
+|---|---|
+| Read the whole library: the looks a video can use, and the ways of cutting | `readCreativeLibrary()`, or `creativeLibraryOf(techniques)` for techniques already read (`src/lib/video/assistant/looks.ts`) |
+| Have the looks alone, by id, in the page too | `looksOf(techniques)` (`picture/catalogue.ts`) |
+| Choose which to read for some words, in bounds | `shortlist(looks, words)`; `shortlisted()` for anything else (`src/lib/video/shortlist.ts`) |
+| Tell a model of them, one line each with when to use them and when not | `looksInWords(looks)`, or `libraryInWords(library, words, used)` with the ways of cutting |
+| Know whether an effect is about one place in the picture | `needsPlace(recipe)`: it means nothing without `point`; `wantsPlace(recipe)`: it may have one |
+| List the shots, and name one so that it is found again | `shotsOf(doc)`, `anchorOf(clip)` (`picture/resolve.ts`) |
+| Put a transition or an effect on them | `layEdit(doc, edits, edit, replaces?)` (`picture/lay.ts`): the whole new list, or why it cannot lie there |
+| See what lies where now, and what lies on nothing and why | `findEdits(doc)` |
+| Store it | one `setPictureEdits` operation with the whole list, in a change set |
+| See it | the production's preview and its renders, which draw the stored list; nothing else has to be told |
+
+An edit holds a copy of its look's recipe, `by` (set by the engine for what is new or changed), a `why` in words, and `from` with the look's id and name.
+`layEdit` changes nothing by itself, and takes away what stood in the same place: compare the lists to say so.
+The functions in `picture/` are pure and run in the page and on the server; only `handles.ts` reads files.
+
+**What a technique can be used for** is `works` on a library technique: `recipe` is a look and is among them already, `how` is done by cutting and comes with the library's ways of cutting, and `cannot` says what is missing and is never to be offered as possible.
+Without `works` it has not been read yet.
+
+**Who may change what** is the change engine's to say, whoever asks (`production/changes/treatments.ts`, #626).
+What lies on each scene is compared in the video before a change set and after the whole of it, with the shot, frames or cut it lies on, so an edit that stays as it was is in nobody's way, and a list sent whole refuses nothing by itself.
+An edit nobody touched may come to a scene or leave it with a cut that moved, as it always could, and so may one that lay on nothing when it was stored and finds its shot in a later change.
+A transition lies on both of its shots, and an effect on every scene it goes over.
+
+| Who | May not change what lies on |
+|---|---|
+| The person | a scene they locked |
+| An agent, with its run | a locked scene, and an approved or finished one its change set does not name in its scope |
+| Automatic production | any scene the person holds: marked by them, edited by hand or made by hand; and a shot they placed outside the scenes |
+
+Nor may automatic production change or remove an edit that is not its own, wherever it lies.
+`picturesKept()` answers the same question before anything is stored, and names each scene and the reason.
 
 ## What a described technique can be used for
 
@@ -58,7 +98,7 @@ A search does this by itself in at most 12 calls (`SEARCH_WORKS_CALLS`), six tec
 The server reads a recipe as strictly as any other, and sends one back once.
 So what is learned later becomes usable without anybody writing code, and what cannot be made is never offered as if it could.
 `WORKS_VERSION` is raised when the drawing learns more: only what could not be made, or lost something, is then asked about again.
-**Find out which can be used in your videos** in the Creative Library runs the same for all that are left, without that bound.
+**Find out which can be used in your videos** in the Creative Library runs the same for all that are left, without that bound, and says beside it what is sent and in about how many calls.
 
 Measured on 2026-12-31 with the 33 techniques learned from one film: 15 recipes, 8 done by cutting, 10 that cannot be made, in 67 seconds and 7 calls.
 The ten need people or things cut out of their picture, a second film inside another, film at another speed, or light and objects placed on the picture.
@@ -76,7 +116,8 @@ Each decision is stored with its reason, told in the conversation beside the edi
 A decision about one thing in a picture is put where one look at that shot's frames finds it, or not at all.
 Three small stills of the shot go to Claude for it, for at most eight things in a request or a review, and none twice.
 Nothing is sent for a look that lies the same wherever the thing is, such as black and white.
-It never changes, removes or replaces a transition or effect the creator made: an idea that would is refused by itself, the model is told why, and the other ideas are kept.
+It never changes, removes or replaces a transition or effect the creator made, nor a motion graphic they changed, and puts nothing on a scene they hold ([who may change what](#using-it-from-anywhere)): an idea that would is refused by itself, the model is told why, and the other ideas are kept.
+An idea left out because its scene is the creator's is told to them with that reason, as such a scene is often one they would like treated; asked for in words, it is made.
 A request that fails, or whose decisions cannot be stored, leaves the cut as it was, and every later report of the run says so (`not_directed`); it is never tried without end.
 
 **The library is read in bounds.**
@@ -125,4 +166,4 @@ It is copied into a video with the rest, and is part of a brand's file.
 
 ## Tests
 
-`tests/picture-treatments.test.ts` (recipes, anchors, places, frames), `tests/picture-export.test.ts` (preview and export from real files), `tests/assistant-picture.test.ts` (in words), `tests/studio-picture-edits.test.ts` (by hand), `tests/technique-works.test.ts`, `tests/autopilot-last-file.test.ts` and `tests/video-assistant.test.ts` (direction), `tests/graphics-rules.test.ts` (what is offered), `tests/autopilot-steps.test.ts` and `tests/render-execute.test.ts` (transitions and the finished video's check).
+`tests/picture-treatments.test.ts` (recipes, anchors, places, frames), `tests/picture-export.test.ts` (preview and export from real files), `tests/assistant-picture.test.ts` (in words, and who may treat which scene), `tests/studio-picture-edits.test.ts` (by hand), `tests/technique-works.test.ts`, `tests/autopilot-last-file.test.ts` and `tests/video-assistant.test.ts` (direction), `tests/graphics-rules.test.ts` (what is offered), `tests/autopilot-steps.test.ts` and `tests/render-execute.test.ts` (transitions and the finished video's check).

@@ -4,7 +4,9 @@ import { BlockList, isIP } from "node:net";
  * The network policy for retrieving a source a user linked to. CreatorBrio
  * runs on the same machine as its own loopback API and other local services,
  * so a server-side fetch of a user-supplied link may reach only public
- * unicast addresses, on the scheme's default port, with no credentials.
+ * unicast addresses, with no credentials, and for the slide designer and
+ * research on the scheme's default port. What Claude reads in a conversation
+ * may be on any port of a public address: no port makes one less public.
  */
 
 export type SourceUrlRefusal =
@@ -81,7 +83,7 @@ export function bareHost(url: URL): string {
  * WHATWG parser normalizes numeric hosts such as `2130706433` or `0x7f.1`
  * to dotted form, so address checks see the real address.
  */
-export function parseSourceUrl(raw: string): { ok: true; url: URL } | { ok: false; reason: SourceUrlRefusal } {
+export function parseSourceUrl(raw: string, { anyPort = false }: { anyPort?: boolean } = {}): { ok: true; url: URL } | { ok: false; reason: SourceUrlRefusal } {
   let url: URL;
   try {
     url = new URL(raw);
@@ -91,7 +93,7 @@ export function parseSourceUrl(raw: string): { ok: true; url: URL } | { ok: fals
   if (url.protocol !== "http:" && url.protocol !== "https:") return { ok: false, reason: "unsupported_scheme" };
   if (url.username || url.password) return { ok: false, reason: "credentials_in_url" };
   // The parser drops a port equal to the scheme's default, so any port left is another one.
-  if (url.port !== "") return { ok: false, reason: "non_default_port" };
+  if (url.port !== "" && !anyPort) return { ok: false, reason: "non_default_port" };
   if (!url.hostname) return { ok: false, reason: "invalid_url" };
   url.hash = "";
   return { ok: true, url };

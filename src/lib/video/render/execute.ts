@@ -28,7 +28,7 @@ import path from "node:path";
 import type { Writable } from "node:stream";
 
 import { hdrConversionAvailable } from "@/lib/video/media/proxy";
-import { ffmpegHas, ffmpegRecentEnough, ffmpegRelease, ffmpegVersion, MIN_FFMPEG, runTool, toolPath, ToolError } from "@/lib/video/media/tools";
+import { ffmpegHas, ffmpegRecentEnough, ffmpegRelease, ffmpegVersion, fileUrl, MIN_FFMPEG, runTool, toolPath, ToolError } from "@/lib/video/media/tools";
 import { chromeExecutable, OVERLAY_CHROME_ARGS, PUPPETEER_VERSION } from "./chrome";
 import { RenderFailure, type ExecuteOptions, type ExecuteResult, type RenderProgress } from "./execute-types";
 import { masterAudio } from "./audio-master";
@@ -36,6 +36,7 @@ import type { AudioSourceFile } from "./ffmpeg-audio";
 import { graphOptions, GraphError, runArgs, videoRun, type FfmpegRun, type VideoSourceFile } from "./ffmpeg-graph";
 import { DEFAULT_FRAME_DEADLINE_MS, DEFAULT_LOAD_DEADLINE_MS } from "./overlay-browser";
 import { OverlayRenderer } from "./overlay-renderer";
+import type { RenderPlan } from "./plan";
 import { drawTreated, PICTURE_CHROME_ARGS } from "./treated";
 
 /** Per-render limits; the defaults suit production and tests may tighten them. */
@@ -147,6 +148,41 @@ function sourceFiles(options: ExecuteOptions): { audio: Map<string, AudioSourceF
   return { audio, video };
 }
 
+/**
+ * Notes where the last picture of each film begins (#627): a film's sound may go on after it, or a recording hold it for
+ * long, and a clip that begins well after it gives FFmpeg no picture to hold. Read from the pictures themselves, from the
+ * keyframe before its latest clip ends to just after, because the length a container tells may be its longest stream's.
+ * A file without an index (a transport stream) may not give that keyframe; all its packets are then gone through, where a
+ * clip goes on past its pictures. What cannot be read is taken as no picture, and its clips are opened from the keyframe before.
+ */
+async function noteLastPictures(plan: RenderPlan, files: ReadonlyMap<string, VideoSourceFile>, signal: AbortSignal): Promise<void> {
+  const ends = new Map<string, number>();
+  for (const l of plan.video) if (l.kind === "video") ends.set(l.mediaId, Math.max(ends.get(l.mediaId) ?? 0, (l.sourceInUs ?? 0) + Math.ceil((l.durationFrames * 1_000_000) / plan.canvas.fps)));
+  for (const [mediaId, until] of ends) {
+    const file = files.get(mediaId);
+    if (!file) continue;
+    const read = async (interval: string[]) => {
+      const args = ["-v", "error", "-print_format", "json", "-select_streams", "V:0", ...interval, "-show_entries", "packet=pts_time,flags:format=start_time", fileUrl(file.path)];
+      const said = await runTool("ffprobe", args, { timeoutMs: 60_000, maxStdout: 64 * 1024 * 1024, signal }).catch(() => null);
+      signal.throwIfAborted();
+      return said && lastPicture(said.stdout);
+    };
+    const near = await read(["-read_intervals", `${(until / 1_000_000).toFixed(6)}%${(until / 1_000_000 + 1).toFixed(6)}`]);
+    const found = near && (near.keyUs !== null || near.us >= until) ? near : ((await read([])) ?? near);
+    file.lastPicture = found ?? { us: 0, keyUs: null };
+  }
+}
+
+/** The last of the pictures ffprobe names, in microseconds from the file's start, with the keyframe it is read from; zero when it names none. Exported for tests. */
+export function lastPicture(stdout: string): { us: number; keyUs: number | null } {
+  const { packets, format } = JSON.parse(stdout) as { packets?: Array<{ pts_time?: string; flags?: string }>; format?: { start_time?: string } };
+  const start = Number(format?.start_time ?? 0) || 0;
+  const times = (packets ?? []).flatMap(({ pts_time, flags }) => (Number.isFinite(Number(pts_time ?? NaN)) ? [{ us: Math.max(0, Math.round((Number(pts_time) - start) * 1_000_000)), key: flags?.startsWith("K") ?? false }] : []));
+  const last = times.reduce((most, t) => Math.max(most, t.us), 0);
+  const keys = times.filter((t) => t.key).map((t) => t.us);
+  return { us: last, keyUs: keys.length > 0 ? keys.reduce((most, us) => Math.max(most, us), 0) : null };
+}
+
 /** Parses FFmpeg's `-progress` key=value stream. */
 class ProgressReader {
   private carry = "";
@@ -249,7 +285,7 @@ export async function executeRender(options: ExecuteOptions, limits: Partial<Ren
     // Failures are latched as they happen, so the first in time is the one reported, and both
     // branches are awaited so neither leaves a process running.
     // Treated pictures (#615) are drawn first, into files the final run reads as it reads the footage.
-    const treating = drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal });
+    const treating = noteLastPictures(plan, files.video, latch.signal).then(() => drawTreated({ plan, files: files.video, executablePath: chrome, at, graphFor, signal: latch.signal }));
     treating.catch((error) => latch.fail(error));
     opening.catch((error) => latch.fail(error));
     sound.catch((error) => latch.fail(error));

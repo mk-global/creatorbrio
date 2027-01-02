@@ -542,7 +542,7 @@ describe("a contained design run", () => {
     await chmod(tokenFile, 0o644);
     expect(await refusedWith()).toMatchObject({ code: "agent_unavailable", message: expect.stringMatching(/can be read or changed by other accounts.*chmod 600/) });
     await rm(tokenFile);
-    expect(await refusedWith()).toMatchObject({ code: "agent_unavailable", message: expect.stringMatching(/no sign-in token of its own.*claude setup-token.*CREATORBRIO_DESIGN_AGENT_TOKEN_FILE names/) });
+    expect(await refusedWith()).toMatchObject({ code: "agent_unavailable", message: expect.stringMatching(/no sign-in token of its own.*claude setup-token.*CREATORBRIO_DESIGN_AGENT_TOKEN_FILE names.*ask Claude for this on the Claude page/) });
   });
 
   it("refuses to delete a carousel while another contained server owns the folders (#246)", async () => {
@@ -1022,7 +1022,7 @@ describe("a contained run that cannot start", () => {
     expect(events).toContainEqual({
       type: "error",
       code: "agent_unavailable",
-      message: "Claude Code 2.1.100 is older than 2.1.219. Install Claude Code 2.1.328. Nothing was changed.",
+      message: "Claude Code 2.1.100 is older than 2.1.219. Install Claude Code 2.1.328. Nothing was changed. You can ask Claude for this on the Claude page instead, which does not run on this agent.",
     });
     expect(director.requests).toHaveLength(0);
     await expect(recorded("pid")).rejects.toThrow();

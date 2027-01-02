@@ -157,14 +157,16 @@ export function hiddenByTransitions(plan: RenderPlan): Array<{ from: number; to:
   return out;
 }
 
-/** The frame at the middle of each scene's clips as they are (a scene the person kept may not be its target length), but none whose picture a transition hides. */
+/** The frame at the middle of each scene's clips as they are (a scene the person kept may not be its target length); where a transition hides its picture, the nearest one of the scene that it does not (#627). */
 export function sceneMiddles(doc: Production, plan: RenderPlan): RenderEvidence["sceneFrames"] {
   const hidden = hiddenByTransitions(plan);
   return (doc.storyboard?.scenes ?? []).flatMap((s) => {
     const span = sceneSpan(doc, s.id);
     if (!span) return [];
-    const frame = span.start + Math.floor((span.end - span.start) / 2);
-    return hidden.some((h) => h.from <= frame && frame < h.to) ? [] : [{ sceneId: s.id, frame }];
+    const middle = span.start + Math.floor((span.end - span.start) / 2);
+    const seen = (frame: number) => frame >= span.start && frame < span.end && !hidden.some((h) => h.from <= frame && frame < h.to);
+    const nearest = [middle, ...hidden.flatMap((h) => [h.from - 1, h.to])].filter(seen).sort((a, b) => Math.abs(a - middle) - Math.abs(b - middle))[0];
+    return nearest === undefined ? [] : [{ sceneId: s.id, frame: nearest }];
   });
 }
 

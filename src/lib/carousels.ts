@@ -6,6 +6,7 @@ import type { CreativeBrief } from "@/types/creative-brief";
 import type { CarouselResearch } from "@/types/research";
 import { MAX_VERSIONS } from "@/types/carousel";
 import { slideLimitOf, type ProjectFormat } from "./formats";
+import { forgetAll } from "./workspace/history";
 
 const FILE = "carousels.json";
 
@@ -101,6 +102,29 @@ export async function updateCarousel(
   });
 }
 
+/**
+ * Changes a carousel under the file's lock, for a caller that first has to see
+ * it as it is (#630): what `edit` throws leaves it as it was. Null when it is
+ * not there.
+ */
+export async function changeCarousel<R>(id: string, edit: (carousel: Carousel) => R): Promise<R | null> {
+  return mutate((data) => {
+    const carousel = data.carousels.find((c) => c.id === id);
+    if (!carousel) return null;
+    const result = edit(carousel);
+    carousel.updatedAt = now();
+    return result;
+  });
+}
+
+/** Puts a slide's HTML in place, keeping what it had. */
+export function replaceSlideHtml(slide: Slide, html: string): void {
+  if (html === slide.html) return;
+  slide.previousVersions.push(slide.html);
+  if (slide.previousVersions.length > MAX_VERSIONS) slide.previousVersions.shift();
+  slide.html = html;
+}
+
 export async function duplicateCarousel(id: string): Promise<Carousel | null> {
   return mutate((data) => {
     const source = data.carousels.find((c) => c.id === id);
@@ -136,12 +160,14 @@ export async function duplicateCarousel(id: string): Promise<Carousel | null> {
 }
 
 export async function deleteCarousel(id: string): Promise<boolean> {
-  return mutate((data) => {
+  const deleted = await mutate((data) => {
     const idx = data.carousels.findIndex((c) => c.id === id);
     if (idx === -1) return false;
     data.carousels.splice(idx, 1);
     return true;
   });
+  if (deleted) await forgetAll([`carousel:${id}`]);
+  return deleted;
 }
 
 // --- Slide operations ---
@@ -181,14 +207,7 @@ export async function updateSlide(
     const slide = carousel.slides.find((s) => s.id === slideId);
     if (!slide) return null;
 
-    // Save current HTML to version history before overwriting
-    if (updates.html && updates.html !== slide.html) {
-      slide.previousVersions.push(slide.html);
-      if (slide.previousVersions.length > MAX_VERSIONS) {
-        slide.previousVersions.shift();
-      }
-    }
-
+    if (updates.html) replaceSlideHtml(slide, updates.html);
     Object.assign(slide, updates);
     carousel.updatedAt = now();
     return slide;
