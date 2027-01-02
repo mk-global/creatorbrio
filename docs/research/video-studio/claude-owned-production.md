@@ -1,6 +1,6 @@
 # One Claude session owns the video
 
-Recorded 2027-01-01 for [#622](https://github.com/mk-global/creatorbrio/issues/622), begun on `feat/creative-direction` at `b374958d` and finished on `main` at `6999a59e`, which holds that work ([#615](https://github.com/mk-global/creatorbrio/issues/615)).
+Recorded 2027-01-01 for [#622](https://github.com/mk-global/creatorbrio/issues/622), begun on `feat/creative-direction` at `b374958d` and finished on `main` at `b93cb68d`, which holds that work ([#615](https://github.com/mk-global/creatorbrio/issues/615)) and the session engine it shares ([#634](https://github.com/mk-global/creatorbrio/issues/634)).
 
 The question: how should the Video Studio be built so that Claude is its filmmaker, with everything the studio can do as its tools?
 
@@ -13,7 +13,7 @@ How it works now is in [Claude makes the video](../../architecture/video-directo
 **Objectives.** Replace the way new videos are made, keep what the studio does well, and let a person work with Claude in the app as they would outside it.
 **Scope.** Making and editing videos: architecture, server, Studio pages, tests.
 **Not in scope.** Making any video, narration, music, thumbnail or picture; removing automatic production.
-**Tickets.** #622 is the whole of it and has no constituent tickets. What it leaves open is [#621](https://github.com/mk-global/creatorbrio/issues/621) (real videos and their comparison), [#624](https://github.com/mk-global/creatorbrio/issues/624) (removing automatic production), [#625](https://github.com/mk-global/creatorbrio/issues/625) (a video without the web) and [#628](https://github.com/mk-global/creatorbrio/issues/628) (the most one video may use).
+**Tickets.** #622 is the whole of it. [#642](https://github.com/mk-global/creatorbrio/issues/642) is its successor and delivers it: the two rounds of repair of #622 were spent, and the founder approved one more with the change described under [laying a part again](#laying-a-part-again-was-given-up). What it leaves open is [#621](https://github.com/mk-global/creatorbrio/issues/621) (real videos and their comparison), [#624](https://github.com/mk-global/creatorbrio/issues/624) (removing automatic production), [#625](https://github.com/mk-global/creatorbrio/issues/625) (a video without the web) and [#628](https://github.com/mk-global/creatorbrio/issues/628) (the most one video may use).
 
 **Earlier records this one starts from:** the assessment of 2027-01-01 (#620, its record not merged when this was written), [videos worth finishing](videos-worth-finishing.md) (#576), [creative direction](creative-direction.md) (#553) and [autonomous video production](autonomous-video-production.md) (#272).
 
@@ -45,7 +45,7 @@ Measured in #620 on stored records of two automatic runs, and not measured again
 | The installed Claude CLI, one session a video | Calls to the API with our own loop | It has context management, resuming, web search and the person's plan. Our loop would be a second-rate copy, paid by key |
 | Tools over a local connection to the running app | Letting Claude use a shell with the app's routes, as the slide designer does | A session that reads pages and subtitles from anywhere must not hold a shell |
 | Every change is a change set of the production, kept at once | A draft of Claude's own, handed over at the end | The person sees and edits the real video all along, and every step can be undone |
-| Parts of beats, laid on ordinary clips | Giving Claude only the timeline's operations | One line of narration with its pictures is some twenty operations with frame numbers. Claude should think in lines and pictures. The operations are there for the rest |
+| Parts of beats, laid on ordinary clips, for as long as only Claude changed them | Giving Claude only the timeline's operations | One line of narration with its pictures is some twenty operations with frame numbers. Claude should think in lines and pictures. The operations are there for the rest |
 | Each line of narration is a take of its own | One take for each scene | A changed line costs that line, and a cut stays on its word |
 | A person's clip is protected in one place, and only their own words open it | Trusting the prompt | A prompt is a request. Who changed what must hold when Claude is wrong |
 | A rule is a sentence with a strength, and a figure if it has one | Fields for each preference | Brands differ in what they care about, and a field is a limit somebody chose for them |
@@ -76,8 +76,8 @@ They found it did what was decided, and that much of it broke as soon as two wer
 
 | Found | Now |
 |---|---|
-| A part written again laid a second copy of a clip the person had moved, filled the gap of one they had trimmed, and brought back one they had deleted | Clips are known by what they say or show |
-| Recording the final voice lost every finer adjustment made before it | Carried over, or named as lost |
+| A part written again laid a second copy of a clip the person had moved, filled the gap of one they had trimmed, and brought back one they had deleted | A part they changed is not laid again |
+| Recording the final voice lost every finer adjustment made before it | The voice is laid in place, and nothing else is laid again |
 | A change made in the minute Claude was preparing a part was overwritten | Refused, and Claude looks again |
 | A take that was paid for and came back unusable was bought again at each try | Never asked for twice |
 | What a stretch had used was forgotten when it was stopped or the server ended | Kept with every answer |
@@ -100,8 +100,7 @@ Now a change belongs to the thing it was made on, the timeline says which versio
 A sixth reviewer read only that repair, and found ten more, three of them serious.
 An ordinary cut in the Studio, a caption split in two or a frame held, could leave clips that would lie over each other, and then no revision of the part and no final voice was accepted any more.
 Each of those had an answer of its own, and answering them one by one would have left the next one to be found.
-So the last step of laying parts is now one rule that always gives every clip a place, and the test for it does not list cases: it cuts parts at random with the Studio's own edits, has Claude lay them again, and asks that nothing is refused and nothing of the person's goes without a word.
-It ran 150 such videos once, with 600 changes of Claude's among them, and runs twelve with every build.
+So the last step of laying parts became one rule that always gave every clip a place, and the test for it did not list cases: it cut parts at random with the Studio's own edits, had Claude lay them again, and asked that nothing was refused and nothing of the person's went without a word.
 
 It also asked whether the CLI's own limit counts a resumed session from its beginning, which would have stopped long videos at once.
 Measured with CLI 2.1.358 in four calls without tools, for US$0.01: the cost it reports goes on counting, and the limit does not.
@@ -134,25 +133,54 @@ Ours found two more once it could do the same: a line said over another because 
 Three things had been taken for each other: what the person changed, what only moved along with it, and what had given way for want of room.
 Each is told apart now, and the final narration is paid for only after laying it was tried.
 
-The fourth audit refused it too, for the same place.
+The fourth audit refused it too.
 Where a part begins had been taken from where most of its clips had moved, so a person who swapped two lines, or held a frame, moved the whole part: three seconds of black, or a line spoken over their quotation.
 A narrator they had moved counted as Claude's again, and the last words of a recording they had cut were heard twice.
-A part now begins where what nobody moved says it does, and a piece of a recording is known by the recording.
-Our random test had passed all of it, because it asked whether anything was refused or untold and never where things were.
-It asks that now: no step of the person's moves the beginning of a part, and every line is heard once, whole, and over nobody else.
-Five hundred videos hold to it.
+It also found that a conversation the CLI had lost was told to the person as not being signed in, and was never begun again.
+The repair was refused by two of three reviewers: where nothing of a part had stayed, its beginning was still a guess, and the random test left out exactly those videos.
 
-Four audits in a row found their serious faults in one place, the laying of a part again after a person changed it, and none of them in how Claude decides or works.
-The next simplification is therefore likely to be to do without it: once a person has changed a part, Claude edits its clips and does not lay it again.
-Another session measured that on six small timelines with one request each, and all six came out right.
-It was not done here, because those timelines had no pictures cut on words and no recording cut in two, which is what failed here, and because laying the final voice would have to be made anew.
-Measure both first, and the final voice over a video of fifteen minutes.
+What each audit found, in short:
+
+| Audit | In keeping a person's change when a part is laid again | Elsewhere |
+|---|---|---|
+| First | A change made for them by Claude no longer counted as theirs | Paid narration nobody had been shown; a stretch that could run on into paid usage of the plan |
+| Second | Two records of whose a thing is, and a final voice bought and then refused | |
+| Third | What they took out was known by a name another clip could get | |
+| Fourth, and the audit of its repair | Where a part begins; whose a moved clip is; words of a cut recording heard twice or left behind | A lost conversation told as not signed in; rules that refused joined letters and emoji, and were lost on Back |
+
+## Laying a part again was given up
+
+The left column is one fault in many forms.
+Laying a part again over somebody's changes means to guess, for each thing, what it was made on, where that is now, and whose it is.
+Each repair made the guess better, and each review found a case where it was wrong.
+
+On 2027-01-02 the founder approved doing without it ([#642](https://github.com/mk-global/creatorbrio/issues/642)): **Claude lays a part freely until a person has changed something in it, and from then on edits its clips.**
+
+| Weighed | Why not |
+|---|---|
+| Repair the guess once more | Four audits had shown where that leads |
+| Ask the person before each such change | They would be asked all the time, for something they cannot judge |
+| Let Claude lay the part again and say what it lost | It is the person's work that is lost |
+
+What it costs: in such a part Claude works with clips and moments, and not with lines and the pictures on their words.
+It was given steps for what is tedious by hand, to say a line in other words, to say a new one and to make room, and its changes are now judged by what comes out and not step by step, so it can take one thing away and put another there.
+
+The video's own voice could not be left to that, because it replaces every recording.
+It is laid in place now, each word set against the same word of the draft, and everything else goes along with its moment.
+Order never changes, so nothing has to be made room for, and nothing has to be known about whose a clip is.
+This replaced both the merging and the rule that gave every clip a place.
+
+Measured before it was kept, on videos without any real footage: pictures cut on words, recordings cut in two and moved apart, holds inside and at the edges of quotations, two lines or two shots swapped, the first line of an opening taken out and the rest pulled forward, and a video of sixteen minutes in which a person had changed every part.
+Each is a test now.
+In the random test a person's edits go before everything Claude does, and it found three faults before any reviewer saw them: captions made anew over ones somebody had moved, a word won or lost where a recording was cut close to it, and a line left in the draft voice, and told as recorded, because another part said the same.
+After the last of them was mended no fault was found in the videos it cut; how many is in the pull request.
 
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.
 Nearly everything that was wrong lay between two authors, or between an action and the record of it.
 A random test is as good as what it may do: ask what it never does before believing that it finds nothing.
 And a rule that keeps somebody's change has to say what the change was made on, or it keeps the wrong thing.
 Where two people can do anything in any order, a list of cases is never finished: what must always hold is worth more, and so is a test that looks for what breaks it.
+And when one mechanism fails review after review, the next question is whether it has to exist.
 
 ## What remains, and why
 
@@ -172,7 +200,7 @@ Of the way a new video is made: the fixed order of steps, the fixed amount of re
 
 Of the code: nothing yet.
 Automatic production is about 23,000 lines and stays while videos depend on it.
-What replaces it for new videos is about 7,300 lines with its page, because the library, the voice, the change sets and the renderer were there already and are used as they are.
+What replaces it for new videos is about 6,300 lines with its page, beside the engine it shares with [conversations in the app](../../architecture/conversations.md), because the library, the voice, the change sets and the renderer were there already and are used as they are.
 It can be removed when no video needs it, and that is a decision of its own ([#624](https://github.com/mk-global/creatorbrio/issues/624)).
 
 ## Verification

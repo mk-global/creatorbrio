@@ -22,7 +22,8 @@ export const MEASURE_LABELS: Record<RuleMeasure, string> = {
   graphics: "Motion graphics on screen",
 };
 
-const CONTROL = /[\u0000-\u0009\u000b-\u001f\u007f\u200b-\u200f\u2028-\u202e\u2060-\u2069]/;
+/** What nobody can see in a text. The joiners U+200C and U+200D are not among them: Persian, Hindi and many emoji are written with them. */
+const UNSEEN = /[\u0000-\u0009\u000b-\u001f\u007f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069]/;
 const percent = (v: unknown): boolean => typeof v === "number" && Number.isInteger(v) && v >= 0 && v <= 100;
 
 /** What is wrong with a list of rules, in words, or null. */
@@ -36,7 +37,8 @@ export function rulesProblem(value: unknown): string | null {
     if (Object.keys(rest).length > 0) return `${which} has a field that is not known: ${Object.keys(rest)[0]}`;
     if (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,64}$/.test(id) || ids.has(id)) return `${which} needs an id of its own`;
     ids.add(id);
-    if (typeof text !== "string" || text.trim() === "" || [...text].length > RULE_LIMITS.text || CONTROL.test(text)) return `${which} must be 1 to ${RULE_LIMITS.text} characters`;
+    if (typeof text !== "string" || text.trim() === "" || [...text].length > RULE_LIMITS.text) return `${which} must be 1 to ${RULE_LIMITS.text} characters`;
+    if (UNSEEN.test(text)) return `${which} holds a character that cannot be seen, which often comes with pasted text: type it again`;
     if (!(RULE_STRENGTHS as readonly unknown[]).includes(strength)) return `${which} must be one of: ${RULE_STRENGTHS.join(", ")}`;
     if (measure === undefined) continue;
     if (typeof measure !== "object" || measure === null || Array.isArray(measure)) return `${which} has a measure that cannot be read`;

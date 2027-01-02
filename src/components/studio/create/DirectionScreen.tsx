@@ -18,7 +18,7 @@ import { readPrefs, rememberedBrand, startingChoices, writePrefs, type CreationD
 import { defaultVideoBrand, voiceFor } from "@/lib/video/studio/narration-choice";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
 import { startDirected } from "@/lib/video/studio/director";
-import { rulesFromForm, type RuleForm } from "@/lib/rules-form";
+import { rulesFromForm } from "@/lib/rules-form";
 import { buildStartRequest } from "@/lib/video/studio/video-start";
 import { cn } from "@/lib/utils";
 import { CreateHeader } from "./CreateHeader";
@@ -55,7 +55,6 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   }, []);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [rules, setRules] = useState<RuleForm[]>([]);
   const id = useId();
 
   // The remembered preferences, once the brands and the voices on this computer are known; then what the person changes.
@@ -105,7 +104,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
     if (!values || sending) return;
     const built = buildStartRequest({ direction, title: draft.title, format: values.format, open: values.open, seconds: values.seconds, typedLength: values.typedLength, typedRange: values.typedRange, brandId: values.brandId, narration: values.narration, voiceAvailable: voice.available, localVoice: voice.localVoice, budgetUsd: values.budgetUsd, narrationCharacters: values.narrationCharacters, playbook: values.playbook, balance: balanceFor(values.dialogue, (values.playbook && brand?.playbook) || null, values.mix ?? null), source: source && { collectionId: source.collectionId, mediaIds: source.mediaIds, chosen: source.chosen } });
     if (!built.ok) return setError(built.message);
-    const own = rulesFromForm(rules);
+    const own = rulesFromForm(draft.rules);
     if (!own.ok) return setError(`The rules for this video: ${own.error}.`);
     setSending(true);
     setError(null);
@@ -156,7 +155,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
                 Rules for this video <span className="text-[15px] font-normal text-graphite">(optional)</span>
               </h2>
               <div className="mt-3">
-                <RulesFields id={id} rules={rules} onChange={setRules} hint="Beside your brand's own, for this video only. Claude settles each Must before it finishes, or tells you why it could not." />
+                <RulesFields id={id} rules={draft.rules} onChange={(rules) => onChange({ ...draft, rules })} hint="Beside your brand's own, for this video only. Claude settles each Must before it finishes, or tells you why it could not." />
               </div>
             </div>
           </div>

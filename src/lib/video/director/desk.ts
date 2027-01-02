@@ -8,7 +8,7 @@ import { randomUUID } from "node:crypto";
 
 import { ToolRefusal } from "@/lib/claude-session/read";
 import { counted } from "@/lib/claude-session/types";
-import { applyChangeSet, AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
+import { applyChangeSet, AUTO_LABEL_PREFIX } from "@/lib/video/production/changes";
 import type { JournalEntry, LoadedProduction, MutationResult, ProductionStore } from "@/lib/video/production/store";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
 import type { FilmHearing } from "@/lib/video/media/film-hearing";
@@ -21,7 +21,7 @@ import type { RenderJobs } from "@/lib/video/render/jobs";
 import { displaySize } from "@/lib/video/render/placement";
 import { mediaLabel } from "@/lib/video/studio/media-labels";
 import type { Brand } from "@/types/brand";
-import type { Clip, MediaRole, Production } from "@/types/production";
+import type { Clip, Production } from "@/types/production";
 import type { LessonNote, PlaybookLesson } from "@/types/playbook";
 import type { SourceCollection, SourceLibrary } from "@/types/source-library";
 import type { NarrationSetup } from "./voice";
@@ -29,7 +29,8 @@ import type { DirectorStore } from "./store";
 import type { DirectorRecord } from "./types";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
 import { changesBetween, clipsOf } from "./describe";
-import { rememberTaken, theirClips, theirLines } from "./remember";
+import { Draft, refuseConflicts } from "./draft";
+import { knownParts, rememberChange, theirClips, theirLines } from "./remember";
 
 export interface DirectorDeps {
   store: ProductionStore;
@@ -59,19 +60,9 @@ export interface DirectorDeps {
 export interface EditOptions {
   /** The person's own words asking for a change of what they made. */
   asked?: string;
-  /** Clips are only moved to make room, which never makes them Claude's. */
-  moves?: boolean;
-  /** Clips of theirs a part is laid again with, or that go with the words they were for; `build` fills it. */
-  theirs?: () => ReadonlySet<string>;
-  /** What they took out and asked to have back, by the clips it was; `build` fills it. */
-  back?: () => ReadonlySet<string>;
-  /** What went or was replaced: a clip with that id is another one from now on; `build` fills it. */
-  released?: () => ReadonlySet<string>;
-  /** Parts that go and have a name the person gave them; `build` fills it. */
-  named?: () => ReadonlySet<string>;
-  /** Keeps what has to be known of this change, before the change itself is kept: a stop in between forgets nothing. */
-  record?: (before: Production, after: Production) => Promise<void>;
 }
+/** Makes the change on a copy of the video as it is now. */
+export type Build = (draft: Draft) => Promise<void> | void;
 
 const TRIES = 6;
 const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -186,18 +177,13 @@ export class Desk {
     return record.facts.video ? displaySize(record.facts.video) : { width: 1920, height: 1080 };
   }
 
-  /** The operation that lists media with the video, unless it is there. */
-  listing(doc: Production, record: Pick<MediaRecord, "mediaId">, role: MediaRole, label: string): ProductionOp[] {
-    return doc.media.some((m) => m.mediaId === record.mediaId) ? [] : [{ op: "addMedia", media: { mediaId: record.mediaId, role, label: [...label].slice(0, 110).join("") } }];
-  }
-
   // -- Changing the video ----------------------------------------------------
 
   /**
    * Changes the video as one undo step. `build` is given the video as it is
    * and may be asked again when somebody changed it meanwhile.
    */
-  async edit(summary: string, build: (doc: Production) => Promise<ProductionOp[]> | ProductionOp[], options: EditOptions = {}): Promise<Production> {
+  async edit(summary: string, build: Build, options: EditOptions = {}): Promise<Production> {
     const { store } = this.deps;
     for (let attempt = 0; attempt < TRIES; attempt++) {
       if (this.signal.aborted) throw new ToolRefusal("The person stopped the work.");
@@ -210,9 +196,9 @@ export class Desk {
         continue;
       }
       const doc = state.history.current;
-      const ops = await build(doc);
+      const draft = await this.drafted(doc, build, options);
+      const { ops } = draft;
       if (ops.length === 0) return doc;
-      await this.protect(doc, ops, options);
       const runId = `${DIRECTOR_RUN_PREFIX}${randomUUID()}`;
       const at = this.deps.now();
       const begun = await store.beginRun(this.productionId, { runId }, { expectedGeneration: state.generation });
@@ -221,11 +207,8 @@ export class Desk {
       const applied = await store
         .apply(this.productionId, { id, baseRevision: doc.revision, at, by: "agent", runId, summary: summary.slice(0, 200), ops })
         .then(async (made) => {
-          // Before the change is kept: what was theirs is never forgotten to a stop in between.
-          if (made.status === "applied") {
-            await rememberTaken(this, doc, made.production, ops, id, options.released?.() ?? new Set());
-            await options.record?.(doc, made.production);
-          }
+          // Before the change is kept: whose something is is never forgotten to a stop in between.
+          if (made.status === "applied") await rememberChange(this, draft, made.production, id);
           return made;
         })
         .catch((error: unknown) => ({ status: "error" as const, error }));
@@ -249,12 +232,20 @@ export class Desk {
     throw new ToolRefusal("Nothing was changed: the video is being changed by somebody else at this moment. Try again.");
   }
 
+  /** The change on a copy, refused when its result cannot be or when it is not Claude's to make. */
+  private async drafted(doc: Production, build: Build, { asked }: EditOptions): Promise<Draft> {
+    const draft = new Draft(doc, await knownParts(this, doc));
+    await build(draft);
+    refuseConflicts(draft.doc);
+    await this.protect(draft, asked);
+    return draft;
+  }
+
   /** Refuses what `edit` would refuse, and changes nothing. */
-  async rehearse(summary: string, build: (doc: Production) => Promise<ProductionOp[]>, options: EditOptions = {}): Promise<void> {
+  async rehearse(summary: string, build: Build, options: EditOptions = {}): Promise<void> {
     const doc = await this.doc();
-    const ops = await build(doc);
+    const { ops } = await this.drafted(doc, build, options);
     if (ops.length === 0) return;
-    await this.protect(doc, ops, options);
     const runId = `${DIRECTOR_RUN_PREFIX}rehearsal`;
     const tried = applyChangeSet(doc, { id: `cs-${randomUUID()}`, baseRevision: doc.revision, at: this.deps.now(), by: "agent", runId, summary: summary.slice(0, 200), ops }, { run: { runId, scope: null } });
     if (tried.status !== "applied") throw new ToolRefusal(`Nothing was changed. ${"issues" in tried ? tried.issues.slice(0, 8).map((i) => `${i.path}: ${i.message}`).join("; ") : tried.message}.`);
@@ -281,21 +272,21 @@ export class Desk {
   }
 
   /** Refuses to change what a person made, unless `asked` is what they said. A change that moves the clips after it changes those too. */
-  private async protect(doc: Production, ops: readonly ProductionOp[], { asked, moves, theirs: allowed, back, named }: EditOptions): Promise<void> {
+  private async protect({ from: doc, ops, along, guarded, known }: Draft, asked: string | undefined): Promise<void> {
     const clips = new Map(doc.timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => [c.id, c] as const)));
     const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
     const theirs = new Set<string>();
     /** The change sets those have from the person, and how to find what carries none. */
     const made = new Set<string>();
     const standing: Array<(d: Production) => unknown> = [];
-    const [held, written] = [await theirClips(this, doc), await theirLines(this, doc)];
-    const again = allowed?.() ?? new Set<string>();
+    const [held, written] = [await theirClips(this, doc, known), await theirLines(this, doc)];
     const clipOf = (id: string, more = "") => {
       made.add(held.get(id)!);
       standing.push((d) => clipsOf(d).filter(({ clip }) => clip.id === id).map(({ clip: { provenance: _by, ...clip } }) => (void _by, clip)));
       theirs.add(`the clip "${id}"${more}`);
     };
     for (const op of ops) {
+      if (along.has(op)) continue;
       if (op.op === "removeClip" && op.ripple) {
         const track = doc.timeline.tracks.find((t) => t.clips.some((c) => c.id === op.clipId));
         const from = clips.get(op.clipId)?.start ?? 0;
@@ -309,7 +300,7 @@ export class Desk {
         theirs.add(`the marker "${op.markerId}"`);
         standing.push((d) => d.timeline.markers.find((m) => m.id === op.markerId));
       }
-      if ("clipId" in op && held.has(op.clipId) && !(moves && op.op === "moveClip") && !again.has(op.clipId)) clipOf(op.clipId);
+      if ("clipId" in op && held.has(op.clipId)) clipOf(op.clipId);
       if ((op.op === "editScriptLine" || op.op === "removeScriptLine") && written.has(op.lineId)) {
         made.add(written.get(op.lineId)!);
         standing.push((d) => (d.script?.sections ?? []).flatMap((s) => s.lines).find((l) => l.id === op.lineId)?.text);
@@ -323,21 +314,16 @@ export class Desk {
         }
       }
     }
-    for (const id of back?.() ?? []) {
-      theirs.add(`the cut that took out "${id}"`);
-      standing.push((d) => clipsOf(d).some(({ clip }) => clip.id === id));
-    }
-    for (const id of named?.() ?? []) {
-      const titleOf = (d: Production) => d.storyboard?.scenes.find((s) => s.id === id)?.title;
-      theirs.add(`the name of the part "${titleOf(doc)}"`);
-      standing.push(titleOf);
+    for (const { what, of } of guarded) {
+      theirs.add(what);
+      standing.push(of);
     }
     if (theirs.size === 0) return;
     const when = asked ? await this.saidAt(asked) : null;
     if (when !== null && (await this.changedAt(made, standing)) <= when) return;
     if (when !== null) throw new ToolRefusal("Nothing was changed: the person said that before they changed this themselves, so it is not about what they made since. Leave theirs, or ask them.");
     throw new ToolRefusal(
-      `Nothing was changed: the person made ${[...theirs].slice(0, 6).join(", ")} themselves. Leave it as it is and work around it. Only if they asked for this change, send they_asked with their own words.`
+      `Nothing was changed: the person made or changed ${[...theirs].slice(0, 6).join(", ")} themselves. Leave it as it is and work around it; the other clips of a part they changed are edited with edit_timeline. Only if they asked for this change, send they_asked with their own words.`
     );
   }
 

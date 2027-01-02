@@ -1,843 +1,506 @@
 /**
- * A person and Claude cutting the same part (#622): whatever the person did in
- * the Studio, the part can be laid again and its narration recorded, their
- * change stays on the thing they made it on, and what could not stay is told.
- * No FFmpeg, no model, no network, and no voice but a stand-in's.
+ * A person and Claude cutting the same video (#622). A part nobody else
+ * changed is Claude's to lay again. Once a person changed something in it, it
+ * is what its clips are: it is not laid again unless they ask, Claude edits
+ * its clips around theirs, and the video's own voice is laid in place, with
+ * everything at the words it was at. No FFmpeg, no model, no network, and no
+ * voice but a stand-in's.
  */
-import { readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { ToolRefusal } from "@/lib/claude-session/read";
 import { creativeLibraryOf } from "@/lib/video/assistant/looks";
 import { clipsOf } from "@/lib/video/director/describe";
-import { ToolRefusal } from "@/lib/claude-session/read";
-import { sinceLaid, theirClips } from "@/lib/video/director/remember";
+import { partState } from "@/lib/video/director/remember";
+import { captionTexts } from "@/lib/video/production/caption-source";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { planMove, planRemove, planReorder, planSplit, planTrim } from "@/lib/video/studio/edits";
 import { planFreeze } from "@/lib/video/studio/hold-edits";
 import { planLook } from "@/lib/video/studio/picture-edits";
-import type { MediaView } from "@/lib/video/studio/types";
-import type { Clip, Production } from "@/types/production";
-import { directorWorkspace, ID, PAID_VOICE, type DirectorWorkspace } from "./helpers/director-fixtures";
+import { beatsOf, end, Hands, LINES, numbers, ONE, part, quieter, silent, THREE, title, TWO, type Cut } from "./helpers/director-hands";
+import { ID, PAID_VOICE } from "./helpers/director-fixtures";
 
-let ws: DirectorWorkspace;
-afterEach(async () => ws?.dispose());
+let k: Hands;
+afterEach(async () => k?.ws.dispose());
 
-const ONE = "One two three four five six seven eight nine ten eleven twelve.";
-const TWO = "Alpha beta gamma delta epsilon zeta eta theta.";
-type Cut = Clip & { track: string };
-
-/** A video whose own voice speaks at another pace than the draft's. */
-async function begin(rate = 1.15) {
-  ws = await directorWorkspace({ voices: true });
-  await ws.create({ voice: { ...PAID_VOICE, defaultDirection: { rate } } });
-  await ws.begin({ task: "help" });
-  return { call: ws.tools().call, film: ws.film.slice(0, 8) };
-}
-const part = (film: string, id: string, more: object = {}) => ({
-  part: { id, title: id, beats: [{ say: ONE, pictures: [{ film, from: 0, sound: "silent" }] }, { say: TWO, pictures: [{ film, from: 8, sound: "silent" }] }], ...more },
-});
-const clips = async (): Promise<Cut[]> => (await ws.doc()).timeline.tracks.flatMap((t) => (t.clips as Clip[]).map((c) => ({ ...c, track: t.id })));
-const clip = async (id: string) => (await clips()).find((c) => c.id === id);
-const voices = async () => (await clips()).filter((c) => c.track === "t-narration").sort((a, b) => a.start - b.start);
-const end = (c: { start: number; duration: number }) => c.start + c.duration;
-async function byHand(...ops: unknown[]) {
-  const loaded = await ws.store.load(ID);
-  if (loaded.status !== "ok") throw new Error(loaded.status);
-  return ws.store.apply(ID, { id: `hand-${Math.random().toString(36).slice(2)}`, baseRevision: loaded.state.history.current.revision, at: new Date().toISOString(), by: "user", summary: "By hand", ops: ops as ProductionOp[] });
-}
-async function hand(...ops: unknown[]) {
-  const made = await byHand(...ops);
-  if (made.status !== "applied") throw new Error(JSON.stringify(made));
-}
-/** An edit as the Studio makes it. */
-const studio = async (plan: (doc: Production) => { ops: ProductionOp[] } | null) => {
-  const made = plan(await ws.doc());
-  if (!made) throw new Error("the Studio offers no such edit");
-  await hand(...made.ops);
+const begin = async (options?: Parameters<typeof Hands.begin>[0]) => (k = await Hands.begin(options));
+const own = async () => {
+  for (const { source } of await k.voices()) expect((await k.ws.files.readVoice(ID, source.mediaId)) as object).toMatchObject({ voiceId: PAID_VOICE.voiceId });
 };
-const say = (text: string) => ws.files.update(ID, (r) => void r.messages.push({ id: `m${r.messages.length}`, from: "person", text, at: new Date().toISOString() }));
-const later = () => new Promise((resolve) => setTimeout(resolve, 5));
-const quieter = (id: string, value = -9) => ({ op: "setClipKeyframes", clipId: id, property: "gainDb", keyframes: [{ frame: 0, value }] });
-const title = (id: string, start: number, duration: number) => ({ op: "insertClip", trackId: "t-titles", clip: { id, kind: "graphics", start, duration, layer: "front", capability: { id: "title.card", version: "1.0.0", params: { title: "Mine" } } } });
-const longer = (film: string) => ({ part: "open", set: [{ beat: 1, to: { say: `${ONE} Thirteen fourteen.`, pictures: [{ film, from: 0, sound: "silent" }] } }] });
-
-describe("what a person cut in the Studio", () => {
-  it("lays a caption they split or trimmed whole again, says so, and leaves the next one alone", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const caption = (await clip("open-c1"))!;
-    await studio((d) => planSplit(d, "open-c1", caption.start + 40));
-    const half = (await clips()).find((c) => c.track === "t-captions" && c.start === caption.start + 40)!.id;
-    const told = await call("record_final_voice", {});
-    expect(told).not.toContain("Nothing was changed");
-    expect(told).toMatch(new RegExp(`${half}.*is gone because what it was cut from is laid anew and whole.*tell them`));
-    const captions = () => clips().then((all) => all.filter((c) => c.track === "t-captions").sort((a, b) => a.start - b.start));
-    expect((await captions()).map((c) => c.id)).toEqual(["open-c1", "open-c2"]);
-
-    const cut = (await clip("open-c1"))!.start + 15;
-    await studio((d) => planTrim(d, "open-c1", "in", cut));
-    await call("revise_part", longer(film));
-    expect((await captions()).map((c) => c.id)).toContain("open-c2");
-    expect(await captions()).toHaveLength(2);
+/** Pictures in order, with where the film they show begins. */
+const pictures = async () => ((await k.clips()).filter((c) => c.kind === "video") as Array<Cut & { kind: "video" }>).sort((a, b) => a.start - b.start).map((c) => ({ id: c.id, start: c.start, end: end(c), from: c.source.inUs }));
+const freeze = (id: string, at: number, media: Awaited<ReturnType<Hands["heardFilm"]>>) =>
+  k.studio((d) => {
+    const made = planFreeze(d, id, at, media);
+    return made.ok ? made.edit : null;
   });
 
-  it("keeps a picture they split, with what they put between, when the voice has another length", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const shot = (await clip("open-p2"))!;
-    await hand({ op: "splitClip", clipId: "open-p2", atFrame: shot.start + 30, newClipId: "rest" }, { op: "trimClip", clipId: "rest", edge: "in", toFrame: shot.start + 45 }, { op: "insertClip", trackId: shot.track, clip: { id: "held", kind: "still", mediaId: (shot as unknown as { source: { mediaId: string } }).source.mediaId, frameUs: 8_000_000, start: shot.start + 30, duration: 15, sceneId: "open" } });
-    for (const again of [() => call("record_final_voice", {}), () => call("revise_part", longer(film)), () => call("write_part", part(film, "open"))]) {
-      expect(await again()).not.toContain("Nothing was changed");
-      const [first, held, rest] = [(await clip("open-p2"))!, (await clip("held"))!, (await clip("rest"))!];
-      const [, line] = await voices();
-      expect(first).toMatchObject({ start: line.start, duration: 30 });
-      expect(held).toMatchObject({ start: end(first), duration: 15 });
-      expect(rest.start).toBe(end(held));
-      // To the end of the part, as the picture was.
-      const { storyboard } = await ws.doc();
-      expect(storyboard!.scenes).toHaveLength(1);
-      expect(end(rest)).toBe(Math.max(...(await clips()).filter((c) => c.sceneId === "open").map(end)));
-    }
+describe("a part a person changed", () => {
+  const changes: Array<[string, () => Promise<unknown>]> = [
+    ["took something out of", () => k.hand({ op: "removeClip", clipId: "open-c1", ripple: false })],
+    ["moved a line in", async () => k.hand({ op: "moveClip", clipId: "open-v2-1", start: (await k.clip("open-v2-1"))!.start + 3 })],
+    ["set a level in", () => k.hand(quieter("open-v1-1"))],
+    ["worded a line of", async () => k.hand({ op: "editScriptLine", lineId: (await k.lines())[0].id, text: "Words of their own." })],
+    ["laid a title over", () => k.hand(title("mine", 20, 40))],
+    ["put a transition on a shot of", () =>
+      k.studio((d) => {
+        const look = [...creativeLibraryOf([]).looks.values()].find((l) => l.recipe.kind === "transition")!;
+        const made = planLook(d, clipsOf(d).find(({ clip }) => clip.id === "open-p2")!.clip, look, "their-look");
+        return made.ok ? made.edit : null;
+      })],
+  ];
+  it.each(changes)("is not laid again once they %s it, until they ask for that", async (_, change) => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    await k.call("write_part", part(k.film, "two"));
+    await change();
+    const before = await k.doc();
+    const fresh = part(k.film, "open", { beats: beatsOf(k.film, [THREE]) });
+    expect(await k.call("write_part", fresh)).toContain("the person made or changed");
+    expect(await k.call("revise_part", { part: "open", title: "Again" })).toContain("is not laid again");
+    expect(await k.doc()).toEqual(before);
+    expect(await k.call("read_video", { part: "open" })).toContain("it is what its clips are");
+    // The other part is Claude's as before.
+    expect(await k.call("revise_part", { part: "two", title: "Again" })).toContain('"two" is at');
+
+    const ask = "Please write the opening anew.";
+    await k.say(ask);
+    expect(await k.call("write_part", { ...fresh, they_asked: ask })).toContain('"open" is at 0.00');
+    expect((await k.voices()).filter((v) => v.sceneId === "open")).toHaveLength(1);
+    // The same words do not reach over what they do after.
+    await k.hand(quieter((await k.voices())[0].id, -4));
+    expect(await k.call("write_part", { ...fresh, they_asked: ask })).toContain("said that before they changed this");
   });
 
-  it("follows the cut with the end they did not touch", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await hand({ op: "trimClip", clipId: "open-p1", edge: "in", toFrame: 10 });
-    await call("revise_part", longer(film));
-    const [first, second] = [(await clip("open-p1"))!, (await clip("open-p2"))!];
-    expect(first.start).toBe(10);
-    expect(end(first)).toBe(second.start);
+  it("is Claude's while all of it only moved along", async () => {
+    await begin();
+    const media = await k.heardFilm();
+    const talk = (id: string, from = 0) => ({ part: { id, title: id, beats: [{ film: k.film, from: 2, to: 6, sound: 0 }, { say: ONE, pictures: [silent(k.film, from)] }] } });
+    for (const id of ["one", "two", "three"]) await k.call("write_part", talk(id));
+    const starts = await k.slots();
+    await freeze("one-p1", 40, media);
+    expect((await k.clip("three-p2"))!.provenance.by).toBe("user");
+    expect((await k.slots()).get("three")!.start).toBe(starts.get("three")!.start + 90);
+    expect((await k.theirs()).filter((id) => !id.startsWith("one-"))).toEqual([]);
+    expect(await k.call("write_part", talk("three", 12))).toContain('"three" is at');
+    expect(await k.clip("three-p2")).toMatchObject({ source: { inUs: 12_000_000 } });
+    expect(await k.edit([{ op: "trimClip", clipId: "two-p2", edge: "out", toFrame: end((await k.clip("two-p2"))!) - 5 }])).toContain("Done");
+    // An adjustment of Claude's own in a part they move later makes none of it theirs.
+    await freeze("one-p1", 20, media);
+    expect((await k.theirs()).filter((id) => !id.startsWith("one-"))).toEqual([]);
+    expect(await k.call("revise_part", { part: "two", title: "New" })).toContain("what you had changed in its clips with edit_timeline is undone");
   });
 
-  it("takes along what they laid over a line, and fits what they put in a gap", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const [, line] = await voices();
-    const shot = (await clip("open-p2"))!;
-    await hand(title("theirs", line.start + 6, 40));
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 30 });
-    await hand({ op: "insertClip", trackId: shot.track, clip: { id: "fill", kind: "still", mediaId: (shot as unknown as { source: { mediaId: string } }).source.mediaId, frameUs: 0, start: shot.start + 30, duration: 20 } });
-    for (const again of [() => call("revise_part", longer(film)), () => call("record_final_voice", {})]) {
-      expect(await again()).not.toContain("Nothing was changed");
-      const [, now] = await voices();
-      expect(await clip("theirs")).toMatchObject({ start: now.start + 6, duration: 40, provenance: { by: "user" } });
-      expect(await clip("fill")).toMatchObject({ start: end((await clip("open-p2"))!), duration: 20 });
-    }
-  });
-});
-
-describe("whose a change is", () => {
-  it("still is the person's after Claude changed the same clip for them", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const [, line] = await voices();
-    const shot = (await clip("open-p2"))!;
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 30 }, quieter(line.id));
-    await later();
-    await say("Let it begin a little later, please.");
-    const change = { why: "Later", ops: [{ op: "trimClip", clipId: "open-p2", edge: "in", toFrame: shot.start + 5 }] };
-    expect(await call("edit_timeline", { ...change, they_asked: "Let it begin a little later, please." })).not.toContain("Nothing was changed");
-    expect((await clip("open-p2"))!.provenance.by).toBe("agent");
-    // The same words go on holding for what was asked, and no more than that is allowed without any.
-    expect(await call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: "open-p2", ripple: false }] })).toContain("the person made");
-    for (const again of [() => call("revise_part", longer(film)), () => call("write_part", part(film, "open"))]) {
-      expect(await again()).toMatch(/keeps what the person changed of it.*open-p2/);
-      const [, now] = await voices();
-      expect(await clip("open-p2")).toMatchObject({ start: now.start + 5, duration: 25 });
-    }
+  it("is Claude's again when they take their change back", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    await k.hand({ op: "removeClip", clipId: "open-c1", ripple: false });
+    expect(await k.call("revise_part", { part: "open", title: "Again" })).toContain("is not laid again");
+    await k.back("undo");
+    k.restart();
+    expect(await k.call("revise_part", { part: "open", title: "Again" })).toContain('"open" is at');
   });
 
-  it("is settled by what they said after they did it, also for what they took out and wrote", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await hand({ op: "removeClip", clipId: "open-c1", ripple: false });
-    await later();
-    const ask = "Bring the first caption back, please.";
-    await say(ask);
-    const back = { ...part(film, "open"), replace: ["open-c1"], they_asked: ask };
-    expect(await call("write_part", back)).not.toContain("Nothing was changed");
-    expect(await clip("open-c1")).toBeDefined();
-    await later();
-    await hand({ op: "removeClip", clipId: "open-c1", ripple: false });
-    expect(await call("write_part", back)).toContain("said that before they changed this");
-    expect(await clip("open-c1")).toBeUndefined();
+  it("is what they went back to", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    await k.call("revise_part", { part: "open", set: [{ beat: 2, to: { say: TWO, pictures: [silent(k.film, 20)] } }] });
+    await k.back("undo");
+    expect(await k.call("read_video", { part: "open" })).toContain('"from":8');
+    await k.call("revise_part", { part: "open", title: "Again" });
+    expect(await k.clip("open-p2")).toMatchObject({ source: { inUs: 8_000_000 } });
+  });
 
-    const [first] = (await ws.doc()).script!.sections[0].lines;
-    await later();
-    await hand({ op: "editScriptLine", lineId: first.id, text: "Words of their own." });
-    expect(await call("edit_timeline", { why: "Mine", ops: [{ op: "editScriptLine", lineId: first.id, text: "Words of mine." }], they_asked: ask })).toContain("said that before they changed this");
+  it("keeps the name they gave it, and is not taken out of the video with it", async () => {
+    await begin();
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    await k.hand({ op: "editScene", sceneId: "two", patch: { title: "Theirs" } });
+    expect(await k.call("revise_part", { part: "two", title: "Mine" })).toContain('keeps the title the person gave it, "Theirs"');
+    expect(await k.call("revise_part", { part: "two", title: "Mine too" })).toContain("keeps the title");
+    expect((await k.doc()).storyboard!.scenes[1].title).toBe("Theirs");
+    expect(await k.call("arrange_parts", { parts: ["open"] })).toContain('the name of the part "Theirs"');
+    expect((await k.doc()).storyboard!.scenes).toHaveLength(2);
+  });
+
+  it("is not laid over what they did while it was prepared", async () => {
+    await begin({ voices: false });
+    await k.call("write_part", part(k.film, "open"));
+    const { library } = k.ws.options;
+    let meanwhile: (() => Promise<void>) | null = () => k.hand({ op: "removeClip", clipId: "open-c1", ripple: false });
+    k.ws.options.library = async (id) => {
+      const now = meanwhile;
+      meanwhile = null;
+      await now?.();
+      return library(id);
+    };
+    k.restart();
+    expect(await k.call("revise_part", { part: "open", title: "Again" })).toContain("was changed by somebody else while you wrote it");
+    expect(await k.clip("open-c1")).toBeUndefined();
   });
 });
 
-describe("what Claude changed for them once", () => {
-  const TITLE = "Shorten my title, please.";
-  const trim = { why: "Shorter", ops: [{ op: "trimClip", clipId: "mine", edge: "out", toFrame: 60 }] };
+describe("whose a clip is", () => {
+  const ASK = "Shorten mine, please.";
+  const out = (id: string) => k.edit([{ op: "removeClip", clipId: id, ripple: false }]);
 
-  it("stays theirs outside any part, through an undo, a move and a cut in two", async () => {
-    const { call } = await begin();
-    await hand(title("mine", 0, 90));
-    await later();
-    await say(TITLE);
-    expect(await call("edit_timeline", trim)).toContain("the person made");
-    expect(await call("edit_timeline", { ...trim, they_asked: TITLE })).toContain("Done");
-    expect((await clip("mine"))!.provenance.by).toBe("agent");
-    const out = (id: string) => call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: id, ripple: false }] });
+  it("stays the person's after Claude changed it for them, through an undo, a cut in two and a stop", async () => {
+    await begin();
+    await k.hand(title("mine", 0, 90));
+    await k.say(ASK);
+    const trim = [{ op: "trimClip", clipId: "mine", edge: "out", toFrame: 60 }];
+    expect(await k.edit(trim)).toContain("the person made");
+    expect(await k.edit(trim, ASK)).toContain("Done");
+    expect((await k.clip("mine"))!.provenance.by).toBe("agent");
     expect(await out("mine")).toContain("the person made");
-    // Each change more that they asked for, a cut in two among them, leaves all of it theirs.
-    expect(await call("edit_timeline", { why: "In two", ops: [{ op: "splitClip", clipId: "mine", atFrame: 30, newClipId: "mine-b" }, { op: "moveClip", clipId: "mine-b", start: 200 }], they_asked: TITLE })).toContain("Done");
+    expect(await k.edit([{ op: "splitClip", clipId: "mine", atFrame: 30, newClipId: "mine-b" }, { op: "moveClip", clipId: "mine-b", start: 200 }], ASK)).toContain("Done");
+    k.restart();
     for (const id of ["mine", "mine-b"]) expect(await out(id)).toContain("the person made");
-    const loaded = await ws.store.load(ID);
-    if (loaded.status !== "ok") throw new Error(loaded.status);
-    await ws.store.undo(ID, { changeSetId: "undo-1", at: new Date().toISOString() }, { expectedGeneration: loaded.state.generation });
-    expect(await clip("mine-b")).toBeUndefined();
+    await k.back("undo");
+    expect(await k.clip("mine-b")).toBeUndefined();
     expect(await out("mine")).toContain("the person made");
-    // What is Claude's own is not taken for theirs.
-    await call("edit_timeline", { why: "A title", ops: [title("its-own", 300, 30)] });
+    expect(await k.edit([title("its-own", 300, 30)])).toContain("Done");
     expect(await out("its-own")).toContain("Done");
   });
 
-  it("stays theirs in a part when it was cut in two", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const shot = (await clip("open-p2"))!;
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 40 });
-    await later();
-    await say("Cut that picture in two.");
-    expect(await call("edit_timeline", { why: "In two", ops: [{ op: "splitClip", clipId: "open-p2", atFrame: shot.start + 20, newClipId: "half" }], they_asked: "Cut that picture in two." })).toContain("Done");
-    for (const id of ["open-p2", "half"]) expect(await call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: id, ripple: false }] })).toContain("the person made");
-    expect(await call("revise_part", longer(film))).not.toContain("Nothing was changed");
-    expect(await clip("half")).toBeDefined();
-  });
-
-  it("stays theirs when it is a line, changed by itself or with its part", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const lines = async () => (await ws.doc()).script!.sections[0].lines;
-    await hand({ op: "editScriptLine", lineId: (await lines())[0].id, text: "Words of their own." });
-    await later();
-    const ask = "Add a word to my line.";
-    await say(ask);
-    const write = async (text: string, they_asked?: string) => call("edit_timeline", { why: "The line", ops: [{ op: "editScriptLine", lineId: (await lines())[0].id, text }], ...(they_asked ? { they_asked } : {}) });
-    expect(await write("Good words of their own.", ask)).toContain("Done");
-    expect(await write("Words of mine.")).toContain("the person made");
-    const whole = (say: string, they_asked?: string) => call("write_part", { ...part(film, "open", { beats: [{ say, pictures: [{ film, from: 0, sound: "silent" }] }, { say: TWO, pictures: [{ film, from: 8, sound: "silent" }] }] }), ...(they_asked ? { they_asked } : {}) });
-    expect(await whole("Some good words of their own.", ask)).not.toContain("Nothing was changed");
-    expect((await lines())[0].text).toBe("Some good words of their own.");
-    expect(await whole("Words of mine.")).toContain("the person made");
-    expect((await lines())[0].text).toBe("Some good words of their own.");
-  });
-});
-
-describe("what Claude changed for them once, when the video is laid again", () => {
-  const ASK = "Change mine a little, please.";
-  const change = (...ops: unknown[]) => ({ why: "As asked", ops, they_asked: ASK });
-  const out = (id: string) => ws.tools().call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: id, ripple: false }] });
-  const asks = async () => {
-    await later();
-    await say(ASK);
-  };
-
-  it("gives way where there is less room, and never stops the video's own voice", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const shot = (await clip("open-p2"))!;
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 30 });
-    await hand({ op: "insertClip", trackId: shot.track, clip: { id: "fill", kind: "still", mediaId: (shot as unknown as { source: { mediaId: string } }).source.mediaId, frameUs: 0, start: shot.start + 30, duration: shot.duration - 30 } }, title("mine", 0, end(shot)));
-    await asks();
-    expect(await call("edit_timeline", change({ op: "trimClip", clipId: "fill", edge: "in", toFrame: shot.start + 32 }, { op: "trimClip", clipId: "mine", edge: "out", toFrame: end(shot) - 2 }))).toContain("Done");
-    for (const again of [() => call("record_final_voice", {}), () => call("revise_part", longer(film)), () => call("write_part", part(film, "two")), () => call("arrange_parts", { parts: ["two", "open"] })]) {
-      expect(await again()).not.toContain("Nothing was changed");
-      for (const id of ["fill", "mine"]) expect(await out(id), id).toContain("the person made");
-    }
-  });
-
-  it("stays theirs in another part, after a stop in between, and when it is put there anew", async () => {
-    const { call, film } = await begin();
-    for (const id of ["open", "two"]) await call("write_part", part(film, id));
-    await hand(title("mine", 10, 60));
-    await asks();
-    // The change is kept, and the server stops before anything else is.
-    await ws.tools().desk.edit("As asked", () => [{ op: "setClipScene", clipId: "mine", sceneId: "two" }] as ProductionOp[], { asked: ASK });
-    ws.restart();
-    expect(await out("mine")).toContain("the person made");
-    await ws.tools().call("write_part", part(film, "two"));
-    expect(await clip("mine")).toBeDefined();
-    const { track, provenance: _own, ...mine } = (await clip("mine"))!;
-    void _own;
-    expect(await ws.tools().call("edit_timeline", change({ op: "removeClip", clipId: "mine", ripple: false }, { op: "insertClip", trackId: track, clip: mine }))).toContain("Done");
-    expect(await out("mine")).toContain("the person made");
-    expect(await ws.tools().call("read_video", { part: "two" })).toMatch(/mine: title\.card.*made by the person/);
-  });
-
-  it("keeps a line of theirs theirs when it is worded anew beside a new one", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    const lines = async () => (await ws.doc()).script!.sections[0].lines.map((l) => l.text);
-    await hand({ op: "editScriptLine", lineId: (await ws.doc()).script!.sections[0].lines[0].id, text: "The signal was theirs." });
-    await asks();
-    const write = (texts: string[], asked = {}) => call("write_part", { part: { id: "open", title: "open", beats: texts.map((text, i) => ({ say: text, pictures: [{ film, from: i * 4, sound: "silent" }] })) }, ...asked });
-    await write(["Nobody knew.", "The good signal was theirs.", TWO], { they_asked: ASK });
-    expect(await lines()).toEqual(["Nobody knew.", "The good signal was theirs.", TWO]);
-    expect(await write(["Nobody knew.", "It was mine.", TWO])).toContain('the line "The good signal was theirs."');
-    // The new line beside it is Claude's own.
-    expect(await write(["Everybody knew.", "The good signal was theirs.", TWO])).not.toContain("Nothing was changed");
-  });
-});
-
-describe("who did it last", () => {
-  it("is the person where they took out again what Claude had once taken out and laid again", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await call("edit_timeline", { why: "Out", ops: [{ op: "removeClip", clipId: "open-c1", ripple: false }] });
-    await call("write_part", part(film, "open"));
-    expect(await clip("open-c1")).toBeDefined();
-    await hand({ op: "removeClip", clipId: "open-c1", ripple: false });
-    expect(await call("write_part", part(film, "open"))).toContain("taken out on the timeline by the person and stays out");
-    expect(await clip("open-c1")).toBeUndefined();
-  });
-
-  it("is the person for the name of a part, also once Claude has used it", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await hand({ op: "editScene", sceneId: "open", patch: { title: "Theirs" } });
-    const named = async (title: string) => {
-      await call("write_part", part(film, "open", { title }));
-      return (await ws.doc()).storyboard!.scenes[0].title;
-    };
-    expect(await named("Theirs")).toBe("Theirs");
-    expect(await named("Mine")).toBe("Theirs");
-  });
-});
-
-describe("the video's name", () => {
-  const name = (to: string, they_asked?: string) => ws.tools().call("edit_timeline", { why: "Its name", ops: [{ op: "renameProduction", name: to }], ...(they_asked ? { they_asked } : {}) });
-
-  it("is the person's when they gave it one, and Claude's to better when it was only made from what they asked", async () => {
+  it("stays theirs in a part, laid there anew, moved along, or with a new voice under it", async () => {
     await begin();
-    expect(await name("Mine")).toContain("the video's name");
-    await say("Call it something shorter.");
-    expect(await name("Mine", "Call it something shorter.")).toContain("Done");
-    expect(await name("Mine again")).toContain("Done");
-    await later();
-    await hand({ op: "renameProduction", name: "Theirs" });
-    expect(await name("Mine")).toContain("the video's name");
-    expect(await name("Mine", "Call it something shorter.")).toContain("said that before they changed this");
-    await ws.dispose();
-    ws = await directorWorkspace();
-    await ws.create({ name: "Make a short video about the signal…" });
-    await ws.begin();
-    expect(await name("The signal at dawn")).toContain("Done");
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    await k.hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: (await k.clip("open-p2"))!.start + 40 }, quieter("open-v2-1"));
+    await k.say(ASK);
+    const { track, provenance: _own, ...mine } = (await k.clip("open-p2"))!;
+    void _own;
+    expect(await k.edit([{ op: "removeClip", clipId: "open-p2", ripple: false }, { op: "insertClip", trackId: track, clip: mine }], ASK)).toContain("Done");
+    await k.call("record_final_voice");
+    await k.call("arrange_parts", { parts: ["two", "open"] });
+    expect(await k.theirs()).toEqual(["open-p2", "open-v2-1"]);
+    for (const id of ["open-p2", "open-v2-1"]) expect(await out(id)).toContain("the person made");
+    expect(await k.call("read_video", { part: "open" })).toMatch(/open-p2: video.*made by the person/);
+  });
+
+  it("is settled by what they said after they did it, and an undo of Claude's change is a later decision", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    await k.hand(title("mine", 0, 90));
+    await k.say(ASK);
+    const shorter = [{ op: "trimClip", clipId: "mine", edge: "out", toFrame: 60 }];
+    expect(await k.edit(shorter, ASK)).toContain("Done");
+    await k.back("undo");
+    expect(await k.edit(shorter, ASK)).toContain("said that before they changed this themselves");
+    await k.say(ASK);
+    expect(await k.edit(shorter, ASK)).toContain("Done");
+  });
+
+  it("covers what would move with a removal, their markers, and the clips of a part left out", async () => {
+    await begin();
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    await k.hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: end((await k.clip("open-p2"))!) - 3 }, { op: "addMarker", marker: { id: "mine", fromFrame: 10, toFrame: 20, note: "Look here", kind: "note" } });
+    expect(await k.edit([{ op: "removeClip", clipId: "open-p1", ripple: true }])).toContain("which would move");
+    expect(await k.edit([{ op: "removeMarker", markerId: "mine" }])).toContain("the marker");
+    expect(await k.call("arrange_parts", { parts: ["two"] })).toContain('the clip "open-p2"');
   });
 });
 
-describe("the same thing twice in a part", () => {
-  it("keeps their change on the one they made it on", async () => {
-    const { call, film } = await begin();
-    const shown = { film, from: 8, sound: "silent" };
-    await call("write_part", part(film, "open"));
-    const shot = (await clip("open-p2"))!;
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: shot.start + 30 });
-    // The same picture comes earlier too now.
-    await call("revise_part", { part: "open", add: [{ after: 0, beat: { say: "Nobody knew yet.", pictures: [shown] } }] });
-    const [first, , third] = await voices();
-    const seen = (await clips()).filter((c) => c.kind === "video" && c.source.inUs === 8_000_000).sort((a, b) => a.start - b.start);
-    expect(seen.map((c) => [c.start, c.duration === 30, c.provenance.by])).toEqual([[first.start, false, "agent"], [third.start, true, "user"]]);
+describe("a line", () => {
+  it("is said in other words where it is, with everything after it, in a part they changed", async () => {
+    await begin();
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    const [first] = await k.lines();
+    expect(await k.edit([{ op: "sayLine", lineId: first.id, say: THREE }])).toContain("revise_part");
+    await k.hand({ op: "trimClip", clipId: "open-p2", edge: "in", toFrame: (await k.clip("open-p2"))!.start + 10 });
+    const before = await k.places();
+    expect(await k.edit([{ op: "editScriptLine", lineId: first.id, text: THREE }])).toContain("use sayLine");
+    expect(await k.edit([{ op: "sayLine", lineId: first.id, say: THREE }])).toContain("Done");
+    expect((await k.lines())[0].text).toBe(THREE);
+    expect((await k.heard()).join(" ")).toBe([THREE, TWO, ONE, TWO].join(" "));
+    const after = await k.places();
+    const by = after.get("open-v2-1")![0] - before.get("open-v2-1")![0];
+    expect(by).toBeLessThan(0);
+    // Captions are the new words; the second line and the next part moved as one.
+    expect(JSON.stringify(await k.clip("open-c1"))).toContain("indigo");
+    for (const id of ["open-p2", "open-c2", "two-p1", "two-v2-1"]) expect(after.get(id), id).toEqual([before.get(id)![0] + by, before.get(id)![1]]);
+    expect(await k.call("revise_part", { part: "two", title: "Still mine" })).toContain('"two" is at');
   });
 
-  it("keeps a level on a line that is still said when one with the same words goes", async () => {
-    const { call, film } = await begin();
-    const [a, b] = [{ film, from: 0, sound: "silent" }, { film, from: 8, sound: "silent" }];
-    await call("write_part", { part: { id: "open", title: "open", beats: [{ say: TWO, pictures: [a] }, { say: ONE, pictures: [a] }, { say: TWO, pictures: [b] }] } });
-    await hand(quieter((await voices())[2].id));
-    await call("write_part", { part: { id: "open", title: "open", beats: [{ say: ONE, pictures: [a] }, { say: TWO, pictures: [b] }] } });
-    const now = await voices();
-    expect(now).toHaveLength(2);
-    expect(now[1]).toMatchObject({ gainDb: [{ value: -9 }], provenance: { by: "user" } });
+  it("is the person's when they worded it, cut its voice or wrote its caption", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    const [first, second] = await k.lines();
+    const params = structuredClone(((await k.clip("open-c2")) as unknown as { capability: { params: { cues: Array<{ text: string }> } } }).capability.params);
+    params.cues[0].text = "ALPHA";
+    await k.hand({ op: "editScriptLine", lineId: first.id, text: "Words of their own." }, { op: "setGraphicParams", clipId: "open-c2", params });
+    expect(await k.edit([{ op: "sayLine", lineId: first.id, say: "Words of mine." }])).toContain('the line "Words of their own."');
+    expect(await k.edit([{ op: "sayLine", lineId: second.id, say: "Words of mine." }])).toContain('the clip "open-c2"');
+    const ask = "Word both of them better.";
+    await k.say(ask);
+    expect(await k.edit([{ op: "sayLine", lineId: first.id, say: "Good words of their own." }], ask)).toContain("Done");
+    expect(await k.edit([{ op: "sayLine", lineId: first.id, say: "Words of mine." }])).toContain('the line "Good words of their own."');
+  });
+
+  it("is new where it is put, with room made for it, and can go again", async () => {
+    await begin();
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    await k.hand({ op: "removeClip", clipId: "open-c1", ripple: false });
+    const at = (await k.clip("open-p2"))!.start;
+    const before = await k.places();
+    const told = await k.edit([{ op: "newLine", part: "open", at, say: "Nobody knew yet.", room: true }]);
+    expect(told).toContain('"Nobody knew yet." is ');
+    expect(told).toContain("nothing is seen at");
+    expect((await k.heard()).join(" ")).toBe([ONE, "Nobody knew yet.", TWO, ONE, TWO].join(" "));
+    expect((await k.lines()).map((l) => l.text).slice(0, 3)).toEqual([ONE, "Nobody knew yet.", TWO]);
+    const by = (await k.places()).get("two-p1")![0] - before.get("two-p1")![0];
+    const id = (await k.lines())[1].id;
+    expect(await k.edit([{ op: "removeLine", lineId: id }, { op: "shift", from: at + by, by: -by }])).toContain("Done");
+    expect(await k.places()).toEqual(before);
+    expect((await k.lines()).map((l) => l.text)).toEqual([ONE, TWO, ONE, TWO]);
+    // Over another line it has no place, and that is said with where.
+    expect(await k.edit([{ op: "newLine", part: "open", at: 20, say: "Nobody knew yet." }])).toMatch(/would lie over each other on t-narration at 0\.67/);
   });
 });
 
-describe("sound that reaches over a cut", () => {
-  it("does not open a hole before a new part, nor cut words", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "one", { sounds: [{ film, from: 1, at: { beat: 2 }, seconds: 1 }] }));
-    await call("write_part", part(film, "two"));
-    const from = (await clip("two-p1"))!.start;
-    await hand({ op: "trimClip", clipId: "one-s1", edge: "out", toFrame: from + 60 });
-    await call("write_part", { ...part(film, "mid"), after: "one" });
-    expect((await clip("mid-p1"))!.start).toBe(from);
-    expect((await clip("two-p1"))!.start).toBe(Math.max(...(await clips()).filter((c) => c.sceneId === "mid" && c.kind === "video").map(end)));
-  });
-
-  it("stays under the part before when parts are put in order, and is cut where there is none", async () => {
-    const { call, film } = await begin();
-    for (const id of ["one", "two", "three"]) await call("write_part", part(film, id, id === "two" ? { sounds: [{ film, from: 1, at: { beat: 1 }, seconds: 2 }] } : {}));
-    const from = (await clip("two-p1"))!.start;
-    await hand({ op: "moveClip", clipId: "two-s1", start: from - 30 });
-    await call("arrange_parts", { parts: ["one", "two"] });
-    expect(await clip("two-p1")).toMatchObject({ start: from });
-    expect(await clip("two-s1")).toMatchObject({ start: from - 30, duration: 60 });
-    expect(await call("arrange_parts", { parts: ["two", "one"] })).not.toContain("Nothing was changed");
-    expect(await clip("two-s1")).toMatchObject({ start: 0, duration: 30, provenance: { by: "user" } });
-    expect(await clip("two-p1")).toMatchObject({ start: 0 });
+describe("steps together", () => {
+  it("are judged by what comes out, and named when it cannot be", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    const [a, b] = [(await k.clip("open-p1"))!, (await k.clip("open-p2"))!];
+    await k.hand(title("mine", a.start, 30));
+    const before = await k.doc();
+    expect(await k.edit([{ op: "moveClip", clipId: "open-p2", start: 0 }])).toMatch(/"open-p[12]" and "open-p[12]" would lie over each other on t-images/);
+    expect(await k.edit([{ op: "moveClips", clipIds: ["open-p1"], by: -10 }])).toContain("before the video does");
+    expect(await k.doc()).toEqual(before);
+    // The same place taken and freed in one step, in whichever order.
+    expect(await k.edit([{ op: "moveClip", clipId: "open-p2", start: 0 }, { op: "moveClip", clipId: "open-p1", start: b.duration }])).toContain("Done");
+    expect((await pictures()).map((p) => [p.id, p.start])).toEqual([["open-p2", 0], ["open-p1", b.duration]]);
+    const there = await k.places();
+    expect(await k.edit([{ op: "shift", from: 0, by: 12 }])).toContain("nothing is seen at 0.00-0.40 s");
+    for (const [id, [start, length]] of await k.places()) expect([start, length]).toEqual([there.get(id)![0] + 12, there.get(id)![1]]);
+    expect(await k.theirs()).toEqual(["mine"]);
   });
 });
 
-/** The same numbers every time for one seed. */
-function numbers(seed: number) {
-  let a = seed;
-  return (below: number) => {
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return Math.floor((((t ^ (t >>> 14)) >>> 0) / 4294967296) * below);
-  };
-}
+describe("the video's own voice", () => {
+  it("leaves two shots in the order they gave them, and the parts where they begin", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "zero"));
+    await k.call("write_part", { part: { id: "one", title: "one", beats: [[0, 3], [6, 11]].map(([from, to]) => ({ film: k.film, from, to, sound: "silent" })) } });
+    await k.call("write_part", part(k.film, "two"));
+    const starts = await k.slots();
+    await k.studio((d) => planReorder(d, "one-p1", "later"));
+    expect(await k.slots()).toEqual(starts);
+    expect(await k.call("record_final_voice")).not.toContain("Note");
+    const shown = await pictures();
+    expect(shown.map((p) => p.id)).toEqual(["zero-p1", "zero-p2", "one-p2", "one-p1", "two-p1", "two-p2"]);
+    for (const [i, p] of shown.entries()) expect(p.start).toBe(i === 0 ? 0 : shown[i - 1].end);
+    await own();
+  });
 
-/** The fixture's film with sound, as the Studio and the registry know it: what is heard moves everything after it when it is held. */
-async function heardFilm() {
-  const file = path.join(ws.dir, "data", "video-media", "objects", ws.film, "record.json");
-  const record = JSON.parse(await readFile(file, "utf-8"));
-  record.facts = { ...record.facts, audio: { codec: "aac", channels: 2, sampleRate: 48_000 }, video: { codec: "h264", width: 1920, height: 1080, fps: 30 } };
-  await writeFile(file, JSON.stringify(record));
-  return [{ mediaId: ws.film, kind: "video", facts: record.facts }] as unknown as MediaView[];
-}
-async function back(step: "undo" | "redo") {
-  const loaded = await ws.store.load(ID);
-  if (loaded.status !== "ok") throw new Error(loaded.status);
-  return ws.store[step](ID, { changeSetId: `${step}-${Math.random().toString(36).slice(2)}`, at: new Date().toISOString() }, { expectedGeneration: loaded.state.generation });
-}
-const theirs = async () => theirClips(ws.tools().desk, await ws.doc());
-const gained = async (id: string) => ((await clip(id)) as unknown as { gainDb: Array<{ value: number }> }).gainDb[0].value;
-const THREE = "Red orange yellow green blue indigo violet.";
-const LINES = [ONE, TWO, THREE];
-const beatsOf = (film: string, lines: readonly string[]) => lines.map((line) => ({ say: line, pictures: [{ film, from: Math.max(0, LINES.indexOf(line)) * 7, sound: "silent" }] }));
+  it("keeps the order of two lines they changed, and what they took from the opening", async () => {
+    await begin();
+    for (const id of ["zero", "one"]) await k.call("write_part", part(k.film, id, { beats: beatsOf(k.film, LINES) }));
+    for (const of of ["v1-1", "c1", "p1"]) await k.studio((d) => planReorder(d, `one-${of}`, "later"));
+    // The first line and its shot go, and the rest is pulled to the beginning.
+    const gone = (await k.clip("zero-p2"))!.start;
+    const rest = (await k.clips()).filter((c) => c.start >= gone).sort((a, b) => a.start - b.start);
+    await k.hand(...["zero-v1-1", "zero-c1", "zero-p1"].map((clipId) => ({ op: "removeClip", clipId, ripple: false })), ...rest.map((c) => ({ op: "moveClip", clipId: c.id, start: c.start - gone })));
+    const words = await k.heard();
+    expect(await k.call("record_final_voice")).toContain("its recording was taken out");
+    expect(await k.heard()).toEqual(words);
+    expect((await k.slots()).get("zero")!.start).toBe(0);
+    await own();
+    // Nobody pays for a line that is not said.
+    expect(k.ws.engine.requests.filter((r) => r.voiceId === PAID_VOICE.voiceId).map((r) => r.text).sort()).toEqual([TWO, THREE, ONE].sort());
+    expect(await k.call("arrange_parts", { parts: ["one", "zero"] })).not.toContain("Nothing was changed");
+    expect((await k.slots()).get("one")!.start).toBe(0);
+  });
 
-describe("what the person took out of a part whose lines move", () => {
-  it("is never taken for another clip of theirs: a picture", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: beatsOf(film, LINES) }));
-    const second = (await clip("open-p2"))! as unknown as { start: number; source: { inUs: number } };
-    await hand({ op: "removeClip", clipId: "open-p1", ripple: false });
-    await hand({ op: "trimClip", clipId: "open-p2", edge: "out", toFrame: second.start + 50 });
-    for (const again of [
-      () => call("revise_part", { part: "open", add: [{ after: 0, beat: { say: "Nobody knew yet.", pictures: [{ film, from: 3, sound: "silent" }] } }] }),
-      () => call("revise_part", { part: "open", set: [{ beat: 4, to: { say: "Red orange yellow.", pictures: [{ film, from: 14, sound: "silent" }] } }] }),
-      () => call("record_final_voice", {}),
-      () => call("write_part", part(film, "open", { beats: beatsOf(film, [THREE, TWO, ONE]) })),
-    ]) {
-      const told = await again();
-      expect(told).not.toContain("Nothing was changed");
-      expect(told).toMatch(/"fromUs":0} was taken out on the timeline by the person/);
-      expect(await clip("open-p2")).toMatchObject({ duration: 50, source: { inUs: second.source.inUs } });
-      // The picture they took out is nowhere.
-      expect((await clips()).filter((c) => c.kind === "video" && c.source.inUs === 0)).toEqual([]);
+  it("keeps level, caption, cut and place of what they changed, each at the words it was at", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open"));
+    const [draft, second] = await k.voices();
+    await k.studio((d) => planSplit(d, draft.id, draft.start + 50));
+    const params = structuredClone(((await k.clip("open-c2")) as unknown as { capability: { params: { cues: Array<{ text: string }> } } }).capability.params);
+    params.cues[0].text = "ALPHA";
+    await k.hand(quieter(second.id, -7), { op: "setGraphicParams", clipId: "open-c2", params }, title("mine", second.start + 6, 20));
+    const [words, count] = [await k.heard(), (await k.voices()).length];
+    const told = await k.call("record_final_voice");
+    expect(told).toContain("was cut by hand, and is cut at the same words");
+    const now = await k.voices();
+    expect(now).toHaveLength(count);
+    expect(await k.heard()).toEqual(words);
+    expect(now.at(-1)).toMatchObject({ id: second.id, gainDb: [{ frame: 0, value: -7 }] });
+    expect(JSON.stringify(await k.clip("open-c2"))).toContain("ALPHA");
+    expect((await k.clip("open-c2"))!.start).toBe(now.at(-1)!.start);
+    expect((await k.clip("mine"))!.duration).toBe(20);
+    expect((await k.clip("mine"))!.start - now.at(-1)!.start).toBeGreaterThan(0);
+    expect(await k.theirs()).toEqual(expect.arrayContaining(["mine", "open-c2", second.id]));
+    await own();
+    // Laid once, there is nothing left to do.
+    const { revision } = await k.doc();
+    await k.call("record_final_voice");
+    expect((await k.doc()).revision).toBe(revision);
+  });
+
+  it("is laid again in a part an undo took back to the draft, also when another part says the same", async () => {
+    await begin();
+    for (const id of ["open", "two"]) await k.call("write_part", part(k.film, id));
+    await k.call("record_final_voice", { parts: ["two"] });
+    await k.call("record_final_voice", { parts: ["open"] });
+    await k.back("undo");
+    await k.hand(quieter("open-v1-1"));
+    await k.call("record_final_voice");
+    await own();
+  });
+
+  it("says a line they worded as they worded it, captions too", async () => {
+    await begin();
+    await k.call("write_part", part(k.film, "open", { beats: [{ say: ONE, pauses: [{ after: "six", seconds: 0.5 }], pictures: [silent(k.film, 0)] }] }));
+    await k.hand({ op: "editScriptLine", lineId: (await k.lines())[0].id, text: "Words of their own." });
+    await k.call("record_final_voice");
+    expect((await k.heard()).join(" ")).toBe("Words of their own.");
+    expect(JSON.stringify(await k.clip("open-c1"))).toContain("their own");
+    await own();
+  });
+
+  it("lets a frame they hold inside a quote stand, also where the quote ends its part", async () => {
+    await begin();
+    const media = await k.heardFilm();
+    const quote = { film: k.film, from: 2, to: 5, sound: 0 };
+    await k.call("write_part", part(k.film, "zero"));
+    await k.call("write_part", part(k.film, "one", { beats: [...beatsOf(k.film, [ONE]), quote] }));
+    await k.call("write_part", part(k.film, "two", { beats: [quote, ...beatsOf(k.film, [TWO])] }));
+    const talks = async () => (await k.clips()).filter((c) => c.track === "t-footage").sort((a, b) => a.start - b.start);
+    const [first, next] = await talks();
+    await freeze(next.id, next.start, media);
+    await freeze(first.id, first.start + 45, media);
+    const held = (await talks()).map((c) => [c.kind, c.duration]);
+    for (const again of [() => k.call("record_final_voice"), () => k.call("arrange_parts", { parts: ["two", "one", "zero"] }), () => k.call("arrange_parts", { parts: ["zero", "one", "two"] })]) {
+      expect(await again()).not.toMatch(/Nothing was changed|Note/);
+      expect((await talks()).map((c) => [c.kind, c.duration]).sort()).toEqual([...held].sort());
     }
-  });
-
-  it("is never taken for another clip of theirs: a line's voice", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: beatsOf(film, LINES) }));
-    await hand({ op: "removeClip", clipId: "open-v1-1", ripple: false });
-    await hand(quieter("open-v2-1", -6));
-    for (const lines of [["Nobody knew yet.", ...LINES], [THREE, TWO, ONE], LINES]) {
-      expect(await call("write_part", part(film, "open", { beats: beatsOf(film, lines) }))).toMatch(/One two .* was taken out on the timeline by the person/);
-      expect(await gained("open-v2-1")).toBe(-6);
-      expect(await voices()).toHaveLength(lines.length - 1);
-    }
-  });
-});
-
-describe("the narration", () => {
-  it("is never cut for another line, also where the person moved one into another part", async () => {
-    const { call, film } = await begin();
-    for (const id of ["one", "two"]) await call("write_part", part(film, id));
-    await studio((d) => planReorder(d, "one-v2-1", "later"));
-    for (const again of [() => call("record_final_voice", {}), () => call("write_part", part(film, "one")), () => call("write_part", part(film, "two")), () => call("arrange_parts", { parts: ["two", "one"] })]) {
-      expect(await again()).not.toContain("Nothing was changed");
-      const all = await voices();
-      expect(all).toHaveLength(4);
-      for (const [i, v] of all.entries()) {
-        const whole = (v as unknown as { source: { inUs: number; outUs: number } }).source;
-        expect(Math.round(((whole.outUs - whole.inUs) * 30) / 1_000_000)).toBe(v.duration);
-        expect(v.duration).toBeGreaterThan(60);
-        if (i > 0) expect(v.start).toBeGreaterThanOrEqual(end(all[i - 1]));
-      }
-    }
+    expect((await talks()).map((c) => [c.kind, c.duration])).toEqual(held);
+    expect((await k.heard()).join(" ")).toBe([ONE, TWO, ONE, TWO].join(" "));
   });
 
   it("is rehearsed before it is paid for, and keeps how the person wrote down what the film says", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: [{ say: ONE, pictures: [{ film, from: 0, sound: "silent" }] }, { film, from: 12.4, to: 13.9, quote: "Open the door, Theo." }] }));
-    const quoted = (await ws.doc()).script!.sections[0].lines.find((l) => l.speaker !== "narrator")!;
-    await hand({ op: "editScriptLine", lineId: quoted.id, text: "Open the door, Theo!" });
-    const paid = () => ws.engine.requests.filter((r) => r.voiceId === PAID_VOICE.voiceId).length;
-    // A video that cannot be changed as the recording would need it: nothing is paid for.
-    const { desk } = ws.tools();
+    await begin();
+    await k.call("write_part", part(k.film, "open", { beats: [...beatsOf(k.film, [ONE]), { film: k.film, from: 12.4, to: 13.9, quote: "Open the door, Theo." }] }));
+    const quoted = (await k.lines()).find((l) => l.speaker !== "narrator")!;
+    await k.hand({ op: "editScriptLine", lineId: quoted.id, text: "Open the door, Theo!" });
+    const paid = () => k.ws.engine.requests.filter((r) => r.voiceId === PAID_VOICE.voiceId).length;
+    const { desk } = k.tools;
     const rehearse = vi.spyOn(Object.getPrototypeOf(desk) as typeof desk, "rehearse").mockRejectedValueOnce(new ToolRefusal("Nothing was changed: it has no place."));
-    expect(await call("record_final_voice", {})).toContain("it has no place");
+    expect(await k.call("record_final_voice")).toContain("it has no place");
     expect(paid()).toBe(0);
     rehearse.mockRestore();
-    expect(await call("record_final_voice", {})).not.toContain("Nothing was changed");
+    await k.call("record_final_voice");
     expect(paid()).toBe(1);
-    expect((await ws.doc()).script!.sections[0].lines.map((l) => l.text)).toEqual([ONE, "Open the door, Theo!"]);
+    expect((await k.lines()).map((l) => l.text)).toEqual([ONE, "Open the door, Theo!"]);
   });
+
+  it("is laid into a long video in which every part was touched", async () => {
+    await begin();
+    const many = Array.from({ length: 40 }, (_, i) => `p${i}`);
+    for (const [i, id] of many.entries()) await k.call("write_part", part(k.film, id, { beats: [...beatsOf(k.film, [LINES[i % 3], LINES[(i + 1) % 3], LINES[(i + 2) % 3]]), ...Array.from({ length: 4 }, (_, n) => ({ film: k.film, from: n * 4, to: n * 4 + 3, sound: "silent" }))] }));
+    for (const id of many) await k.hand(quieter(`${id}-v2-1`, -5));
+    const [words, count] = [await k.heard(), (await k.clips()).length];
+    expect((await k.slots()).get("p39")!.end / 30).toBeGreaterThan(15 * 60 - 60);
+    expect(await k.call("record_final_voice")).toContain("120 of 120 lines");
+    expect(await k.heard()).toEqual(words);
+    expect(await k.clips()).toHaveLength(count);
+  }, 120_000);
 });
 
-describe("what the person did to one thing", () => {
-  it("does not make theirs what only moved along with its part", async () => {
-    const { call, film } = await begin();
-    const media = await heardFilm();
-    ws.restart();
-    const talk = (id: string, from = 0) => ({ part: { id, title: id, beats: [{ film, from: 2, to: 6, sound: 0 }, { say: ONE, pictures: [{ film, from, sound: "silent" }] }] } });
-    for (const id of ["one", "two", "three"]) await ws.tools().call("write_part", talk(id));
-    const first = (await clip("one-p1"))!;
-    await studio((d) => {
-      const made = planFreeze(d, first.id, first.start + 40, media);
-      return made.ok ? made.edit : null;
-    });
-    // Everything after it moved, by their hand.
-    expect((await clip("three-p2"))!.provenance.by).toBe("user");
-    expect([...(await theirs()).keys()].filter((id) => !id.startsWith("one-"))).toEqual([]);
-    expect(await ws.tools().call("write_part", talk("three", 12))).not.toMatch(/not seen|the person changed/);
-    expect(await clip("three-p2")).toMatchObject({ source: { inUs: 12_000_000 } });
-    expect(await call("edit_timeline", { why: "Shorter", ops: [{ op: "trimClip", clipId: "two-p2", edge: "out", toFrame: end((await clip("two-p2"))!) - 5 }] })).toContain("Done");
-  });
-
-  it("is theirs when they moved most of a part and something of it stayed, also where nothing else says so any more", async () => {
-    const { call, film } = await begin();
-    const beats = [0, 6, 12].map((from) => ({ film, from, to: from + 2, sound: "silent" }));
-    await call("write_part", { part: { id: "open", title: "open", beats } });
-    const first = (await clip("open-p1"))!;
-    for (const id of ["open-p3", "open-p2"]) await hand({ op: "moveClip", clipId: id, start: (await clip(id))!.start + 45 });
-    const placed = (await clip("open-p2"))!.start;
-    const out = { why: "x", ops: [{ op: "removeClip", clipId: "open-p2", ripple: false }] };
-    expect([...(await theirs()).keys()].sort()).toEqual(["open-p2", "open-p3"]);
-    expect(await call("edit_timeline", out)).toContain("Nothing was changed");
-    // Laid again, what stayed is where it was and so is what they moved.
-    expect(await call("revise_part", { part: "open", title: "Other" })).not.toContain("what you had adjusted");
-    expect([(await clip("open-p1"))!.start, (await clip("open-p2"))!.start]).toEqual([first.start, placed]);
-    // Theirs altogether: nothing tells then that the two only moved along.
-    await hand({ op: "setClipFades", clipId: "open-p1", fadeInFrames: 3 }).catch(() => hand({ op: "trimClip", clipId: "open-p1", edge: "out", toFrame: end(first) - 5 }));
-    expect([...(await theirs()).keys()].sort()).toEqual(["open-p1", "open-p2", "open-p3"]);
-    expect(await call("edit_timeline", out)).toContain("Nothing was changed");
-  });
-
-  it("keeps the part where it begins when they hold a frame in its first shot, and what comes after the hold where it is", async () => {
-    const { film } = await begin();
-    const media = await heardFilm();
-    ws.restart();
-    const beats = [[0, 4], [6, 8], [12, 14]].map(([from, to]) => ({ film, from, to, sound: 0 }));
-    await ws.tools().call("write_part", { part: { id: "open", title: "open", beats } });
-    await studio((d) => {
-      const made = planFreeze(d, "open-p1", 60, media);
-      return made.ok ? made.edit : null;
-    });
-    const held = (await clips()).filter((c) => c.kind !== "graphics").map((c) => [c.id, c.start, c.duration]);
-    expect(await ws.tools().call("revise_part", { part: "open", title: "Opening" })).toContain('"open" is at 0.00-');
-    expect((await clips()).filter((c) => c.kind !== "graphics").map((c) => [c.id, c.start, c.duration])).toEqual(held);
-  });
-
-  it("stays Claude's where its whole part moved along, also after Claude moved one thing of it", async () => {
-    const { call, film } = await begin();
-    const beats = [0, 6, 12].map((from) => ({ film, from, to: from + 2, sound: "silent" }));
-    for (const id of ["one", "two"]) await call("write_part", { part: { id, title: id, beats } });
-    const two = (await clips()).filter((c) => c.id.startsWith("two-")).sort((a, b) => b.start - a.start);
-    await hand(...two.map((c) => ({ op: "moveClip", clipId: c.id, start: c.start + 90 })));
-    expect((await theirs()).size).toBe(0);
-    const move = async (id: string, by: number) => call("edit_timeline", { why: "x", ops: [{ op: "moveClip", clipId: id, start: (await clip(id))!.start + by }] });
-    expect(await move("two-p3", 30)).toContain("Done");
-    expect((await theirs()).size).toBe(0);
-    expect(await move("two-p2", 20)).toContain("Done");
-    // One they move now is theirs, and only that.
-    await hand({ op: "moveClip", clipId: "two-p3", start: (await clip("two-p3"))!.start + 15 });
-    expect([...(await theirs()).keys()]).toEqual(["two-p3"]);
-  });
-
-  it("has less room for as long as its part is shorter, which is told, and its own length again after", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await hand(title("mine", 10, 150));
-    const short = { part: { id: "open", title: "open", beats: [{ say: "Short now.", pictures: [{ film, from: 0, sound: "silent" }] }] } };
-    expect(await call("write_part", short)).toMatch(/mine, which the person made or changed, is shorter .*tell them/);
-    expect((await clip("mine"))!.duration).toBeLessThan(60);
-    await call("record_final_voice", {});
-    await call("write_part", part(film, "open"));
-    expect(await clip("mine")).toMatchObject({ start: 10, duration: 150 });
-    // What they make of it while it is short is how it stays.
-    await call("write_part", short);
-    await hand({ op: "trimClip", clipId: "mine", edge: "out", toFrame: (await clip("mine"))!.start + 9 });
-    await call("write_part", part(film, "open"));
-    expect((await clip("mine"))!.duration).toBe(9);
-  });
-
-  it("stays what they put in its place under the same name", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: [{ say: ONE, pictures: [{ film, at: 3 }] }, { say: TWO, pictures: [{ film, from: 8, sound: "silent" }] }] }));
-    const held = (await clip("open-p1"))! as unknown as Cut & { mediaId: string };
-    await hand({ op: "removeClip", clipId: held.id, ripple: false }, { op: "insertClip", trackId: held.track, clip: { id: held.id, kind: "still", mediaId: held.mediaId, frameUs: 5_000_000, start: held.start, duration: held.duration, sceneId: "open" } });
-    for (const again of [() => call("record_final_voice", {}), () => call("revise_part", { part: "open", title: "Opening" })]) {
-      expect(await again()).not.toContain("Nothing was changed");
-      expect(await clip("open-p1")).toMatchObject({ kind: "still", frameUs: 5_000_000, provenance: { by: "user" } });
-    }
-  });
-
-  it("is a later decision of theirs when it is an undo of what Claude did", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open"));
-    await hand(title("mine", 0, 90));
-    const line = (await ws.doc()).script!.sections[0].lines[0].id;
-    await hand({ op: "editScriptLine", lineId: line, text: "Words of their own." });
-    const ASK = "Shorten my title and my first line, please.";
-    await later();
-    await say(ASK);
-    const shorter = { why: "Shorter", they_asked: ASK, ops: [{ op: "trimClip", clipId: "mine", edge: "out", toFrame: 60 }] };
-    const reworded = { why: "Shorter", they_asked: ASK, ops: [{ op: "editScriptLine", lineId: line, text: "Their words." }] };
-    for (const change of [shorter, reworded]) {
-      await later();
-      expect(await call("edit_timeline", change)).toContain("Done");
-      await later();
-      expect((await back("undo")).status).toBe("applied");
-      await later();
-      expect(await call("edit_timeline", change)).toContain("said that before they changed this themselves");
-      // Said again, it is about what is there now.
-      await say(ASK);
-      await later();
-      expect(await call("edit_timeline", change)).toContain("Done");
-    }
-  });
-
-  it("is told when Claude's change leaves a transition of theirs on nothing, or would take out a part they named", async () => {
-    const { call, film } = await begin();
-    for (const id of ["open", "two"]) await call("write_part", part(film, id));
-    const look = [...creativeLibraryOf([]).looks.values()].find((l) => l.recipe.kind === "transition")!;
-    await studio((d) => {
-      const made = planLook(d, clipsOf(d).find(({ clip: c }) => c.id === "open-p2")!.clip, look, "their-look");
-      return made.ok ? made.edit : null;
-    });
-    expect(await call("write_part", part(film, "open", { beats: beatsOf(film, [ONE, THREE]) }))).toMatch(/the person's transition .*their-look.* is not seen any more.*tell them/);
-    await hand({ op: "editScene", sceneId: "two", patch: { title: "Theirs" } });
-    expect(await call("arrange_parts", { parts: ["open"] })).toContain('the name of the part "Theirs"');
-    expect((await ws.doc()).storyboard!.scenes).toHaveLength(2);
-  });
-});
-
-describe("what had no room in a part", () => {
-  it("was taken out by nobody, also once the person changed something else, and comes back with its part", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "one", { sounds: [{ film, from: 1, at: { beat: 1 }, seconds: 2 }] }));
-    await hand(quieter("one-s1"), { op: "trimClip", clipId: "one-s1", edge: "in", toFrame: 5 });
-    // The second caption lies where the first was, and the first after it.
-    const first = (await clip("one-c1"))!;
-    await hand({ op: "moveClip", clipId: "one-c1", start: end((await clip("one-c2"))!) + 5 }, { op: "moveClip", clipId: "one-c2", start: first.start });
-    const laid = await call("revise_part", { part: "one", set: [{ beat: 1, to: { say: `${ONE} Thirteen.`, pictures: [{ film, from: 0, sound: "silent" }] } }] });
-    expect(laid).not.toContain("captions: One two three four five six seven eight nine ten eleven twelve. was taken out");
-    await call("write_part", part(film, "one"));
-    await hand({ op: "moveClip", clipId: "one-v1-1", start: 7 });
-    expect(await call("record_final_voice", {})).not.toContain("was taken out on the timeline by the person");
-  });
-});
-
-describe("where a part is and how often its words are heard", () => {
-  const PARTS = ["zero", "one", "two"];
-  const places = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].map(([id, p]) => [id, p.slot!]));
-  /** Every line of the narration once and whole, and over nothing else that is heard. */
-  async function heardOnce(lines: number) {
-    const takes = (await voices()) as unknown as Array<Cut & { source: { inUs: number; outUs: number } }>;
-    expect(takes.map((t) => t.id)).toHaveLength(lines);
-    for (const t of takes) {
-      expect(t.source.inUs, t.id).toBeLessThan(40_000);
-      expect(Math.abs(((t.source.outUs - t.source.inUs) * 30) / 1e6 - t.duration), t.id).toBeLessThanOrEqual(1);
-    }
-    const heard = [...takes, ...(await clips()).filter((c) => c.track === "t-footage")].sort((x, y) => x.start - y.start);
-    for (const [i, c] of heard.entries()) if (i > 0) expect(c.start, `${heard[i - 1].id} and ${c.id}`).toBeGreaterThanOrEqual(end(heard[i - 1]));
-  }
-
-  it.each(["record_final_voice", "revise_part", "arrange_parts"])("is kept when they change the order of two lines, in the first part too (%s)", async (name) => {
-    const { call, film } = await begin();
-    for (const id of PARTS) await call("write_part", part(film, id));
-    for (const id of ["zero", "one"]) for (const of of ["v1-1", "c1"]) await studio((d) => planReorder(d, `${id}-${of}`, "later"));
-    const was = await places();
-    expect([was.get("zero")!.start, was.get("one")!.start]).toEqual([0, was.get("zero")!.end]);
-    const told = await call(name, name === "arrange_parts" ? { parts: PARTS } : name === "revise_part" ? { part: "zero", title: "New" } : {});
-    expect(told).not.toMatch(/Nothing was changed|rejected/);
-    expect((await places()).get("zero")!.start).toBe(0);
-    for (const id of ["zero", "one"]) expect((await clip(`${id}-v2-1`))!.start).toBeLessThan((await clip(`${id}-v1-1`))!.start);
-    await heardOnce(6);
-  });
-
-  it.each(["record_final_voice", "revise_part", "arrange_parts"])("leaves the room of a frame they hold inside the heard film that begins a part (%s)", async (name) => {
-    const { film } = await begin();
-    const media = await heardFilm();
-    ws.restart();
-    const call: ReturnType<typeof ws.tools>["call"] = (tool, args) => ws.tools().call(tool, args);
-    const quote = { film, from: 2, to: 5, sound: 0 };
-    for (const id of PARTS) await call("write_part", part(film, id, id === "one" ? { beats: [quote, ...beatsOf(film, [ONE, TWO])] } : {}));
-    const held = (await clips()).find((c) => c.track === "t-footage")!;
-    await studio((d) => {
-      const made = planFreeze(d, held.id, held.start + 45, media);
-      return made.ok ? made.edit : null;
-    });
-    const told = await call(name, name === "arrange_parts" ? { parts: PARTS } : name === "revise_part" ? { part: "one", title: "New" } : {});
-    expect(told).not.toMatch(/Nothing was changed|rejected/);
-    const film2 = (await clips()).filter((c) => c.track === "t-footage").sort((x, y) => x.start - y.start);
-    expect(film2.map((c) => [c.kind, c.duration])).toEqual([["video", 45], ["still", 90], ["video", 45]]);
-    expect(film2[0].start).toBe((await places()).get("one")!.start);
-    await heardOnce(6);
-    // No picture of the part is cut by the next one.
-    const pictures = (await clips()).filter((c) => c.sceneId === "one" && c.track !== "t-footage" && c.kind === "video");
-    expect(Math.max(...pictures.map(end))).toBe(Math.min(...(await clips()).filter((c) => c.sceneId === "two").map((c) => c.start)));
-  });
-
-  it("leaves no black behind a part when only its words on the picture were moved past its end", async () => {
-    const { call, film } = await begin();
-    for (const id of ["one", "two"]) await call("write_part", part(film, id));
-    await hand({ op: "moveClip", clipId: "two-c2", start: (await clip("two-c2"))!.start + 40 });
-    await call("arrange_parts", { parts: ["two", "one"] });
-    expect((await clip("one-p1"))!.start).toBe(end((await clip("two-p2"))!));
-  });
-
-  it.each(["record_final_voice", "revise_part"])("says the last words of a take once when they had moved them past its end (%s)", async (name) => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: beatsOf(film, [TWO, ONE]) }));
-    const take = (await voices()).at(-1)!;
-    await studio((d) => planSplit(d, take.id, take.start + 95));
-    const piece = (await voices()).at(-1)!;
-    await hand({ op: "moveClip", clipId: piece.id, start: end(take) + 10 });
-    expect(await call(name, name === "revise_part" ? { part: "open", title: "New" } : {})).toMatch(new RegExp(`${piece.id}.*tell them`));
-    await heardOnce(2);
-  });
-
-  it("is theirs when they move the narrator and its words of a part of one line", async () => {
-    const { call, film } = await begin();
-    await call("write_part", part(film, "open", { beats: beatsOf(film, [ONE]) }));
-    await hand({ op: "moveClip", clipId: "open-v1-1", start: 30 }, { op: "moveClip", clipId: "open-c1", start: 30 });
-    expect([...(await theirs()).keys()].sort()).toEqual(["open-c1", "open-v1-1"]);
-    expect(await call("edit_timeline", { why: "x", ops: [{ op: "moveClip", clipId: "open-v1-1", start: 0 }] })).toContain("Nothing was changed");
-    await call("revise_part", { part: "open", title: "New" });
-    expect((await clip("open-v1-1"))!.start).toBe(30);
-  });
-
-  it.each(Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 12) }, (_, i) => i + 1))("holds after any cuts of the narration (%i)", async (seed) => {
-    const { call, film } = await begin([1.15, 0.85, 1][seed % 3]);
-    const any = numbers(seed);
-    const quote = { film, from: 2, to: 5, sound: 0 };
-    await call("write_part", part(film, "one", { beats: [beatsOf(film, [ONE])[0], quote, beatsOf(film, [TWO])[0]] }));
-    await call("write_part", part(film, "two", { beats: beatsOf(film, [THREE, ONE]) }));
-    for (let n = 0; n < 3 + any(3); n++) {
-      const takes = await voices();
-      const c = takes[any(takes.length)];
-      const inside = c.start + 1 + any(Math.max(1, c.duration - 1));
-      const doc = await ws.doc();
-      const made = [
-        planSplit(doc, c.id, inside),
-        planTrim(doc, c.id, any(2) ? "in" : "out", inside),
-        planMove(doc, c.id, c.start + any(121) - 60),
-        planMove(doc, c.id, c.start + any(61) - 30),
-        { ops: [quieter(c.id, -any(9))] as ProductionOp[] },
-      ][any(5)];
-      const was = await places();
-      // What the document has no room for is refused, and nothing is then different.
-      if (made) await byHand(...made.ops);
-      expect([...(await places())].map(([id, slot]) => [id, slot.start])).toEqual([...was].map(([id, slot]) => [id, slot.start]));
-    }
-    expect(await call("record_final_voice", {})).not.toMatch(/Nothing was changed|rejected|overlap/);
-    await heardOnce(4);
-  });
-});
+/** What captions show, whatever order they are in. */
+const wordsShown = (clips: readonly Cut[]) => clips.flatMap((c) => (c.kind === "graphics" && captionTexts(c) ? [captionTexts(c)!.join(" ")] : [])).sort();
+const SEEDS = Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 16) }, (_, i) => i + 1 + Number(process.env.CREATORBRIO_TEST_FROM ?? 0));
 
 describe("any cut of a person's", () => {
-  it.each([...Array.from({ length: Number(process.env.CREATORBRIO_TEST_CUTS ?? 12) }, (_, i) => i + 1), 26])("never stops the parts being laid again, and none of it goes untold (%i)", async (seed) => {
-    const { film } = await begin([1.15, 0.85, 1][seed % 3]);
-    const media = await heardFilm();
-    ws.restart();
-    const call: ReturnType<typeof ws.tools>["call"] = (name, args) => ws.tools().call(name, args);
+  it.each(SEEDS)("stands whatever Claude does after it (%i)", async (seed) => {
+    await begin({ rate: [1.15, 0.85, 1][seed % 3] });
+    const media = await k.heardFilm();
     const any = numbers(seed);
-    let edits = 0;
-    const sounds = [{ film, from: 1, at: { beat: 1 }, seconds: 2 }];
+    const talk = { film: k.film, from: 2, to: 6, sound: 0 };
     const orders = [[ONE, TWO], [TWO, ONE], [THREE, ONE, TWO], [ONE, THREE, TWO]];
-    const talk = { film, from: 2, to: 6, sound: 0 };
-    const write = (id: string) => call("write_part", part(film, id, { sounds, beats: [...(any(3) === 0 ? [talk] : []), ...beatsOf(film, orders[any(orders.length)])] }));
-    for (const id of ["one", "two"]) await write(id);
-    /** What each thing says or shows that a step of the person's took out of a part. */
-    const removed = new Set<string>();
-    const there = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].flatMap(([id, p]) => p.things.map((t) => [`${id} ${t.key.replace(/ [#/]\d+$/, "")} ${t.id}`, t.now !== null] as const)));
-    /** Where each part begins, and what of it nobody has moved. */
-    const starts = async () => new Map([...(await sinceLaid(ws.tools().desk, await ws.doc()))].flatMap(([id, p]) => (p.slot ? [[id, { start: p.slot.start, still: p.things.filter((t) => t.now?.moved === 0).map((t) => t.id) }] as const] : [])));
-    const byPerson = async (step: () => Promise<{ status: string }>) => {
-      const before = await there();
-      const [stood, where] = [await starts(), new Map((await clips()).map((c) => [c.id, c.start]))];
-      if ((await step()).status === "applied") edits++;
-      const after = await there();
-      // Where a part begins is not moved by what they moved in it.
-      const now = new Map((await clips()).map((c) => [c.id, c.start]));
-      for (const [id, { start, still }] of await starts()) if (stood.has(id) && still.some((c) => where.get(c) === now.get(c) && stood.get(id)!.still.includes(c))) expect(start, id).toBe(stood.get(id)!.start);
-      for (const [key, was] of before) if (was && !after.get(key)) removed.add(key.slice(0, key.lastIndexOf(" ")));
+    const sounds = [{ film: k.film, from: 1, at: { beat: 1 }, seconds: 2 }];
+    const spec = (id: string) => part(k.film, id, { ...(any(2) ? { sounds } : {}), beats: [...(any(3) === 0 ? [talk] : []), ...beatsOf(k.film, orders[any(orders.length)]), ...(any(3) === 0 ? [talk] : [])] });
+    const parts = ["one", "two", "three"];
+    for (const id of parts) await k.call("write_part", spec(id));
+    let edits = 0;
+    /** What each part is. */
+    const states = async () => {
+      const doc = await k.doc();
+      return new Map(parts.map((id) => [id, partState(doc, id)] as const));
     };
+    /** What Claude left each part as, ever: an undo brings one of these back. */
+    const left = new Map([...(await states())].map(([id, state]) => [id, new Set([state])] as const));
     for (let round = 0; round < 5; round++) {
-      for (let n = 0; n < 4; n++) {
-        const all = await clips();
-        if (all.length === 0) break;
+      for (let n = 0; n < 3; n++) {
+        const all = await k.clips();
         const c = all[any(all.length)];
         const inside = c.start + 1 + any(Math.max(1, c.duration - 1));
-        const doc = await ws.doc();
-        const freeze = planFreeze(doc, c.id, inside, media);
-        const scene = doc.storyboard?.scenes[any(2)]?.id;
+        const doc = await k.doc();
+        const hold = planFreeze(doc, c.id, inside, media);
         const made = [
           planSplit(doc, c.id, inside),
-          planTrim(doc, c.id, "in", inside),
+          planTrim(doc, c.id, any(2) ? "in" : "out", inside),
           planTrim(doc, c.id, "out", inside + any(30)),
           planMove(doc, c.id, c.start + any(121) - 60),
           planRemove(doc, c.id),
           planReorder(doc, c.id, any(2) ? "earlier" : "later"),
-          freeze.ok ? freeze.edit : null,
+          hold.ok ? hold.edit : null,
           { ops: [title(`theirs-${round}-${n}`, inside, 5 + any(60))] as ProductionOp[] },
           c.kind === "audio" ? { ops: [quieter(c.id, -1 - any(12))] as ProductionOp[] } : null,
-          scene === undefined ? null : { ops: [{ op: "editScene", sceneId: scene, patch: { title: `Named ${round}${n}` } }] as ProductionOp[] },
           "undo" as const,
           "redo" as const,
-        ][any(12)];
-        // What the Studio does not offer there, or has no room for, is not done.
-        if (made === "undo" || made === "redo") await byPerson(() => back(made));
-        else if (made) await byPerson(() => byHand(...made.ops));
-        if (any(8) === 0) ws.restart();
+        ][any(11)];
+        if (made === "undo" || made === "redo") await k.back(made);
+        else if (made && (await k.byHand(...made.ops)).status === "applied") edits++;
+        if (any(8) === 0) k.restart();
       }
-      // Some of it Claude then changes as they ask, which makes none of it Claude's.
-      const own = (await clips()).filter((c) => c.provenance.by === "user" && c.duration > 2);
-      if (own.length > 0 && any(2)) {
-        const c = own[any(own.length)];
-        await later();
-        await say("Make that one a little shorter.");
-        const trim = planTrim(await ws.doc(), c.id, any(2) ? "in" : "out", c.start + 1 + any(c.duration - 1));
-        if (trim) expect(await call("edit_timeline", { why: "Shorter", ops: trim.ops, they_asked: "Make that one a little shorter." })).toContain("Done");
+
+      const before = { doc: await k.doc(), clips: new Map((await k.clips()).map((c) => [c.id, c])), theirs: await k.theirs(), heard: await k.heard(), shown: await pictures(), slots: await k.slots(), states: await states() };
+      const touched = (id: string) => !left.get(id)!.has(before.states.get(id)!);
+      const scenes = before.doc.storyboard!.scenes.map((s) => s.id);
+      if (scenes.length === 0) break;
+      const act = any(4);
+      const told = await [
+        () => k.call("record_final_voice"),
+        () => k.call("write_part", spec(scenes[any(scenes.length)])),
+        () => k.call("arrange_parts", { parts: [...scenes.slice(1), scenes[0]] }),
+        () => k.edit([{ op: "shift", from: any(400), by: 1 + any(60) }]),
+      ][act]();
+      const answer = told.split("\n---\n")[0];
+      expect(answer).not.toMatch(/rejected|inside CreatorBrio|must be/);
+      if (answer.includes("Nothing was changed")) {
+        expect(await k.doc()).toEqual(before.doc);
+        // Only what is theirs, or has no place, is refused, and never the video's own voice.
+        expect(act === 0 ? answer : "").toBe("");
+        expect(answer).toMatch(act === 1 ? /the person made or changed|would lie over|before the video does/ : /would lie over|before the video does/);
+        continue;
       }
-      const before = await theirs();
-      const had = new Map((await clips()).map((c) => [c.id, c]));
-      const scenes = (await ws.doc()).storyboard?.scenes ?? [];
-      const names = new Map(scenes.map((s) => [s.id, s.title]));
-      const ids = scenes.map((s) => s.id);
-      const both = ids.length === 2;
-      const revise = () => call("revise_part", { part: "one", ...(any(2) ? { add: [{ after: any(2), beat: { say: "Nobody knew yet.", pictures: [{ film, from: 3, sound: "silent" }] } }] } : { title: "one again" }) });
-      const answer = await [both ? revise : () => write("one"), () => write("one"), () => write("two"), () => call("record_final_voice", {}), () => call("arrange_parts", { parts: any(2) ? [...ids].reverse() : ids })][any(5)]();
-      const told = answer.split("\n---\n")[0];
-      // A part whose words they took back by an undo is written whole, and nothing else is refused.
-      if (told.includes("so its beats are not known any more")) continue;
-      expect(told).not.toMatch(/Nothing was changed|rejected|overlap|inside CreatorBrio/);
-      const after = await theirs();
-      const now = new Map((await clips()).map((c) => [c.id, c]));
-      for (const id of before.keys()) {
-        if (!after.has(id)) expect(told, id).toContain(id);
-        else {
-          const [was, is] = [had.get(id)!, now.get(id)!];
-          expect([is.kind, is.kind === "video" ? is.source.mediaId : null], id).toEqual([was.kind, was.kind === "video" ? was.source.mediaId : null]);
-          // A clip they made themselves keeps its length, or it is told.
-          if (id.startsWith("theirs-") && is.duration < was.duration) expect(told, id).toContain(id);
-        }
+      const now = new Map((await k.clips()).map((c) => [c.id, c]));
+      const after = await states();
+      if (act === 1) for (const id of parts) if (after.get(id) !== before.states.get(id)) expect(touched(id), id).toBe(false);
+      // Everything of theirs is there, shows the same, and is theirs.
+      for (const id of before.theirs) {
+        const [was, is] = [before.clips.get(id)!, now.get(id)!];
+        expect(is, id).toBeDefined();
+        expect(is.kind, id).toBe(was.kind);
+        if (was.kind === "video" && is.kind === "video") expect(is.source.inUs, id).toBe(was.source.inUs);
       }
-      for (const [, key] of told.matchAll(/^Note: (.*) was taken out on the timeline by the person and stays out/gm)) expect([...removed].some((r) => r.includes(key)), key).toBe(true);
-      for (const s of (await ws.doc()).storyboard?.scenes ?? []) if (names.get(s.id)?.startsWith("Named")) expect(s.title).toBe(names.get(s.id));
+      expect(await k.theirs()).toEqual(expect.arrayContaining(before.theirs));
+      if (act === 0) {
+        expect(await k.heard()).toEqual(before.heard);
+        await own();
+        // Pictures are in the same order, and those that met still do.
+        const shown = await pictures();
+        expect(shown.map((p) => p.id)).toEqual(before.shown.map((p) => p.id));
+        for (const [i, p] of before.shown.entries()) if (i > 0 && p.start === before.shown[i - 1].end && !answer.includes("is over")) expect(shown[i].start, p.id).toBe(shown[i - 1].end);
+      }
+      // No word on the picture is shown twice or goes without a word of it.
+      if (act !== 1 && !answer.includes("no room for all")) expect(wordsShown([...now.values()])).toEqual(wordsShown([...before.clips.values()]));
+      if (act === 2) expect(after).toEqual(before.states);
+      for (const id of parts) if (!touched(id)) left.get(id)!.add(after.get(id)!);
     }
-    expect(edits).toBeGreaterThan(5);
+    expect(edits).toBeGreaterThan(1);
   });
 });

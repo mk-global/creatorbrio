@@ -1,6 +1,6 @@
 /** A creator's rules as typed (#622), for a brand and for one video, and the rules they make, checked as the server checks them. */
 import { rulesProblem } from "@/lib/video/director/rules";
-import type { DirectionRule, RuleMeasure, RuleStrength } from "@/types/playbook";
+import { RULE_MEASURES, RULE_STRENGTHS, type DirectionRule, type RuleMeasure, type RuleStrength } from "@/types/playbook";
 
 export interface RuleForm {
   id: string;
@@ -10,6 +10,13 @@ export interface RuleForm {
   what: RuleMeasure | "";
   min: string;
   max: string;
+}
+
+/** Whether something kept in the browser is a rule as typed. */
+export function isRuleForm(value: unknown): value is RuleForm {
+  const v = (typeof value === "object" && value !== null ? value : {}) as Record<string, unknown>;
+  const typed = [v.id, v.text, v.min, v.max].every((x) => typeof x === "string");
+  return typed && (RULE_STRENGTHS as readonly unknown[]).includes(v.strength) && (v.what === "" || (RULE_MEASURES as readonly unknown[]).includes(v.what));
 }
 
 export const rulesFormOf = (rules: readonly DirectionRule[] | undefined): RuleForm[] =>

@@ -17,19 +17,20 @@ const WORKING_MS = 1_200;
 const QUIET_MS = 6_000;
 const told = (e: unknown) => (e instanceof StudioApiError ? e.message : "The request did not reach CreatorBrio.");
 
-/** `problem` is set when the latest request failed: `view` is then the last known state. */
+/** `problem` is set when the latest request failed, `view` being then the last known state, and when something the person sent was refused, until they send again. */
 export type DirectedRead = { status: "loading" } | { status: "none" } | { status: "ready"; view: DirectorView } | { status: "error"; message: string };
 
 export function useDirected(api: StudioApi, session: ProductionSession, productionId: string, off = false) {
   const [read, setRead] = useState<DirectedRead>({ status: "loading" });
   const [problem, setProblem] = useState<string | null>(null);
+  const [refused, setRefused] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
   const asked = useRef(0);
   const shown = useRef(0);
 
   /** Shows an answer unless one asked for later has been shown already. */
   const show = useCallback(
-    async (from: () => Promise<DirectorView | null>): Promise<boolean> => {
+    async (from: () => Promise<DirectorView | null>, failed = setProblem): Promise<boolean> => {
       const mine = ++asked.current;
       try {
         const view = await from();
@@ -42,10 +43,8 @@ export function useDirected(api: StudioApi, session: ProductionSession, producti
         }
         return true;
       } catch (e) {
-        if (mine > shown.current) {
-          setRead((r) => (r.status === "loading" ? { status: "error", message: told(e) } : r));
-          setProblem(told(e));
-        }
+        setRead((r) => (r.status === "loading" ? { status: "error", message: told(e) } : r));
+        if (mine > shown.current || failed !== setProblem) failed(told(e));
         return false;
       }
     },
@@ -73,7 +72,8 @@ export function useDirected(api: StudioApi, session: ProductionSession, producti
   const send = useCallback(
     async (from: () => Promise<DirectorView | null>): Promise<boolean> => {
       setSending(true);
-      const done = await show(from);
+      setRefused(null);
+      const done = await show(from, setRefused);
       setSending(false);
       return done;
     },
@@ -81,7 +81,7 @@ export function useDirected(api: StudioApi, session: ProductionSession, producti
   );
   const say = useCallback((text: string, context?: SaidAt) => send(() => tellDirected(api, productionId, text, context)), [api, productionId, send]);
   const work = useCallback((action: WorkAction) => send(() => workDirected(api, productionId, action)), [api, productionId, send]);
-  return { read, problem, sending, say, work };
+  return { read, problem: refused ?? problem, sending, say, work };
 }
 
 export type Directed = ReturnType<typeof useDirected>;

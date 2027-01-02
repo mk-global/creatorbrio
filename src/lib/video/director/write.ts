@@ -11,7 +11,6 @@ import { imagesOf, NO_PLACEMENT, readMotionGraphic } from "@/lib/video/motion/de
 import { brandStyle, inBrandOf } from "@/lib/video/motion/brand";
 import { getGraphic } from "@/lib/video/motion/store";
 import type { MotionGraphic } from "@/lib/video/motion/types";
-import { realizationDigest } from "@/lib/video/production/changes";
 import { BACKGROUND_LABEL } from "@/lib/video/production/new-production";
 import { sceneSpan } from "@/lib/video/production/scene-span";
 import type { MediaRecord } from "@/lib/video/media/registry";
@@ -20,6 +19,7 @@ import type { MediaRole, Production, TranscriptWord } from "@/types/production";
 import { Desk } from "./desk";
 import { clipsOf, editTouches, lengthOf } from "./describe";
 import { findWords, layPart, type FilmFacts, type GraphicCue, type LaidPart, type PartMaterial, type PartSpec, type Picture } from "./parts";
+import { partState } from "./remember";
 import { clock, isRecord, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { Narrator, type Spoken } from "./voice";
 
@@ -38,14 +38,6 @@ export interface Written {
 
 /** Somebody changed a part while it was written anew. */
 export class ChangedMeanwhile extends ToolRefusal {}
-
-/** What a part is now: its clips, in their places, and its words; null when there is none. */
-export function partState(doc: Production, partId: string): string | null {
-  const scene = doc.storyboard?.scenes.find((s) => s.id === partId);
-  if (!scene) return null;
-  const lines = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l.text]));
-  return createHash("sha256").update(JSON.stringify([realizationDigest(doc, partId), scene.scriptLineIds.map((id) => lines.get(id))])).digest("hex");
-}
 
 /** Values Claude gives a graphic, with the film and pictures they name made into the library's own. */
 async function valuesOf(desk: Desk, value: unknown): Promise<unknown> {

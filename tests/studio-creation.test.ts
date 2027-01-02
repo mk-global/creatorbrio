@@ -518,8 +518,9 @@ describe("what the Studio remembers (#498)", () => {
 
   it("keeps the video being set up for its kind only, so Back loses nothing and another kind starts fresh", () => {
     const storage = memory();
-    writeDraft({ ...emptyDraft("source"), collectionId: "films", mediaIds: ["m1"], direction: "Words" }, storage);
-    expect(readDraft("source", storage)).toMatchObject({ collectionId: "films", mediaIds: ["m1"], direction: "Words" });
+    const rule = { id: "rule-1", text: "No music.", strength: "must" as const, what: "" as const, min: "", max: "" };
+    writeDraft({ ...emptyDraft("source"), collectionId: "films", mediaIds: ["m1"], direction: "Words", rules: [rule, { id: "broken" } as never] }, storage);
+    expect(readDraft("source", storage)).toMatchObject({ collectionId: "films", mediaIds: ["m1"], direction: "Words", rules: [rule] });
     expect(readDraft("topic", storage)).toEqual(emptyDraft("topic"));
   });
 });

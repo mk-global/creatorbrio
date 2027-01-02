@@ -93,8 +93,6 @@ export interface ApplyState {
   revision: number;
   /** Scenes whose realization this change set recorded; the engine stamps their fingerprints. */
   realized?: Set<string>;
-  /** Clips of a person's that an agent took out, to be laid again in the same change set. */
-  taken?: Map<string, Clip>;
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
@@ -412,20 +410,13 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     }
     case "insertClip": {
       const track = findTrack(doc, op.trackId, `${path}.trackId`);
-      const was = op.theirs ? state.taken?.get(op.clip.id) : undefined;
-      if (op.theirs) {
-        const same = was && was.kind === op.clip.kind && was.sceneId === op.clip.sceneId && (was.kind !== "graphics" || op.clip.kind !== "graphics" || was.capability.id === op.clip.capability.id);
-        if (!same) fail("forbidden", `${path}.theirs`, "only a clip of the person's that this change set took out can be laid again as theirs");
-        state.taken!.delete(op.clip.id);
-      }
-      (track.clips as Clip[]).push({ ...copy(op.clip), provenance: was ? { ...was.provenance } : stamp(state) } as Clip);
+      (track.clips as Clip[]).push({ ...copy(op.clip), provenance: stamp(state) } as Clip);
       sortClips(track);
       return;
     }
     case "removeClip": {
       const { track, index, clip } = findClip(doc, op.clipId, `${path}.clipId`);
       (track.clips as Clip[]).splice(index, 1);
-      if (state.changeSet.by === "agent" && clip.provenance.by === "user") (state.taken ??= new Map()).set(clip.id, clip);
       if (op.ripple) {
         const end = clip.start + clip.duration;
         for (const other of track.clips as Clip[]) {

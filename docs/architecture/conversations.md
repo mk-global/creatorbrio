@@ -21,7 +21,7 @@ Do not add a step, a role or a rule about taste.
 
 ## The engine
 
-`src/lib/claude-session/` knows nothing of projects, so that whatever gives Claude a lasting conversation uses the same one; the video sessions of #622 are to use it too.
+`src/lib/claude-session/` knows nothing of projects, so that whatever gives Claude a lasting conversation uses the same one; [Claude making a video](video-director.md) uses it too.
 
 | File | What it owns |
 |---|---|
@@ -141,7 +141,7 @@ All under `/api/workspace/`, for a person only, except the tool server.
 
 ## What it does not do yet
 
-- The cut of a video is made in the Video Studio. Its tools join this engine after #622.
+- The cut of a video is made in the Video Studio, by [the conversation of that video](video-director.md).
 - Claude does not read what is said in an added video or sound file.
 
 What the fixed workflows do that a conversation now does, and what is to be removed once that was shown, is in [the record of the decision](../research/product/claude-workspace.md#what-is-left-to-move-and-to-remove).

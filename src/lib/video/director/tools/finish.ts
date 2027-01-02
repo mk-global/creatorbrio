@@ -18,27 +18,46 @@ import { check, findingsInWords, foundIn, unanswered } from "../checks";
 import { askCritic, CRITICS, factInWords, narrationDigest } from "../critic";
 import { lengthOf } from "../describe";
 import { Desk } from "../desk";
-import { readPart, type SayBeat } from "../parts";
+import type { Draft } from "../draft";
+import { inOtherWords } from "../parts";
+import { sayAgain, type Again } from "../speak";
 import { clock, Reading, ToolRefusal } from "@/lib/claude-session/read";
 import { SESSION_LIMITS } from "@/lib/claude-session/types";
 import { excerptOf, render, renderedFile } from "../render";
 import { MEASURE_LABELS, sharesOf } from "../rules";
 import { DIRECTOR_LIMITS, type Fact } from "../types";
 import { Narrator } from "../voice";
-import { rememberedPart } from "../remember";
-import { ChangedMeanwhile, partStates, prepare, type Written } from "../write";
-import { layParts, rehearseParts } from "./cut";
+import { knownParts, laidLines, slotsOf, theirClips } from "../remember";
+import { partStates } from "../write";
+import { sideEffects } from "./cut";
 import { stretchOnSheets } from "./footage";
-import { ASKED, inputOf, picture, words, type Answer, type Tool } from "./tool";
+import { inputOf, picture, words, type Answer, type Tool } from "./tool";
 
 const secs = (frames: number, doc: Pick<Production, "format">) => (frames / doc.format.fps).toFixed(1);
+
+/** Every line the narrator has in these parts, as it is to be heard now; `unknown` are those nobody knows how they were laid. */
+async function narrated(desk: Desk, doc: Production, only: readonly string[]): Promise<{ lines: Array<Omit<Again, "spoken"> & { was: string | null }>; unknown: string[] }> {
+  const known = await knownParts(desk, doc);
+  const script = new Map((doc.script?.sections ?? []).flatMap((s) => s.lines).map((l) => [l.id, l]));
+  const out: Awaited<ReturnType<typeof narrated>> = { lines: [], unknown: [] };
+  for (const scene of (doc.storyboard?.scenes ?? []).filter((s) => only.length === 0 || only.includes(s.id))) {
+    const laid = await laidLines(desk, doc, scene.id, known.get(scene.id));
+    for (const id of scene.scriptLineIds) {
+      const line = script.get(id);
+      if (line?.speaker !== "narrator") continue;
+      if (laid[id]) out.lines.push({ part: scene.id, line: id, text: line.text, beat: inOtherWords(laid[id].beat, line.text), was: laid[id].beat.text === line.text ? laid[id].mediaId : null });
+      else out.unknown.push(`"${line.text.slice(0, 80)}" in "${scene.id}"`);
+    }
+  }
+  return out;
+}
 
 const recordFinalVoice: Tool = {
   name: "record_final_voice",
   changes: true,
   description:
-    'Records the narration in the video\'s own voice and lays every part again in its timing. Do it when the words are settled: this voice may be paid for, and each different line is paid once. With "only_price" it says what it would take and records nothing.',
-  input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "Only these parts; all of them when left out." }, only_price: { type: "boolean" }, they_asked: ASKED }),
+    'Records the narration in the video\'s own voice and lays it in place of the draft, with everything else at the words it was at, also in parts the person changed. Do it when the words are settled: this voice may be paid for, and each different line is paid once. With "only_price" it says what it would take and records nothing.',
+  input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "Only these parts; all of them when left out." }, only_price: { type: "boolean" } }),
   doing: (a) => (a.only_price ? null : "Recording the narration in the video's own voice"),
   async run(desk, args) {
     const r = new Reading();
@@ -46,66 +65,63 @@ const recordFinalVoice: Tool = {
     const price = r.flag(args, "only_price", "the request") ?? false;
     r.done();
     const narrator = new Narrator(desk);
-    const own = await narrator.ownVoice(await desk.doc());
+    const doc = await desk.doc();
+    const missing = only.filter((id) => !doc.storyboard?.scenes.some((s) => s.id === id));
+    if (missing.length > 0) throw new ToolRefusal(`Nothing was recorded. There is no part ${missing.map((id) => `"${id}"`).join(", ")}.`);
+    const own = await narrator.ownVoice(doc);
     if (!own) throw new ToolRefusal("No voice is set up for this video. Tell the person: a voice is chosen with the brand or in Settings. The draft stands until then.");
     if (!(await desk.record()).brief.narrated) throw new ToolRefusal("The person asked for a video without a narrator's voice.");
-    const toSpeak = async () => {
-      const doc = await desk.doc();
-      const parts: Array<{ id: string; input: unknown; beats: SayBeat[] }> = [];
-      const byHand: string[] = [];
-      for (const scene of (doc.storyboard?.scenes ?? []).filter((s) => only.length === 0 || only.includes(s.id))) {
-        const was = await rememberedPart(desk, doc, scene.id);
-        const narrated = scene.scriptLineIds.some((id) => doc.script?.sections.some((s) => s.lines.some((l) => l.id === id && l.speaker === "narrator")));
-        if (was) parts.push({ id: scene.id, input: was.input, beats: readPart(was.input).beats.filter((b): b is SayBeat => b.kind === "say") });
-        else if (narrated) byHand.push(scene.id);
+
+    /** Lays every line as it can be heard now: in the video's own voice once that is recorded, and else in the draft's. */
+    const laid = { notes: [] as string[], unsaid: new Set<string>(), said: [] as Again[], unknown: [] as string[], before: doc };
+    const lay = async (draft: Draft) => {
+      const { lines, unknown } = await narrated(desk, draft.from, only);
+      const said: Again[] = [];
+      const anew: Again[] = [];
+      for (const [i, { was, ...line }] of lines.entries()) {
+        const again = { ...line, spoken: await narrator.line(draft.from, line.beat, lines[i + 1]?.text ?? null) };
+        said.push(again);
+        if (again.spoken.mediaId !== was || was === null) anew.push(again);
       }
-      return { doc, parts, byHand };
+      Object.assign(laid, { said, unknown, before: draft.from }, await sayAgain(desk, draft, anew, await theirClips(desk, draft.from, draft.known)));
     };
-    let { doc, parts, byHand } = await toSpeak();
-    const all = parts.flatMap((p) => p.beats);
-    const cost = await narrator.cost(doc, all);
+    // Nothing is paid for that could not be laid, or that nobody says any more.
+    await desk.rehearse("Rehearsed", lay);
+    const wanted = laid.said.filter((l) => !laid.unsaid.has(l.line));
+    const cost = await narrator.cost(doc, wanted.map((l) => l.beat));
     const { narration } = await desk.record();
     const left = narration.cap - narration.used - narration.uncertain;
     const charges = NARRATION_ENGINE_CHARGES[own.engine!];
     if (price) return charges ? `${cost} characters are not recorded yet; the person allows ${Math.max(0, left)} more for this video.` : "This voice costs nothing.";
     if (charges && cost > left) throw new ToolRefusal(`Nothing was recorded. It needs ${cost} characters of the paid voice and the person allows ${Math.max(0, left)} more for this video. Tell them so, or shorten the narration.`);
-    const asked = typeof args.they_asked === "string" ? { asked: args.they_asked } : {};
-    // Nothing is paid for that could not be laid.
-    if (charges && cost > 0) await rehearseParts(desk, await Promise.all(parts.map((p) => prepare(desk, doc, readPart(p.input)))), asked);
-    for (const [i, beat] of all.entries()) {
+    for (const [i, { beat }] of wanted.entries()) {
       if (desk.signal.aborted) throw new ToolRefusal("The work was stopped. What was recorded is kept.");
       try {
-        await narrator.recordOwn(doc, own, beat, all[i - 1]?.text ?? null, all[i + 1]?.text ?? null);
+        await narrator.recordOwn(doc, own, beat, wanted[i - 1]?.text ?? null, wanted[i + 1]?.text ?? null);
       } catch (error) {
         if (!(error instanceof NarrationError)) throw error;
         throw new ToolRefusal(`The voice service stopped at "${beat.text.slice(0, 80)}": ${error.message}. What was recorded before it is kept and is not paid again.`);
       }
     }
-    let written: Written[] = [];
-    let told = "There is no narration to record.";
-    for (let attempt = 0; parts.length > 0; attempt++) {
-      written = [];
-      for (const p of parts) written.push(await prepare(desk, doc, readPart(p.input)));
-      try {
-        told = await layParts(desk, "Recorded the narration", written, parts.map((p) => p.input), asked);
-        break;
-      } catch (error) {
-        // The person changed a part meanwhile: laid again as it is now. What was recorded is there.
-        if (!(error instanceof ChangedMeanwhile) || attempt >= 3) throw error;
-        ({ doc, parts, byHand } = await toSpeak());
-      }
-    }
+    // The person may have changed the video meanwhile: the lines are laid as it is now.
+    const after = await desk.edit("Recorded the narration", lay);
+    const heard = laid.said.filter((l) => !laid.unsaid.has(l.line));
     // Heard once, so a word the voice got wrong is known before anybody watches.
     const wrong: string[] = [];
-    for (const w of written) {
-      for (const [i, v] of w.voices) {
-        const beat = w.spec.beats[i];
-        if (beat.kind !== "say" || v.voice !== "own" || !v.mediaId) continue;
-        const heard = await desk.deps.service.clipWords({ mediaId: v.mediaId, inUs: 0, outUs: v.words.at(-1)?.endUs ?? 1 }, desk.signal).catch(() => null);
-        if (heard && heard.length > 0 && wordDifference(beat.text, heard.join(" ")) > 0.34) wrong.push(`"${w.spec.id}" beat ${i + 1}: a listener hears "${heard.join(" ").slice(0, 300)}"`);
-      }
+    for (const { part, line, text, spoken } of heard) {
+      if (spoken.voice !== "own" || !spoken.mediaId) continue;
+      const words = await desk.deps.service.clipWords({ mediaId: spoken.mediaId, inUs: 0, outUs: spoken.words.at(-1)?.endUs ?? 1 }, desk.signal).catch(() => null);
+      if (words && words.length > 0 && wordDifference(text, words.join(" ")) > 0.34) wrong.push(`${line} in "${part}": a listener hears "${words.join(" ").slice(0, 300)}"`);
     }
-    return [told, ...(wrong.length > 0 ? [`Listen to these, they may not say what is written:\n${wrong.join("\n")}`] : []), ...(byHand.length > 0 ? [`These were changed by hand and keep the voice they have: ${byHand.join(", ")}. Write them whole to record them.`] : [])].join("\n");
+    const waiting = heard.filter((l) => l.spoken.voice !== "own").map((l) => `"${l.text.slice(0, 80)}"`);
+    const slots = slotsOf(after, await knownParts(desk, after));
+    return [
+      heard.length === 0 ? "There is no narration to record." : `${heard.length - waiting.length} of ${heard.length} lines are in the video's own voice. The video is ${secs(lengthOf(after), after)} s now: ${[...slots].map(([id, s]) => `"${id}" ${secs(s.start, after)}-${secs(s.end, after)}`).join(", ")}.`,
+      ...(waiting.length > 0 ? [`The person changed these meanwhile, so they are not recorded: ${waiting.join(", ")}.`] : []),
+      ...[...laid.notes, ...sideEffects(laid.before, after)].map((n) => `Note: ${n}.`),
+      ...(wrong.length > 0 ? [`Listen to these, they may not say what is written:\n${wrong.join("\n")}`] : []),
+      ...(laid.unknown.length > 0 ? [`These were not laid here, so they keep the voice they have: ${laid.unknown.join(", ")}.`] : []),
+    ].join("\n");
   },
 };
 

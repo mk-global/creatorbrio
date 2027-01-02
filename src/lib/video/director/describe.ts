@@ -61,7 +61,7 @@ export function videoInWords(doc: Production, only?: { part?: string; loose?: bo
     out.push(`\n## ${scene.id}: ${scene.title} (${span ? `${seconds(span.start, doc)}-${seconds(span.end, doc)}` : "nothing laid"})${scene.visual.description ? `\n  For: ${scene.visual.description}` : ""}`);
     for (const id of scene.scriptLineIds) {
       const line = lines.get(id);
-      if (line) out.push(`  ${line.speaker === "narrator" ? "NARRATOR" : "FILM"}: ${line.text}${(theirs ? theirs.lines.has(line.id) : line.author?.by === "user") ? " [the person's own words]" : ""}`);
+      if (line) out.push(`  ${line.speaker === "narrator" ? "NARRATOR" : "FILM"}${only ? ` (${line.id})` : ""}: ${line.text}${(theirs ? theirs.lines.has(line.id) : line.author?.by === "user") ? " [the person's own words]" : ""}`);
     }
     if (only) out.push(...clipLines(clipsOf(doc).filter(({ clip }) => clip.sceneId === scene.id)));
   }

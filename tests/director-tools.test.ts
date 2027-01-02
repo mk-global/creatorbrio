@@ -130,7 +130,10 @@ describe.skipIf(FFMPEG_MISSING)("Claude's tools on a real film", () => {
     const level = [{ frame: 0, value: -25 }, { frame: 20, value: -12 }];
     await call("edit_timeline", { why: "Softer", ops: [{ op: "setClipKeyframes", clipId: "open-s1", property: "gainDb", keyframes: level }] });
     expect(await call("record_final_voice", {})).not.toContain("is lost");
-    expect((await clips()).find((c) => c.id === "open-s1")).toMatchObject({ gainDb: level });
+    // The other voice is a little quicker, and a level stays at the words it was set to.
+    const { gainDb } = (await clips()).find((c) => c.id === "open-s1") as unknown as { gainDb: typeof level };
+    expect(gainDb.map((k) => k.value)).toEqual([-25, -12]);
+    expect(Math.abs(gainDb[1].frame - 20)).toBeLessThan(5);
     expect(await call("check")).not.toMatch(/Nobody speaks the narration|Still in the draft voice/);
 
     const spoken = (await clips()).filter((c) => c.track === "t-narration");

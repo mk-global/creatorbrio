@@ -151,11 +151,7 @@ export type ProductionOp =
   // timeline
   | { op: "addTrack"; track: Track; index: number }
   | { op: "removeTrack"; trackId: string }
-  /**
-   * `theirs`, for an agent only: this clip is one of the person's that the change set took out just before, laid again
-   * with what they changed of it (#622), and stays theirs. Refused over HTTP.
-   */
-  | { op: "insertClip"; trackId: string; clip: NewClip; theirs?: true }
+  | { op: "insertClip"; trackId: string; clip: NewClip }
   | { op: "removeClip"; clipId: string; ripple: boolean }
   | { op: "moveClip"; clipId: string; start: number; trackId?: string }
   | { op: "trimClip"; clipId: string; edge: "in" | "out"; toFrame: number }

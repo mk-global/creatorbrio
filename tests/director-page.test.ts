@@ -69,6 +69,12 @@ describe("how Claude's work on a video stands", () => {
 });
 
 describe("rules as a person types them", () => {
+  it("may be in any writing, and say what is wrong with one that holds what nobody sees", () => {
+    const typed = (text: string) => rulesFromForm([{ ...newRule([]), text }]);
+    for (const text of ["Keep the \u{1F468}\u200D\u{1F469}\u200D\u{1F467} in frame", "\u0645\u06CC\u200C\u0631\u0648\u0645"]) expect(typed(text)).toMatchObject({ ok: true, rules: [{ text }] });
+    expect(typed("Keep\u200Bit")).toMatchObject({ ok: false, error: expect.stringContaining("cannot be seen") });
+  });
+
   const rules: DirectionRule[] = [
     { id: "voice", text: "The narrator carries the story.", strength: "must", measure: { what: "narration_of_speech", min: 85, max: 90 } },
     { id: "calm", text: "Leave room to breathe.", strength: "prefer" },

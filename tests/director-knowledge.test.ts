@@ -156,7 +156,7 @@ describe("a change of the person's between Claude's look and its step", () => {
       return ended;
     };
     expect(await call("edit_timeline", { why: "Shorter", ops: [{ op: "trimClip", clipId: first.id, edge: "out", toFrame: 30 }] })).toContain("Done");
-    expect(await call("write_part", card("one"))).toContain("was taken out on the timeline by the person and stays out");
+    expect(await call("write_part", card("one"))).toContain("the person made or changed the part");
     // Nothing is changed that is not on record.
     const write = ws.files.writePart.bind(ws.files);
     ws.files.writePart = async () => Promise.reject(new Error("no room"));

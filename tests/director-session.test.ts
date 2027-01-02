@@ -19,6 +19,7 @@ import { answerMcp } from "@/lib/claude-session/mcp";
 import { runStretch } from "@/lib/claude-session/stretch";
 import { TOOLS } from "@/lib/video/director/tools";
 import { TIMELINE_OPS, TOPICS } from "@/lib/video/director/tools/help";
+import { isStep, STEPS } from "@/lib/video/director/tools/steps";
 import { validateChangeSet, OP_NAMES } from "@/lib/video/production/changes/validate";
 import { directorWorkspace, ID, type DirectorWorkspace } from "./helpers/director-fixtures";
 
@@ -153,12 +154,13 @@ describe("what Claude can look up", () => {
           .replace(/"optional"/, '"t-images"')
       );
     expect(made.length).toBeGreaterThan(10);
-    for (const text of made) {
+    const nameOf = (text: string) => (JSON.parse(text) as { op: string }).op;
+    for (const text of made.filter((m) => !isStep(nameOf(m)))) {
       const op = JSON.parse(text) as { op: string };
       const read = validateChangeSet({ id: "cs-1", baseRevision: 0, at: "2027-01-01T00:00:00.000Z", by: "agent", runId: "dir-1", summary: "x", ops: [op] });
       expect(read.ok ? [] : read.issues, text).toEqual([]);
     }
-    expect(new Set(made.map((m) => (JSON.parse(m) as { op: string }).op))).toEqual(new Set(TIMELINE_OPS));
+    expect(new Set(made.map(nameOf))).toEqual(new Set([...TIMELINE_OPS, ...STEPS]));
   });
 
   it("promises no tool there is not", () => {

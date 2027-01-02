@@ -64,6 +64,8 @@ export interface SayBeat {
   captions: boolean;
   pictures: PictureCue[];
 }
+/** A narrator's line without what is seen under it. */
+export type LineBeat = Omit<SayBeat, "pictures">;
 
 export interface ShowBeat {
   kind: "show";
@@ -153,24 +155,40 @@ function readLevel(r: Reading, o: Fields, where: string, usual: Level): Level {
   return r.number(o, "sound", where, -40, 12) ?? usual;
 }
 
+export const LINE_FIELDS = ["say", "pause_after", "pauses", "tone", "rate", "energy", "voice_db", "captions"] as const;
+
+/** A narrator's line and how it is said; what is left out is as in `was`, or else as usual. */
+export function readLine(r: Reading, o: Fields, where: string, was?: LineBeat): LineBeat {
+  const rate = r.number(o, "rate", where, 0.7, 1.3);
+  const tone = r.oneOf(o, "tone", where, NARRATION_TONES);
+  const energy = r.oneOf(o, "energy", where, ["calm", "neutral", "energetic"] as const);
+  const text = r.text(o, "say", where, 2_000, was === undefined).replace(/\s+/g, " ") || (was?.text ?? "");
+  const pauses = r.list(o, "pauses", where, 20).map((p, i) => {
+    const at = `${where}.pauses[${i}]`;
+    const q = r.object(p, at, ["after", "seconds"]);
+    return { after: r.text(q, "after", at, 200), seconds: r.number(q, "seconds", at, 0, 10) ?? USUAL_PAUSE_SECONDS };
+  });
+  return {
+    kind: "say",
+    text,
+    pauseAfter: r.number(o, "pause_after", where, 0, 20) ?? was?.pauseAfter ?? USUAL_PAUSE_SECONDS,
+    pauses: o.pauses === undefined || o.pauses === null ? (was ? inOtherWords(was, text).pauses : []) : pauses,
+    direction: { ...was?.direction, ...(tone ? { tone } : {}), ...(energy ? { energy } : {}), ...(rate !== undefined ? { rate } : {}) },
+    voiceDb: r.number(o, "voice_db", where, -12, 12) ?? was?.voiceDb ?? 0,
+    captions: r.flag(o, "captions", where) ?? was?.captions ?? true,
+  };
+}
+
+/** The same line with another text: said the same way, with the pauses after words it still has. */
+export function inOtherWords(beat: LineBeat, text: string): LineBeat {
+  return text === beat.text ? beat : { ...beat, text, pauses: beat.pauses.filter((p) => findWords(spokenWords(text), p.after) >= 0) };
+}
+
 function readBeat(r: Reading, v: unknown, where: string): Beat {
   if (isRecord(v) && v.say !== undefined) {
-    const o = r.object(v, where, ["say", "pause_after", "pauses", "tone", "rate", "energy", "voice_db", "captions", "pictures"]);
-    const rate = r.number(o, "rate", where, 0.7, 1.3);
-    const tone = r.oneOf(o, "tone", where, NARRATION_TONES);
-    const energy = r.oneOf(o, "energy", where, ["calm", "neutral", "energetic"] as const);
+    const o = r.object(v, where, [...LINE_FIELDS, "pictures"]);
     return {
-      kind: "say",
-      text: r.text(o, "say", where, 2_000).replace(/\s+/g, " "),
-      pauseAfter: r.number(o, "pause_after", where, 0, 20) ?? USUAL_PAUSE_SECONDS,
-      pauses: r.list(o, "pauses", where, 20).map((p, i) => {
-        const at = `${where}.pauses[${i}]`;
-        const q = r.object(p, at, ["after", "seconds"]);
-        return { after: r.text(q, "after", at, 200), seconds: r.number(q, "seconds", at, 0, 10) ?? USUAL_PAUSE_SECONDS };
-      }),
-      direction: { ...(tone ? { tone } : {}), ...(energy ? { energy } : {}), ...(rate !== undefined ? { rate } : {}) },
-      voiceDb: r.number(o, "voice_db", where, -12, 12) ?? 0,
-      captions: r.flag(o, "captions", where) ?? true,
+      ...readLine(r, o, where),
       pictures: r.list(o, "pictures", where, 40).map((p, i) => {
         const at = `${where}.pictures[${i}]`;
         const q = r.object(p, at, [...PICTURE_FIELDS, "on_words", "sound"]);
@@ -308,18 +326,35 @@ export interface PartMaterial {
 export interface LaidClip {
   track: string;
   clip: NewClip;
-  /** What it says, shows or plays, whatever its place in the part: the same thing laid again has the same key. */
-  key: string;
-  /** How that was asked for. */
-  spec: string;
-  /** The beat it belongs to, whole and by its words or picture alone: tells things with the same key apart. */
-  of: readonly [string, string];
+}
+
+/** A stretch of a take as it lies on the timeline, in frames from where its line begins. */
+export interface PlayedPiece {
+  at: number;
+  duration: number;
+  inUs: number;
+  outUs: number;
+}
+
+/** A narrator's line as it was laid: what it takes to say it in another voice, in the same place. */
+export interface LaidLine {
+  /** How it is said. */
+  beat: LineBeat;
+  /** Null when nobody spoke it. */
+  mediaId: string | null;
+  clips: string[];
+  pieces: PlayedPiece[];
+  /** From the part's start, and how long it is with the silence after it. */
+  at: number;
+  frames: number;
 }
 
 export interface LaidPart {
   /** Starts count from the part's own start. */
   clips: LaidClip[];
   lines: ScriptLine[];
+  /** How the narrator's were laid, by their ids. */
+  said: Record<string, LaidLine>;
   frames: number;
   /** Where each beat is. */
   beats: Array<{ from: number; to: number }>;
@@ -336,6 +371,26 @@ export function findWords(words: readonly string[], wanted: string): number {
   if (want.length === 0) return -1;
   for (let i = 0; i + want.length <= all.length; i++) if (want.every((w, j) => all[i + j] === w)) return i;
   return -1;
+}
+
+/** A take as it is played from a frame on: its pieces, when its words are said, and how long all of it is. */
+export function playedFrom(voice: Voiced, from: number, fps: FrameRate): { pieces: PlayedPiece[]; words: TimedWord[]; frames: number } {
+  const frames = (us: number) => Math.round((us * fps) / S);
+  let us = 0;
+  const words: TimedWord[] = [];
+  const pieces = voice.pieces.map(({ inUs, outUs, gapUs }) => {
+    const at = frames(us);
+    words.push(...playedWords({ start: from + at, source: { inUs, outUs } }, voice.words, fps, "clip"));
+    us += outUs - inUs + gapUs;
+    return { at, duration: Math.max(1, frames(outUs - inUs)), inUs, outUs };
+  });
+  return { pieces, words, frames: Math.max(1, frames(us + voice.tailMs * 1000)) };
+}
+
+/** What captions show of these words between two frames, or null when they cannot be shown whole. */
+export function captionsOf(words: readonly TimedWord[], from: number, to: number, voice: "narrator" | "film", accent: string, fps: FrameRate): JsonValue | null {
+  const cues = wordCues(words, from, to, { fps, spoken: true });
+  return cues && cues.length > 0 ? { preset: "sentence", position: "lower", wrap: "balanced", voice, accent, cues } : null;
 }
 
 interface Segment {
@@ -364,13 +419,8 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
   const covers: Array<{ beat: number; from: number; to: number; picture: Picture }> = [];
   /** The words of each beat, at the frames they are said. */
   const said: TimedWord[][] = [];
-  const keys = new Map<string, number>();
-  const put = (track: string, clip: NewClip, what: string, how: unknown, beat: number | null) => {
-    const n = (keys.get(what) ?? 0) + 1;
-    keys.set(what, n);
-    clips.push({ track, clip: { ...clip, sceneId: part.id } as NewClip, key: n === 1 ? what : `${what} #${n}`, spec: JSON.stringify(how), of: beat === null ? ["", ""] : names[beat] });
-  };
-  const names = part.beats.map((b) => [JSON.stringify(b), b.kind === "say" ? b.text : JSON.stringify(b.picture)] as const);
+  const laidLines: LaidPart["said"] = {};
+  const put = (track: string, clip: NewClip) => void clips.push({ track, clip: { ...clip, sceneId: part.id } as NewClip });
 
   /** Film's gain so that it sounds `level` decibels beside the narrator. */
   const filmDb = (film: FilmFacts, inUs: number, outUs: number, level: number): number => {
@@ -384,27 +434,17 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
     const from = at;
     if (beat.kind === "say") {
       const voice = m.voices.get(i)!;
-      let us = 0;
-      const words: TimedWord[] = [];
-      voice.pieces.forEach((piece, j) => {
-        const clip = { start: from + frames(us), source: { inUs: piece.inUs, outUs: piece.outUs } };
-        const duration = Math.max(1, frames(piece.outUs - piece.inUs));
-        words.push(...playedWords(clip, voice.words, fps, "clip"));
-        if (voice.mediaId) {
-          put(STUDIO_TRACKS.narration, {
-            id: `${part.id}-v${i + 1}-${j + 1}`,
-            kind: "audio",
-            start: clip.start,
-            duration,
-            source: { mediaId: voice.mediaId, ...clip.source },
-            gainDb: [{ frame: 0, value: beat.voiceDb }],
-          }, `voice ${j + 1}: ${beat.text}`, [beat.voiceDb, beat.pauses, beat.direction], i);
-        }
-        us += piece.outUs - piece.inUs + piece.gapUs;
-      });
-      at = from + Math.max(1, frames(us + voice.tailMs * 1000));
+      const { mediaId } = voice;
+      const { pieces, words, frames: takes } = playedFrom(voice, from, fps);
+      const ids = mediaId === null ? [] : pieces.map((_, j) => `${part.id}-v${i + 1}-${j + 1}`);
+      if (mediaId !== null) pieces.forEach((p, j) => put(STUDIO_TRACKS.narration, { id: ids[j], kind: "audio", start: from + p.at, duration: p.duration, source: { mediaId, inUs: p.inUs, outUs: p.outUs }, gainDb: [{ frame: 0, value: beat.voiceDb }] }));
+      at = from + takes;
       said.push(words);
-      lines.push({ id: `${part.id}-l${i + 1}`, speaker: "narrator", text: beat.text, claimIds: [] });
+      const id = `${part.id}-l${i + 1}`;
+      lines.push({ id, speaker: "narrator", text: beat.text, claimIds: [] });
+      const { pictures: _pictures, ...how } = beat;
+      void _pictures;
+      laidLines[id] = { beat: how, mediaId, clips: ids, pieces, at: from, frames: takes };
       beat.pictures.forEach((cue, j) => {
         const where = cue.words ? findWords(words.map((w) => w.text), cue.words) : 0;
         if (where < 0) return void problems.push(`beat ${i + 1} does not say "${cue.words}", where picture ${j + 1} comes in`);
@@ -422,7 +462,7 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
           segments.splice(segments.indexOf(held) + 1, 0, { beat: i, from, level: null, picture: { kind: "film", film: held.picture.film, fromUs: held.picture.fromUs + held.show.lengthUs } });
         }
       }
-      if (beat.captions && words.length > 0) caption(`${part.id}-c${i + 1}`, words, from, at, "narrator", beat.text, i);
+      if (beat.captions && words.length > 0) caption(`${part.id}-c${i + 1}`, words, from, at, "narrator");
     } else {
       at = from + Math.max(1, frames(beat.lengthUs));
       segments.push({ beat: i, from, picture: beat.picture, level: beat.level, show: beat });
@@ -433,7 +473,7 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
       const quote = m.quotes.get(i);
       const text = quote?.text ?? "";
       if (text) lines.push({ id: `${part.id}-l${i + 1}`, speaker: "on-camera", text, claimIds: [], ...(quote?.anchor ? { spoken: quote.anchor } : {}) });
-      if (beat.captions && words.length > 0) caption(`${part.id}-c${i + 1}`, words, from, at, "film", JSON.stringify(beat.picture), i);
+      if (beat.captions && words.length > 0) caption(`${part.id}-c${i + 1}`, words, from, at, "film");
       const coverFrom = (cue: PictureCue, j: number): number | null => {
         if (!cue.words) return from;
         const where = findWords(words.map((w) => w.text), cue.words);
@@ -456,11 +496,10 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
   });
   const end = at;
 
-  function caption(id: string, words: readonly TimedWord[], from: number, to: number, voice: "narrator" | "film", of: string, beat: number): void {
-    const cues = wordCues(words, from, to, { fps, spoken: true });
-    if (!cues || cues.length === 0) return void notes.push(`the words of ${id} cannot be captioned whole, so they have no captions`);
-    const params: JsonValue = { preset: "sentence", position: "lower", wrap: "balanced", voice, accent: m.accent, cues };
-    put(STUDIO_TRACKS.captions, { id, kind: "graphics", start: from, duration: to - from, layer: "front", capability: { ...CAPTIONS, params } }, `captions: ${of}`, "", beat);
+  function caption(id: string, words: readonly TimedWord[], from: number, to: number, voice: "narrator" | "film"): void {
+    const params = captionsOf(words, from, to, voice, m.accent, fps);
+    if (!params) return void notes.push(`the words of ${id} cannot be captioned whole, so they have no captions`);
+    put(STUDIO_TRACKS.captions, { id, kind: "graphics", start: from, duration: to - from, layer: "front", capability: { ...CAPTIONS, params } });
   }
 
   segments.forEach((segment, i) => lay(`${part.id}-p${i + 1}`, segment, segments[i + 1]?.from ?? end));
@@ -469,9 +508,8 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
   function lay(id: string, segment: Segment, to: number): void {
     const duration = to - segment.from;
     if (duration <= 0) return;
-    const { picture, show, beat } = segment;
+    const { picture, show } = segment;
     const base = { id, start: segment.from, duration };
-    const what = `picture: ${JSON.stringify(picture)}`;
     if (picture.kind === "film") {
       const film = m.films.get(picture.film)!;
       // Rounded from the length on the timeline, so the two always agree.
@@ -486,19 +524,19 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
         ...(film.hasSound
           ? { audio: { gainDb: [{ frame: 0, value: heard ? filmDb(film, source.inUs, source.outUs, segment.level!) : SILENT_DB }], ...(heard ? { fadeInFrames: fade(show?.fadeIn), fadeOutFrames: fade(show?.fadeOut) } : {}) } }
           : {}),
-      }, what, [segment.level, show?.fadeIn ?? null, show?.fadeOut ?? null], beat);
+      });
       if (show && segment.level !== null && !film.hasSound) notes.push(`film ${picture.film} has no sound`);
       return;
     }
     if (picture.kind === "still" || picture.kind === "image") {
       const shown = picture.kind === "still" ? m.films.get(picture.film)! : m.images.get(picture.image)!;
       const framing = framingFor(picture.motion, shown.size, m.canvas, duration);
-      put(STUDIO_TRACKS.images, { ...base, kind: "still", mediaId: shown.mediaId, ...(picture.kind === "still" ? { frameUs: picture.atUs } : {}), ...(framing.length > 0 ? { framing } : {}) }, what, "", beat);
+      put(STUDIO_TRACKS.images, { ...base, kind: "still", mediaId: shown.mediaId, ...(picture.kind === "still" ? { frameUs: picture.atUs } : {}), ...(framing.length > 0 ? { framing } : {}) });
       return;
     }
     if (picture.kind === "card") {
-      if (m.background) put(STUDIO_TRACKS.images, { ...base, kind: "still", mediaId: m.background }, `ground: ${picture.title}`, "", beat);
-      put(STUDIO_TRACKS.titles, { ...base, id: `${id}-t`, kind: "graphics", layer: "front", capability: { ...TITLE_CARD, params: { title: picture.title, subtitle: picture.subtitle, align: "center", scrim: false } } }, `card: ${picture.title}`, "", beat);
+      if (m.background) put(STUDIO_TRACKS.images, { ...base, kind: "still", mediaId: m.background });
+      put(STUDIO_TRACKS.titles, { ...base, id: `${id}-t`, kind: "graphics", layer: "front", capability: { ...TITLE_CARD, params: { title: picture.title, subtitle: picture.subtitle, align: "center", scrim: false } } });
     }
   }
 
@@ -523,7 +561,7 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
     if (duration < wanted) notes.push(`graphic ${i + 1} ends with the part, after ${(duration / fps).toFixed(1)} s of its ${(wanted / fps).toFixed(1)} s`);
     const track = free([STUDIO_TRACKS.motion, STUDIO_TRACKS.labels], start, duration);
     if (!track) return void problems.push(`graphic ${i + 1} would be a third one on screen at the same time`);
-    put(track, { id: `${part.id}-g${i + 1}`, kind: "graphics", start, duration, layer: "front", capability: { id: "graphics.motion", version: "1.0.0", params: graphic as unknown as JsonValue } }, `graphic ${cue.graphic}: ${JSON.stringify(cue.values)}`, [cue.at, cue.seconds ?? null, cue.speed ?? null, cue.place ?? null], null);
+    put(track, { id: `${part.id}-g${i + 1}`, kind: "graphics", start, duration, layer: "front", capability: { id: "graphics.motion", version: "1.0.0", params: graphic as unknown as JsonValue } });
   });
 
   part.sounds.forEach((cue, i) => {
@@ -542,9 +580,9 @@ export function layPart(part: PartSpec, m: PartMaterial): LaidPart {
     const track = free(music ? [STUDIO_TRACKS.music, STUDIO_TRACKS.sounds] : [STUDIO_TRACKS.room, STUDIO_TRACKS.beside, STUDIO_TRACKS.sounds], start, duration);
     if (!track) return void problems.push(`sound ${i + 1} would be one too many at the same time`);
     const fade = (seconds: number) => Math.min(Math.floor(duration / 2), secs(seconds));
-    put(track, { id: `${part.id}-s${i + 1}`, kind: "audio", start, duration, source: { mediaId, inUs, outUs }, gainDb: [{ frame: 0, value }], fadeInFrames: fade(cue.fadeIn), fadeOutFrames: fade(cue.fadeOut) }, `sound: ${JSON.stringify(cue.source)} ${cue.fromUs}`, [cue.level, cue.at, cue.seconds ?? null, cue.fadeIn, cue.fadeOut], null);
+    put(track, { id: `${part.id}-s${i + 1}`, kind: "audio", start, duration, source: { mediaId, inUs, outUs }, gainDb: [{ frame: 0, value }], fadeInFrames: fade(cue.fadeIn), fadeOutFrames: fade(cue.fadeOut) });
   });
 
   if (problems.length > 0) throw new ToolRefusal(`Nothing was changed. ${problems.join("; ")}.`);
-  return { clips, lines, frames: end, beats, notes };
+  return { clips, lines, said: laidLines, frames: end, beats, notes };
 }

@@ -252,8 +252,6 @@ export function submitChanges(request: Request, productionId: string): Promise<R
   return run(async () => {
     const { ctx, authority } = await authorize(request, productionId, { human: true, agent: true });
     const fields = selectFields(await readJsonObject(request), ["baseRevision", "summary", "ops"], ["scope"]);
-    // That a clip stays the person's is for the server to say, when it lays one again.
-    if (Array.isArray(fields.ops) && fields.ops.some((op) => typeof op === "object" && op !== null && "theirs" in op)) throw new HttpFailure(errorResponse(400, { code: "server_owned_field", message: "the server says whose a clip is", fields: ["theirs"] }));
     const actor = authority.kind === "agent" ? { by: "agent", runId: authority.runId } : { by: "user" };
     const changeSet = { ...fields, ...actor, id: ctx.newId("cs"), at: ctx.now() };
     const result = await ctx.store.apply(productionId, changeSet);

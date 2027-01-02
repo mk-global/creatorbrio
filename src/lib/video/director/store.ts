@@ -3,7 +3,7 @@
  * those of every conversation with Claude (`SessionStore`, the record being
  * `director.json`), and beside them:
  *
- *   parts/<id>.json   the ways a part was written, by what its clips were then
+ *   parts/<id>.json   how Claude left a part, by what the part was then, and whether that was only its own
  *   pages/<sha>.json  a page Claude read, for checking what it quotes from it
  *   takes/<fp>.json   a narration take that was paid for, before it is registered
  *   voices/<media>.json  whose voice a take is in

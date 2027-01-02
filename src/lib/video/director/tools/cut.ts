@@ -11,20 +11,21 @@ import { layEdit } from "@/lib/video/picture/lay";
 import { anchorOf, findEdits, shotsOf } from "@/lib/video/picture/resolve";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
-import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import type { EffectEdit, PictureEdit, TransitionEdit } from "@/types/picture";
 import { CLOSENESS, STILL_MOVES } from "@/lib/video/still-motion";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { NARRATION_TONES, type MediaRole, type Production } from "@/types/production";
 import { clipsOf, lengthOf, videoInWords } from "../describe";
-import { Desk, type EditOptions } from "../desk";
+import { Desk } from "../desk";
+import { newlyDark, type Draft } from "../draft";
 import { readPart, type PartSpec } from "../parts";
 import { clock, isRecord, Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
-import { arrangeOps, placeOps, tracksFor, type Arranged, type Placed } from "../place";
-import { rememberAdjusted, rememberedPart, rememberPart, sinceLaid, theirClips, theirLines } from "../remember";
-import { ChangedMeanwhile, partState, prepare, type Written } from "../write";
+import { arrangeParts as arrange, listMedia, placePart, tracksFor, type Placed } from "../place";
+import { keptByPerson, knownParts, partState, renamedParts, slotsOf, theirClips, theirLines } from "../remember";
+import { ChangedMeanwhile, prepare, type Written } from "../write";
 import { TIMELINE_OPS } from "./help";
+import { isStep, makeStep, STEPS } from "./steps";
 import { ASKED, bounded, inputOf, said, words, type Tool } from "./tool";
 
 const secs = (frames: number, doc: Pick<Production, "format">) => (frames / doc.format.fps).toFixed(2);
@@ -46,82 +47,62 @@ const readVideo: Tool = {
       if (!found) throw new ToolRefusal(`There is no clip "${clipId}".`);
       return `On ${found.track.id}:\n${JSON.stringify(found.clip)}`;
     }
-    const theirs = { clips: await theirClips(desk, doc), lines: await theirLines(desk, doc) };
+    const known = await knownParts(desk, doc);
+    const theirs = { clips: await theirClips(desk, doc, known), lines: await theirLines(desk, doc) };
     if (!part) return bounded(videoInWords(doc, loose ? { loose: true } : null, theirs).split("\n"), () => "More follows; read a part at a time.");
     if (!doc.storyboard?.scenes.some((s) => s.id === part)) throw new ToolRefusal(`There is no part "${part}".`);
-    const written = await rememberedPart(desk, doc, part);
-    const as = written ? `WRITTEN AS${written.changed ? " (the timeline was changed since: the clips above are what is true)" : ""}\n${JSON.stringify(written.input)}` : "It was made or changed by hand, so there are no beats to show; the clips below are what it is.";
+    const written = known.get(part);
+    const as = keptByPerson(doc, part, known, slotsOf(doc, known), theirs.clips)
+      ? "The person changed this part, or it was not written in beats: it is what its clips are. Change them with edit_timeline, which can also say a line in other words, say a new one and make room."
+      : `WRITTEN AS${written!.adjusted ? " (you changed clips of it since, which laying it again undoes)" : ""}\n${JSON.stringify(written!.input)}`;
     return `${videoInWords(doc, { part }, theirs)}\n\n${as}`;
   },
 };
 
-/** What Claude is told of parts it laid. */
-function report(doc: Production, written: readonly Written[], placed: Placed): string {
-  const out: string[] = [];
-  for (const { spec, laid, voices } of written) {
-    const at = placed.spans.get(spec.id)!;
-    out.push(`"${spec.id}" is at ${secs(at.from, doc)}-${secs(at.to, doc)} s (${secs(laid.frames, doc)} s).`);
-    out.push(...laid.beats.map((b, i) => `  beat ${i + 1}: ${secs(at.from + b.from, doc)}-${secs(at.from + b.to, doc)}${voices.get(i) ? { own: " in the video's voice", draft: " in the draft voice", none: " silent: no voice is set up, its length is a guess" }[voices.get(i)!.voice] : ""}`));
-    out.push(...laid.notes.map((n) => `  Note: ${n}.`));
-  }
-  out.push(...placed.kept.map((k) => `Note: ${k}.`));
-  if (placed.across.length > 0) out.push(`These lie across a part that changed its length and were left where they were: ${placed.across.join(", ")}.`);
-  out.push(`The video is ${secs(lengthOf(doc), doc)} s now.`);
-  return out.join("\n");
+/** What Claude is told of a part it laid. */
+function report(doc: Production, { spec, laid, voices }: Written, { span, across, kept }: Placed, notes: readonly string[]): string {
+  return [
+    `"${spec.id}" is at ${secs(span.start, doc)}-${secs(span.end, doc)} s (${secs(laid.frames, doc)} s).`,
+    ...laid.beats.map((b, i) => `  beat ${i + 1}: ${secs(span.start + b.from, doc)}-${secs(span.start + b.to, doc)}${voices.get(i) ? { own: " in the video's voice", draft: " in the draft voice", none: " silent: no voice is set up, its length is a guess" }[voices.get(i)!.voice] : ""}`),
+    ...laid.notes.map((n) => `  Note: ${n}.`),
+    ...[...kept, ...notes].map((k) => `Note: ${k}.`),
+    ...(across.length > 0 ? [`These lie across a part that changed its length and were left where they were: ${across.join(", ")}.`] : []),
+    `The video is ${secs(lengthOf(doc), doc)} s now.`,
+  ].join("\n");
 }
 
-/** Transitions and effects of the person's that are drawn on nothing because of this change, for the answer. */
-function looksLost(before: Production, after: Production): string[] {
+/** What a change did that nobody may have meant: a person's transitions and effects that are drawn on nothing now, and places without a picture. */
+export function sideEffects(before: Production, after: Production): string[] {
   const idle = (doc: Production) => findEdits(doc).idle.filter(({ edit }) => edit.by === "user");
   const already = new Set(idle(before).map(({ edit }) => edit.id));
-  return idle(after).filter(({ edit }) => !already.has(edit.id)).map(({ edit, why }) => `the person's ${edit.kind} "${edit.recipe.name}" (${edit.id}) is not seen any more, because ${why}: put it where it belongs now, or tell them`);
+  return [
+    ...idle(after).filter(({ edit }) => !already.has(edit.id)).map(({ edit, why }) => `the person's ${edit.kind} "${edit.recipe.name}" (${edit.id}) is not seen any more, because ${why}: put it where it belongs now, or tell them`),
+    ...newlyDark(before, after),
+  ];
 }
+const noted = (notes: readonly string[]) => notes.map((n) => `\nNote: ${n}.`).join("");
+const askedBy = (args: Fields) => (typeof args.they_asked === "string" ? { asked: args.they_asked } : {});
 
-interface LayOptions {
-  after?: string;
-  asked?: string;
-  replace?: readonly string[];
-  whole?: boolean;
-}
-
-/** Lays parts as one step and keeps how they were written. */
-export async function layParts(desk: Desk, summary: string, written: readonly Written[], inputs: readonly unknown[], options: LayOptions = {}): Promise<string> {
-  const { build, edit, placed } = await laying(desk, written, inputs, options);
-  let before: Production | null = null;
-  const after = await desk.edit(summary, (doc) => build((before = doc)), edit);
-  const made = placed();
-  made.kept.push(...looksLost(before!, after));
-  return report(after, written, made);
-}
-
-/** Refuses what laying these parts would refuse, and changes nothing. */
-export async function rehearseParts(desk: Desk, written: readonly Written[], options: LayOptions = {}): Promise<void> {
-  const { build, edit } = await laying(desk, written, [], options);
-  await desk.rehearse("Rehearsed", build, edit);
-}
-
-async function laying(desk: Desk, written: readonly Written[], inputs: readonly unknown[], options: LayOptions): Promise<{ build: (doc: Production) => Promise<ProductionOp[]>; edit: EditOptions; placed: () => Placed }> {
-  const replace = new Set(options.replace ?? []);
-  if (replace.size > 0 && !(options.asked !== undefined && (await desk.saidByPerson(options.asked)))) throw new ToolRefusal("Nothing was changed. What the person made, changed or took out is replaced only when they asked for it: send they_asked with their own words, whole sentences copied exactly.");
-  let placed: Placed | null = null;
-  const build = async (doc: Production): Promise<ProductionOp[]> => {
-    const moved = written.find((w) => partState(doc, w.spec.id) !== w.seen);
-    if (moved) throw new ChangedMeanwhile(`Nothing was changed. The part "${moved.spec.id}" was changed by somebody else while you wrote it. See it with read_video, and make your change to what is there now.`);
-    placed = placeOps(doc, written, { ...(options.after !== undefined ? { after: options.after } : {}), replace, since: await sinceLaid(desk, doc), theirs: await theirClips(desk, doc), lines: await theirLines(desk, doc), whole: options.whole ?? false });
-    return placed.ops;
-  };
-  const edit: EditOptions = {
-    moves: true,
-    theirs: () => new Set([...(placed?.again ?? []), ...(placed?.went ?? [])]),
-    back: () => placed?.back ?? new Set(),
-    released: () => new Set([...replace, ...(placed?.went ?? [])]),
-    record: async (before, after) => {
-      for (const [i, w] of written.entries()) await rememberPart(desk, after, w.spec.id, inputs[i], placed!.laidAs.get(w.spec.id)!);
-      await rememberAdjusted(desk, before, after, { room: true, but: new Set(written.map((w) => w.spec.id)) });
+/** Lays a part as one step, unless it is the person's now and they did not ask for that. */
+async function lay(desk: Desk, summary: string, written: Written, input: unknown, args: Fields, after?: string): Promise<string> {
+  let made: { draft: Draft; placed: Placed; notes: string[] } | null = null;
+  const { id } = written.spec;
+  const doc = await desk.edit(
+    summary,
+    async (draft) => {
+      if (partState(draft.from, id) !== written.seen) throw new ChangedMeanwhile(`Nothing was changed. The part "${id}" was changed by somebody else while you wrote it. See it with read_video, and make your change to what is there now.`);
+      const notes: string[] = [];
+      if (written.seen !== null) {
+        const theirs = keptByPerson(draft.from, id, draft.known, draft.slots, await theirClips(desk, draft.from, draft.known));
+        if (theirs) draft.guarded.push(theirs);
+        else if (draft.known.get(id)!.adjusted) notes.push("what you had changed in its clips with edit_timeline is undone, because the part is laid as it is written: change them again if it still matters");
+      }
+      made = { draft, placed: placePart(draft, written, input, after), notes };
     },
-    ...(options.asked !== undefined ? { asked: options.asked } : {}),
-  };
-  return { build, edit, placed: () => placed! };
+    askedBy(args)
+  );
+  const { draft, placed, notes } = made!;
+  return report(doc, written, placed, [...notes, ...sideEffects(draft.from, doc)]);
 }
 
 const PART = `Writes one part of the video and lays it on the timeline: in place of the part with the same id, or as a new one. Everything after it moves along. It is one step the person can undo.
@@ -145,26 +126,17 @@ A sound is {"film": name or "music": name, "from": time, "at": {...}, "seconds":
 
 Narration is heard in a draft voice until record_final_voice; the answer says when each beat is.`;
 
-const REPLACE = { type: "array", items: { type: "string" }, description: "With they_asked: the ids of those clips of the person's that they asked to be replaced, or of what they took out and want back. Everything else of theirs stays." };
-/** What they asked for of their own clips, as the tools that lay parts take it. */
-const askedFor = (r: Reading, args: Fields) => ({ replace: r.list(args, "replace", "the request", 200).map(String), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
-
 const AFTER = words('For a new part: the id of the part it comes after, or "start". At the end when left out.');
 
 const writePart: Tool = {
   name: "write_part",
   changes: true,
   description: PART,
-  input: inputOf({ part: { type: "object", description: "The whole part." }, after: AFTER, they_asked: ASKED, replace: REPLACE }, ["part"]),
+  input: inputOf({ part: { type: "object", description: "The whole part." }, after: AFTER, they_asked: ASKED }, ["part"]),
   doing: (a) => `Writing "${said((a.part as Fields | undefined)?.title, 100) || "a part"}"`,
   async run(desk, args) {
-    const r = new Reading();
-    const asked = askedFor(r, args);
-    r.done();
     const spec = readPart(args.part);
-    const after = typeof args.after === "string" ? args.after : undefined;
-    const written = await prepare(desk, await desk.doc(), spec);
-    return layParts(desk, `Wrote "${spec.title}"`, [written], [args.part], { whole: true, ...(after !== undefined ? { after } : {}), ...asked });
+    return lay(desk, `Wrote "${spec.title}"`, await prepare(desk, await desk.doc(), spec), args.part, args, typeof args.after === "string" ? args.after : undefined);
   },
 };
 
@@ -212,8 +184,6 @@ const revisePart: Tool = {
       sounds: { type: "array", items: { type: "object" } },
       title: { type: "string" },
       intent: { type: "string" },
-      they_asked: ASKED,
-      replace: REPLACE,
     },
     ["part"]
   ),
@@ -230,22 +200,22 @@ const revisePart: Tool = {
       const o = r.object(v, `add[${i}]`, ["after", "beat"]);
       return { after: Math.round(r.number(o, "after", `add[${i}]`, 0, 200) ?? 0), beat: o.beat };
     });
-    const asked = askedFor(r, args);
     r.done();
     const doc = await desk.doc();
-    const was = await rememberedPart(desk, doc, id);
-    if (!was) throw new ToolRefusal(`Nothing was changed. The part "${id}" ${doc.storyboard?.scenes.some((s) => s.id === id) ? "was changed by hand, so its beats are not known any more: read it with read_video and write it whole, or change its clips with edit_timeline" : "does not exist"}.`);
+    if (!doc.storyboard?.scenes.some((s) => s.id === id)) throw new ToolRefusal(`Nothing was changed. There is no part "${id}".`);
+    const known = await knownParts(desk, doc);
+    const was = known.get(id);
+    if (!was || keptByPerson(doc, id, known, slotsOf(doc, known), await theirClips(desk, doc, known))) throw new ToolRefusal(`Nothing was changed. The person changed the part "${id}" themselves, or it was not written in beats, so it is not laid again: read it with read_video and change its clips with edit_timeline, which can also say a line in other words, say a new one and make room.`);
     const input = revised(was.input as Fields, set, add, args);
     const spec = readPart(input);
-    const written = await prepare(desk, doc, spec);
-    return layParts(desk, `Reworked "${spec.title}"`, [written], [input], asked);
+    return lay(desk, `Reworked "${spec.title}"`, await prepare(desk, doc, spec), input, {});
   },
 };
 
 const arrangeParts: Tool = {
   name: "arrange_parts",
   changes: true,
-  description: "Puts the parts in this order, back to back. A part left out of the list is taken out of the video.",
+  description: "Puts the parts in this order, one after another, each with everything in it as it is. A part left out of the list is taken out of the video.",
   input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "The parts' ids, in order." }, why: words("In a few words, for the video's history."), they_asked: ASKED }, ["parts"]),
   doing: () => "Rearranging the video",
   async run(desk, args) {
@@ -253,20 +223,10 @@ const arrangeParts: Tool = {
     const parts = r.list(args, "parts", "the request", 400).map(String);
     const why = r.text(args, "why", "the request", 160, false);
     r.done();
-    let made: Arranged | null = null;
-    let before: Production | null = null;
-    const arranged = async (d: Production) => (made = arrangeOps((before = d), parts, await sinceLaid(desk, d), await theirClips(desk, d))).ops;
-    const doc = await desk.edit(why || "Rearranged the parts", arranged, {
-      moves: true,
-      theirs: () => new Set([...(made?.again ?? []), ...(made?.went ?? [])]),
-      released: () => made?.went ?? new Set(),
-      named: () => made?.named ?? new Set(),
-      record: (was, after) => rememberAdjusted(desk, was, after, { room: true }),
-      ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}),
-    });
-    const { left } = made!;
-    const kept = [...(made! as Arranged).kept, ...looksLost(before!, doc)];
-    return `${videoInWords(doc)}${kept.map((k) => `\nNote: ${k}.`).join("")}${left.length > 0 ? `\n\nThese reach over more than one part and were left where they were: ${left.join(", ")}.` : ""}`;
+    let made: { draft: Draft; left: string[] } | null = null;
+    const doc = await desk.edit(why || "Rearranged the parts", async (draft) => void (made = { draft, left: arrange(draft, parts, await renamedParts(desk, draft.from, draft.known)) }), askedBy(args));
+    const { draft, left } = made!;
+    return `${videoInWords(doc)}${noted(sideEffects(draft.from, doc))}${left.length > 0 ? `\n\nThese reach over more than one part and were left where they were: ${left.join(", ")}.` : ""}`;
   },
 };
 
@@ -306,9 +266,11 @@ const laySound: Tool = {
     if (!remove && (music === "") === (film === "")) r.problem("the request", "must name a piece of music or a film");
     r.done();
     const clipId = `sound-${id}`;
-    const allowed = typeof args.they_asked === "string" ? { asked: args.they_asked } : {};
+    const takeOut = (draft: Draft) => {
+      if (clipsOf(draft.doc).some(({ clip }) => clip.id === clipId)) draft.do({ op: "removeClip", clipId, ripple: false });
+    };
     if (remove) {
-      const doc = await desk.edit(`Took out the sound "${id}"`, (d) => clipsOf(d).filter(({ clip }) => clip.id === clipId).map(({ clip }): ProductionOp => ({ op: "removeClip", clipId: clip.id, ripple: false })), allowed);
+      const doc = await desk.edit(`Took out the sound "${id}"`, takeOut, askedBy(args));
       return `The sound "${id}" is gone. ${videoInWords(doc, { loose: true })}`;
     }
     const record = music ? await desk.own(music, "audio") : await desk.film(film);
@@ -318,11 +280,13 @@ const laySound: Tool = {
     const heard = music ? await desk.deps.service.loudness(record.mediaId) : ((await desk.deps.hearing.heard({ mediaId: record.mediaId, inUs: from, outUs: Math.min(durationUs, from + 30_000_000) }, desk.signal))?.lufs ?? null);
     const gain = Math.round(Math.min(Math.max((heard === null ? 0 : Math.min(Math.max(-18 - heard, -30), 14)) + level, -96), 24) * 10) / 10;
     let note = "";
-    const doc = await desk.edit(`Laid the sound "${id}"`, (d) => {
+    const doc = await desk.edit(`Laid the sound "${id}"`, (draft) => {
+      takeOut(draft);
+      const d = draft.doc;
       const at = (v: unknown, edge: "start" | "end", usual: number): number => {
         if (v === undefined || v === null) return usual;
         if (typeof v === "number") return Math.round(v * d.format.fps);
-        const span = typeof v === "string" ? sceneSpan(d, v) : null;
+        const span = typeof v === "string" ? draft.slots.get(v) : undefined;
         if (!span) throw new ToolRefusal(`Nothing was changed. "${edge}" must be seconds of the video or the id of a part, and "${String(v).slice(0, 40)}" is neither.`);
         return span[edge];
       };
@@ -332,17 +296,14 @@ const laySound: Tool = {
       const duration = Math.min(wanted, room);
       if (duration < 1) throw new ToolRefusal("Nothing was changed. The sound would have no length there.");
       note = duration < wanted ? ` The recording ends after ${secs(duration, d)} s, before the place you named.` : "";
-      const others = clipsOf(d).filter(({ clip }) => clip.id !== clipId);
+      const others = clipsOf(d);
       const track = (music ? [STUDIO_TRACKS.music, STUDIO_TRACKS.sounds, STUDIO_TRACKS.beside] : [STUDIO_TRACKS.room, STUDIO_TRACKS.beside, STUDIO_TRACKS.sounds]).find((t) => !others.some((o) => o.track.id === t && o.clip.start < start + duration && start < o.clip.start + o.clip.duration));
       if (!track) throw new ToolRefusal("Nothing was changed. There are too many sounds at that place already; take one out or end it sooner.");
       const fade = (s: number) => Math.min(Math.floor(duration / 2), Math.round(s * d.format.fps));
-      return [
-        ...tracksFor(d, new Set([track])),
-        ...desk.listing(d, record, music ? "music" : "a-roll", music ? record.originalName : Desk.title(record)),
-        ...clipsOf(d).filter(({ clip }) => clip.id === clipId).map(({ clip }): ProductionOp => ({ op: "removeClip", clipId: clip.id, ripple: false })),
-        { op: "insertClip", trackId: track, clip: { id: clipId, kind: "audio", start, duration, source: { mediaId: record.mediaId, inUs: from, outUs: Math.min(durationUs, from + framesToSourceSpanUs(duration, d.format.fps)) }, gainDb: [{ frame: 0, value: gain }], fadeInFrames: fade(fadeIn), fadeOutFrames: fade(fadeOut) } },
-      ];
-    }, allowed);
+      draft.do(...tracksFor(d, new Set([track])));
+      listMedia(draft, record.mediaId, music ? "music" : "a-roll", music ? record.originalName : Desk.title(record));
+      draft.do({ op: "insertClip", trackId: track, clip: { id: clipId, kind: "audio", start, duration, source: { mediaId: record.mediaId, inUs: from, outUs: Math.min(durationUs, from + framesToSourceSpanUs(duration, d.format.fps)) }, gainDb: [{ frame: 0, value: gain }], fadeInFrames: fade(fadeIn), fadeOutFrames: fade(fadeOut) } });
+    }, askedBy(args));
     const laid = clipsOf(doc).find(({ clip }) => clip.id === clipId)!.clip;
     return `"${id}" plays ${secs(laid.start, doc)}-${secs(laid.start + laid.duration, doc)} s.${note}`;
   },
@@ -374,7 +335,8 @@ const setLooks: Tool = {
     const { looks } = creativeLibraryOf(await listTechniques().catch(() => []));
     const doc = await desk.edit(
       why || "Changed transitions and effects",
-      (d) => {
+      (draft) => {
+        const d = draft.doc;
         let edits: PictureEdit[] = (d.timeline.picture ?? []).filter((e) => !remove.includes(e.id));
         const problems: string[] = remove.filter((id) => !(d.timeline.picture ?? []).some((e) => e.id === id)).map((id) => `there is no "${id}"`);
         const parts = new Set((d.storyboard?.scenes ?? []).map((s) => s.id));
@@ -403,24 +365,24 @@ const setLooks: Tool = {
           else problems.push(`${look.name}: ${laid.why}`);
         }
         if (problems.length > 0) throw new ToolRefusal(`Nothing was changed. ${problems.join("; ")}.`);
-        return [{ op: "setPictureEdits", edits }];
+        draft.do({ op: "setPictureEdits", edits });
       },
-      typeof args.they_asked === "string" ? { asked: args.they_asked } : {}
+      askedBy(args)
     );
     return `The video has ${doc.timeline.picture?.length ?? 0} transitions and effects:\n${(doc.timeline.picture ?? []).map((e) => `${e.id}: ${e.kind} "${e.recipe.name}"`).join("\n")}`;
   },
 };
 
 /** Operations with the short names of media made whole, and the media they bring in. */
-async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: ProductionOp[]; listed: Array<{ record: MediaRecord; role: MediaRole }> }> {
+async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: Fields[]; listed: Array<{ record: MediaRecord; role: MediaRole }> }> {
   const listed: Array<{ record: MediaRecord; role: MediaRole }> = [];
-  const named: ProductionOp[] = [];
+  const named: Fields[] = [];
   for (const op of ops) {
     const clip = op.op === "insertClip" && isRecord(op.clip) ? op.clip : null;
     const source = clip && isRecord(clip.source) ? clip.source : null;
     const name = source ? source.mediaId : clip?.kind === "still" ? clip.mediaId : undefined;
     if (!clip || typeof name !== "string") {
-      named.push(op as unknown as ProductionOp);
+      named.push(op);
       continue;
     }
     // A clip's sound may be a film's, and a still one of its frames.
@@ -429,7 +391,7 @@ async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: P
     const held = record !== null && (await desk.doc()).media.some((m) => m.mediaId === record.mediaId);
     if (!record || (!held && !(await desk.films()).includes(record) && !(await desk.ownMedia("image")).includes(record) && !(await desk.ownMedia("audio")).includes(record))) throw new ToolRefusal(`Nothing was changed. "${name.slice(0, 80)}" is no film, picture or sound this video may use; list_films and list_media name them.`);
     listed.push({ record, role: record.kind === "audio" ? "music" : record.kind === "image" ? "b-roll" : "a-roll" });
-    named.push({ ...op, clip: { ...clip, ...(source ? { source: { ...source, mediaId: record.mediaId } } : { mediaId: record.mediaId }) } } as unknown as ProductionOp);
+    named.push({ ...op, clip: { ...clip, ...(source ? { source: { ...source, mediaId: record.mediaId } } : { mediaId: record.mediaId }) } });
   }
   return { named, listed };
 }
@@ -437,22 +399,37 @@ async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: P
 const editTimeline: Tool = {
   name: "edit_timeline",
   changes: true,
-  description: 'The timeline\'s own operations, for whatever the other tools do not do: a clip trimmed, moved, split or taken out, its level over time, its framing, its fades, a graphic\'s values, markers, the video\'s name. All of them are one step, and either all are made or none. help("timeline") lists them. Read the part first: clips are named by id, and times are in frames.',
+  description: 'The timeline\'s own operations, for whatever the other tools do not do, and for a part the person changed: clips trimmed, moved, split, put in or taken out, room made for something, a line said in other words, a clip\'s level over time, its framing, its fades, a graphic\'s values, markers, the video\'s name. All of them are one step, made in this order, and only what comes out of it has to be right: if anything would lie over another thing, nothing is changed and you are told what. help("timeline") lists them. Read the part first: clips and lines are named by id, and times are in frames.',
   input: inputOf({ ops: { type: "array", items: { type: "object" } }, why: words("What it does, in a few words, for the video's history."), they_asked: ASKED }, ["ops", "why"]),
   doing: (a) => said(a.why, 160) || "Editing the timeline",
   async run(desk, args) {
     const r = new Reading();
     const ops = r.list(args, "ops", "the request", 1_000);
     const why = r.text(args, "why", "the request", 160);
-    for (const [i, op] of ops.entries()) if (!isRecord(op) || typeof op.op !== "string" || !TIMELINE_OPS.includes(op.op)) r.problem(`ops[${i}]`, `is not one of ${TIMELINE_OPS.join(", ")}`);
-      else if ("theirs" in op) r.problem(`ops[${i}].theirs`, "is not for you to say");
+    for (const [i, op] of ops.entries()) if (!isRecord(op) || typeof op.op !== "string" || !(TIMELINE_OPS.includes(op.op) || isStep(op.op))) r.problem(`ops[${i}]`, `is not one of ${[...TIMELINE_OPS, ...STEPS].join(", ")}`);
     if (ops.length === 0) r.problem("the request", "has no operations");
     r.done();
     const { named, listed } = await withMedia(desk, ops as Fields[]);
-    let before: Production | null = null;
-    const lost = (doc: Production) => looksLost(before!, doc).map((k) => `\nNote: ${k}.`).join("");
-    const doc = await desk.edit(why, (d) => ((before = d), [...listed.flatMap(({ record, role }) => desk.listing(d, record, role, record.kind === "video" ? Desk.title(record) : record.originalName)), ...named]), { record: (was, after) => rememberAdjusted(desk, was, after), ...(typeof args.they_asked === "string" ? { asked: args.they_asked } : {}) });
-    return `Done. The video is ${secs(lengthOf(doc), doc)} s, revision ${doc.revision}.${lost(doc)}`;
+    let made: { draft: Draft; notes: string[] } | null = null;
+    const doc = await desk.edit(
+      why,
+      async (draft) => {
+        const notes: string[] = [];
+        for (const { record, role } of listed) listMedia(draft, record.mediaId, role, record.kind === "video" ? Desk.title(record) : record.originalName);
+        for (const op of named) {
+          if (isStep(op.op)) notes.push(...(await makeStep(desk, draft, op)));
+          else {
+            if (op.op === "editScriptLine" && draft.doc.script?.sections.some((s) => s.lines.some((l) => l.id === op.lineId && l.speaker === "narrator"))) throw new ToolRefusal(`Nothing was changed. "${String(op.lineId)}" is the narrator's, and what is heard has to change with it: use sayLine, or revise_part for a part that is as you wrote it.`);
+            draft.adjusts = true;
+            draft.do(op as unknown as ProductionOp);
+          }
+        }
+        made = { draft, notes };
+      },
+      askedBy(args)
+    );
+    const { draft, notes } = made!;
+    return `Done. The video is ${secs(lengthOf(doc), doc)} s, revision ${doc.revision}.${noted([...notes, ...sideEffects(draft.from, doc)])}`;
   },
 };
 

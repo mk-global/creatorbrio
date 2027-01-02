@@ -18,7 +18,7 @@ import { wordsOf } from "@/lib/video/narration/transcripts";
 import { NarrationError, type NarrationEngine } from "@/lib/video/narration/types";
 import { spokenWords, type TakeWord } from "@/lib/video/production/narration";
 import type { NarrationEngineName, Production, Scene, ScriptLine, Transcript, VoiceSettings } from "@/types/production";
-import { findWords, type SayBeat, type Voiced } from "./parts";
+import { findWords, type LineBeat, type Voiced } from "./parts";
 import { ToolRefusal } from "@/lib/claude-session/read";
 import type { Desk } from "./desk";
 
@@ -90,7 +90,7 @@ export class Narrator {
   }
 
   /** A line as it is played now: in the video's own voice where it was recorded, else in the draft's, else with estimated times. */
-  async line(doc: Production, beat: SayBeat, next: string | null): Promise<Spoken> {
+  async line(doc: Production, beat: LineBeat, next: string | null): Promise<Spoken> {
     const own = await this.ownVoice(doc);
     const recorded = own && (await this.kept(this.request(doc, own, beat).fp));
     if (own && recorded) return this.played(recorded, beat, "own");
@@ -108,7 +108,7 @@ export class Narrator {
   }
 
   /** What recording these lines in the video's own voice would still cost, in characters; 0 for a voice that charges nothing. */
-  async cost(doc: Production, beats: readonly SayBeat[]): Promise<number> {
+  async cost(doc: Production, beats: readonly LineBeat[]): Promise<number> {
     const own = await this.ownVoice(doc);
     if (!own || !NARRATION_ENGINE_CHARGES[own.engine!]) return 0;
     let characters = 0;
@@ -117,11 +117,11 @@ export class Narrator {
   }
 
   /** Records a line in the video's own voice, unless it is there. */
-  async recordOwn(doc: Production, own: VoiceSettings, beat: SayBeat, previous: string | null, next: string | null): Promise<void> {
+  async recordOwn(doc: Production, own: VoiceSettings, beat: LineBeat, previous: string | null, next: string | null): Promise<void> {
     await this.record(doc, own, beat, previous, next);
   }
 
-  private request(doc: Production, voice: VoiceSettings, beat: SayBeat) {
+  private request(doc: Production, voice: VoiceSettings, beat: LineBeat) {
     const { tone, energy, rate } = beat.direction;
     const line: ScriptLine = { id: "line", speaker: "narrator", text: beat.text, claimIds: [] };
     const scene = { id: "scene", scriptLineIds: ["line"], audio: { sfx: [], voiceDirection: { rate: Math.round(voice.defaultDirection.rate * (rate ?? 1) * 100) / 100, ...(tone ? { tone } : {}), ...(energy ? { energy } : {}) } } } as unknown as Scene;
@@ -137,7 +137,7 @@ export class Narrator {
     return (await this.desk.deps.service.readTranscript(this.desk.productionId, kept.mediaId)) ? kept : null;
   }
 
-  private async record(doc: Production, voice: VoiceSettings, beat: SayBeat, previous: string | null, next: string | null): Promise<KeptLine> {
+  private async record(doc: Production, voice: VoiceSettings, beat: LineBeat, previous: string | null, next: string | null): Promise<KeptLine> {
     const { productionId, deps, signal } = this.desk;
     let lock = locks.get(productionId);
     if (!lock) locks.set(productionId, (lock = new Mutex()));
@@ -217,7 +217,7 @@ export class Narrator {
   }
 
   /** A take with the silences the beat asks for, cut in its own quiet. */
-  private async played(kept: KeptLine, beat: SayBeat, voice: VoiceKind): Promise<Spoken> {
+  private async played(kept: KeptLine, beat: LineBeat, voice: VoiceKind): Promise<Spoken> {
     const { service } = this.desk.deps;
     const transcript = (await service.readTranscript(this.desk.productionId, kept.mediaId))!;
     const words = wordsOf(transcript);

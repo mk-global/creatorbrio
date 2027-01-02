@@ -5,6 +5,7 @@
  * video being set up, kept for the tab, so Back and a reload lose nothing.
  * Storage that cannot be read or written is treated as empty.
  */
+import { isRuleForm, type RuleForm } from "@/lib/rules-form";
 import { guidesBalance } from "@/lib/video-playbook";
 import { durationRange } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
@@ -39,6 +40,8 @@ export interface CreationDraft {
   title: string;
   direction: string;
   additional: string;
+  /** The rules for this video only, as typed (#622). */
+  rules: RuleForm[];
 }
 
 const PREFS_KEY = "creatorbrio.studio.creation-prefs.v1";
@@ -111,7 +114,7 @@ export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | 
 }
 
 export function emptyDraft(kind: CreationKind): CreationDraft {
-  return { kind, collectionId: null, mediaIds: [], presetId: kind === "source" ? "character-analysis" : "explainer", title: "", direction: "", additional: "" };
+  return { kind, collectionId: null, mediaIds: [], presetId: kind === "source" ? "character-analysis" : "explainer", title: "", direction: "", additional: "", rules: [] };
 }
 
 /** The draft kept for this tab, or a new one when none is kept for this kind of video. */
@@ -128,6 +131,7 @@ export function readDraft(kind: CreationKind, storage: () => Storage = () => win
     title: text(v.title),
     direction: text(v.direction),
     additional: text(v.additional),
+    rules: Array.isArray(v.rules) ? v.rules.filter(isRuleForm) : [],
   };
 }
 

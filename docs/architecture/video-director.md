@@ -1,6 +1,6 @@
 # Claude makes the video
 
-A video started in the Studio is made by one Claude session that owns it from the brief to the finished edit ([#622](https://github.com/mk-global/creatorbrio/issues/622)).
+A video started in the Studio is made by one Claude session that owns it from the brief to the finished edit ([#622](https://github.com/mk-global/creatorbrio/issues/622), delivered by [#642](https://github.com/mk-global/creatorbrio/issues/642)).
 It decides what the video is about, how it is researched and written, what footage it uses, how it is narrated, cut and titled, and when it is good enough.
 CreatorBrio gives it tools, keeps what it makes, measures it, and keeps the person in charge.
 No code decides the order of its work.
@@ -22,10 +22,9 @@ A video made by hand has the same tab: the first thing said there asks Claude to
 
 | Part | What it does | Where |
 |---|---|---|
-| Controller | Starts the session, goes on with it, stops it. Decides nothing about the video | `src/lib/video/director/controller.ts` |
-| Session | One Claude CLI process for a stretch of work, on the person's subscription | `session.ts` |
-| Tool connection | Answers that process, and no one else | `mcp.ts`, `/api/video/director/mcp` |
-| Desk | The only way a tool changes the production | `desk.ts` |
+| Conversation | One Claude CLI process for a stretch of work, on the person's subscription: begins it, goes on with it, stops it, and answers its tools and no one else | `src/lib/claude-session/`, which [conversations in the app](conversations.md) use too |
+| Controller | What of that is different for a video: its allowance, its brief, when it is finished. Decides nothing about the video | `src/lib/video/director/controller.ts`, `/api/video/director/mcp` |
+| Desk | The only way a tool changes the production: a working copy is changed, and what comes out is judged once | `desk.ts`, `draft.ts` |
 | Tools | What Claude can see and do | `tools/` |
 | Record | What has to outlive a session | `store.ts`, `data/video-director/<productionId>/` |
 
@@ -89,42 +88,40 @@ Pictures, graphics and sounds are placed by the words they belong to, so a part 
 The editor, the preview and the export know nothing of parts.
 Writing a part again moves what follows and keeps the ids and authorship of lines that say the same.
 Film that is heard can have other pictures in front of it while it goes on speaking.
-`edit_timeline` has every typed operation an agent may use, for what parts do not cover.
 
-What was done to a part on the timeline belongs to what it was done to, and not to a moment of the video (`remember.ts`, `place.ts`).
-Each clip is known by what it says or shows, so when a part is revised, written whole, or its voice recorded, the change is found again:
+**A part is laid from its beats only for as long as nobody else changed anything in it.**
+Once a person did, it is what its clips are. Claude then changes those clips, around the person's, and never lays the part again unless they ask for that.
+There is nothing to merge, so nothing of theirs can be taken for something else.
 
-| On the timeline | When the part is laid again |
-|---|---|
-| The person moved, trimmed or changed a clip | The same thing is laid where it belongs now, with their change made on it again, and it stays theirs. An edge they set stays as far into it as they set it, and one they did not touch follows the cut |
-| They cut a picture in two, or held a frame of it | The pieces stay together in its place |
-| They cut a take or a caption | It is laid whole, because its words are timed by the voice, and Claude is told to say so. A pause inside a line does the same and lasts |
-| They changed a take or its captions, and the line is no longer there | It goes with its words, and Claude is told to say so |
-| They took a clip out | It stays out, whatever moves in the part, and is known by what it said or showed and not by a name another clip may have by now |
-| They put something else in a clip's place | That is what is shown there |
-| They made a clip of their own, in the part or over it | It moves with the words that are said then, or with what it stands in. Where its part is shorter than it is, it is shorter for as long as that is so, which is told, and has the length they gave it again when there is room |
-| Everything after a place moved, because they held a frame there | The parts that moved whole are as they were laid, and Claude's. Where something of a part stayed, what moved in it is theirs |
-| Claude changed a clip of theirs because they asked | It is laid again as theirs, as if they had changed it themselves |
-| They renamed the part, or made it by hand | The name stays |
-| They wrote down differently what the film says | Their words stay for as long as that is what is played |
-| Claude changed a level, a fade, how a still moves or a graphic's values | It is carried over when the part is revised, or said to be lost. Writing the part whole replaces it |
-| The part was changed while Claude prepared it | Nothing is laid, and Claude is told to look again |
+| | While the part is as Claude left it | Once a person changed something in it |
+|---|---|---|
+| Other words, pictures or beats | `write_part`, `revise_part` | `edit_timeline`: single clips, `sayLine`, `newLine`, `removeLine`, and `shift` or `moveClips` for room |
+| The whole part anew | `write_part` | `write_part`, with their own words that ask for it (`they_asked`) |
+| The video's own voice | `record_final_voice` | the same |
+| Another place in the video | `arrange_parts` | the same |
 
-When everything has its place, `settle` makes room: of two clips of a track that would lie over each other, the earlier one ends sooner or the later one begins later, and every such change of something of the person's is told.
-Narration is never cut for anything else: a take that would be said over another is where its line belongs again.
-What had no room left was taken out by nobody, and is laid again with its part.
-So no edit of theirs can make a part, or the narration of a whole video, impossible to lay again.
-`tests/director-together.test.ts` cuts parts at random with the Studio's own edits, undoes and redoes, while lines are added and change places, and holds it to that, to parts beginning where they did, and to every line being heard once, whole and over nothing else (`CREATORBRIO_TEST_CUTS` sets how many videos).
+`read_video` says which of the two a part is. What counts as a change: a clip, level, caption or line of it, a transition or effect on it, a clip laid over it, its name.
+That a part only moved along, because something before it became longer, is none. An undo that brings back what Claude had laid makes it Claude's again.
+What Claude itself changed in a part's clips is undone when it revises the part, which is said.
 
-How a part was laid and whose its things are is written down before the change itself is kept, so a stop in between forgets nothing.
+How it is known: when Claude leaves a part, what it is then is written down under a digest of all that is in it, seen from its own beginning (`remember.ts`).
+A state that is on record as nobody else's is Claude's, and any other is not.
 
-Which version of a part is on the timeline is told from everything that is in it, also what Claude did not lay: this very state, or the one it is most like.
-So after an undo Claude goes on from what the person went back to.
+**The narration said anew** (`speak.ts`, `timemap.ts`), by the video's own voice or in other words, is laid in place, in every part alike.
+Each word of the new recording is set against the same word of the old one, and everything else, pictures, film, sounds, captions, the levels inside a sound, the parts after it, goes along with the moment it is at.
+Moments never change their order, so clips that met still meet and none come to lie over each other.
+A recording cut by hand is cut at the same words again, wherever its pieces are, and plays neither a word more nor a word less.
+Film that is heard and comes to last longer or less is named, and so is a recording that is over before the place it ended at.
 
-A clip laid again stays the person's because the engine lets an agent say so (`insertClip` with `theirs`), for a clip of theirs that the same change set took out and nothing else, and never over HTTP.
-A person's clip that an agent only moves stays theirs too: making room is not making the clip, and the one who made it is what protects it later.
+**`edit_timeline`** has every typed operation an agent may use, and the steps above.
+They are made in order on the working copy. On the way clips may lie over each other; at the end no two on a track may, and then nothing is changed and Claude is told which two, and where.
+What is left without a picture that had one is told too.
 
-Where the same picture or the same words are in a part more than once, each is known by its beat.
+A person's clip that an agent only moves stays theirs: making room is not making the clip.
+Nothing is laid when a part was changed while Claude prepared it, and how a part was left is written down before the change is kept, so a stop in between forgets nothing.
+
+`tests/director-together.test.ts` holds the cases that broke earlier versions, and cuts parts at random with the Studio's own edits, holds, undoes and redoes before each thing Claude does (`CREATORBRIO_TEST_CUTS` sets how many videos).
+It asks that the video's own voice is never refused; that the same words are heard in the same order; that pictures keep their order and still meet; that no caption is shown twice or loses a word; that a part they changed is never laid again; and that everything of theirs is there and still theirs.
 
 There is no limit to the number of parts and no structure they have to follow.
 
@@ -132,11 +129,10 @@ There is no limit to the number of parts and no structure they have to follow.
 
 - A clip, line or value a person made or changed is theirs. A tool that would change or remove it is refused, and says so.
 - The video's name is theirs when they gave it, and Claude's to better when it was only taken from what they asked for.
-- What Claude changed of theirs because they asked stays theirs, in a part or outside one, in another part, laid again, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool that changes or lays anything asks. It is kept by the change set the thing names as its own, so an undo needs nothing. What the person asked to be replaced is Claude's afterwards, and so is what is as Claude laid it and only moved together with its whole part.
+- What Claude changed of theirs because they asked stays theirs, in a part or outside one, and both halves of one it cut in two. Whose a clip or a line is has one answer, `theirClips` and `theirLines` in `remember.ts`, which every tool asks. It is kept by the change set the thing names as its own, so an undo needs nothing. A part they asked to have written anew is Claude's afterwards, and so is what is as Claude laid it and only moved together with its whole part.
 - A transition or an effect of theirs that is drawn on nothing after a change of Claude's is named in the answer.
 - It is changed only when the tool is given the person's own words that ask for it (`they_asked`): a whole message of theirs or whole sentences of one, which the server looks up in the conversation. A few words out of a sentence allow nothing, and neither does what they said before they made the change it would undo, also where that was an undo of Claude's own change.
-  That holds for clips, lines, markers, transitions and effects, for the name of a part that would be taken out, and for what they took out.
-- In a part, it allows only the clips named with it (`replace`). Everything else of theirs stays.
+  That holds for clips, lines, markers, transitions and effects, for the name of a part that would be taken out, and for laying a part again that they changed.
 - Other footage, another length, a lesson for the brand's next videos, and going back over what they changed need their words in the same way, and for going back they must have said it after their last change. In a video made by hand that has no footage yet, Claude may choose some.
 - What they say counts as read only once Claude has answered after it. Until then it is given again.
 - What others changed since Claude last looked, markers and the names of parts too, is told to it with its next tool's answer.
@@ -186,8 +182,9 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 ## Limits
 
-- A clip that Claude laid outside any part, or alone in one, and that moved because the person held a frame before it, counts as moved by them. Claude then needs their words to change it.
-  So does what comes after a held frame in the same part, where that film is heard: it stays where the hold put it.
+- After a hold or a cut of theirs, what comes later in the same part and moved along with it counts as moved by them, and so does a clip of Claude's outside any part. Claude then needs their words to change it.
+- A person who makes a part by hand exactly what Claude had left it as before, such as by taking out the one sound Claude added last, has done what an undo does: the part is Claude's to lay again. It is told what they took out, as of every change.
+- In a part a person changed, Claude places pictures by time and not by words: a beat's `on_words` is there only for parts laid from beats. When each word is heard is in the cues of the line's captions, which `read_video` shows.
 - That the person said something is checked; that it asks for this very change is not. The change is one step to undo, and is told.
 - A session that breaks for a reason the CLI does not name is replaced only with the last try, about twelve minutes after the first.
 - Claude sees pictures and reads words. It does not hear music, a voice's performance or a mix.
@@ -199,5 +196,5 @@ A person only; agents are refused. The same rules for the page's own requests ho
 
 ## Tests
 
-`tests/director-tools.test.ts` (the tools on a real file), `director-edits.test.ts` (a video two are editing), `director-together.test.ts` (whatever a person cuts in a part, and what stays theirs), `director-knowledge.test.ts` (what Claude can look up, and what needs the person's words), `director-work.test.ts` (the controller with a scripted Claude), `director-session.test.ts` (the CLI's arguments, its stream and its ends), `director-api.test.ts` (who may do what), `director-page.test.ts` (the page's words and forms) and `app-director.test.ts` (the whole path in the built app, with a stand-in for the CLI that calls the real tools).
+`tests/director-tools.test.ts` (the tools on a real file), `director-edits.test.ts` (Claude rewriting its own parts), `director-together.test.ts` (a part a person changed, whose a thing is, the video's own voice laid in place, and any cut of theirs), `director-knowledge.test.ts` (what Claude can look up, and what needs the person's words), `director-work.test.ts` (the controller with a scripted Claude), `claude-session.test.ts` (the CLI's arguments, its stream and its ends), `director-session.test.ts` (what Claude is told and can look up), `director-api.test.ts` (who may do what), `director-page.test.ts` (the page's words and forms) and `app-director.test.ts` (the whole path in the built app, with a stand-in for the CLI that calls the real tools).
 They use flat pictures and tones made for them. None calls Claude, a voice service or the web.
