@@ -24,10 +24,11 @@ import { Readable } from "node:stream";
 
 import { EXPORT_PROFILES, profileFor, type ExportProfileId } from "../../render/profile";
 import type { RenderJobs } from "../../render/jobs";
+import { DirectorStore } from "../../director/store";
 import { RENDER_FILES, type RenderFileName, type RenderJob } from "../../render/render-record";
 import { ID_PATTERN } from "../primitives";
 import { compileForExport } from "./compiled";
-import { authorize, run } from "./handlers";
+import { authorize, run, type ApiContext } from "./handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "./http";
 import { parseRange } from "./media-handlers";
 
@@ -61,6 +62,13 @@ async function exportOf(renders: RenderJobs, productionId: string, id: string): 
   const job = await renders.read(productionId, id);
   if (!job || job.draft) throw notFound();
   return job;
+}
+
+/** The file of a render: an export's, or that of the draft Claude shows the person of the video it makes (#622), whose record names it. */
+async function shownTo(ctx: ApiContext, productionId: string, id: string): Promise<RenderJob> {
+  const job = await ctx.renders.read(productionId, id);
+  if (job?.draft && (await new DirectorStore(ctx.dataDir).read(productionId).catch(() => null))?.whole?.renderId === id) return job;
+  return exportOf(ctx.renders, productionId, id);
 }
 
 const notFound = () => new HttpFailure(errorResponse(404, { code: "render_not_found", message: "this production has no render with this id" }));
@@ -153,7 +161,7 @@ export function readRenderFile(request: Request, productionId: string, rawRender
       throw new HttpFailure(errorResponse(404, { code: "file_not_found", message: `renders have these files: ${Object.keys(RENDER_FILES).join(", ")}` }));
     }
     const name = rawName as RenderFileName;
-    const job = await exportOf(ctx.renders, productionId, id);
+    const job = await shownTo(ctx, productionId, id);
     const notReady = () => errorResponse(409, { code: "not_ready", message: "this file is served once the render has succeeded; see the render's state", render: renderView(job) });
     if (job.state !== "succeeded" || !job.outputs?.some((o) => o.name === name)) return notReady();
     const file = ctx.renders.filePath(productionId, id, name);

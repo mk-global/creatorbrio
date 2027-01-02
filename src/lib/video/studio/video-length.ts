@@ -37,6 +37,8 @@ export interface TypedTime {
 }
 
 export interface LengthChoice {
+  /** The length is left to Claude (#622); what else is chosen here then counts for nothing. */
+  open?: boolean;
   /** The quick choice or the length remembered; null is the format's default. */
   seconds: number | null;
   /** The length typed instead of a quick choice. */

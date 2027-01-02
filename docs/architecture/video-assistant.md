@@ -3,6 +3,8 @@
 The editor's Assistant tab changes the open video from what a creator says in ordinary words (#556, part of #553).
 The change is made, not described: it is an ordinary edit of the production, so it is previewed, undone, saved and exported like one made by hand, and the creator can go on from it by hand or by asking again.
 
+> It serves the videos of [automatic production](video-autopilot.md), made before #622. In every other video the tab is the conversation with [Claude, who makes it](video-director.md).
+
 The code is `src/lib/video/assistant/` on the server and `src/components/studio/assistant/` on the page.
 
 ## What happens to a request

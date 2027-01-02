@@ -568,6 +568,11 @@ describe("packet capture summary and driver attribution", () => {
     // The POST has failed scene summaries tried again, which can spend the person's Claude usage (#419); reading them spends nothing.
     expect(channels("POST", "/api/video/library/collections/film/scenes")).toEqual(["app_main_port", "approvals"]);
     expect(channels("GET", "/api/video/library/collections/film/scenes")).toEqual(["app_main_port"]);
+    // Giving Claude a video, writing to it and going on with it use the person's plan (#622); reading what it does spends nothing.
+    expect(channels("POST", "/api/video/director")).toEqual(["app_main_port", "approvals"]);
+    expect(channels("POST", "/api/video/productions/dir-1/director")).toEqual(["app_main_port", "approvals"]);
+    expect(channels("POST", "/api/video/productions/dir-1/director/work")).toEqual(["app_main_port", "approvals"]);
+    expect(channels("GET", "/api/video/productions/dir-1/director")).toEqual(["app_main_port"]);
     // Reading a run or stopping it spends nothing.
     expect(channels("GET", "/api/video/productions/auto-1/autopilot")).toEqual(["app_main_port"]);
     expect(channels("POST", "/api/video/productions/auto-1/autopilot/stop")).toEqual(["app_main_port"]);

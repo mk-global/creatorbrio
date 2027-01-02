@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { controlClass, Row } from "./SummaryParts";
 
 const CUSTOM = "custom";
+const OPEN = "open";
 const clock = (seconds: number) => runningTime(seconds * 1_000_000);
 /** Puts the keyboard in a field the press that asked for it is about to show. */
 const focusSoon = (id: string) => requestAnimationFrame(() => document.getElementById(id)?.focus());
@@ -35,8 +36,9 @@ function TimeFields({ id, label, shown, value, invalid, describedBy, onChange }:
 export function LengthRow({ format, choice, chosen, onChange }: { format: VideoFormat; choice: LengthChoice; chosen: ChosenLength; onChange: (next: Partial<LengthChoice>) => void }) {
   const seconds = choice.seconds ?? DEFAULT_LENGTH[format];
   // A length remembered or kept from the other platform that is no quick choice here is shown as a typed one.
-  const typed = choice.typedLength ?? (LENGTHS[format].some((l) => l.seconds === seconds) ? null : typedTime(seconds));
-  const own = choice.typedRange ?? null;
+  const open = choice.open === true;
+  const typed = open ? null : choice.typedLength ?? (LENGTHS[format].some((l) => l.seconds === seconds) ? null : typedTime(seconds));
+  const own = open ? null : (choice.typedRange ?? null);
   const invalid = chosen.problem?.on ?? null;
   return (
     <Row label="Length">
@@ -45,10 +47,11 @@ export function LengthRow({ format, choice, chosen, onChange }: { format: VideoF
       </label>
       <select
         id="video-length"
-        value={typed ? CUSTOM : seconds}
+        value={open ? OPEN : typed ? CUSTOM : seconds}
         onChange={(e) => {
-          if (e.target.value !== CUSTOM) return onChange({ seconds: Number(e.target.value), typedLength: null });
-          onChange({ typedLength: typedTime(seconds) });
+          if (e.target.value === OPEN) return onChange({ open: true });
+          if (e.target.value !== CUSTOM) return onChange({ open: false, seconds: Number(e.target.value), typedLength: null });
+          onChange({ open: false, typedLength: typedTime(seconds) });
           focusSoon("video-length-minutes");
         }}
         className={controlClass}
@@ -59,6 +62,7 @@ export function LengthRow({ format, choice, chosen, onChange }: { format: VideoF
           </option>
         ))}
         <option value={CUSTOM}>Custom</option>
+        <option value={OPEN}>Let Claude decide</option>
       </select>
       {typed && (
         <div className="mt-3">
@@ -71,10 +75,10 @@ export function LengthRow({ format, choice, chosen, onChange }: { format: VideoF
           <TimeFields id="video-at-most" label="At most" shown="At most" value={own.atMost} invalid={invalid === "range"} describedBy="video-length-note" onChange={(atMost) => onChange({ typedRange: { ...own, atMost } })} />
         </div>
       )}
-      <p id="video-length-note" aria-live="polite" className={cn("mt-2 text-[13px]", chosen.problem ? "text-alert" : "text-graphite")}>
-        {chosen.problem ? chosen.problem.message : own ? `The script is written for about ${clock(chosen.aim)}, the middle of this range.` : `It may run from ${clock(chosen.range.min)} to ${clock(chosen.range.max)}, as the story needs.`}
+      <p id="video-length-note" aria-live="polite" className={cn("mt-2 text-[13px]", !open && chosen.problem ? "text-alert" : "text-graphite")}>
+        {open ? "As long as the story holds." : chosen.problem ? chosen.problem.message : own ? `The script is written for about ${clock(chosen.aim)}, the middle of this range.` : `It may run from ${clock(chosen.range.min)} to ${clock(chosen.range.max)}, as the story needs.`}
       </p>
-      {own ? (
+      {open ? null : own ? (
         <button type="button" className="btn btn-ghost btn-sm mt-2 -ml-3" onClick={() => {
             onChange({ typedRange: null });
             focusSoon("video-length");

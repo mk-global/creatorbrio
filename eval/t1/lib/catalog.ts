@@ -373,7 +373,7 @@ export const APP_ROUTE_WORDS = [
   "templates", "use", "upload", "video", "media", "files", "proxy", "productions", "changes", "labels", "restore", "preview", "recover", "redo", "renders", "cancel", "retry", "runs", "decision",
   "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "browse", "collections", "folders", "scenes", "search", "editor", "new",
   "research", "confirm", "autopilot", "stop", "resume", "budget", "retry-narration", "lessons", "narration", "auditions", "voices", "audio", "usage", "understanding", "moments", "still", "find",
-  "motion", "graphics", "jobs", "pictures", "assistant", "techniques", "thumbnails", "sources", "patterns", "ask", "make", "work", "concepts", "picture",
+  "motion", "graphics", "jobs", "pictures", "assistant", "techniques", "thumbnails", "sources", "patterns", "ask", "make", "work", "concepts", "picture", "director",
   "connection", "mcp", "workspace", "item", "items", "versions", "documents", "say", "claude",
 ];
 
@@ -393,6 +393,9 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "POST", path: /^\/api\/video\/narration\/auditions$/ },
   // Asking for a motion graphic, a change or a variation spends the person's Claude usage (#528).
   { method: "POST", path: /^\/api\/video\/motion\/jobs$/ },
+  // Giving Claude a video, writing to it and letting it go on use the person's Claude plan, and may buy narration (#622).
+  { method: "POST", path: /^\/api\/video\/director$/ },
+  { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/director(\/work)?$/ },
 ];
 
 /**

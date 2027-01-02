@@ -14,7 +14,7 @@ import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { findablesOf, MomentIndex } from "@/lib/video/library/understanding/moment-index";
 import type { ScriptProposal } from "@/lib/video/autopilot/script";
 import { storyRewriteInput } from "@/lib/video/autopilot/story-review";
-import { defaultFootage, footageAdvice, openingFootage, RESEARCH_WORDS } from "@/lib/video/studio/footage-fit";
+import { footageKnown, openingFootage } from "@/lib/video/studio/footage-fit";
 import type { CollectionUnderstandingView } from "@/lib/video/studio/types";
 import type { MediaUnderstanding, Moment, MomentPicture, Said, VideoStory } from "@/types/understanding";
 import { FIXTURE_COLLECTIONS, FIXTURE_MEDIA, fixtureSnapshot } from "./helpers/source-library-fixture";
@@ -536,38 +536,20 @@ describe("a rewrite of a draft that holds something seen", () => {
   });
 });
 
-describe("choosing footage for a video (#537)", () => {
-  const each = Math.floor(RESEARCH_WORDS / 3);
-  const words = () => each;
+describe("the footage screen", () => {
   const series = ["e1", "e2", "e3", "e4", "e5"];
-
-  it("opens a long collection with every video watched, and a short one with all of it", () => {
-    expect(defaultFootage(series, words, new Set(["e2", "e4", "e5", "gone"]))).toEqual(["e2", "e4", "e5"]);
-    expect(defaultFootage(series, words, new Set())).toEqual(["e1", "e2", "e3"]);
-    expect(defaultFootage(["e1", "e2"], words, new Set(["e1"]))).toEqual(["e1", "e2"]);
-  });
-
   const view = (understood: string[], ready = true) => ({ ready, media: series.map((mediaId) => ({ mediaId, state: understood.includes(mediaId) ? "understood" : "waiting" })) }) as unknown as CollectionUnderstandingView;
 
-  it("says what will be searched, and warns only when nothing can be", () => {
-    expect(footageAdvice(["e1", "e2"], words, view([]))).toBeNull();
-    expect(footageAdvice(series, words, view([]))).toMatchObject({ alert: true, text: expect.stringContaining("choose fewer") });
-    expect(footageAdvice(series, words, view(["e1"]))).toMatchObject({ alert: false, text: expect.stringContaining("the 1 video it has watched so far") });
-    expect(footageAdvice(series, words, view(series))).toMatchObject({ alert: false, text: expect.stringContaining("all of it") });
-    // Not known yet, so nothing is said to be too much.
-    expect([footageAdvice(series, words, null), footageAdvice(series, words, view([], false))]).toEqual([null, null]);
+  it("selects every ready film, and never over a selection that is there or was cleared (#622)", () => {
+    expect(openingFootage({ mediaIds: [] }, series)).toEqual(series);
+    expect(openingFootage({ mediaIds: [] }, [])).toBeNull();
+    expect(openingFootage({ mediaIds: ["e4"] }, series)).toBeNull();
+    expect(openingFootage({ mediaIds: [], picked: true }, series)).toBeNull();
   });
 
-  it("selects by itself only once it is known what was watched, and never over a selection that is there or was cleared", () => {
-    const none = { mediaIds: [] };
-    expect(openingFootage(none, series, words, null)).toBeNull();
-    expect(openingFootage(none, series, words, view(["e1"], false))).toBeNull();
-    expect(openingFootage(none, series, words, view(series))).toEqual(series);
-    expect(openingFootage(none, series, words, view([]))).toEqual(["e1", "e2", "e3"]);
-    // As many as one call reads are all selected, whichever were watched.
-    expect(openingFootage(none, ["e1", "e2"], words, null)).toEqual(["e1", "e2"]);
-    expect(openingFootage(none, [], words, view(series))).toBeNull();
-    expect(openingFootage({ mediaIds: ["e4"] }, series, words, view(series))).toBeNull();
-    expect(openingFootage({ mediaIds: [], picked: true }, series, words, view(series))).toBeNull();
+  it("says how many were not watched yet, once that is known, and refuses none", () => {
+    expect([footageKnown(series, null), footageKnown(series, view([], false)), footageKnown(series, view(series))]).toEqual([null, null, null]);
+    expect(footageKnown(series, view(["e1"]))).toContain("has not watched 4 of them yet");
+    expect(footageKnown(["e1"], view([]))).toContain("has not watched it yet");
   });
 });

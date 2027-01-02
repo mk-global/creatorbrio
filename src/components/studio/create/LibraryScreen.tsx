@@ -5,15 +5,14 @@
  * the chosen collection's films in the middle by season with what each is
  * ready for, a search for a moment in their dialogue, and Continue to story.
  * The films selected are the ones the video is made from; until the person
- * chooses, as many of a collection's films as research can read or search are
- * selected (#537).
+ * chooses, all of a collection's films that are ready are (#622).
  * Footage is added in Media Library, which this step leads to (#507).
  */
 import { useEffect, useMemo } from "react";
 import { ArrowRight, Library, Loader2 } from "lucide-react";
 
 import type { CreationDraft } from "@/lib/video/studio/creation-prefs";
-import { footageAdvice, openingFootage } from "@/lib/video/studio/footage-fit";
+import { footageKnown, openingFootage } from "@/lib/video/studio/footage-fit";
 import { lengthWords } from "@/lib/video/studio/media-labels";
 import type { MediaView } from "@/lib/video/studio/types";
 import { cn } from "@/lib/utils";
@@ -41,16 +40,15 @@ export function LibraryScreen({ added, draft, onChange, onBack, onContinue, onMa
     if (draft.collectionId === null && list.length > 0) onChange({ ...draft, collectionId: (list.find((c) => c.mediaIds.length > 0) ?? list[0]).id, mediaIds: [], picked: false });
   }, [draft, list, onChange]);
 
-  // Opening a collection selects its ready videos, as many as one video's research reads or searches, until the person chooses or clears them.
+  // Opening a collection selects its ready videos, until the person chooses or clears them.
   const ready = chosen ? chosen.mediaIds.filter((id) => readiness.get(id)?.state === "ready") : [];
   const selected = chosen ? draft.mediaIds.filter((id) => chosen.mediaIds.includes(id) && readiness.get(id)?.state === "ready") : [];
-  const wordsOf = (id: string) => readiness.get(id)?.words ?? 0;
   const { understanding } = useUnderstanding(chosen?.id ?? null, ready.length);
-  const advice = footageAdvice(selected, wordsOf, understanding);
-  const opening = chosen ? openingFootage(draft, ready, wordsOf, understanding) : null;
+  const known = footageKnown(selected, understanding);
+  const opening = chosen ? openingFootage(draft, ready) : null;
   useEffect(() => {
     if (opening) onChange({ ...draft, mediaIds: opening });
-    // Only when the collection's readiness, or what was watched of it, arrives.
+    // Only when the collection's readiness arrives.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chosen?.id, opening?.join(",")]);
 
@@ -180,7 +178,7 @@ export function LibraryScreen({ added, draft, onChange, onBack, onContinue, onMa
             <>
               <span className="font-semibold text-ink">{selected.length === 1 ? "1 video" : `${selected.length} videos`}</span> selected
               {footageUs > 0 && <> · {lengthWords(footageUs)} of footage</>}
-              {advice && <span className={cn("block", advice.alert && "text-alert")}>{advice.text}</span>}
+              {known && <span className="block">{known}</span>}
             </>
           )}
         </p>

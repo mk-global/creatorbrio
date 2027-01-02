@@ -10,9 +10,11 @@
 import { useCallback, useEffect, useState } from "react";
 
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
+import { directedStates } from "@/lib/video/studio/director";
 import { productionCard, type ProductionCard } from "@/lib/video/studio/production-cards";
 import { sortProductions } from "@/lib/video/studio/production-ids";
 import { readErrorMessage } from "@/lib/video/studio/studio-messages";
+import type { DirectedState } from "@/lib/video/director/types";
 import type { ProductionSummary, SourceCollectionView } from "@/lib/video/studio/types";
 import { useStudioApi } from "../workspace";
 
@@ -26,14 +28,17 @@ export type Cards =
 interface Listing {
   list: ProductionSummary[];
   collections: SourceCollectionView[];
+  /** The videos Claude works on (#622). */
+  directed: Record<string, DirectedState>;
   read: Map<string, Promise<CardEntry>>;
 }
 
-async function readCard(api: StudioApi, p: ProductionSummary, collections: SourceCollectionView[]): Promise<CardEntry> {
+async function readCard(api: StudioApi, p: ProductionSummary, { collections, directed }: Pick<Listing, "collections" | "directed">): Promise<CardEntry> {
   if (p.status !== "ok") return { kind: "unreadable", id: p.productionId, name: p.productionId, message: p.message };
   try {
-    const [view, run] = await Promise.all([api.production(p.productionId), api.autopilot(p.productionId).catch(() => null)]);
-    return { kind: "card", card: productionCard(view.production, p.updatedAt, run, collections) };
+    const claude = directed[p.productionId] ?? null;
+    const [view, run] = await Promise.all([api.production(p.productionId), claude ? null : api.autopilot(p.productionId).catch(() => null)]);
+    return { kind: "card", card: productionCard(view.production, p.updatedAt, run, collections, claude) };
   } catch {
     return { kind: "unreadable", id: p.productionId, name: p.name, message: "it could not be read just now" };
   }
@@ -50,8 +55,8 @@ export function useProductionCards(count: number): { cards: Cards; reload: () =>
     let current = true;
     void (async () => {
       try {
-        const [list, collections] = await Promise.all([api.listProductions(), api.listCollections().catch(() => [] as SourceCollectionView[])]);
-        if (current) setListing({ list: sortProductions(list), collections, read: new Map() });
+        const [list, collections, directed] = await Promise.all([api.listProductions(), api.listCollections().catch(() => [] as SourceCollectionView[]), directedStates(api).catch(() => ({}))]);
+        if (current) setListing({ list: sortProductions(list), collections, directed, read: new Map() });
       } catch (e) {
         const problem = e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page");
         if (current) setError(readErrorMessage(problem, "The productions"));
@@ -66,7 +71,7 @@ export function useProductionCards(count: number): { cards: Cards; reload: () =>
     if (!listing) return;
     let current = true;
     const reads = listing.list.slice(0, count).map((p) => {
-      const reading = listing.read.get(p.productionId) ?? readCard(api, p, listing.collections);
+      const reading = listing.read.get(p.productionId) ?? readCard(api, p, listing);
       listing.read.set(p.productionId, reading);
       return reading;
     });

@@ -1,6 +1,10 @@
 # Automatic production
 
 Automatic production turns one instruction, a brand and a format into a finished, verified video with no further input ([#278](https://github.com/mk-global/creatorbrio/issues/278), controller [#283](https://github.com/mk-global/creatorbrio/issues/283)).
+
+> Since [#622](https://github.com/mk-global/creatorbrio/issues/622) the Studio starts new videos with [Claude as their maker](video-director.md).
+> What is here keeps the videos made before, and `POST /api/video/autopilot` still starts one.
+
 This page describes the run controller, its step ledger, how it decides what to run, and how to recover a run.
 The architecture it implements is `docs/research/video-studio/autonomous-video-production.md`.
 

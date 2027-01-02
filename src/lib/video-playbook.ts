@@ -9,7 +9,8 @@
  * brand's playbook, then CreatorBrio's own defaults.
  */
 import { isBoundedText } from "./creative-brief";
-import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type LearnedPreference, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type PlaybookPictures, type VideoPlaybook } from "@/types/playbook";
+import { rulesProblem } from "./video/director/rules";
+import { GRAPHIC_ENERGIES, GRAPHIC_KINDS, GRAPHIC_PACES, GRAPHIC_SIZES, PICTURE_KEYS, PLAYBOOK_KEYS, type BrandPlaybook, type DirectionRule, type LearnedPreference, type LessonNote, type PictureKey, type PlaybookGraphics, type PlaybookKey, type PlaybookLesson, type PlaybookMix, type PlaybookPictures, type VideoPlaybook } from "@/types/playbook";
 
 export const PLAYBOOK_LIMITS = { text: 600, examples: 2_000, channelName: 120, channelUrl: 300, musicName: 255, lessons: 30, lesson: 400, example: 600 } as const;
 /** The length the mix is stated for. */
@@ -228,7 +229,7 @@ export function pickBrandPlaybook(body: unknown): { ok: true; playbook?: BrandPl
   if (!isRecord(body) || body.playbook === undefined) return { ok: true };
   if (body.playbook === null) return { ok: true, playbook: null };
   if (!isRecord(body.playbook)) return { ok: false, error: "playbook must be an object" };
-  const { channelName, channelUrl, ...rest } = body.playbook;
+  const { channelName, channelUrl, rules, ...rest } = body.playbook;
   const picked: Record<string, unknown> = {};
   for (const [key, value] of Object.entries(rest)) if (key !== "lessons" && (typeof value !== "string" || value.trim() !== "")) picked[key] = typeof value === "string" ? value.replace(/\r\n?/g, "\n").trim() : value;
   const problem = playbookProblem(picked);
@@ -242,6 +243,11 @@ export function pickBrandPlaybook(body: unknown): { ok: true; playbook?: BrandPl
     const wrong = channelUrlProblem(typeof channelUrl === "string" ? channelUrl.trim() : channelUrl);
     if (wrong) return { ok: false, error: `playbook: ${wrong}` };
     playbook.channelUrl = (channelUrl as string).trim();
+  }
+  if (rules !== undefined && !(Array.isArray(rules) && rules.length === 0)) {
+    const wrong = rulesProblem(rules);
+    if (wrong) return { ok: false, error: `playbook: ${wrong}` };
+    playbook.rules = (rules as DirectionRule[]).map((r) => ({ ...r, text: r.text.trim() }));
   }
   return { ok: true, playbook };
 }
@@ -275,6 +281,7 @@ export function playbookSnapshot(playbook: BrandPlaybook | undefined): VideoPlay
   const video: BrandPlaybook = structuredClone(playbook);
   delete video.channelName;
   delete video.channelUrl;
+  delete video.rules;
   return isEmpty(video) ? null : video;
 }
 

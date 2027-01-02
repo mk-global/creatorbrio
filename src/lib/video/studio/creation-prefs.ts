@@ -5,6 +5,7 @@
  * video being set up, kept for the tab, so Back and a reload lose nothing.
  * Storage that cannot be read or written is treated as empty.
  */
+import { isRuleForm, type RuleForm } from "@/lib/rules-form";
 import { guidesBalance } from "@/lib/video-playbook";
 import { durationRange } from "@/lib/video/production/new-production";
 import type { Brand } from "@/types/brand";
@@ -39,12 +40,14 @@ export interface CreationDraft {
   title: string;
   direction: string;
   additional: string;
+  /** The rules for this video only, as typed (#622). */
+  rules: RuleForm[];
 }
 
 const PREFS_KEY = "creatorbrio.studio.creation-prefs.v1";
 const DRAFT_KEY = "creatorbrio.studio.creation-draft.v1";
 
-export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "balanced", localVoice: null };
+export const DEFAULT_PREFS: CreationPrefs = { format: "youtube", seconds: null, brandId: null, narration: true, dialogue: "claude", localVoice: null };
 
 function read(storage: () => Storage, key: string): unknown {
   try {
@@ -76,7 +79,7 @@ export function readPrefs(storage: () => Storage = () => window.localStorage): C
     seconds: typeof v.seconds === "number" && Number.isInteger(v.seconds) && v.seconds >= lengths.min && v.seconds <= lengths.max ? v.seconds : null,
     brandId: typeof v.brandId === "string" ? v.brandId : null,
     narration: typeof v.narration === "boolean" ? v.narration : true,
-    dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "balanced",
+    dialogue: v.dialogue === "more" || v.dialogue === "less" ? v.dialogue : "claude",
     localVoice: typeof v.localVoice === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(v.localVoice) ? v.localVoice : null,
     ...(typeof v.chosenBrandId === "string" || v.chosenBrandId === null ? { chosenBrandId: v.chosenBrandId } : {}),
     ...(typeof v.savedAt === "string" ? { savedAt: v.savedAt } : {}),
@@ -106,12 +109,13 @@ export function startingChoices(prefs: CreationPrefs, brand: Pick<Brand, "id" | 
   const current = brand !== null && prefs.brandId === brand.id && prefs.savedAt !== undefined && prefs.savedAt >= brand.updatedAt;
   return {
     narration: current ? prefs.narration : true,
-    dialogue: usePlaybook && guidesBalance(brand?.playbook) ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "balanced" : prefs.dialogue,
+    dialogue: usePlaybook && guidesBalance(brand?.playbook) ? "brand" : prefs.dialogue === "brand" || prefs.dialogue === "custom" ? "claude" : prefs.dialogue,
   };
 }
 
+/** Begins without a kind of video (#642): each other one asks for a structure, which would reach Claude as the person's wish though they chose nothing. */
 export function emptyDraft(kind: CreationKind): CreationDraft {
-  return { kind, collectionId: null, mediaIds: [], presetId: kind === "source" ? "character-analysis" : "explainer", title: "", direction: "", additional: "" };
+  return { kind, collectionId: null, mediaIds: [], presetId: "custom", title: "", direction: "", additional: "", rules: [] };
 }
 
 /** The draft kept for this tab, or a new one when none is kept for this kind of video. */
@@ -128,6 +132,7 @@ export function readDraft(kind: CreationKind, storage: () => Storage = () => win
     title: text(v.title),
     direction: text(v.direction),
     additional: text(v.additional),
+    rules: Array.isArray(v.rules) ? v.rules.filter(isRuleForm) : [],
   };
 }
 

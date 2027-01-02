@@ -398,7 +398,9 @@ describe("a captions clip automatic production made stays its own through change
     (own.clip as { start: number }).start = end + 10;
     const made = edit(doc, [own]);
     expect(stamp(made, "own-cap").by).toBe("user");
-    expect(stamp(edit(made, [{ op: "moveClip", clipId: "own-cap", start: end + 20 }], "agent"), "own-cap").by).toBe("agent");
+    // An agent that only moves it makes room: the clip stays the person's (#622). One that writes its words takes it.
+    expect(stamp(edit(made, [{ op: "moveClip", clipId: "own-cap", start: end + 20 }], "agent"), "own-cap")).toEqual(stamp(made, "own-cap"));
+    expect(stamp(edit(made, [{ op: "setGraphicParams", clipId: "own-cap", params: CUES([0, 60, "Other words."]) }], "agent"), "own-cap").by).toBe("agent");
   });
 
   it("takes the clip for whoever changes a word, adds or removes a cue, or makes it again", () => {

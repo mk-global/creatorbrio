@@ -2,18 +2,22 @@
 
 /**
  * The editor below its header (#499): the automatic run's status, then the
- * left panel (Story, Media, Properties and the Assistant, one at a time)
+ * left panel (Story, Media, Properties and the conversation, one at a time)
  * beside the player, over the timeline. All tabs stay mounted, so an unsaved draft, a
  * message or a scroll position is there when the person comes back; the ones
  * not shown are invisible, which takes them out of reach of the keyboard and
- * assistive technology.
+ * assistive technology. The conversation is with Claude (#622), except in a
+ * video of automatic production, which keeps its own assistant (#556).
  */
 import { useId, useRef, type KeyboardEvent, type ReactNode } from "react";
+import { Loader2 } from "lucide-react";
 
 import { cn } from "@/lib/utils";
 import { AssistantPanel } from "./assistant/AssistantPanel";
 import { useHighlight } from "./assistant/useHighlight";
 import { AutopilotPanel } from "./AutopilotPanel";
+import { DirectedPanel } from "./director/DirectedPanel";
+import { useDirected } from "./director/useDirected";
 import { Inspector } from "./Inspector";
 import { MediaBin } from "./MediaBin";
 import { Preview } from "./Preview";
@@ -41,6 +45,11 @@ export function tabForKey(tab: PanelTab, key: string): PanelTab | null {
 export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: PanelTab) => void }) {
   const { api, session, state } = useWorkspace();
   const autopilot = useAutopilotRun(api, session, state.view.production.id);
+  // A video of automatic production keeps its own assistant; every other is worked on with Claude. Both are asked at
+  // once and either answer settles it, so a run that cannot be read never hides Claude's conversation.
+  const directed = useDirected(api, session, state.view.production.id, autopilot.state.status === "ready");
+  const automatic = autopilot.state.status !== "none" && directed.read.status !== "ready";
+  const working = directed.read.status === "ready" && directed.read.view.working;
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   // Words highlighted in the story go along with what the person asks next.
@@ -52,7 +61,7 @@ export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: Pa
       </div>
     ),
     media: <MediaBin run={autopilot.state} />, properties: <Inspector />,
-    assistant: <AssistantPanel run={autopilot.state} refreshRun={autopilot.refresh} words={highlight.words} onWordsUsed={highlight.clear} />,
+    assistant: automatic ? <AssistantPanel run={autopilot.state} refreshRun={autopilot.refresh} words={highlight.words} onWordsUsed={highlight.clear} /> : <DirectedPanel directed={directed} words={highlight.words} onWordsUsed={highlight.clear} />,
   };
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -86,7 +95,8 @@ export function WorkspacePanels({ tab, onTab }: { tab: PanelTab; onTab: (tab: Pa
                   tab === t.id ? "border-foreground text-foreground" : "border-transparent text-muted-foreground hover:text-foreground"
                 )}
               >
-                {t.label}
+                {t.id === "assistant" && !automatic ? "Claude" : t.label}
+                {t.id === "assistant" && working && <Loader2 className="ml-1.5 inline size-3 animate-spin" aria-label="Claude is working" />}
               </button>
             ))}
           </div>

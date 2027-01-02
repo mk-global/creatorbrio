@@ -39,6 +39,7 @@ const FULL: BrandSettings = {
     mix: { dialogueSeconds: 0, breathingSeconds: 20, pictures: { dialogue: 0, moving: 35, stills: 30, graphics: 20, other: 15 } },
     music: { mediaId: "0123456789abcdef".repeat(4), name: "Slow morning.wav", level: "present" },
     graphics: { energy: "medium", pace: "faster", size: "as-designed", kinds: Object.fromEntries(GRAPHIC_KINDS.map((kind, i) => [kind, i % 2 ? "never" : "allowed"])) },
+    rules: [{ id: "rule-1", text: "The narrator carries it.", strength: "must", measure: { what: "narration_of_speech", min: 85, max: 95 } }],
     lessons: [{ text: "Name the person before the clip.", example: "This is Mara." }, { text: "End on an image." }],
   },  thumbnails: { direction: "One face.\nThree words at most.", prefer: [{ id: "pat-1", name: "Two rivals" }], avoid: [{ id: "pat-2", name: "A red arrow" }], kept: ["Words stay on the left."], automatic: true },
 };
@@ -67,7 +68,7 @@ describe("a brand file", () => {
 
   it("starts a new brand with every setting to fill in, and no more than the form starts with", () => {
     const starter = brandFile({ ...DEFAULT_BRAND, name: "" });
-    expect(Object.keys(starter.playbook)).toEqual(["channelName", "channelUrl", ...PLAYBOOK_KEYS, "mix", "music", "graphics", "lessons"]);
+    expect(Object.keys(starter.playbook)).toEqual(["channelName", "channelUrl", ...PLAYBOOK_KEYS, "mix", "music", "graphics", "rules", "lessons"]);
     expect(starter.narration).toMatchObject({ engine: "elevenlabs", voiceId: "", model: "eleven_v4" });
     const { brand, leftOut } = imported(starter);
     expect(leftOut).toEqual([]);

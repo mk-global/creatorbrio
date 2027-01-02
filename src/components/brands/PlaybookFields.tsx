@@ -7,6 +7,7 @@ import { useApp } from "@/components/app/AppContext";
 import { fillWithStarter, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
 import { PLAYBOOK_KEYS, type LessonNote, type PlaybookGraphics, type PlaybookLesson } from "@/types/playbook";
+import { RulesFields } from "@/components/studio/create/RulesFields";
 import { BrandMusicField } from "./BrandMusicField";
 import { GraphicsFields } from "./GraphicsFields";
 import { MixFields } from "./MixFields";
@@ -38,6 +39,12 @@ export function PlaybookFields({ brandId, form, onChange, lessons, storedGraphic
           <span className="text-[13px] text-graphite">Nothing you wrote is replaced.</span>
         </div>
       )}
+      <fieldset className="min-w-0">
+        <legend className="text-[15px] font-semibold">Rules</legend>
+        <div className="mt-2">
+          <RulesFields id="playbook" rules={form.rules} onChange={(rules) => onChange({ ...form, rules })} hint="What every video of this brand must do, should do or could do. Claude settles each Must before it finishes a video, or tells you why it could not; it may leave a Prefer when the video is better without." />
+        </div>
+      </fieldset>
       {PLAYBOOK_GROUPS.map((group) => (
         <fieldset key={group.id} className="min-w-0">
           <legend className="text-[15px] font-semibold">{group.title}</legend>

@@ -172,14 +172,9 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
   it("makes a verified video from one instruction, then redoes only the scene a person edits", { timeout: 300_000 }, async () => {
     // The Studio opens straight onto its home: no pairing (#493). A topic video skips footage (#498).
     await page.goto(`${app.url}/studio`, { waitUntil: "networkidle0" });
-    await (await byName('[name="From a topic"][role="button"]')).click();
-
-    await (await byName('[name="Creative direction"][role="textbox"]')).type("Explain why morning light helps you sleep");
-    await (await byName('[name="Instagram Reel"][role="radio"]')).click();
-    await (await byName("Length")).select("30");
-    await (await byName('[name="Generate draft"][role="button"]')).click();
-    await page.waitForFunction(() => new URL(location.href).searchParams.get("view") === "progress", { timeout: 30_000 });
-    id = new URL(page.url()).searchParams.get("production")!;
+    // A video is given to Claude there now (#622), so this older way of making one begins through the API, and its own progress is opened.
+    ({ productionId: id } = await api<{ productionId: string }>("/api/video/autopilot", { instruction: "Explain why morning light helps you sleep", format: "instagram-reel", durationSeconds: 30, budgetUsd: 30, narration: false }));
+    await page.goto(`${app.url}/studio?production=${id}&view=progress`, { waitUntil: "domcontentloaded" });
     type Doc = { revision: number; production: { stage: string; format: { width: number; height: number }; brief: { targetDurationMs: { min: number; max: number } }; script?: { chapters?: { title: string }[] }; storyboard: { scenes: { title: string; status: string }[] } } };
     const production = () => api<Doc>(`/api/video/productions/${id}`);
 
@@ -1044,7 +1039,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       if (pathname === "/api/video/media") return json({ media: [film(dawn, "Voice.Shorts.S01E01.Dawn.mkv"), film(door, "Voice.Shorts.S01E02.Door.mkv")] });
       if (/^\/api\/video\/library\/media\/[0-9a-f]{64}$/.test(pathname)) return json({ analyses });
       if (pathname === "/api/video/library/collections/voice-shorts/scenes") return json({ collectionId: "voice-shorts", media: [dawn, door].map((mediaId) => ({ mediaId, analysed: true, scenes: 3 })) });
-      if (pathname === "/api/video/autopilot" && request.method() === "POST") {
+      if (pathname === "/api/video/director" && request.method() === "POST") {
         starts.push(JSON.parse(request.postData() ?? "null"));
         return json({ error: { code: "invalid_field", message: "the test keeps this video from starting" } }, 400);
       }
@@ -1080,7 +1075,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       expect(opened.text).toContain("costs nothing");
       expect(opened.text).not.toContain("ElevenLabs bills");
       await tab.select("#video-voice", "bm_george");
-      await (await named('[name="Generate draft"][role="button"]')).click();
+      await (await named('[name="Make this video"][role="button"]')).click();
       await until("the start request", async () => starts.length === 1);
       expect(starts[0]).toMatchObject({ brandId: "commentary", narration: true, voice: { engine: "local", voiceId: "bm_george" }, collectionId: "voice-shorts" });
       // The wellness brand, chosen by hand, is narrated with the local voice too, never with its paid voice that is not set up.
@@ -1111,7 +1106,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       if (pathname === "/api/video/media") return json({ media: [film(dawn, "Signal.Shorts.S01E01.Dawn.mkv"), film(door, "Signal.Shorts.S01E02.The.Door.mkv")] });
       if (/^\/api\/video\/library\/media\/[0-9a-f]{64}$/.test(pathname)) return json({ analyses });
       if (pathname === "/api/video/library/collections/signal-shorts/scenes") return json({ collectionId: "signal-shorts", media: [dawn, door].map((mediaId) => ({ mediaId, analysed: true, scenes: 3 })) });
-      if (pathname === "/api/video/autopilot" && request.method() === "POST") {
+      if (pathname === "/api/video/director" && request.method() === "POST") {
         starts.push(JSON.parse(request.postData() ?? "null"));
         return json({ error: { code: "invalid_field", message: "the test keeps this video from starting" } }, 400);
       }
@@ -1135,12 +1130,12 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
 
       await (await named('[name="Creative direction"][role="textbox"]')).type("Follow Mara as she decides to open the door.");
       await tab.waitForFunction(() => document.body.innerText.includes("Signal shorts") && document.body.innerText.includes("1 video"), { timeout: 30_000 });
-      await (await named('[name="Generate draft"][role="button"]')).click();
+      await (await named('[name="Make this video"][role="button"]')).click();
       await until("the start request", async () => starts.length === 1);
       // The platform and length are the remembered preferences, so only what the footage decides is checked.
       expect(starts[0]).toMatchObject({ collectionId: "signal-shorts", mediaIds: [dawn] });
-      expect(starts[0].instruction).toEqual(expect.stringContaining("Video type: character analysis."));
-      expect(starts[0].instruction).toEqual(expect.stringContaining("Follow Mara as she decides to open the door."));
+      // No kind of video was chosen, so only the person's words are sent (#642).
+      expect(starts[0].instruction).toBe("Follow Mara as she decides to open the door.");
       await tab.waitForFunction(() => document.body.innerText.includes("the test keeps this video from starting"), { timeout: 30_000 });
 
       // A fresh tab straight on the direction step, with no footage to be found: nothing can be generated.
@@ -1154,7 +1149,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
         await fresh.setViewport({ width: 1440, height: 900 });
         await fresh.goto(`${app.url}/studio?create=library&step=direction`, { waitUntil: "networkidle0" });
         await fresh.waitForFunction(() => document.body.innerText.includes("No footage chosen"), { timeout: 30_000 });
-        expect(await fresh.$eval('::-p-aria([name="Generate draft"][role="button"])', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
+        expect(await fresh.$eval('::-p-aria([name="Make this video"][role="button"])', (b) => (b as HTMLButtonElement).disabled)).toBe(true);
         expect(await fresh.evaluate(() => document.body.innerText.includes("Research on the web"))).toBe(false);
         expect(starts).toHaveLength(1);
       } finally {
@@ -1177,7 +1172,7 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
         await broken.setViewport({ width: 1440, height: 900 });
         await broken.goto(`${app.url}/studio?create=topic`, { waitUntil: "networkidle0" });
         await broken.waitForFunction(() => document.body.innerText.includes("Your brands could not be read."), { timeout: 30_000 });
-        expect(await broken.$('::-p-aria([name="Generate draft"][role="button"])')).toBeNull();
+        expect(await broken.$('::-p-aria([name="Make this video"][role="button"])')).toBeNull();
         const before = brandReads;
         await (await broken.waitForSelector('::-p-aria([name="Try again"][role="button"])', { timeout: 30_000 }))!.click();
         await until("the brands read again", async () => brandReads > before);

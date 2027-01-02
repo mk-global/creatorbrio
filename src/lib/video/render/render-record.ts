@@ -44,6 +44,8 @@ export interface RenderRequest {
   profileId: ExportProfileId;
   /** A draft for looking at the video before it is finished (#603), never an export: smaller, and encoded quickly. Absent on an export. */
   draft?: true;
+  /** A draft that is a file whatever loudness it came out at (#622): it is looked at for that too. */
+  anyLoudness?: true;
   requestedAt: string;
   /** The admitted document at `revision`, exactly as it was compiled when the render was requested. */
   production: Production;

@@ -284,6 +284,8 @@ The overlay is laid out at the export's size and captured smaller, so its lines 
 Its document is loaded afresh every 150 captured frames in place of every 15, because no draft is compared with another.
 Measured on an eight minute video on a busy computer, a draft took 4.5 minutes and the video 13.3, with about two and four minutes of them for the sound, which is made the same way in both.
 A draft is never an export: it is not listed, a person cannot read, cancel, retry or download it (404 `render_not_found`), and a request for the video never joins one.
+One exception is the newest draft of a whole video that [Claude makes](video-director.md) (#622): its file is served to the person, because Claude shows it to them.
+A draft may also be up to what its stretch makes it in loudness, since a part of a video is not as loud as all of it.
 
 ```text
 data/video-renders/

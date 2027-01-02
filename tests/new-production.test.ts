@@ -16,7 +16,7 @@ describe("a new Edit Studio production", () => {
     const doc = newEditProduction(input);
     const admitted = admitProduction(doc);
     expect(admitted.ok ? [] : admitted.issues).toEqual([]);
-    expect(doc).toMatchObject({ id: "studio-1", name: "My reel", revision: 0, workflow: "footage", stage: "assembly", createdAt: input.at, updatedAt: input.at });
+    expect(doc).toMatchObject({ id: "studio-1", name: "My reel", revision: 0, workflow: "hybrid", stage: "assembly", createdAt: input.at, updatedAt: input.at });
     expect(doc.format).toEqual({ width: 1080, height: 1920, fps: 30, maxDurationMs: 90_000, platform: "instagram-reel" });
     expect(doc.timeline.tracks.map((t) => t.id)).toEqual([STUDIO_TRACKS.footage, STUDIO_TRACKS.images, STUDIO_TRACKS.music, STUDIO_TRACKS.titles, STUDIO_TRACKS.captions]);
   });

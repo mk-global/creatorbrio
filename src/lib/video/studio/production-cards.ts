@@ -5,10 +5,12 @@
  */
 import type { Production } from "@/types/production";
 import { autopilotStatus } from "./autopilot-status";
+import { directedStatus } from "./director";
 import { draftRendered } from "./generation-stages";
 import { timelineEndFrame } from "./frames";
 import type { AutopilotRunView, SourceCollectionView } from "./types";
 import type { Finding } from "@/lib/video/autopilot/types";
+import type { DirectedState } from "@/lib/video/director/types";
 
 /**
  * Whether approving the script settles an editorial finding (#498): one about
@@ -80,15 +82,15 @@ export function cardStatus(production: Production, run: AutopilotRunView | null)
   return { label: status.label, tone: "neutral" };
 }
 
-export function productionCard(production: Production, updatedAt: string, run: AutopilotRunView | null, collections: readonly SourceCollectionView[]): ProductionCard {
+export function productionCard(production: Production, updatedAt: string, run: AutopilotRunView | null, collections: readonly SourceCollectionView[], directed: DirectedState | null = null): ProductionCard {
   const end = timelineEndFrame(production);
-  const collectionId = run?.source?.collectionId ?? null;
+  const collectionId = directed?.collectionId ?? run?.source?.collectionId ?? null;
   return {
     id: production.id,
     name: production.name,
     updatedAt,
     durationUs: end > 0 ? Math.round((end / production.format.fps) * 1_000_000) : null,
-    status: cardStatus(production, run),
+    status: directed ? directedStatus(directed, production.revision) : cardStatus(production, run),
     collectionTitle: collectionId ? (collections.find((c) => c.id === collectionId)?.title ?? null) : null,
     thumbnail: thumbnailOf(production),
     landscape: production.format.width >= production.format.height,

@@ -82,8 +82,27 @@ export type VideoPlaybook = Partial<Record<PlaybookKey, string>> & {
   lessons?: PlaybookLesson[];
 };
 
-/** What the brand keeps: the playbook, and the channel it is for. */
+/** How binding a rule is (#622): a requirement is checked and answered for, a preference is followed unless the video is better without, an idea is only that. */
+export const RULE_STRENGTHS = ["must", "prefer", "idea"] as const;
+export type RuleStrength = (typeof RULE_STRENGTHS)[number];
+
+/** What of a finished video can be counted, as shares of its length except `narration_of_speech`. */
+export const RULE_MEASURES = ["narration", "dialogue", "narration_of_speech", "no_speech", "stills", "graphics"] as const;
+export type RuleMeasure = (typeof RULE_MEASURES)[number];
+
+/** Something a creator asks of their videos, in their own words (#622). */
+export interface DirectionRule {
+  id: string;
+  text: string;
+  strength: RuleStrength;
+  /** Counted on the video, in whole percents; absent, whether it is met is judged. */
+  measure?: { what: RuleMeasure; min?: number; max?: number };
+}
+
+/** What the brand keeps: the playbook, the channel it is for, and the rules of its videos. */
 export type BrandPlaybook = VideoPlaybook & {
+  /** Copied into a video's own brief when Claude begins it (#622), never into the production document. */
+  rules?: DirectionRule[];
   /** The channel's public name, when it is not the brand's. */
   channelName?: string;
   channelUrl?: string;

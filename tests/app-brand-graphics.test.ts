@@ -201,11 +201,11 @@ describe.skipIf(MISSING !== null && !inCi)(`what a brand's videos taught in the 
     await page.evaluate(() => [...document.querySelectorAll("summary")].find((s) => s.innerText.includes("See what it says"))!.click());
     expect(await panel()).toMatch(/Motion graphics, learned from your videos\s+Faster than designed\./);
     await shot("ui-learned-studio", 'aside[aria-label="Production settings"]');
-    /** Presses Generate draft and gives the playbook the video was made with. */
+    /** Presses Make this video and gives the playbook the video was made with. */
     const generate = async () => {
       await page.locator("textarea").fill("Why the light turns");
-      const answer = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/video/autopilot" && r.request().method() === "POST");
-      await page.locator('::-p-aria([name="Generate draft"][role="button"])').click();
+      const answer = page.waitForResponse((r) => new URL(r.url()).pathname === "/api/video/director" && r.request().method() === "POST");
+      await page.locator('::-p-aria([name="Make this video"][role="button"])').click();
       const { productionId } = (await (await answer).json()) as { productionId: string };
       return page.evaluate(async (id) => (await (await fetch(`/api/video/productions/${id}`, { headers: { "x-creatorbrio-request": "studio" } })).json()).production.brief.playbook, productionId);
     };

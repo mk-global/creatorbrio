@@ -15,8 +15,10 @@
  * - `?create=library`, then `&step=direction`: a video from footage;
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
- *   in the editor (`&view=edit`). Without a view, a production whose automatic
- *   run is working or has no rendered draft opens on its progress. In the
+ *   in the editor (`&view=edit`). The progress of a video Claude makes is the
+ *   conversation with it (#622), that of an older one its automatic run.
+ *   Without a view, a video Claude makes, and a production whose automatic
+ *   run is working or has no rendered draft, opens on its progress. In the
  *   editor, `&place=<id>` brings a graphic to place in it,
  *   and `&clip=<id>` opens it on a clip.
  *
@@ -30,6 +32,7 @@ import { useSearchParams } from "next/navigation";
 import { Loader2, MonitorSmartphone, TriangleAlert } from "lucide-react";
 
 import { clearDraft, readDraft, writeDraft, type CreationDraft } from "@/lib/video/studio/creation-prefs";
+import { readDirected } from "@/lib/video/studio/director";
 import { draftRendered } from "@/lib/video/studio/generation-stages";
 import { BlankScreen } from "./create/BlankScreen";
 import type { CreationRoute } from "./create/choices";
@@ -38,6 +41,7 @@ import { GenerationView } from "./create/GenerationView";
 import { LibraryScreen } from "./create/LibraryScreen";
 import { MyVideos } from "./create/MyVideos";
 import { StudioHome } from "./create/StudioHome";
+import { DirectedView } from "./director/DirectedView";
 import { MediaLibrary } from "./library/MediaLibrary";
 import { MotionLibrary } from "./motion/MotionLibrary";
 import { ThumbnailLibrary, VIEWS, type ThumbnailPlace } from "./thumbnails/ThumbnailLibrary";
@@ -107,7 +111,7 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
   const chooseView = useCallback((as: "edit" | "progress") => productionId && go({ production: productionId, view: as }, true), [go, productionId]);
 
   if (productionId) {
-    if (view === "progress") return <GenerationView key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNoRun={() => chooseView("edit")} />;
+    if (view === "progress") return <Progress key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNoRun={() => chooseView("edit")} />;
     if (view === "edit") {
       if (!wide) return <NarrowNotice onHome={home} />;
       return <StudioWorkspace key={productionId} productionId={productionId} onClose={home} placing={params.get("place")} clip={params.get("clip")} onPlaced={placed} onProgress={() => openProduction(productionId, "progress")} />;
@@ -177,19 +181,43 @@ function Creation({ kind, step, added, go, onManage, onStarted }: { kind: "sourc
   );
 }
 
-/** A production opened without a view: its progress while its run works or has no rendered draft, else the editor. */
+/** The progress of a production: the conversation when Claude makes it (#622), else its automatic run. */
+function Progress({ productionId, onHome, onOpenEditor, onNoRun }: { productionId: string; onHome: () => void; onOpenEditor: () => void; onNoRun: () => void }) {
+  const api = useStudioApi();
+  const [directed, setDirected] = useState<boolean | null>(null);
+  useEffect(() => {
+    let current = true;
+    readDirected(api, productionId).then(
+      (view) => current && setDirected(view !== null),
+      // The view itself says what went wrong and offers the way back.
+      () => current && setDirected(false)
+    );
+    return () => {
+      current = false;
+    };
+  }, [api, productionId]);
+  if (directed === null) return <Opening />;
+  return directed ? <DirectedView productionId={productionId} onHome={onHome} onOpenEditor={onOpenEditor} /> : <GenerationView productionId={productionId} onHome={onHome} onOpenEditor={onOpenEditor} onNoRun={onNoRun} />;
+}
+
+/** A production opened without a view: its progress while it is made by Claude, or while its run works or has no rendered draft, else the editor. */
 function ChooseView({ productionId, onChosen }: { productionId: string; onChosen: (view: "edit" | "progress") => void }) {
   const api = useStudioApi();
   useEffect(() => {
     let current = true;
-    api.autopilot(productionId).then(
-      (run) => current && onChosen(run && (run.active || run.state === "running" || !draftRendered(run)) ? "progress" : "edit"),
+    const directed = readDirected(api, productionId).catch(() => null);
+    Promise.all([directed, api.autopilot(productionId).catch(() => null)]).then(
+      ([claude, run]) => current && onChosen(claude?.brief.task === "make" || (run && (run.active || run.state === "running" || !draftRendered(run))) ? "progress" : "edit"),
       () => current && onChosen("edit")
     );
     return () => {
       current = false;
     };
   }, [api, productionId, onChosen]);
+  return <Opening />;
+}
+
+function Opening() {
   return (
     <p className="m-auto flex items-center gap-2 text-[15px] text-graphite">
       <Loader2 className="size-4 animate-spin" aria-hidden />

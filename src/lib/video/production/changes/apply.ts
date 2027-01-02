@@ -97,6 +97,15 @@ export interface ApplyState {
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
+/**
+ * Whether moving a clip makes it the mover's. Automatic production takes only its own, and an agent (#622) never a
+ * person's: making room for other work is not making the clip.
+ */
+const takesOver = (state: ApplyState, clip: Clip): boolean => {
+  const { by } = state.changeSet;
+  return by === "user" || (by === "agent" ? clip.provenance.by !== "user" : clip.provenance.by === "system");
+};
+
 function stamp(state: ApplyState): Provenance {
   return { by: state.changeSet.by, changeSetId: state.changeSet.id };
 }
@@ -414,7 +423,7 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
           if (other.start < end) continue;
           other.start -= clip.duration;
           // A clip a ripple moves is stamped as a move stamps it, so what follows a moved clip (a take's captions) follows it too (#366).
-          if (state.changeSet.by !== "system" || other.provenance.by === "system") other.provenance = stamp(state);
+          if (takesOver(state, other)) other.provenance = stamp(state);
         }
       }
       return;
@@ -424,7 +433,7 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const clip = found.clip;
       clip.start = op.start;
       // Automatic production moves whole scenes to keep them contiguous; that never makes a person's or an agent's clip its own (#345).
-      if (state.changeSet.by !== "system" || clip.provenance.by === "system") clip.provenance = stamp(state);
+      if (takesOver(state, clip)) clip.provenance = stamp(state);
       if (op.trackId !== undefined && op.trackId !== found.track.id) {
         const target = findTrack(doc, op.trackId, `${path}.trackId`);
         (found.track.clips as Clip[]).splice(found.index, 1);

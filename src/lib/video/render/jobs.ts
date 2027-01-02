@@ -236,8 +236,8 @@ export class RenderJobs {
    * render already queued or running for the same revision and profile. A
    * draft (#603) only ever joins a draft, and an export an export.
    */
-  async request(production: Production, profileId: ExportProfileId, draft = false): Promise<{ created: boolean; job: RenderJob }> {
-    const made = await this.requested(production, profileId, draft);
+  async request(production: Production, profileId: ExportProfileId, draft = false, anyLoudness = false): Promise<{ created: boolean; job: RenderJob }> {
+    const made = await this.requested(production, profileId, draft, anyLoudness);
     if (!made.created) this.asked.add(made.job.renderId);
     return made;
   }
@@ -253,7 +253,7 @@ export class RenderJobs {
     return (await this.list(production.id)).find((j) => j.state === "succeeded" && j.profileId === profileId && (j.draft === true) === draft && j.snapshotSha256 === hash) ?? null;
   }
 
-  private requested(production: Production, profileId: ExportProfileId, draft: boolean): Promise<{ created: boolean; job: RenderJob }> {
+  private requested(production: Production, profileId: ExportProfileId, draft: boolean, anyLoudness: boolean): Promise<{ created: boolean; job: RenderJob }> {
     return this.requests.runExclusive(async () => {
       const hash = snapshotSha256(production);
       // A render whose cancel is still winding down will end cancelled: it is never handed to a new request.
@@ -264,7 +264,7 @@ export class RenderJobs {
       if (existing) return { created: false, job: existing };
       const renderId = this.newRenderId();
       const at = this.iso();
-      const request: RenderRequest = { version: RENDER_REQUEST_VERSION, renderId, productionId: production.id, revision: production.revision, profileId, ...(draft ? { draft: true as const } : {}), requestedAt: at, production };
+      const request: RenderRequest = { version: RENDER_REQUEST_VERSION, renderId, productionId: production.id, revision: production.revision, profileId, ...(draft ? { draft: true as const } : {}), ...(draft && anyLoudness ? { anyLoudness: true as const } : {}), requestedAt: at, production };
       const job: RenderJob = {
         version: RENDER_JOB_VERSION,
         renderId,

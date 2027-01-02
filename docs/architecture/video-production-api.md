@@ -5,6 +5,7 @@
 The local HTTP API over the [production store](video-production-store.md) (WS1 #120) and the [media registry](video-media-registry.md) (#140).
 It lives in `src/lib/video/production/api/`, with thin route files under `src/app/api/video/productions/` and `src/app/api/video/media/`.
 The [Studio page](video-studio-page.md) at `/studio` is its user interface.
+The routes of a video Claude makes are in [video-director.md](video-director.md#api).
 
 ## One mutation path
 

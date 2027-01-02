@@ -329,7 +329,7 @@ function lostOverFilm(graphic: MotionGraphic, format: Format): string | null {
 }
 
 /** R12 to R15: whether it can be read where it is shown, for as long as it can be. */
-function unreadable(graphic: MotionGraphic, format: Format, seconds: number): Extract<Judged, { ok: false }> | null {
+export function unreadable(graphic: MotionGraphic, format: Format, seconds: number): Extract<Judged, { ok: false }> | null {
   const words = drawnWords(graphic, format);
   const [dim] = dimWords(words);
   if (dim) return no(12, `the words of "${dim.layer}" cannot be told from what is under them`);

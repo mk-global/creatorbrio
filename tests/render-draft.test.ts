@@ -49,6 +49,9 @@ describe("a draft's plan", () => {
     const draft = draftProfile(YOUTUBE_PROFILE);
     expect([draft.video.preset, YOUTUBE_PROFILE.video.preset]).toEqual(["veryfast", "medium"]);
     expect([draft.audio, draft.loudness, draft.id]).toEqual([YOUTUBE_PROFILE.audio, YOUTUBE_PROFILE.loudness, "youtube"]);
+    // Only one asked for so is mixed to the same loudness and not refused for missing it (#622).
+    const any = draftProfile(YOUTUBE_PROFILE, true);
+    expect([any.audio, any.loudness, any.video]).toEqual([YOUTUBE_PROFILE.audio, { ...YOUTUBE_PROFILE.loudness, toleranceLu: 100 }, draft.video]);
   });
 });
 
