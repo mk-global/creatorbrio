@@ -1,5 +1,5 @@
 /** What Claude looks up when it needs it, instead of reading it every time (#622). */
-import { Reading } from "../read";
+import { Reading } from "@/lib/claude-session/read";
 import { inputOf, type Tool } from "./tool";
 
 /** The engine's operations Claude may use directly: the edit itself, never approvals, media rights or research records. */

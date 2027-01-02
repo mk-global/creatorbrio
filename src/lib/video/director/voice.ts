@@ -19,7 +19,7 @@ import { NarrationError, type NarrationEngine } from "@/lib/video/narration/type
 import { spokenWords, type TakeWord } from "@/lib/video/production/narration";
 import type { NarrationEngineName, Production, Scene, ScriptLine, Transcript, VoiceSettings } from "@/types/production";
 import { findWords, type SayBeat, type Voiced } from "./parts";
-import { ToolRefusal } from "./read";
+import { ToolRefusal } from "@/lib/claude-session/read";
 import type { Desk } from "./desk";
 
 export interface NarrationSetup {

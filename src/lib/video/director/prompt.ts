@@ -5,7 +5,8 @@
  */
 import { NEW_PRODUCTION_FORMATS } from "@/lib/video/production/new-production";
 import { measureInWords, STRENGTH_LABELS } from "./rules";
-import type { DirectorRecord } from "./types";
+import type { SessionMessage } from "@/lib/claude-session/types";
+import type { DirectorContext, DirectorRecord } from "./types";
 
 export const DIRECTOR_PROMPT = `You are the filmmaker of this video. You own it from the first idea to the finished edit: what it is about, how it is researched and written, which footage it uses and when, how it is narrated, cut, scored and titled, and when it is good enough to have your name on it. Nobody hands you a plan and no step is prescribed. Decide, make, look at what you made, and change your mind when the video shows you something better.
 
@@ -59,6 +60,13 @@ export function handover(record: DirectorRecord, video: string): string {
     ...(talk.length > 0 ? [`WHAT WAS SAID\n${talk.map((m) => `${m.from === "person" ? "The person" : "You"}: ${m.text}`).join("\n\n")}`] : []),
     `THE VIDEO NOW\n${video}`,
   ].join("\n\n");
+}
+
+/** What the person says, with what they were looking at. */
+export function messageInWords({ text, context }: SessionMessage): string {
+  const { seconds, clipId, words } = (context ?? {}) as DirectorContext;
+  const where = [seconds === undefined ? "" : `the player at ${seconds.toFixed(1)} s`, clipId ? `the clip "${clipId}" selected` : "", words ? `the words "${words}"` : ""].filter(Boolean).join(", ");
+  return `THE PERSON SAYS${where ? ` (with ${where})` : ""}:\n${text}`;
 }
 
 export const GO_ON = "You were interrupted. The person may have changed the video meanwhile: see it with read_video first, then go on where you were.";

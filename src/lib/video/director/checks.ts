@@ -21,7 +21,7 @@ import type { Production, Scene, VoiceSettings } from "@/types/production";
 import { narrationDigest } from "./critic";
 import { clipsOf } from "./describe";
 import type { Desk } from "./desk";
-import { clock } from "./read";
+import { clock } from "@/lib/claude-session/read";
 import { keepsTo, measureInWords, sharesOf } from "./rules";
 import { findWords } from "./parts";
 import { Narrator, takeOf } from "./voice";

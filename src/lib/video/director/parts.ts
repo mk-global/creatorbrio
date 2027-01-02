@@ -23,7 +23,7 @@ import { framesToSourceSpanUs } from "@/lib/video/production/time";
 import { CLOSENESS, framingFor, STILL_MOVES, type Closeness, type PictureSize, type StillMotion } from "@/lib/video/still-motion";
 import type { MotionGraphic } from "@/lib/video/motion/types";
 import { NARRATION_TONES, type FrameRate, type JsonValue, type NarrationDirection, type ScriptLine, type SpokenAnchor } from "@/types/production";
-import { clock, isRecord, Reading, ToolRefusal, type Fields } from "./read";
+import { clock, isRecord, Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 
 const S = 1_000_000;
 /** The silence after a line when none is asked for. */

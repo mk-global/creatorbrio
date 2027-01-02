@@ -10,14 +10,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { directedLine } from "@/lib/video/studio/director";
 import { stepLabel } from "@/lib/video/studio/history-labels";
 import { Desk } from "@/lib/video/director/desk";
-import { Toolbox } from "@/lib/video/director/tools";
 import { newEditProduction } from "@/lib/video/production/new-production";
-import type { StretchEnd } from "@/lib/video/director/session";
+import type { StretchEnd } from "@/lib/claude-session/stretch";
 import { NOT_FINISHED } from "@/lib/video/director/prompt";
-import type { DirectorState } from "@/lib/video/director/types";
+import type { SessionState } from "@/lib/claude-session/types";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import type { Clip } from "@/types/production";
-import { directorWorkspace, ID, ORIGIN, scripted, textOf, type Act, type DirectorWorkspace, type WorkspaceOptions } from "./helpers/director-fixtures";
+import { directorWorkspace, ID, scripted, textOf, toolsFor, type Act, type DirectorWorkspace, type WorkspaceOptions } from "./helpers/director-fixtures";
 
 let ws: DirectorWorkspace;
 afterEach(async () => {
@@ -26,13 +25,13 @@ afterEach(async () => {
 });
 
 async function start(acts: Act[], options: WorkspaceOptions = {}) {
-  const claude = scripted((token) => ws.directors.toolsOf(token), acts);
+  const claude = scripted((token) => ws.directors.servedTo(token), acts);
   ws = await directorWorkspace({ ...options, run: claude.run });
   await ws.create();
   return claude;
 }
 const part = (id: string, say: string, film = ws.film.slice(0, 8)) => ({ part: { id, title: id, beats: [{ say, pictures: [{ film, from: 0, sound: "silent" }] }] } });
-const settled = async (state: DirectorState) => {
+const settled = async (state: SessionState) => {
   await vi.waitFor(async () => expect((await ws.files.read(ID))!.state).toBe(state), { timeout: 10_000 });
   await ws.directors.settled(ID);
   return (await ws.directors.view(ID))!;
@@ -89,7 +88,7 @@ describe("Claude at work on a video", () => {
     await ws.begin();
     await begun;
     await byHand([{ op: "renameProduction", name: "The door" }]);
-    await ws.directors.say(ID, "Make it funnier please.", { frame: 60 }, ORIGIN);
+    await ws.directors.say(ID, "Make it funnier please.", { frame: 60 });
     speak();
     const view = await settled("waiting");
     expect(answer).toContain("THE PERSON SAYS (with the player at 2.0 s):\nMake it funnier please.");
@@ -110,7 +109,7 @@ describe("Claude at work on a video", () => {
     const claude = await start([async () => "WAIT", async ({ call }) => (await call("write_part", part("open", "As you asked.")), "WAIT")]);
     await ws.begin();
     await settled("waiting");
-    await ws.directors.say(ID, "Begin with the door.", {}, ORIGIN);
+    await ws.directors.say(ID, "Begin with the door.", {});
     await vi.waitFor(() => expect(claude.requests).toHaveLength(2));
     await settled("waiting");
     expect(claude.requests[1]).toMatchObject({ resume: true, sessionId: claude.requests[0].sessionId });
@@ -122,7 +121,7 @@ describe("Claude at work on a video", () => {
     const claude = await start([async () => "Done: the title is shorter now."]);
     await ws.begin({ task: "help", instruction: "" });
     expect(claude.requests).toHaveLength(0);
-    await ws.directors.say(ID, "Make the title shorter.", {}, ORIGIN);
+    await ws.directors.say(ID, "Make the title shorter.", {});
     await vi.waitFor(() => expect(claude.requests).toHaveLength(1));
     await settled("waiting");
     expect(claude.requests[0].input).toContain("THE PERSON MAKES THIS VIDEO THEMSELVES");
@@ -159,8 +158,8 @@ describe("what a person made", () => {
     await start([]);
     await ws.store.create({ ...newEditProduction({ id: "older", name: "Older", at: new Date().toISOString(), format: "youtube" }), workflow: "footage" });
     const desk = new Desk(ws.options, "older", new AbortController().signal);
-    await ws.directors.begin("older", { task: "help", instruction: "", format: "youtube", length: null, narrated: true, source: null, rules: [] }, { allowanceUsd: 5, narrationCharacters: 100, origin: ORIGIN });
-    const box = new Toolbox(desk);
+    await ws.directors.begin("older", { task: "help", instruction: "", format: "youtube", length: null, narrated: true, source: null, rules: [] }, { allowanceUsd: 5, narrationCharacters: 100 });
+    const box = toolsFor(desk);
     expect(textOf(await box.call("write_part", { part: { id: "a", title: "A", beats: [{ say: "Hello.", pictures: [{ black: true }] }] } }))).toContain("cannot have a narrator");
     expect(textOf(await box.call("write_part", { part: { id: "a", title: "A", beats: [{ card: "Hello", seconds: 2 }] } }))).toContain("2.00 s");
   });
@@ -214,7 +213,7 @@ describe("stopping and going on", () => {
     await ws.directors.stop(ID);
     expect(await ws.directors.view(ID)).toMatchObject({ state: "stopped", working: false });
     expect(await scenes()).toEqual(["open"]);
-    await ws.directors.goOn(ID, ORIGIN);
+    await ws.directors.goOn(ID);
     await vi.waitFor(() => expect(claude.requests).toHaveLength(2));
     await settled("waiting");
     expect(claude.requests[1]).toMatchObject({ resume: true, sessionId: claude.requests[0].sessionId });
@@ -230,9 +229,9 @@ describe("stopping and going on", () => {
     await ws.files.update(ID, (r) => void (r.owner = { pid: 2 ** 22 + 1, host: r.owner!.host, instance: "gone" }));
     const after = ws.restart();
     expect(await after.view(ID)).toMatchObject({ state: "held", held: { code: "interrupted" }, working: false });
-    expect(after.toolsOf(token)).toBeNull();
+    expect(after.servedTo(token)).toBeNull();
     await before.stop(ID);
-    expect(before.toolsOf(token)).toBeNull();
+    expect(before.servedTo(token)).toBeNull();
   });
 
   it("leaves a video alone that another CreatorBrio works on", async () => {
@@ -242,7 +241,7 @@ describe("stopping and going on", () => {
       r.state = "working";
       r.owner = { pid: process.pid, host: hostname(), instance: "other" };
     });
-    await expect(ws.directors.say(ID, "Hello?", {}, ORIGIN)).rejects.toMatchObject({ code: "elsewhere" });
+    await expect(ws.directors.say(ID, "Hello?", {})).rejects.toMatchObject({ code: "elsewhere" });
   });
 
   it("holds when the allowance is used, and goes on when the person allows more", async () => {
@@ -250,13 +249,14 @@ describe("stopping and going on", () => {
     await ws.begin({}, { allowanceUsd: 2 });
     const held = await settled("held");
     expect(held).toMatchObject({ held: { code: "allowance" }, spent: { usd: 2, allowanceUsd: 2 } });
-    await ws.directors.say(ID, "Go on.", {}, "http://127.0.0.1:3999");
+    await ws.directors.say(ID, "Go on.", {});
     expect(claude.requests).toHaveLength(1);
     const { cap } = (await ws.files.read(ID))!.narration;
-    await expect(ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 5_000 })).rejects.toMatchObject({ code: "invalid" });
-    // What started nothing changed nothing but what was said: not what is allowed, nor where the tools are.
-    expect(await ws.files.read(ID)).toMatchObject({ narration: { cap }, origin: ORIGIN });
-    await ws.directors.goOn(ID, ORIGIN, { allowanceUsd: 10 });
+    await expect(ws.directors.goOn(ID, { narrationCharacters: 5_000 })).rejects.toMatchObject({ code: "invalid" });
+    // What started nothing changed nothing but what was said.
+    expect((await ws.files.read(ID))!.narration).toMatchObject({ cap });
+    expect((await ws.files.read(ID))!.narration.unheard).toBeUndefined();
+    await ws.directors.goOn(ID, { allowanceUsd: 10 });
     await vi.waitFor(() => expect(claude.requests).toHaveLength(2));
     await settled("waiting");
     // What the session says it used counts from its beginning, so only what is left is given.
@@ -268,14 +268,14 @@ describe("stopping and going on", () => {
     await start([async () => ({ how: "cap", usd: 100 }) as StretchEnd]);
     await ws.begin({}, { allowanceUsd: 100 });
     expect((await settled("held")).held?.message).toContain("the most one video may use");
-    await expect(ws.directors.goOn(ID, ORIGIN, { allowanceUsd: 101 })).rejects.toMatchObject({ code: "invalid" });
+    await expect(ws.directors.goOn(ID, { allowanceUsd: 101 })).rejects.toMatchObject({ code: "invalid" });
   });
 
   it("tells Claude what paid narration the person allows now, while it works and after it was refused an answer", async () => {
     const heard: string[] = [];
     const claude = await start([
       async ({ call }) => {
-        await ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 700 });
+        await ws.directors.goOn(ID, { narrationCharacters: 700 });
         heard.push(await call("notes", { text: "One." }), await call("notes", { text: "Two." }));
         return "WAIT";
       },
@@ -284,17 +284,17 @@ describe("stopping and going on", () => {
       async () => "WAIT",
     ]);
     await ws.begin({ task: "help" }, { narrationCharacters: 0 });
-    await ws.directors.say(ID, "Write an opening.", {}, ORIGIN);
+    await ws.directors.say(ID, "Write an opening.", {});
     await settled("waiting");
     expect(heard[0]).toContain("now allows 700 characters");
     expect(heard[1]).not.toContain("now allows");
-    await ws.directors.goOn(ID, ORIGIN, { narrationCharacters: 900 });
+    await ws.directors.goOn(ID, { narrationCharacters: 900 });
     await settled("held");
-    await ws.directors.goOn(ID, ORIGIN);
+    await ws.directors.goOn(ID);
     await vi.waitFor(() => expect(claude.requests).toHaveLength(3));
     await settled("waiting");
     expect(claude.requests[2].input).toContain("now allows 900 characters");
-    await ws.directors.goOn(ID, ORIGIN);
+    await ws.directors.goOn(ID);
     await vi.waitFor(() => expect(claude.requests).toHaveLength(4));
     expect(claude.requests[3].input).not.toContain("now allows");
   });
@@ -329,7 +329,7 @@ describe("stopping and going on", () => {
     const claude = await start([async ({ call }) => (await call("notes", { text: "The idea: the door." }), "WAIT"), async () => ({ how: "lost", usd: null, begun: false }) as StretchEnd, async () => "WAIT"]);
     await ws.begin();
     await settled("waiting");
-    await ws.directors.say(ID, "Shorter, please.", {}, ORIGIN);
+    await ws.directors.say(ID, "Shorter, please.", {});
     await vi.waitFor(() => expect(claude.requests).toHaveLength(3));
     expect((await settled("waiting")).held).toBeNull();
     expect(claude.requests.map((r) => r.resume)).toEqual([false, true, false]);
@@ -342,7 +342,7 @@ describe("stopping and going on", () => {
     const claude = await start([async () => "WAIT", async () => ({ how: "broke", usd: null, begun: false }) as StretchEnd, async () => "WAIT"]);
     await ws.begin();
     await settled("waiting");
-    await ws.directors.say(ID, "Shorter, please.", {}, ORIGIN);
+    await ws.directors.say(ID, "Shorter, please.", {});
     await vi.waitFor(() => expect(claude.requests).toHaveLength(3));
     await settled("waiting");
     expect(claude.requests[2].input).toContain("Shorter, please.");
@@ -385,7 +385,7 @@ describe("stopping and going on", () => {
     const claude = await start([
       // It is handed over with a tool's answer, and the connection breaks before Claude says anything to it.
       async ({ call }) => {
-        await ws.directors.say(ID, "Shorter, please.", {}, ORIGIN);
+        await ws.directors.say(ID, "Shorter, please.", {});
         expect(await call("read_video")).toContain("Shorter, please.");
         return { how: "broke", usd: 1, begun: false } as StretchEnd;
       },
@@ -403,9 +403,9 @@ describe("stopping and going on", () => {
     await vi.waitFor(async () => expect((await ws.files.read(ID))!.owner).not.toBeNull());
     const first = ws.directors;
     const second = ws.restart();
-    await expect(second.goOn(ID, ORIGIN)).rejects.toMatchObject({ code: "elsewhere" });
+    await expect(second.goOn(ID)).rejects.toMatchObject({ code: "elsewhere" });
     await first.stop(ID);
-    await second.goOn(ID, ORIGIN).catch((e: unknown) => expect(e).toBeUndefined());
+    await second.goOn(ID).catch((e: unknown) => expect(e).toBeUndefined());
     await second.stop(ID);
   });
 
@@ -413,7 +413,7 @@ describe("stopping and going on", () => {
     await start([async () => ({ how: "refused", code: "no_subscription", usd: null, begun: false }) as StretchEnd]);
     await ws.begin({ task: "help" });
     await ws.files.update(ID, (r) => void (r.finished = { revision: 1, at: "2027-01-01T00:00:00.000Z", summary: "A short one." }));
-    await ws.directors.say(ID, "One more thing.", {}, ORIGIN);
+    await ws.directors.say(ID, "One more thing.", {});
     const view = await settled("held");
     expect(directedLine(view)).toBe(view.held!.message);
   });
@@ -422,6 +422,17 @@ describe("stopping and going on", () => {
     await start([async ({ call }) => { for (;;) await call("read_video"); }]);
     await ws.begin();
     expect((await settled("held")).held?.code).toBe("repeating");
+  });
+
+  it("ends asking to finish what is not finished, over and over with nothing changed", async () => {
+    let told = "";
+    await start([async ({ call }) => {
+      await call("write_part", part("open", "One."));
+      for (;;) told = await call("finish", { summary: "Done." });
+    }]);
+    await ws.begin();
+    expect((await settled("held")).held?.code).toBe("repeating");
+    expect(told).toContain("nothing changed in between");
   });
 
   it("finishes only what was watched and measured", async () => {

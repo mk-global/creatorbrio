@@ -10,7 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { creativeLibraryOf } from "@/lib/video/assistant/looks";
 import { clipsOf } from "@/lib/video/director/describe";
-import { ToolRefusal } from "@/lib/video/director/read";
+import { ToolRefusal } from "@/lib/claude-session/read";
 import { sinceLaid, theirClips } from "@/lib/video/director/remember";
 import type { ProductionOp } from "@/lib/video/production/changes";
 import { planMove, planRemove, planReorder, planSplit, planTrim } from "@/lib/video/studio/edits";

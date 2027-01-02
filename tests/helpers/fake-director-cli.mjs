@@ -19,7 +19,7 @@ appendFileSync(new URL("./started.jsonl", import.meta.url), `${JSON.stringify({ 
 
 const say = (m) => process.stdout.write(`${JSON.stringify(m)}\n`);
 const { studio } = JSON.parse(readFileSync(after("--mcp-config"), "utf-8")).mcpServers;
-const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: studio.headers.Authorization.replace(/\$\{(\w+)\}/g, (_, name) => process.env[name] ?? "") };
+const headers = { "content-type": "application/json", accept: "application/json, text/event-stream", authorization: studio.headers.Authorization };
 let id = 0;
 async function rpc(method, params) {
   const res = await fetch(studio.url, { method: "POST", headers, body: JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }) });

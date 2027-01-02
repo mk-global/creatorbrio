@@ -19,7 +19,8 @@ import { askCritic, CRITICS, factInWords, narrationDigest } from "../critic";
 import { lengthOf } from "../describe";
 import { Desk } from "../desk";
 import { readPart, type SayBeat } from "../parts";
-import { clock, Reading, ToolRefusal } from "../read";
+import { clock, Reading, ToolRefusal } from "@/lib/claude-session/read";
+import { SESSION_LIMITS } from "@/lib/claude-session/types";
 import { excerptOf, render, renderedFile } from "../render";
 import { MEASURE_LABELS, sharesOf } from "../rules";
 import { DIRECTOR_LIMITS, type Fact } from "../types";
@@ -34,6 +35,7 @@ const secs = (frames: number, doc: Pick<Production, "format">) => (frames / doc.
 
 const recordFinalVoice: Tool = {
   name: "record_final_voice",
+  changes: true,
   description:
     'Records the narration in the video\'s own voice and lays every part again in its timing. Do it when the words are settled: this voice may be paid for, and each different line is paid once. With "only_price" it says what it would take and records nothing.',
   input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "Only these parts; all of them when left out." }, only_price: { type: "boolean" }, they_asked: ASKED }),
@@ -228,7 +230,7 @@ const watch: Tool = {
     await desk.deps.files.update(desk.productionId, (rec) => {
       for (const [id, { state }] of Object.entries(parts)) rec.watched[id] = state;
     });
-    return [{ type: "text", text }, ...sheets.map(picture)];
+    return [{ type: "text", text }, ...sheets.map((s) => picture(s))];
   },
 };
 
@@ -366,12 +368,12 @@ const notes: Tool = {
   doing: () => null,
   async run(desk, args) {
     const r = new Reading();
-    const text = r.text(args, "text", "the request", DIRECTOR_LIMITS.notes, false);
+    const text = r.text(args, "text", "the request", SESSION_LIMITS.notes, false);
     const replace = r.flag(args, "replace", "the request") ?? false;
     r.done();
     if (!text) return (await desk.record()).notes || "It is empty.";
     const next = replace ? text : [(await desk.record()).notes, text].filter(Boolean).join("\n\n");
-    if (next.length > DIRECTOR_LIMITS.notes) throw new ToolRefusal(`The notebook holds ${DIRECTOR_LIMITS.notes} characters. Write it again, shorter, with "replace".`);
+    if (next.length > SESSION_LIMITS.notes) throw new ToolRefusal(`The notebook holds ${SESSION_LIMITS.notes} characters. Write it again, shorter, with "replace".`);
     await desk.deps.files.update(desk.productionId, (rec) => void (rec.notes = next));
     return "Kept.";
   },
@@ -393,6 +395,7 @@ const tellPerson: Tool = {
 
 const finish: Tool = {
   name: "finish",
+  changes: true,
   description: "Calls the video finished: renders it in full quality and measures that file. It answers with what still stands in the way, or that it is done. Use it when you would put your name to the video. Afterwards the person may ask for changes; then finish again when they are made.",
   input: inputOf({ summary: words("For the person: what the video is and what they might look at first, in a few sentences.") }, ["summary"]),
   doing: () => "Rendering the finished video and checking it",

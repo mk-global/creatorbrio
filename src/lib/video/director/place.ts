@@ -12,7 +12,7 @@ import { framesToMs } from "@/lib/video/production/time";
 import type { Clip, FrameRate, Production, Scene, ScriptLine, Track } from "@/types/production";
 import { clipsOf, lengthOf } from "./describe";
 import type { LaidClip } from "./parts";
-import { ToolRefusal } from "./read";
+import { ToolRefusal } from "@/lib/claude-session/read";
 import { between, lasting, marksOf, paired, shapeOf, standsNow, withChanges, type LaidAs, type LaidThing, type SinceLaid, type ThingNow } from "./remember";
 import type { Written } from "./write";
 

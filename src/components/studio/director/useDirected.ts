@@ -8,7 +8,7 @@
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 
-import type { DirectorMessage, DirectorView } from "@/lib/video/director/types";
+import type { SaidAt, DirectorView } from "@/lib/video/director/types";
 import { StudioApiError, type StudioApi } from "@/lib/video/studio/api";
 import { readDirected, tellDirected, workDirected, type WorkAction } from "@/lib/video/studio/director";
 import type { ProductionSession } from "@/lib/video/studio/production-session";
@@ -79,7 +79,7 @@ export function useDirected(api: StudioApi, session: ProductionSession, producti
     },
     [show]
   );
-  const say = useCallback((text: string, context?: DirectorMessage["context"]) => send(() => tellDirected(api, productionId, text, context)), [api, productionId, send]);
+  const say = useCallback((text: string, context?: SaidAt) => send(() => tellDirected(api, productionId, text, context)), [api, productionId, send]);
   const work = useCallback((action: WorkAction) => send(() => workDirected(api, productionId, action)), [api, productionId, send]);
   return { read, problem, sending, say, work };
 }

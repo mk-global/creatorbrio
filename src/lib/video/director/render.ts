@@ -9,7 +9,7 @@ import type { RenderJob } from "@/lib/video/render/render-record";
 import type { Production } from "@/types/production";
 import { clipsOf } from "./describe";
 import type { Desk } from "./desk";
-import { ToolRefusal } from "./read";
+import { ToolRefusal } from "@/lib/claude-session/read";
 
 const POLL_MS = 400;
 

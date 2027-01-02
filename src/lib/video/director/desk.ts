@@ -6,6 +6,8 @@
  */
 import { randomUUID } from "node:crypto";
 
+import { ToolRefusal } from "@/lib/claude-session/read";
+import { counted } from "@/lib/claude-session/types";
 import { applyChangeSet, AUTO_LABEL_PREFIX, type ProductionOp } from "@/lib/video/production/changes";
 import type { JournalEntry, LoadedProduction, MutationResult, ProductionStore } from "@/lib/video/production/store";
 import type { MomentFinder } from "@/lib/video/library/understanding/find";
@@ -23,9 +25,8 @@ import type { Clip, MediaRole, Production } from "@/types/production";
 import type { LessonNote, PlaybookLesson } from "@/types/playbook";
 import type { SourceCollection, SourceLibrary } from "@/types/source-library";
 import type { NarrationSetup } from "./voice";
-import { counted, type DirectorStore } from "./store";
+import type { DirectorStore } from "./store";
 import type { DirectorRecord } from "./types";
-import { ToolRefusal } from "./read";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
 import { changesBetween, clipsOf } from "./describe";
 import { rememberTaken, theirClips, theirLines } from "./remember";

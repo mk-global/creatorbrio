@@ -7,13 +7,15 @@ import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import type { Served } from "@/lib/claude-session/mcp";
+import type { StretchEnd, StretchRequest } from "@/lib/claude-session/stretch";
+import { Toolbox, withText, type ToolAnswer } from "@/lib/claude-session/tool";
 import { ProductionService } from "@/lib/video/autopilot/service";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { Directors, type DirectorOptions } from "@/lib/video/director/controller";
 import { Desk } from "@/lib/video/director/desk";
-import type { StretchEnd, StretchRequest } from "@/lib/video/director/session";
 import { DirectorStore } from "@/lib/video/director/store";
-import { Toolbox, type ToolAnswer } from "@/lib/video/director/tools";
+import { TOOLS } from "@/lib/video/director/tools";
 import type { DirectorBrief } from "@/lib/video/director/types";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
 import { MediaRegistry } from "@/lib/video/media/registry";
@@ -73,6 +75,19 @@ class Voices extends StandInNarrationEngine {
 
 export const textOf = (a: ToolAnswer): string => (typeof a.content === "string" ? a.content : a.content.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n"));
 
+/** Claude's tools on a video without a session: what somebody else changed comes with the answer, as in one. */
+export const toolsFor = (desk: Desk): Toolbox<Desk> =>
+  new Toolbox({
+    tools: TOOLS,
+    desk,
+    signal: desk.signal,
+    log: "director test",
+    async after(_tool, answer) {
+      const news = await desk.news();
+      return news === null ? answer : { ...answer, content: withText(answer.content, news) };
+    },
+  });
+
 export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<DirectorWorkspace> {
   const dir = await realpath(await mkdtemp(path.join(tmpdir(), "cb-director-")));
   const dataDir = path.join(dir, "data");
@@ -129,11 +144,11 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
     files,
     options,
     engine,
-    directors: new Directors(options),
+    directors: new Directors(options).seenAt(ORIGIN),
     restart(more = {}) {
       Object.assign(options, more);
       options.files = new DirectorStore(dataDir);
-      return (ws.directors = new Directors(options));
+      return (ws.directors = new Directors(options).seenAt(ORIGIN));
     },
     async create(more = {}) {
       const made = await store.create(newAutopilotProduction({ id: ID, name: "The signal", instruction: "Make a short video about the signal that came back at dawn.", brandId: "default", format: "youtube", at: new Date().toISOString(), fromCollection: true, durationSeconds: 60, ...more } as Parameters<typeof newAutopilotProduction>[0]));
@@ -143,7 +158,7 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
       await ws.directors.begin(
         ID,
         { task: "make", instruction: "Make a short video about the signal that came back at dawn.", format: "youtube", length: null, narrated: true, source: { collectionId: FIXTURE_COLLECTIONS.shorts, mediaIds: [film] }, rules: [], ...brief },
-        { allowanceUsd: 30, narrationCharacters: 2_000, origin: ORIGIN, ...settings }
+        { allowanceUsd: 30, narrationCharacters: 2_000, ...settings }
       );
     },
     async doc() {
@@ -153,7 +168,7 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
     },
     tools() {
       const desk = new Desk(options, ID, new AbortController().signal);
-      const box = new Toolbox(desk);
+      const box = toolsFor(desk);
       const answer = (name: string, args: unknown = {}) => box.call(name, args);
       return { desk, answer, call: async (name, args) => textOf(await answer(name, args)) };
     },
@@ -171,7 +186,7 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
 export type Act = (claude: { call: (name: string, args?: unknown) => Promise<string>; request: StretchRequest; answer: (usd?: number) => void }) => Promise<Partial<StretchEnd> | string | void>;
 
 /** A Claude that does in each stretch what the next act says; a stretch without one is a failure of the test. */
-export function scripted(toolsOf: (token: string) => ((name: string, args: unknown) => Promise<ToolAnswer>) | null, acts: Act[]): { run: NonNullable<DirectorOptions["run"]>; requests: StretchRequest[] } {
+export function scripted(servedTo: (token: string) => Served | null, acts: Act[]): { run: NonNullable<DirectorOptions["run"]>; requests: StretchRequest[] } {
   const requests: StretchRequest[] = [];
   let usd = 0;
   let answers = 0;
@@ -181,7 +196,7 @@ export function scripted(toolsOf: (token: string) => ((name: string, args: unkno
       requests.push(request);
       const act = acts.shift();
       if (!act) throw new Error("nobody wrote this stretch");
-      const call = toolsOf(request.token)!;
+      const { call } = servedTo(request.token)!;
       usd = request.resume ? usd + 1 : 1;
       // As the CLI does: an answer, then the tools it asks for, then another answer.
       let running = 0;

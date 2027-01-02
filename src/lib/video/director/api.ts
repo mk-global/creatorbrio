@@ -1,6 +1,6 @@
 /**
  * The director over HTTP (#622). A person's only; Claude's own way in is its
- * tools (`mcp.ts`).
+ * tools.
  *
  * | Operation                                                       | Route                                            |
  * |-----------------------------------------------------------------|--------------------------------------------------|
@@ -13,6 +13,8 @@
  *
  * Logs hold ids, times and codes, never what was asked, written or found.
  */
+import { answerMcp } from "@/lib/claude-session/mcp";
+import { SessionRefused } from "@/lib/claude-session/sessions";
 import { addBrandLesson, getBrandById } from "@/lib/brand";
 import { resolveAppOrigin } from "@/lib/request-origin";
 import { retrieveLinks } from "@/lib/source-retrieval";
@@ -30,11 +32,10 @@ import { ID_PATTERN } from "@/lib/video/production/primitives";
 import { studioBudgetUsd } from "@/lib/video/studio/video-start";
 import type { DirectionRule } from "@/types/playbook";
 import type { Production } from "@/types/production";
-import { Directors, DirectorRefused, type DirectorOptions } from "./controller";
-import { answerMcp } from "./mcp";
+import { Directors, type DirectorOptions } from "./controller";
 import { rulesProblem } from "./rules";
 import { DirectorStore } from "./store";
-import { DIRECTOR_LIMITS, type DirectorBrief, type DirectorMessage } from "./types";
+import { DIRECTOR_LIMITS, type DirectorBrief, type SaidAt } from "./types";
 
 /** One per data directory, kept on `globalThis` so a development reload goes on with the same one. */
 const all: Map<string, Directors> = ((globalThis as { __creatorbrioDirectors?: Map<string, Directors> }).__creatorbrioDirectors ??= new Map());
@@ -45,8 +46,7 @@ export const setDirectorStandIns = (given: Partial<DirectorOptions>): void => {
   all.clear();
 };
 
-/** `origin`, where this server answers, is what work that waits for the plan goes on with after a restart. */
-export function directorsFor(ctx: ApiContext, origin?: string): Directors {
+export function directorsFor(ctx: ApiContext): Directors {
   let directors = all.get(ctx.dataDir);
   if (!directors) {
     const narration = defaultNarration();
@@ -70,12 +70,14 @@ export function directorsFor(ctx: ApiContext, origin?: string): Directors {
       ...standIns,
     });
     all.set(ctx.dataDir, directors);
-    void directors.start(origin).catch((error) => console.error("[video director] start_failed", { name: (error as Error)?.name }));
   }
   return directors;
 }
 
-const STATUS = { not_directed: 404, already_directed: 409, elsewhere: 409, invalid: 400 } as const;
+/** What the page knows a refusal by, and its status. */
+const REFUSED = { not_found: ["not_directed", 404], already_there: ["already_directed", 409], elsewhere: ["elsewhere", 409], invalid: ["invalid", 400] } as const;
+/** The same for every request: where this server answers is where Claude's tools are. */
+const at = (ctx: ApiContext, request: Request): Directors => directorsFor(ctx).seenAt(resolveAppOrigin(request));
 const invalid = (message: string) => new HttpFailure(errorResponse(400, { code: "invalid_field", message }));
 
 const answering = (work: () => Promise<Response>): Promise<Response> =>
@@ -83,7 +85,10 @@ const answering = (work: () => Promise<Response>): Promise<Response> =>
     try {
       return await work();
     } catch (error) {
-      if (error instanceof DirectorRefused) return errorResponse(STATUS[error.code], { code: error.code, message: error.message });
+      if (error instanceof SessionRefused) {
+        const [code, status] = REFUSED[error.code];
+        return errorResponse(status, { code, message: error.code === "not_found" ? "Claude does not work on this video." : error.message });
+      }
       throw error;
     }
   });
@@ -114,13 +119,12 @@ export function startDirector(request: Request): Promise<Response> {
     };
     const created = await ctx.store.create(document);
     if (created.status !== "applied") return failureResponse(created);
-    const directors = directorsFor(ctx, resolveAppOrigin(request));
+    const directors = at(ctx, request);
     // A length left to Claude may turn out the longest there is, so what it may use covers that.
     const seconds = brief.length ? prepared.length : NEW_PRODUCTION_FORMATS[format].askSeconds.max;
     await directors.begin(document.id, brief, {
       allowanceUsd: prepared.budgetUsd ?? studioBudgetUsd(seconds),
       narrationCharacters: start.narration === true && start.narrationCharacters === undefined ? defaultNarrationCharacters(seconds) : (prepared.narrationCharacters ?? 0),
-      origin: resolveAppOrigin(request),
     });
     return okResponse({ status: "started", productionId: document.id, director: await directors.view(document.id) }, 201);
   });
@@ -129,14 +133,14 @@ export function startDirector(request: Request): Promise<Response> {
 export function listDirected(request: Request): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, null, { human: true });
-    return okResponse({ videos: await directorsFor(ctx, resolveAppOrigin(request)).states() });
+    return okResponse({ videos: await at(ctx, request).states() });
   });
 }
 
 export function readDirector(request: Request, productionId: string): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
-    return okResponse({ director: await directorsFor(ctx, resolveAppOrigin(request)).view(productionId) });
+    return okResponse({ director: await at(ctx, request).view(productionId) });
   });
 }
 
@@ -159,7 +163,7 @@ export function tellDirector(request: Request, productionId: string): Promise<Re
     const given = fields.context ?? {};
     if (typeof given !== "object" || given === null || Array.isArray(given)) throw invalid("context must be an object");
     const c = selectFields(given as Record<string, unknown>, [], ["frame", "clipId", "words"]);
-    const context: NonNullable<DirectorMessage["context"]> = {};
+    const context: SaidAt = {};
     if (c.frame !== undefined) {
       if (typeof c.frame !== "number" || !Number.isSafeInteger(c.frame) || c.frame < 0) throw invalid("context.frame must be a frame number");
       context.frame = c.frame;
@@ -169,25 +173,24 @@ export function tellDirector(request: Request, productionId: string): Promise<Re
       context.clipId = c.clipId;
     }
     if (c.words !== undefined) context.words = words(c.words, "context.words", 300).replace(/\s+/g, " ");
-    const origin = resolveAppOrigin(request);
-    const directors = directorsFor(ctx, origin);
+    const directors = at(ctx, request);
     if ((await directors.view(productionId)) === null) {
-      await helpWith(ctx, directors, productionId, origin).catch(async (error: unknown) => {
+      await helpWith(ctx, directors, productionId).catch(async (error: unknown) => {
         // Two first messages at once: the other one asked for help already, and this one is said to the same Claude.
-        if (!(error instanceof DirectorRefused && error.code === "already_directed") || (await directors.view(productionId)) === null) throw error;
+        if (!(error instanceof SessionRefused && error.code === "already_there") || (await directors.view(productionId)) === null) throw error;
       });
     }
-    await directors.say(productionId, text, context, origin);
+    await directors.say(productionId, text, context);
     return okResponse({ director: await directors.view(productionId) }, 202);
   });
 }
 
 /** Claude helps with a video somebody makes by hand, from their first word on. */
-async function helpWith(ctx: ApiContext, directors: Directors, productionId: string, origin: string): Promise<void> {
+async function helpWith(ctx: ApiContext, directors: Directors, productionId: string): Promise<void> {
   const loaded = await ctx.store.load(productionId);
   if (loaded.status !== "ok") throw new HttpFailure(failureResponse(loaded));
   // Two would change the same video: what automatic production makes is changed with its own assistant.
-  if (await autopilotFor(ctx).status(productionId)) throw new DirectorRefused("already_directed", "This video is made by automatic production; its own assistant changes it.");
+  if (await autopilotFor(ctx).status(productionId)) throw new SessionRefused("already_there", "This video is made by automatic production; its own assistant changes it.");
   const doc = loaded.state.history.current;
   const brand = await getBrandById(doc.brandId);
   const seconds = Math.ceil(doc.brief.targetDurationMs.max / 1000);
@@ -195,7 +198,7 @@ async function helpWith(ctx: ApiContext, directors: Directors, productionId: str
     productionId,
     { task: "help", instruction: doc.brief.objective?.value ?? "", format: formatOf(doc), length: null, narrated: true, source: await footageOf(ctx, doc), rules: brand?.playbook?.rules ?? [] },
     // Nobody was shown a price for a voice here, so none that costs money is used until the person allows it (`workDirector`).
-    { allowanceUsd: studioBudgetUsd(seconds), narrationCharacters: 0, origin }
+    { allowanceUsd: studioBudgetUsd(seconds), narrationCharacters: 0 }
   );
 }
 
@@ -214,15 +217,15 @@ export function workDirector(request: Request, productionId: string): Promise<Re
   return answering(async () => {
     const { ctx } = await authorize(request, productionId, { human: true });
     const { action, allowanceUsd, narrationCharacters } = selectFields(await readJsonObject(request), ["action"], ["allowanceUsd", "narrationCharacters"]);
-    const directors = directorsFor(ctx, resolveAppOrigin(request));
+    const directors = at(ctx, request);
     if (action === "stop") await directors.stop(productionId);
     else if (action === "continue") {
       if (allowanceUsd !== undefined && (typeof allowanceUsd !== "number" || !Number.isFinite(allowanceUsd) || allowanceUsd <= 0 || allowanceUsd > MAX_BUDGET_USD)) throw invalid(`allowanceUsd must be more than 0 and at most ${MAX_BUDGET_USD}`);
       if (narrationCharacters !== undefined && (typeof narrationCharacters !== "number" || !Number.isSafeInteger(narrationCharacters) || narrationCharacters < 1 || narrationCharacters > MAX_NARRATION_CHARACTERS)) throw invalid(`narrationCharacters must be a whole number from 1 to ${MAX_NARRATION_CHARACTERS}`);
-      await directors.goOn(productionId, resolveAppOrigin(request), { ...(allowanceUsd === undefined ? {} : { allowanceUsd: allowanceUsd as number }), ...(narrationCharacters === undefined ? {} : { narrationCharacters: narrationCharacters as number }) });
+      await directors.goOn(productionId, { ...(allowanceUsd === undefined ? {} : { allowanceUsd: allowanceUsd as number }), ...(narrationCharacters === undefined ? {} : { narrationCharacters: narrationCharacters as number }) });
     } else throw invalid("action must be stop or continue");
     return okResponse({ director: await directors.view(productionId) });
   });
 }
 
-export const directorTools = (request: Request): Promise<Response> => answerMcp(request, (token) => directorsFor(apiContext()).toolsOf(token));
+export const directorTools = (request: Request): Promise<Response> => answerMcp(request, (token) => directorsFor(apiContext()).servedTo(token));

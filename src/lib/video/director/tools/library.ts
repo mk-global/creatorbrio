@@ -13,7 +13,7 @@ import { shortlisted } from "@/lib/video/shortlist";
 import { shortestSeconds } from "@/lib/video/autopilot/graphics-layout";
 import type { FieldInput, MotionInput } from "@/lib/video/motion/types";
 import { untrustedPageContent } from "@/lib/source-text";
-import { Reading, ToolRefusal, type Fields } from "../read";
+import { Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { graphicFor } from "../write";
 import { bounded, inputOf, picture, said, words, type Tool } from "./tool";
 

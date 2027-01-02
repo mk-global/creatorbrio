@@ -211,17 +211,28 @@ export class Sessions<R extends SessionRecord, Desk> {
     return this.store.update(id, change);
   }
 
-  /** Goes on after a stop, a hold or an interruption. A refusal changes nothing. */
-  async goOn(id: string, { moreUsd = 0, tell }: { moreUsd?: number; tell?: string } = {}): Promise<void> {
-    const { spent } = await this.mine(id);
-    if (Math.max(spent.allowanceUsd, spent.usd + moreUsd) - spent.usd < LEAST_CAP_USD) throw new SessionRefused("invalid", "Allow this more first.");
-    await this.store.update(id, (r) => this.allow(r, moreUsd));
+  /**
+   * Goes on after a stop, a hold or an interruption, or begins. `change` is
+   * what the person allows with it, kept in the same step; a refusal changes
+   * nothing. `tell` is what Claude is told instead of the host's own words;
+   * null for nothing, as at the very beginning.
+   */
+  async goOn(id: string, { moreUsd = 0, tell, change }: { moreUsd?: number; tell?: string | null; change?: (record: R) => void } = {}): Promise<void> {
+    await this.mine(id);
+    let enough = false;
+    await this.store.update(id, (r) => {
+      change?.(r);
+      this.allow(r, moreUsd);
+      enough = r.spent.allowanceUsd - r.spent.usd >= LEAST_CAP_USD;
+      return enough ? undefined : false;
+    });
+    if (!enough) throw new SessionRefused("invalid", "Allow this more first.");
     const work = this.working.get(id);
     if (work) {
       if ((await this.store.read(id))?.state === "working") return;
       await work.done; // It rests already and is only putting its things away.
     }
-    await this.go(id, tell ?? this.host.goOn);
+    await this.go(id, tell === undefined ? this.host.goOn : tell);
   }
 
   /** How it stands, also when the server that worked on it is gone. */

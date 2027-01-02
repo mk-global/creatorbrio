@@ -167,6 +167,20 @@ describe("when it may not go on", () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("keeps what the person allows in one step with going on, or not at all, and begins without a word when there is none", async () => {
+    const all = sessions([async (r) => (answers(r, 1), turn("Made it.")), async (r) => (answers(r, 2), turn("More."))]);
+    await begin(all, 0);
+    await expect(all.goOn(ID, { change: (r) => void (r.notes = "changed") })).rejects.toMatchObject({ code: "invalid" });
+    expect(await now()).toMatchObject({ notes: "", spent: { allowanceUsd: 0 }, state: "waiting" });
+    await all.goOn(ID, { tell: null, change: (r) => void (r.spent.allowanceUsd = 5) });
+    await all.settled(ID);
+    expect(asked[0]).toMatchObject({ input: "OPENING  ", capUsd: 5 });
+    await all.goOn(ID, { tell: "PRESSED", change: (r) => void (r.notes = "changed") });
+    await all.settled(ID);
+    expect(asked[1].input).toBe("PRESSED");
+    expect((await now()).notes).toBe("changed");
+  });
+
   it("gives up after several failures, and a new try begins with a new session at the end", async () => {
     const broke: Play = async (r) => (answers(r, 1), { how: "broke", usd: null, begun: true });
     const all = sessions([broke, broke, broke, broke]);

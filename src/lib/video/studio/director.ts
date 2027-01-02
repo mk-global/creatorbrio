@@ -3,7 +3,7 @@
  * work stands in words, and what was said and done as one conversation. Pure
  * but for the calls, so what a person is told is tested.
  */
-import type { DirectedState, DirectorActivity, DirectorMessage, DirectorView } from "@/lib/video/director/types";
+import type { DirectedState, DirectorActivity, DirectorMessage, DirectorView, SaidAt } from "@/lib/video/director/types";
 import type { DirectionRule } from "@/types/playbook";
 import type { StudioApi } from "./api";
 import type { ProductionCard } from "./production-cards";
@@ -17,7 +17,7 @@ export const directedStates = async (api: StudioApi): Promise<Record<string, Dir
 /** Null for a video Claude does not work on. */
 export const readDirected = async (api: StudioApi, productionId: string): Promise<DirectorView | null> => (await api.call<{ director: DirectorView | null }>("GET", at(productionId))).director;
 /** Says something to Claude; in a video made by hand, the first thing said also asks it to help. */
-export const tellDirected = async (api: StudioApi, productionId: string, text: string, context: DirectorMessage["context"]): Promise<DirectorView | null> =>
+export const tellDirected = async (api: StudioApi, productionId: string, text: string, context: SaidAt | undefined): Promise<DirectorView | null> =>
   (await api.call<{ director: DirectorView | null }>("POST", at(productionId), { text, ...(context && Object.keys(context).length > 0 ? { context } : {}) })).director;
 export type WorkAction = { action: "stop" } | { action: "continue"; allowanceUsd?: number; narrationCharacters?: number };
 export const workDirected = async (api: StudioApi, productionId: string, action: WorkAction): Promise<DirectorView | null> => (await api.call<{ director: DirectorView | null }>("POST", `${at(productionId)}/work`, action)).director;

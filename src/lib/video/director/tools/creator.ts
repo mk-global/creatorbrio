@@ -16,7 +16,7 @@ import { patternWordsOf, ranked } from "@/lib/video/thumbnails/search";
 import { all } from "@/lib/video/thumbnails/store";
 import { videoInWords } from "../describe";
 import { Desk } from "../desk";
-import { Reading, ToolRefusal } from "../read";
+import { Reading, ToolRefusal } from "@/lib/claude-session/read";
 import { bounded, inputOf, picture, said, words, type Tool } from "./tool";
 
 /** The person's own words asking for something that is theirs to decide. */
@@ -29,6 +29,7 @@ async function theyAsked(desk: Desk, quote: string, what: string, since = 0): Pr
 
 const chooseFootage: Tool = {
   name: "choose_footage",
+  changes: true,
   description:
     "The collections of footage in the creator's library, and which of them this video works with. With nothing it lists them. With a collection, the video works with all its films, or with those you name, from now on: for a video the person makes themselves that has no footage yet you may choose what fits what they ask, otherwise only when they ask for other footage.",
   input: inputOf({ collection: words("The collection's id."), films: { type: "array", items: { type: "string" }, description: "Only these films of it, by the names the list gives; all when left out." }, they_asked: THEIR_WORDS }),
@@ -114,6 +115,7 @@ const thumbnailIdeas: Tool = {
 
 const versions: Tool = {
   name: "versions",
+  changes: true,
   description:
     "The video as it was kept at earlier moments. With nothing it lists them. \"keep\" keeps it as it is now under a name, for example before you try something large. \"back_to\" makes the video what it was then, as one step that can be undone: only when the person asks for it, or to return to a version you kept yourself when they changed nothing since.",
   input: inputOf({ keep: words("A short name for the video as it is now, such as before-the-new-ending."), back_to: words("The name of a kept version."), they_asked: THEIR_WORDS }),

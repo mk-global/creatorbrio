@@ -20,7 +20,7 @@ import type { MediaRole, Production, TranscriptWord } from "@/types/production";
 import { Desk } from "./desk";
 import { clipsOf, editTouches, lengthOf } from "./describe";
 import { findWords, layPart, type FilmFacts, type GraphicCue, type LaidPart, type PartMaterial, type PartSpec, type Picture } from "./parts";
-import { clock, isRecord, ToolRefusal, type Fields } from "./read";
+import { clock, isRecord, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { Narrator, type Spoken } from "./voice";
 
 /** What is read around a picture to tell how loud it is, where its length is not known yet. */

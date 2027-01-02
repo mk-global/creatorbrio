@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import type { Production } from "@/types/production";
 import { lengthOf, videoInWords } from "./describe";
 import type { Desk } from "./desk";
-import { clock, isRecord, ToolRefusal } from "./read";
+import { clock, isRecord, ToolRefusal } from "@/lib/claude-session/read";
 import { measureInWords, STRENGTH_LABELS } from "./rules";
 import type { DirectorRecord, Fact } from "./types";
 import { MotionFailure } from "@/lib/video/motion/assistant";

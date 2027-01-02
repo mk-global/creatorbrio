@@ -7,8 +7,8 @@
  *
  * Shared by the server and the page, so it imports nothing that runs.
  */
+import type { SessionActivity, SessionMessage, SessionRecord, SessionState } from "@/lib/claude-session/types";
 import type { NewProductionFormat } from "@/lib/video/production/new-production";
-import type { ProcessOwner } from "@/lib/video/process-owner";
 import type { DirectionRule } from "@/types/playbook";
 
 export interface DirectorBrief {
@@ -25,20 +25,16 @@ export interface DirectorBrief {
   rules: DirectionRule[];
 }
 
-/** `held`: it cannot go on until something outside it changes, which `held` says. */
-export type DirectorState = "working" | "waiting" | "stopped" | "held" | "finished";
-export type HeldCode = "plan_limit" | "paid_usage" | "no_subscription" | "unavailable" | "allowance" | "repeating" | "failed" | "interrupted";
-
-export interface DirectorMessage {
-  id: string;
-  from: "person" | "claude";
-  text: string;
-  at: string;
-  /** What the person was looking at, for theirs. */
-  context?: { frame?: number; clipId?: string; words?: string };
-  /** Not given to Claude yet. */
-  waiting?: true;
+/** What the person was looking at when they said something, as Claude is told it. */
+export interface DirectorContext {
+  seconds?: number;
+  clipId?: string;
+  words?: string;
 }
+/** The same as the page sends it. */
+export type SaidAt = Omit<DirectorContext, "seconds"> & { frame?: number };
+export type DirectorMessage = SessionMessage<DirectorContext>;
+export type DirectorActivity = SessionActivity;
 
 export const FINDING_LEVELS = ["must", "should", "note"] as const;
 export type FindingLevel = (typeof FINDING_LEVELS)[number];
@@ -85,26 +81,10 @@ export interface NarrationAccount {
   unheard?: true;
 }
 
-export interface DirectorRecord {
-  format: 1;
-  productionId: string;
-  createdAt: string;
-  updatedAt: string;
+/** `id` is the production's. */
+export interface DirectorRecord extends SessionRecord<DirectorContext> {
   brief: DirectorBrief;
-  state: DirectorState;
-  held: { code: HeldCode; message: string; until: string | null } | null;
-  owner: (ProcessOwner & { instance: string }) | null;
-  /**
-   * The Claude session that owns the video, and its use in dollars: `usdBefore`
-   * by the sessions before it and by calls beside it, `usd` as it last said
-   * itself, `cut` estimated for stretches that were stopped before they said
-   * so, `running` for the one under way.
-   */
-  session: { id: string; started: boolean; usdBefore: number; usd: number; cut: number; running: number };
-  spent: { usd: number; allowanceUsd: number };
   narration: NarrationAccount;
-  messages: DirectorMessage[];
-  notes: string;
   facts: Fact[];
   findings: { revision: number; renderId: string | null; at: string; list: DirectorFinding[] } | null;
   accepted: AcceptedFinding[];
@@ -127,21 +107,12 @@ export interface DirectorRecord {
   taken?: Record<string, Record<string, string>>;
   /** The name Claude gave the video last; absent until it gave one. */
   named?: string;
-  /** Where this server answers, for the session's tools. */
-  origin: string;
-}
-
-/** One line of what Claude is doing, in words a person reads. */
-export interface DirectorActivity {
-  at: string;
-  kind: "doing" | "changed" | "thought" | "looked";
-  text: string;
 }
 
 /** How a video stands, for the list of videos. */
 export interface DirectedState {
   task: DirectorBrief["task"];
-  state: DirectorState;
+  state: SessionState;
   working: boolean;
   /** The revision Claude finished, when it has. */
   finished: number | null;
@@ -152,7 +123,7 @@ export interface DirectedState {
 export interface DirectorView {
   /** The video's revision when this was read, so the editor knows when Claude changed it; null when it cannot be read. */
   revision: number | null;
-  state: DirectorState;
+  state: SessionState;
   held: DirectorRecord["held"];
   working: boolean;
   brief: Pick<DirectorBrief, "task" | "instruction" | "length" | "narrated" | "source" | "rules">;
@@ -175,4 +146,4 @@ export interface DirectorView {
   finished: DirectorRecord["finished"];
 }
 
-export const DIRECTOR_LIMITS = { message: 6_000, messages: 400, notes: 24_000, activity: 400, facts: 400, accepted: 200 } as const;
+export const DIRECTOR_LIMITS = { message: 6_000, facts: 400, accepted: 200 } as const;

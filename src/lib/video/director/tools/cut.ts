@@ -20,7 +20,7 @@ import { NARRATION_TONES, type MediaRole, type Production } from "@/types/produc
 import { clipsOf, lengthOf, videoInWords } from "../describe";
 import { Desk, type EditOptions } from "../desk";
 import { readPart, type PartSpec } from "../parts";
-import { clock, isRecord, Reading, ToolRefusal, type Fields } from "../read";
+import { clock, isRecord, Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { arrangeOps, placeOps, tracksFor, type Arranged, type Placed } from "../place";
 import { rememberAdjusted, rememberedPart, rememberPart, sinceLaid, theirClips, theirLines } from "../remember";
 import { ChangedMeanwhile, partState, prepare, type Written } from "../write";
@@ -153,6 +153,7 @@ const AFTER = words('For a new part: the id of the part it comes after, or "star
 
 const writePart: Tool = {
   name: "write_part",
+  changes: true,
   description: PART,
   input: inputOf({ part: { type: "object", description: "The whole part." }, after: AFTER, they_asked: ASKED, replace: REPLACE }, ["part"]),
   doing: (a) => `Writing "${said((a.part as Fields | undefined)?.title, 100) || "a part"}"`,
@@ -199,6 +200,7 @@ export function revised(input: Fields, set: readonly { beat: number; to: unknown
 
 const revisePart: Tool = {
   name: "revise_part",
+  changes: true,
   description:
     "Changes some beats of a part without sending the whole of it: replaces or takes out beats by their number, adds beats after one, or replaces its graphics, sounds, title or intent. Graphics and sounds follow the beats they are placed by. Numbers are those before this change.",
   input: inputOf(
@@ -242,6 +244,7 @@ const revisePart: Tool = {
 
 const arrangeParts: Tool = {
   name: "arrange_parts",
+  changes: true,
   description: "Puts the parts in this order, back to back. A part left out of the list is taken out of the video.",
   input: inputOf({ parts: { type: "array", items: { type: "string" }, description: "The parts' ids, in order." }, why: words("In a few words, for the video's history."), they_asked: ASKED }, ["parts"]),
   doing: () => "Rearranging the video",
@@ -269,6 +272,7 @@ const arrangeParts: Tool = {
 
 const laySound: Tool = {
   name: "lay_sound",
+  changes: true,
   description:
     "Lays music or a film's sound over the video from one moment to another, across parts: not tied to one, so it stays where it is when a part changes, and is put right again with the same id. For sound that belongs to one part use the part's sounds.",
   input: inputOf(
@@ -346,6 +350,7 @@ const laySound: Tool = {
 
 const setLooks: Tool = {
   name: "set_looks",
+  changes: true,
   description:
     'Puts transitions and effects from list_looks in the video, or takes them out. A transition goes "into" a part or a clip: {"look": id, "into": "part-id", "seconds": 0.5}. An effect lies "over" a part, a clip or "all": {"look": id, "over": "clip-id", "strength": 1, "point": [0.5, 0.4]}; "to" names the last of several parts. "point" is the place in the picture it is about, from 0 to 1 across and down: look at the picture to find it. Most cuts need nothing.',
   input: inputOf({ add: { type: "array", items: { type: "object" } }, remove: { type: "array", items: { type: "string" }, description: "Their ids, as read_video shows them." }, why: words("For the video's history."), they_asked: ASKED }),
@@ -431,6 +436,7 @@ async function withMedia(desk: Desk, ops: readonly Fields[]): Promise<{ named: P
 
 const editTimeline: Tool = {
   name: "edit_timeline",
+  changes: true,
   description: 'The timeline\'s own operations, for whatever the other tools do not do: a clip trimmed, moved, split or taken out, its level over time, its framing, its fades, a graphic\'s values, markers, the video\'s name. All of them are one step, and either all are made or none. help("timeline") lists them. Read the part first: clips are named by id, and times are in frames.',
   input: inputOf({ ops: { type: "array", items: { type: "object" } }, why: words("What it does, in a few words, for the video's history."), they_asked: ASKED }, ["ops", "why"]),
   doing: (a) => said(a.why, 160) || "Editing the timeline",

@@ -12,7 +12,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 
 import { updateBrand } from "@/lib/brand";
 import { setDirectorStandIns } from "@/lib/video/director/api";
-import type { StretchRequest } from "@/lib/video/director/session";
+import type { StretchRequest } from "@/lib/claude-session/stretch";
 import type { DirectedState, DirectorView } from "@/lib/video/director/types";
 import { newEditProduction } from "@/lib/video/production/new-production";
 import { restartApi } from "./helpers/api-contexts";
@@ -135,7 +135,7 @@ describe("working together on it", () => {
     const id = (await start({ durationSeconds: 60 })).body.productionId;
     const said = await call("one", { text: " Slower,\r\nplease. ", context: { frame: 90, words: "the  middle" } }, id);
     expect(said.status).toBe(202);
-    expect(said.body.director.messages.at(-1)).toMatchObject({ from: "person", text: "Slower,\nplease.", context: { frame: 90, words: "the middle" }, waiting: true });
+    expect(said.body.director.messages.at(-1)).toMatchObject({ from: "person", text: "Slower,\nplease.", context: { seconds: 3, words: "the middle" }, waiting: true });
     expect((await call("work", { action: "stop" }, id)).body.director).toMatchObject({ state: "stopped", working: false });
     expect((await call("work", { action: "continue", allowanceUsd: 45, narrationCharacters: 9_000 }, id)).body.director).toMatchObject({ working: true, spent: { allowanceUsd: 45 }, narration: { cap: 9_000 } });
     await vi.waitFor(() => expect(asked).toHaveLength(2));

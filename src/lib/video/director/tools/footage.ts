@@ -14,7 +14,7 @@ import type { MediaUnderstanding, Moment } from "@/types/understanding";
 import { clipsOf } from "../describe";
 import { findWords } from "../parts";
 import { Desk } from "../desk";
-import { clock, Reading, ToolRefusal, type Fields } from "../read";
+import { clock, Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { ANSWER_CHARS, bounded, inputOf, picture, said, TIME, words, type Tool } from "./tool";
 
 const S = 1_000_000;
