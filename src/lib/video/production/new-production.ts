@@ -18,23 +18,21 @@ export const STUDIO_TRACKS = {
   music: "t-music",
   titles: "t-titles",
   captions: "t-captions",
-  /** Added by automatic production when it first places narration (#348). */
+  /** From here on, each is added when something is first laid on it: narration (#348). */
   narration: "t-narration",
-  /** Added by automatic production above every other track, for the fade a video ends with (#554). */
-  fade: "t-fade",
-  /** Added when a person first places a sound that is not music, so that it never counts as the video's music (#559). */
+  /** Sounds that are not music, so that they never count as the video's music (#559). */
   sounds: "t-sounds",
-  /** Added by automatic production above the captions, for the motion graphics it chose (#531). */
+  /** Above the captions: motion graphics. */
   motion: "t-motion",
-  /** Added by automatic production above the titles, for the season and episode it names (#587). */
+  /** Above the titles: graphics that stand beside others, as the episode's name (#587). */
   labels: "t-labels",
-  /** Added by automatic production beside the narration, for the steady sound of the film's place under it (#582). */
+  /** The film's own sound under the narration (#582). */
   room: "t-room",
-  /** Added by automatic production beside that one, for film heard a little before its picture comes and after it is gone (#600). */
+  /** Film heard a little before its picture comes and after it is gone (#600). */
   beside: "t-beside",
 } as const;
 
-/** What the brand background automatic production lays under title cards is listed as among a production's media. */
+/** What the plain background laid under a title card is listed as among a production's media. */
 export const BACKGROUND_LABEL = "Brand background";
 
 /**
@@ -130,7 +128,7 @@ export function newEditProduction({ id, name, at, format: formatId = "instagram-
   };
 }
 
-export interface NewAutopilotProductionInput extends NewProductionInput {
+export interface NewDirectedProductionInput extends NewProductionInput {
   /** The person's one instruction, normalized and at most `VIDEO_INSTRUCTION_MAX` characters (#498). */
   instruction: string;
   /** The intended length in seconds (#345), within the format's range; absent keeps the format's own target. */
@@ -141,11 +139,7 @@ export interface NewAutopilotProductionInput extends NewProductionInput {
   voice?: VoiceSettings | null;
   /** The brand's Video Playbook, copied into the brief (#512); none when the brand has none or the person left it out. */
   playbook?: VideoPlaybook | null;
-  /**
-   * Whether the run is made from a source collection (#471): its production is
-   * then a `hybrid` production, which may hold quoted lines anchored to the
-   * collection's footage; otherwise a `script` production, which may not.
-   */
+  /** Whether it is made from footage (#471): a `hybrid` production may hold quoted lines anchored to it, a `script` one may not. */
   fromCollection?: boolean;
 }
 
@@ -197,14 +191,11 @@ export function aimedSeconds(seconds: number, range: SecondsRange | null | undef
 }
 
 /**
- * A production automatic production starts from (#283): the script workflow
- * at its first stage, or the hybrid workflow for a run made from a source
- * collection (#471), with the person's instruction as the brief's objective
- * and nothing else decided. Brand and format are fixed here, as for any
- * production; the run fills in the rest. The workflow is fixed for the
- * production's life.
+ * The production Claude begins a video with (#622): at its first stage, with
+ * the person's instruction as the brief's objective and nothing else decided.
+ * Brand, format and workflow are fixed here for the production's life.
  */
-export function newAutopilotProduction(input: NewAutopilotProductionInput): Production {
+export function newDirectedProduction(input: NewDirectedProductionInput): Production {
   const base = newEditProduction(input);
   const { durationSeconds: seconds, durationRange: range } = input;
   const target = seconds === undefined ? null : range ? { min: range.min * 1000, max: range.max * 1000 } : targetForDuration(input.format ?? "instagram-reel", seconds);

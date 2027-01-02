@@ -332,28 +332,42 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
     expect(await open().load(ID)).toMatchObject({ status: "unsupported_version" });
   });
 
-  it("loads a document saved at schema version 2, and writes version 3 from then on (#281)", async () => {
+  it.each([1, STORE_FORMAT_VERSION + 1, 0])("reads no record of format version %s, and recovery does not hide one", async (formatVersion) => {
     await threeGenerations();
     const record = JSON.parse(await readFile(journalFile(3), "utf-8"));
-    const docFile = path.join(root, ID, "snapshots", `${record.current}.json`);
-    const older = JSON.stringify({ ...JSON.parse(await readFile(docFile, "utf-8")), schemaVersion: 2 });
+    expect(record.formatVersion).toBe(STORE_FORMAT_VERSION);
+    await writeFile(journalFile(3), JSON.stringify({ ...record, formatVersion }));
+    const before = await files(root);
+    expect(await open().load(ID)).toMatchObject({ status: "unsupported_version", generation: 3 });
+    expect(await open().list()).toMatchObject({ productions: [{ productionId: ID, status: "unsupported_version" }] });
+    expect(await open().recover(ID, { fromGeneration: 2 })).toMatchObject({ status: "unsupported_version" });
+    expect(await open().apply(ID, rename(9, "x"))).toMatchObject({ status: "unsupported_version" });
+    expect(await files(root)).toEqual(before);
+  });
+
+  it("keeps an open run's scope as targets", async () => {
+    const store = open();
+    ok(await store.create(footageProduction()));
+    const g = ok(await store.beginRun(ID, { runId: "run-1", scope: ["scene-point"] })).generation;
+    expect(JSON.parse(await readFile(journalFile(g), "utf-8")).run.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
+    expect((await loaded(open())).history.run?.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
+  });
+
+  it("does not read a document from before the current schema, and changes nothing of it (#624)", async () => {
+    await threeGenerations();
+    const record = JSON.parse(await readFile(journalFile(3), "utf-8"));
+    const older = JSON.stringify({ ...JSON.parse(await readFile(path.join(root, ID, "snapshots", `${record.current}.json`), "utf-8")), schemaVersion: PRODUCTION_SCHEMA_VERSION - 1 });
     const { createHash } = await import("node:crypto");
     const hash = createHash("sha256").update(older).digest("hex");
     await writeFile(path.join(root, ID, "snapshots", `${hash}.json`), older);
     await writeFile(journalFile(3), JSON.stringify({ ...record, current: hash, undo: record.undo.map((s: { after: string }, i: number) => (i === record.undo.length - 1 ? { ...s, after: hash } : s)) }));
-
-    const first = await loaded(open());
-    expect(first.history.current.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
-    expect(first.history.current.name).toBe("Two");
-    ok(await open().apply(ID, rename(first.history.current.revision, "Three")));
-    const next = JSON.parse(await readFile(journalFile(4), "utf-8"));
-    expect(JSON.parse(await readFile(path.join(root, ID, "snapshots", `${next.current}.json`), "utf-8")).schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
-    expect((await loaded(open())).history.current.name).toBe("Three");
-    // Undo returns to the migrated state, and the older file is still readable.
-    expect((await loaded(open())).history.undo.at(-1)!.before.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
+    const before = await files(root);
+    expect(await open().load(ID)).toMatchObject({ status: "unsupported_version", message: expect.stringContaining(`no migration from schema version ${PRODUCTION_SCHEMA_VERSION - 1}`) });
+    expect((await open().apply(ID, rename(9, "x"))).status).toBe("unsupported_version");
+    expect(await files(root)).toEqual(before);
   });
 
-  it("loads and edits a stored schema 3 document whose pronunciations the entry rule refuses (#342)", async () => {
+  it("loads and edits a stored document whose pronunciations the entry rule refuses (#342)", async () => {
     // Words and respellings stored under the looser rule: a tab, a newline, a soft hyphen, a zero-width non-joiner, a zero-width space and a bidirectional override.
     const marks = ["\t", "\n", "\u00ad", "\u200c", "\u200b", "\u202e"];
     const pronunciations = Object.fromEntries(marks.map((m) => [`Lov${m}ell`, `LUV${m}ul`]));
@@ -362,7 +376,6 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
     const record = JSON.parse(await readFile(journalFile(1, id), "utf-8"));
     const docFile = path.join(root, id, "snapshots", `${record.current}.json`);
     const stored = JSON.parse(await readFile(docFile, "utf-8"));
-    stored.schemaVersion = 3;
     stored.voice.defaultDirection.pronunciations = pronunciations;
     stored.script.sections[0].lines[0].delivery.pronunciations = pronunciations;
     stored.storyboard.scenes[0].audio.voiceDirection.pronunciations = pronunciations;
@@ -374,7 +387,6 @@ describe("damaged, unsupported and unreadable data is reported, never replaced",
 
     // The store admits every document it reads, so an entry rule applied there would leave this production corrupt.
     const first = await loaded(open(), id);
-    expect(first.history.current.schemaVersion).toBe(PRODUCTION_SCHEMA_VERSION);
     expect(first.history.current.voice?.defaultDirection.pronunciations).toEqual(pronunciations);
     expect(first.history.current.script?.sections[0].lines[0].delivery?.pronunciations).toEqual(pronunciations);
     expect(first.history.current.storyboard?.scenes[0].audio.voiceDirection?.pronunciations).toEqual(pronunciations);
@@ -738,9 +750,9 @@ describe("admission against the capability catalog", () => {
 });
 
 // ---------------------------------------------------------------------------
-// #280: the label limit on write, automatic-label pruning and format version 2
+// #280: the label limit on write
 
-describe("named versions are bounded on write and automatic ones can be pruned (#280)", () => {
+describe("named versions are bounded on write (#280)", () => {
   /** Rewrites the current record so it already holds `count` labels of the current document. */
   async function withLabels(count: number): Promise<number> {
     const store = open();
@@ -764,126 +776,15 @@ describe("named versions are bounded on write and automatic ones can be pruned (
     ok(await store.label(ID, "v7"));
     expect(Object.keys((await loaded(open())).history.labels)).toHaveLength(1_000);
   });
-
-  it("removes only automatic labels, journals it, and keeps a person's labels", async () => {
-    const store = open();
-    ok(await store.create(footageProduction()));
-    ok(await store.label(ID, "auto-script-1"));
-    ok(await store.label(ID, "auto-script-2"));
-    ok(await store.label(ID, "sent-to-client"));
-    const result = ok(await store.removeLabels(ID, ["auto-script-1", "auto-gone"]));
-    const record = JSON.parse(await readFile(journalFile(result.generation), "utf-8"));
-    expect(record.event.kind).toBe("unlabel");
-    expect(record.formatVersion).toBe(STORE_FORMAT_VERSION);
-    expect(Object.keys((await loaded(open())).history.labels).sort()).toEqual(["auto-script-2", "sent-to-client"]);
-    expect(await store.removeLabels(ID, ["sent-to-client"])).toMatchObject({ status: "rejected", stage: "history" });
-    expect(Object.keys((await loaded(open())).history.labels).sort()).toEqual(["auto-script-2", "sent-to-client"]);
-  });
-
-  it("reads a format version 1 record whose run scope lists scene ids, as scene targets", async () => {
-    const store = open();
-    ok(await store.create(footageProduction()));
-    const g = ok(await store.beginRun(ID, { runId: "run-old", scope: ["scene-point"] })).generation;
-    const record = JSON.parse(await readFile(journalFile(g), "utf-8"));
-    expect(record.run.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
-    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, run: { ...record.run, scope: ["scene-point"] } }));
-    const state = await loaded(open());
-    expect(state.history.run?.scope).toEqual([{ kind: "scene", sceneId: "scene-point" }]);
-    // Valid as version 1 in every respect but the event kind, which only version 2 knows.
-    await writeFile(journalFile(g), JSON.stringify({ ...record, formatVersion: 1, run: { ...record.run, scope: ["scene-point"] }, event: { kind: "unlabel", id: "unlabel" } }));
-    expect(await open().load(ID)).toMatchObject({ status: "corrupt" });
-  });
-
-  it("is not reachable over HTTP", async () => {
-    const { readdir: list } = await import("node:fs/promises");
-    const sources: string[] = [];
-    for (const dir of ["src/lib/video/production/api", "src/app/api/video"]) {
-      for (const entry of await list(path.resolve(__dirname, "..", dir), { recursive: true, withFileTypes: true })) {
-        if (entry.isFile() && /\.tsx?$/.test(entry.name)) sources.push(await readFile(path.join(entry.parentPath, entry.name), "utf-8"));
-      }
-    }
-    expect(sources.length).toBeGreaterThan(5);
-    expect(sources.filter((s) => s.includes("removeLabels"))).toEqual([]);
-  });
 });
 
-describe("the newest history command, for automatic production (#283)", () => {
-  it("finds the newest undo, redo, restore or recovery after a generation, with the document it left", async () => {
-    const store = open();
-    ok(await store.create(hybridProduction()));
-    ok(await store.label("prod-hybrid", "start"));
-    ok(await store.apply("prod-hybrid", rename(9, "One")));
-    const afterEdit = (await loaded(store, "prod-hybrid")).generation;
-    const none = await store.historySince("prod-hybrid", 0);
-    expect(none).toMatchObject({ status: "ok", latest: null, complete: true });
-
-    ok(await store.restoreLabel("prod-hybrid", "start", { changeSetId: "cs-restore", at: at() }));
-    ok(await store.label("prod-hybrid", "named-after"));
-    const found = await store.historySince("prod-hybrid", afterEdit);
-    if (found.status !== "ok") throw new Error(found.status);
-    expect(found.latest).toMatchObject({ kind: "restore_label", generation: afterEdit + 1 });
-    expect(found.latest!.left.name).toBe(hybridProduction().name);
-    // Nothing after the generation that holds it.
-    expect(await store.historySince("prod-hybrid", afterEdit + 1)).toMatchObject({ status: "ok", latest: null });
-  });
-
-  it("reports the newest of several history commands, of every kind, and the event a loaded production came from", async () => {
+describe("the event a loaded production came from", () => {
+  it("is the newest one, whether an edit or a history command", async () => {
     const store = open();
     ok(await store.create(hybridProduction()));
     ok(await store.apply("prod-hybrid", rename(9, "One")));
     expect((await loaded(store, "prod-hybrid")).lastEvent.kind).toBe("change");
-    const start = (await loaded(store, "prod-hybrid")).generation;
     ok(await store.undo("prod-hybrid", { changeSetId: "cs-undo", at: at() }));
     expect((await loaded(store, "prod-hybrid")).lastEvent).toMatchObject({ kind: "undo", id: "cs-undo" });
-    expect(await store.historySince("prod-hybrid", start)).toMatchObject({ status: "ok", latest: { kind: "undo", generation: start + 1 } });
-    ok(await store.redo("prod-hybrid", { changeSetId: "cs-redo", at: at() }));
-    const newest = await store.historySince("prod-hybrid", start);
-    if (newest.status !== "ok") throw new Error(newest.status);
-    expect(newest.latest).toMatchObject({ kind: "redo", generation: start + 2 });
-    expect(newest.latest!.left.name).toBe("One");
-  });
-
-  it("lists again when a commit prunes the record it was about to read, and reports damage it cannot explain", async () => {
-    const seed = open({ gc: { interval: 1000, journalRetain: 1000, graceMs: 0 } });
-    ok(await seed.create(hybridProduction()));
-    for (let i = 0; i < 3; i++) ok(await seed.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
-    const journal = path.join(root, "prod-hybrid", "journal");
-    const oldest = (await readdir(journal)).sort()[0];
-    let prunes = 1;
-    const racing = open({
-      fs: {
-        ...nodeFs,
-        async readFile(file) {
-          if (prunes > 0 && file.includes(`${path.sep}journal${path.sep}`)) {
-            // A commit's collection runs between the listing and this read.
-            prunes--;
-            await rm(path.join(journal, oldest));
-            throw Object.assign(new Error("gone"), { code: "ENOENT" });
-          }
-          return nodeFs.readFile(file);
-        },
-      },
-    });
-    const result = await racing.historySince("prod-hybrid", 0);
-    expect(result).toMatchObject({ status: "ok", latest: null, complete: false });
-    expect(prunes).toBe(0);
-    // A missing record while the journal has not moved is damage, not a race: it is reported.
-    const broken = open({ fs: { ...nodeFs, readFile: async (file) => (file.includes(`${path.sep}journal${path.sep}`) ? Promise.reject(Object.assign(new Error("gone"), { code: "ENOENT" })) : nodeFs.readFile(file)) } });
-    expect(await broken.historySince("prod-hybrid", 0)).toMatchObject({ status: "io_error", code: "ENOENT" });
-  });
-
-  it("says when the journal no longer reaches back far enough, and reports an unknown production", async () => {
-    const store = open({ gc: { interval: 2, journalRetain: 3, graceMs: 0 } });
-    ok(await store.create(hybridProduction()));
-    for (let i = 0; i < 6; i++) ok(await store.apply("prod-hybrid", rename(9 + i, `Name ${i}`)));
-    const gap = await store.historySince("prod-hybrid", 1);
-    if (gap.status !== "ok" || gap.complete) throw new Error("expected an incomplete journal");
-    expect(gap.latest).toBeNull();
-    // The oldest record it keeps, so a caller can see whether anything changed since.
-    expect(gap.oldest.name).toBe("Name 2");
-    expect(await store.historySince("prod-missing", 0)).toMatchObject({ status: "not_found" });
-    // A production folder with no journal is not a production.
-    await mkdir(path.join(root, "prod-empty", "journal"), { recursive: true });
-    expect(await store.historySince("prod-empty", 0)).toMatchObject({ status: "not_found" });
   });
 });

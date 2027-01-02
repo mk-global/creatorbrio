@@ -138,83 +138,31 @@ describe("schema versions and migrations", () => {
     }
   });
 
-  it("refuses version 1, which was never persisted, because no migration exists", () => {
-    const doc = { ...footageProduction(), schemaVersion: 1 };
-    expectRejected(admitFrozen(doc), "unsupported_schema_version", "schemaVersion");
-  });
-
   it("refuses a document from a newer CreatorBrio instead of dropping its fields", () => {
     const doc = { ...footageProduction(), schemaVersion: PRODUCTION_SCHEMA_VERSION + 1 };
     expectRejected(admitFrozen(doc), "schema_version_too_new", "schemaVersion");
   });
 
-  it("migrates a version 2 document through every version to the current one unchanged (#281, #342, #380)", () => {
-    const v2 = { ...footageProduction(), schemaVersion: 2 };
-    const result = admitFrozen(v2);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(2);
-    expect(result.production).toEqual({ ...v2, schemaVersion: PRODUCTION_SCHEMA_VERSION });
+  it("refuses every version before the current one: nothing of the old way is read (#624)", () => {
+    expect(PRODUCTION_MIGRATIONS).toEqual([]);
+    for (let version = 1; version < PRODUCTION_SCHEMA_VERSION; version++) {
+      expectRejected(admitFrozen({ ...footageProduction(), schemaVersion: version }), "unsupported_schema_version", "schemaVersion");
+    }
   });
 
-  it("migrates a version 3 document to the current version unchanged (#342, #380)", () => {
-    const v3 = { ...scriptProduction(), schemaVersion: 3 };
-    const result = admitFrozen(v3);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(3);
-    expect(result.production).toEqual({ ...v3, schemaVersion: PRODUCTION_SCHEMA_VERSION });
-  });
-
-  it("migrates a version 4 document to the current version unchanged, its lines without an authorship stamp (#380)", () => {
-    const v4 = { ...scriptProduction(), schemaVersion: 4 };
-    const result = admitFrozen(v4);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(4);
-    expect(result.production).toEqual({ ...v4, schemaVersion: PRODUCTION_SCHEMA_VERSION });
-    expect(result.production.script!.sections.flatMap((s) => s.lines).every((l) => l.author === undefined)).toBe(true);
-  });
-
-  it("migrates a version 6 document to the current version unchanged, without a playbook (#512)", () => {
-    const v6 = { ...scriptProduction(), schemaVersion: 6 };
-    const result = admitFrozen(v6);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(6);
-    expect(result.production).toEqual({ ...v6, schemaVersion: PRODUCTION_SCHEMA_VERSION });
-    expect(result.production.brief.playbook).toBeUndefined();
-  });
-
-  it("migrates a version 9 document to the current version unchanged, its playbook without picture shares (#514)", () => {
+  it("admits a playbook's picture shares only as shares of a whole (#514)", () => {
     const base = scriptProduction();
-    const mix = { dialogueSeconds: 30, breathingSeconds: 15 };
-    const v9 = { ...base, schemaVersion: 9, brief: { ...base.brief, playbook: { tone: "Dry", mix } } };
-    const result = admitFrozen(v9);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(9);
-    expect(result.production).toEqual({ ...v9, schemaVersion: PRODUCTION_SCHEMA_VERSION });
-    // The current version may carry them, and only as shares of a whole.
-    const shared = (pictures: unknown) => ({ ...base, brief: { ...base.brief, playbook: { mix: { ...mix, pictures } } } });
+    const shared = (pictures: unknown) => ({ ...base, brief: { ...base.brief, playbook: { mix: { dialogueSeconds: 30, breathingSeconds: 15, pictures } } } });
     const shares = { dialogue: 10, moving: 25, stills: 30, graphics: 20, other: 15 };
     expect(admitFrozen(shared(shares)).ok).toBe(true);
     expectRejected(admitFrozen(shared({ ...shares, other: 14 })), "invalid_value", "brief.playbook");
   });
 
-  it("migrates a version 14 document to the current version unchanged, its playbook without motion graphics preferences (#531)", () => {
+  it("admits a playbook's motion graphics preferences and refuses unknown ones (#531)", () => {
     const base = scriptProduction();
-    const v14 = { ...base, schemaVersion: 14, brief: { ...base.brief, playbook: { tone: "Dry", music: { mediaId: "0".repeat(64), name: "Slow.wav", level: "quiet" } } } };
-    const result = admitFrozen(v14);
-    if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(14);
-    expect(JSON.stringify(result.production)).toBe(JSON.stringify({ ...v14, schemaVersion: PRODUCTION_SCHEMA_VERSION }));
     const liked = (graphics: unknown) => ({ ...base, brief: { ...base.brief, playbook: { graphics } } });
     expect(admitFrozen(liked({ energy: "calm", pace: "slower", size: "larger", kinds: { quote: "never" } })).ok).toBe(true);
     expectRejected(admitFrozen(liked({ pace: "fast" })), "invalid_value", "brief.playbook");
-  });
-
-  it("admits a storyboard's story plan and refuses a malformed one (#515)", () => {
-    const doc = scriptProduction();
-    const plan = { question: "Why?", angle: "Because of the warning.", beats: [{ beat: "One.", link: "opening" }, { beat: "Two.", link: "cause" }], ending: "So." };
-    const planned = (value: unknown) => ({ ...doc, storyboard: { ...doc.storyboard!, structure: { pattern: "explainer", hookSceneId: doc.storyboard!.scenes[0].id, targetDurationMs: 1000, rationale: "r", plan: value } } });
-    expect(admitFrozen(planned(plan)).ok).toBe(true);
-    for (const bad of [null, { ...plan, beats: [] }, { ...plan, question: "" }, { ...plan, more: 1 }]) expect(admitFrozen(planned(bad)).ok).toBe(false);
   });
 
   it("admits a line's authorship stamp and refuses a malformed one (#380)", () => {
@@ -226,38 +174,41 @@ describe("schema versions and migrations", () => {
     expectRejected(admitFrozen(stamped({ by: "user" })), "missing_field", "script.sections[0].lines[0].author.changeSetId");
   });
 
+  const OLDER = PRODUCTION_SCHEMA_VERSION - 1;
+
   it("migrates an older document step by step, on a copy, then admits it", () => {
-    const v1 = { ...footageProduction(), schemaVersion: 1, title: "Old name field" } as Record<string, unknown>;
-    delete v1.name;
-    const migration: ProductionMigration = {
-      from: 1,
-      to: 2,
+    const old = { ...footageProduction(), schemaVersion: OLDER - 1, title: "Old name field" } as Record<string, unknown>;
+    delete old.name;
+    const renamed: ProductionMigration = {
+      from: OLDER - 1,
+      to: OLDER,
       migrate(doc) {
         doc.name = doc.title;
         delete doc.title;
-        doc.schemaVersion = 2;
+        doc.schemaVersion = OLDER;
         return doc;
       },
     };
-    const result = admitFrozen(v1, { migrations: [migration, ...PRODUCTION_MIGRATIONS] });
+    const unchanged: ProductionMigration = { from: OLDER, to: PRODUCTION_SCHEMA_VERSION, migrate: (doc) => ({ ...doc, schemaVersion: PRODUCTION_SCHEMA_VERSION }) };
+    const result = admitFrozen(old, { migrations: [renamed, unchanged] });
     if (!result.ok) throw new Error(JSON.stringify(result.issues));
-    expect(result.migratedFrom).toBe(1);
+    expect(result.migratedFrom).toBe(OLDER - 1);
     expect(result.production.name).toBe("Old name field");
-    expect(v1.title).toBe("Old name field");
+    expect(old.title).toBe("Old name field");
   });
 
   it("reports a migration that throws or produces the wrong version", () => {
-    const v1 = { ...footageProduction(), schemaVersion: 1 };
-    const throwing: ProductionMigration = { from: 1, to: 2, migrate: () => { throw new Error("boom"); } };
-    expectRejected(admitFrozen(v1, { migrations: [throwing] }), "migration_failed");
-    const wrong: ProductionMigration = { from: 1, to: 2, migrate: (doc) => doc };
-    expectRejected(admitFrozen({ ...footageProduction(), schemaVersion: 1 }, { migrations: [wrong] }), "migration_failed");
+    const old = { ...footageProduction(), schemaVersion: OLDER };
+    const throwing: ProductionMigration = { from: OLDER, to: PRODUCTION_SCHEMA_VERSION, migrate: () => { throw new Error("boom"); } };
+    expectRejected(admitFrozen(old, { migrations: [throwing] }), "migration_failed");
+    const wrong: ProductionMigration = { from: OLDER, to: PRODUCTION_SCHEMA_VERSION, migrate: (doc) => doc };
+    expectRejected(admitFrozen({ ...footageProduction(), schemaVersion: OLDER }, { migrations: [wrong] }), "migration_failed");
   });
 
   it("still validates a migrated document in full", () => {
-    const v1 = { ...footageProduction(), schemaVersion: 1 };
-    const sloppy: ProductionMigration = { from: 1, to: 2, migrate: (doc) => ({ ...doc, schemaVersion: 2, revision: -1 }) };
-    expectRejected(admitFrozen(v1, { migrations: [sloppy, ...PRODUCTION_MIGRATIONS] }), "out_of_range", "revision");
+    const old = { ...footageProduction(), schemaVersion: OLDER };
+    const sloppy: ProductionMigration = { from: OLDER, to: PRODUCTION_SCHEMA_VERSION, migrate: (doc) => ({ ...doc, schemaVersion: PRODUCTION_SCHEMA_VERSION, revision: -1 }) };
+    expectRejected(admitFrozen(old, { migrations: [sloppy] }), "out_of_range", "revision");
   });
 });
 
@@ -354,7 +305,6 @@ describe("output format", () => {
       doc.format.fps = fps as Production["format"]["fps"];
       // Source spans are fixed in microseconds, so re-derive frame counts for this rate.
       doc.timeline.tracks = [];
-      doc.storyboard!.scenes[0].realization = undefined;
       expect(admitFrozen(doc).ok, `fps ${fps}`).toBe(true);
     }
     for (const fps of [29.97, 23.976, 50, 120, 0]) {

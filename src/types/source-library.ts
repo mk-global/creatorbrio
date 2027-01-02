@@ -147,7 +147,7 @@ export interface LibrarySnapshot {
 }
 
 // ---------------------------------------------------------------------------
-// Reading: search, quotes and research documents
+// Reading: search and quotes
 
 /** A run of readable transcript words, with the anchor and the clip source it maps to. */
 export interface WordSpan {
@@ -166,49 +166,11 @@ export interface TextHit extends WordSpan {
   sceneId: string | null;
 }
 
-export interface CharacterHit {
-  collectionId: string;
-  mediaId: string;
-  scene: SceneSummary;
-}
-
 export interface SearchOptions {
   /** Only this collection's media. */
   collectionId?: string;
   /** At most this many hits, in collection, media and time order; defaults to 50, at most 500. */
   limit?: number;
-}
-
-/**
- * A stretch of one media's transcript given to research as one document
- * source. Its `text` is its readable words joined by single spaces, so the
- * claim quote check reads it as stored, and `words` maps each word back to
- * where it is in that text, so a quote found there resolves to words and
- * times.
- *
- * Chunks keep dialogue in its context. With scene summaries, a chunk holds
- * whole scenes (a sentence belongs to the scene its first word starts in),
- * as many as fit in 6,000 characters; a scene longer than that is cut at
- * sentence ends, and each of its chunks after the first repeats the last
- * sentences of the one before, up to 3 (fewer when the next sentence would
- * not fit beside them). Without summaries the whole transcript is cut the
- * same way. Only a single sentence longer than a chunk is cut between words.
- */
-export interface TranscriptChunk {
-  /** Stable for a given analysis: "<mediaId>:<first word id>". */
-  id: string;
-  collectionId: string;
-  mediaId: string;
-  /** "<collection title>, <start>-<end>", the times as h:mm:ss. */
-  title: string;
-  text: string;
-  /** Each word's id and its [start, end) character offsets in `text`, in order. */
-  words: Array<{ wordId: string; start: number; end: number }>;
-  range: SourceRange;
-  /** SHA-256 of `text`, the research source's `blob`. */
-  sha256: string;
-  /** The scenes its sentences belong to, in order; empty when the media has no summaries. */
-  sceneIds: string[];
 }
 
 /** The transcript around a moment, for reading dialogue in its context. */
@@ -243,8 +205,6 @@ export interface SourceLibrary {
   /** The collection a media belongs to, or null. */
   collectionOf(mediaId: string): SourceCollection | null;
   analysis(mediaId: string): MediaAnalysis | null;
-  /** The version of one collection alone: its record and its media's analyses. Null for an unknown collection. */
-  collectionVersion(collectionId: string): string | null;
   /**
    * Spans whose words are the query's words, consecutive and in order,
    * compared by their letters and digits as the narration check compares
@@ -252,14 +212,8 @@ export interface SourceLibrary {
    * word finds nothing.
    */
   searchText(query: string, options?: SearchOptions): TextHit[];
-  /** Scenes naming a character, compared without regard to case or accents. */
-  searchCharacter(name: string, options?: SearchOptions): CharacterHit[];
   /** The words of a media that say the quote, as the quote check finds it; null when none do. */
   resolveQuote(mediaId: string, quote: string): WordSpan | null;
-  /** A collection's transcripts as research documents, in order; empty for an unknown collection. */
-  researchDocuments(collectionId: string): TranscriptChunk[];
-  /** The words of one chunk that say the quote, as the quote check finds it in the chunk's text; null when it does not. */
-  resolveChunkQuote(chunkId: string, quote: string): WordSpan | null;
   /**
    * The readable words a `spoken` anchor names, or null when the media or a
    * word is unknown, the order is reversed, or it names only breath words.
@@ -270,54 +224,3 @@ export interface SourceLibrary {
   /** The transcript around the words an anchor names: its `at` always holds them. Null when `spanOf` is. */
   contextOf(anchor: SpokenAnchor, options?: ContextOptions): MomentContext | null;
 }
-
-// ---------------------------------------------------------------------------
-// Composition helpers (declared here, implemented by B3)
-
-export interface SnapOptions {
-  /** Snap the edges to sentence ends, shot cuts, or both (the default). */
-  to?: "sentences" | "shots" | "both";
-  /** Room left before the first and after the last word, in microseconds; defaults to 120,000. */
-  handlesUs?: number;
-}
-
-/**
- * Snaps a range so its edges fall at a sentence's start and end and, where a
- * cut lies within the handles, on that cut; never shortening the words the
- * range holds, and never beyond the media.
- */
-export type SnapRange = (library: SourceLibrary, range: SourceRange, options?: SnapOptions) => SourceRange;
-
-export interface FootageCandidate {
-  range: SourceRange;
-  shotIds: string[];
-  sceneId: string | null;
-  /** How the footage relates to the evidence: in the same shots, the same scene, or a neighbouring scene. */
-  relation: "same-shot" | "same-scene" | "adjacent-scene";
-  /** From the evidence's nearest edge to the candidate's nearest edge, in microseconds. */
-  distanceUs: number;
-}
-
-export interface FootageOptions {
-  /** How long the footage must run, in microseconds. */
-  durationUs: number;
-  /** At most this many candidates, nearest first; defaults to 5. */
-  limit?: number;
-  /** Ranges not to offer again, such as footage already placed. */
-  exclude?: SourceRange[];
-}
-
-/** Footage near a piece of evidence (a quote's range) to show under narration about it, made of whole shots where it can be. */
-export type FootageCandidates = (library: SourceLibrary, evidence: SourceRange, options: FootageOptions) => FootageCandidate[];
-
-/**
- * Whether a placed dialogue clip says its words: the clip's source range is
- * transcribed again and compared with the anchored words by the narration
- * check's word difference. A check this environment cannot run is `not-run`
- * with its reason, never `passed`.
- */
-export type DialogueCheck =
-  | { status: "passed" | "failed"; expected: string; heard: string; difference: number; threshold: number; transcriber: string }
-  | { status: "not-run"; reason: string };
-
-export type VerifyDialogue = (library: SourceLibrary, clip: { source: SourceRange; anchor: SpokenAnchor }, signal?: AbortSignal) => Promise<DialogueCheck>;

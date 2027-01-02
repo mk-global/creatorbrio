@@ -5,7 +5,6 @@
  * names a screen reader hears and the order a keyboard visits are tested.
  */
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
-import type { RenderPlan } from "@/lib/video/render/plan";
 import type { Clip, Production, Track } from "@/types/production";
 import { formatTimecode } from "./frames";
 import { clipEnd, laneClips } from "./edits";
@@ -20,13 +19,13 @@ const STUDIO_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.images]: "Images",
   [STUDIO_TRACKS.music]: "Music",
   [STUDIO_TRACKS.titles]: "Titles",
-  [STUDIO_TRACKS.labels]: "Episode labels",
+  [STUDIO_TRACKS.labels]: "More graphics",
   [STUDIO_TRACKS.captions]: "Captions",
   [STUDIO_TRACKS.motion]: "Motion graphics",
   [STUDIO_TRACKS.narration]: "Narration",
   [STUDIO_TRACKS.sounds]: "Sounds",
   [STUDIO_TRACKS.room]: "Film sound",
-  [STUDIO_TRACKS.beside]: "Film sound at cuts",
+  [STUDIO_TRACKS.beside]: "More film sound",
 };
 
 const ROLE_LABELS: Record<string, string> = {
@@ -78,10 +77,6 @@ export function clipKindName(clip: Clip): string {
       return "Lower third";
     case "graphics.motion":
       return "Motion graphic";
-    case "graphics.episode-label":
-      return "Episode label";
-    case "graphics.fade":
-      return "Fade";
     default:
       return "Graphic";
   }
@@ -91,30 +86,8 @@ function param(params: unknown, key: string): unknown {
   return params && typeof params === "object" && !Array.isArray(params) ? (params as Record<string, unknown>)[key] : undefined;
 }
 
-/**
- * What the preview shows first of each captions clip it draws, by clip id
- * (#348): the compiler's words, which can differ from the stored cues (a
- * narrated scene shows what its take says, and no clip shows a held line);
- * empty for a clip it shows nothing of. Clips that draw nothing because they
- * or their track are hidden are left out, so they keep their stored words.
- */
-export function captionLabels(plan: Pick<RenderPlan, "captions">, production: Production): ReadonlyMap<string, string> {
-  const first = new Map<string, { frame: number; text: string }>();
-  for (const cue of plan.captions) {
-    const seen = first.get(cue.clipId);
-    if (!seen || cue.startFrame < seen.frame) first.set(cue.clipId, { frame: cue.startFrame, text: cue.text });
-  }
-  const labels = new Map<string, string>();
-  if (production.timeline.captions?.hidden) return labels;
-  for (const track of production.timeline.tracks) {
-    if (track.kind !== "graphics" || track.hidden) continue;
-    for (const clip of track.clips) if (clip.capability.id === "captions.timed") labels.set(clip.id, first.get(clip.id)?.text ?? "");
-  }
-  return labels;
-}
-
-/** The text drawn on a clip: the media's label or file name, a title, or the first caption, as the preview shows it when `shown` is given (`captionLabels`). */
-export function clipLabel(clip: Clip, production: Production, media: readonly MediaView[], shown?: ReadonlyMap<string, string>): string {
+/** The text drawn on a clip: the media's label or file name, a title, or the first caption. */
+export function clipLabel(clip: Clip, production: Production, media: readonly MediaView[]): string {
   if (clip.kind !== "graphics") {
     const mediaId = clip.kind === "still" ? clip.mediaId : clip.source.mediaId;
     const ref = production.media.find((m) => m.mediaId === mediaId);
@@ -123,16 +96,12 @@ export function clipLabel(clip: Clip, production: Production, media: readonly Me
   }
   const params = clip.capability.params;
   if (clip.capability.id === "captions.timed") {
-    const compiled = shown?.get(clip.id);
-    if (compiled !== undefined) return compiled.trim() || "No captions shown";
     const cues = param(params, "cues");
     const first = Array.isArray(cues) ? param(cues[0], "text") : undefined;
     return typeof first === "string" && first.trim() ? first.trim() : "No captions yet";
   }
   const made = param(param(params, "from"), "name");
   if (clip.capability.id === "graphics.motion") return typeof made === "string" && made.trim() ? made.trim() : "Motion graphic";
-  if (clip.capability.id === "graphics.fade") return "Fade to black";
-  if (clip.capability.id === "graphics.episode-label") return String(param(params, "text") ?? "Episode label");
   const title = param(params, "title");
   if (typeof title === "string" && title.trim()) return title.trim();
   return clip.capability.id;
@@ -159,7 +128,7 @@ export interface LaneView {
   clips: LaneClipView[];
 }
 
-export function laneViews(production: Production, media: readonly MediaView[], shown?: ReadonlyMap<string, string>): LaneView[] {
+export function laneViews(production: Production, media: readonly MediaView[]): LaneView[] {
   const fps = production.format.fps;
   const treated = treatedClips(production);
   return displayTracks(production).map((track) => {
@@ -168,7 +137,7 @@ export function laneViews(production: Production, media: readonly MediaView[], s
       track,
       label,
       clips: laneClips(track).map((clip) => {
-        const text = clipLabel(clip, production, media, shown);
+        const text = clipLabel(clip, production, media);
         const name = clipAccessibleName(clip, text, label, fps);
         const looks = treated.get(clip.id);
         return { clip, tone: clipTone(clip), label: text, name: looks ? `${name}, with ${looks}` : name, ...(looks ? { treated: looks } : {}) };

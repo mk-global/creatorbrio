@@ -4,12 +4,10 @@
  * top of each stack is its last element, as the history keeps them.
  *
  * A kept run is one step. The engine names it by its run id, which means
- * nothing to a person, so it is shown as automatic production's work, Claude's (#622) or an
+ * nothing to a person, so it is shown as Claude's work (#622) or an
  * agent's, by the run id's kind (#284).
  */
-import { isServiceRunId } from "@/lib/video/autopilot/run-ids";
 import { isDirectorRun } from "@/lib/video/director/run-ids";
-import { isGoingBack } from "@/lib/video/production/changes/kept-labels";
 import type { HistoryStepView, ProductionView } from "./types";
 
 export interface HistoryAction {
@@ -22,10 +20,9 @@ export interface HistoryAction {
 
 /** What a person reads for a step. */
 export function stepLabel(step: Pick<HistoryStepView, "label" | "runId">): string {
-  if (isGoingBack(step)) return "Going back to the video before the improvements";
   if (step.runId === null) return step.label;
   if (isDirectorRun(step.runId)) return "Claude's change";
-  return isServiceRunId(step.runId) ? "Automatic production" : "Agent run";
+  return "Agent run";
 }
 
 function action(verb: "Undo" | "Redo", steps: ProductionView["history"]["undo"], busy: boolean): HistoryAction {

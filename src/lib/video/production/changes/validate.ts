@@ -13,7 +13,6 @@ import {
   array,
   at,
   bool,
-  has,
   id,
   int,
   isPlainObject,
@@ -28,8 +27,6 @@ import {
 } from "../primitives";
 import { LIMITS } from "../limits";
 import { checkAudioEntry, checkLineEntry, checkNarrationDirectionEntry, checkSectionEntry, checkVoiceEntry } from "../shape-narration";
-import { ADVANCE_POLICY_PATTERN, checkLaidTake, MAX_ADVANCE_EVIDENCE } from "../shape-storyboard";
-import { pattern } from "../primitives";
 import { checkTarget, MAX_SCOPE_TARGETS } from "./targets";
 import type { ChangeIssue, ChangeIssueCode, ChangeSet, OpName } from "./types";
 
@@ -63,23 +60,6 @@ const entity = (serverOwned: readonly string[]): Check => (i, v, p) => {
   }
 };
 
-/** An automatic advance's policy and evidence; the engine adds the run and time. */
-const advanceC: Check = (i, v, p) => {
-  const a = shape(i, v, p, ["policy", "evidence"]);
-  if (!a) return;
-  pattern(i, a.policy, at(p, "policy"), ADVANCE_POLICY_PATTERN, "a policy name such as autopilot.realize@1");
-  array(i, a.evidence, at(p, "evidence"), MAX_ADVANCE_EVIDENCE)?.forEach((e, k) => sha256(i, e, at(at(p, "evidence"), k)));
-};
-
-/** A realization as an operation states it: its clips and how it laid its take; the engine sets the rest. */
-const realizationC: Check = (i, v, p) => {
-  if (v === null) return;
-  const r = shape(i, v, p, ["clipIds"], ["take"]);
-  if (!r) return;
-  array(i, r.clipIds, at(p, "clipIds"), LIMITS.count.realizationClips)?.forEach((x, k) => id(i, x, at(at(p, "clipIds"), k)));
-  if (has(r, "take")) checkLaidTake(i, r.take, at(p, "take"));
-};
-
 /** A patch: only the listed fields may appear. Their values are validated once applied. */
 const patch = (allowed: readonly string[]): Check => (i, v, p) => void shape(i, v, p, [], allowed);
 
@@ -107,11 +87,10 @@ export const SCENE_PATCH_FIELDS = [
   "audio",
   "captions",
   "transitionIn",
-  "cut",
   "slots",
 ] as const;
 
-const SCENE_OWNED = ["provenance", "status", "approvals", "comments", "realization", "advance"];
+const SCENE_OWNED = ["provenance", "status", "approvals", "comments"];
 
 /**
  * The operations that bring a narration direction in (a voice, a script line's
@@ -152,16 +131,14 @@ const scenePatchC: Check = (i, v, p) => {
 /** Parameters of every operation: required and optional fields with their checks. */
 const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<string, Check> }> = {
   renameProduction: { required: { name: textC(LIMITS.text.name) } },
-  setStage: { required: { stage: enumC(PRODUCTION_STAGES) }, optional: { advance: advanceC } },
+  setStage: { required: { stage: enumC(PRODUCTION_STAGES) } },
   updateBrief: { required: { patch: patch(BRIEF_PATCH_FIELDS) } },
   addMedia: { required: { media: objectC } },
   relabelMedia: { required: { mediaId: mediaIdC, label: textC(LIMITS.text.label) } },
   removeMedia: { required: { mediaId: mediaIdC } },
   setVoice: { required: { voice: voiceC } },
   addSource: { required: { source: objectC } },
-  // A claim's verification is the engine's to keep or clear, and only setClaimVerification records one.
-  upsertClaim: { required: { claim: entity(["verification"]) } },
-  setClaimVerification: { required: { claimId: idC, verification: objectOrNull } },
+  upsertClaim: { required: { claim: objectC } },
   initScript: { required: { origin: enumC(["written", "generated", "transcribed"]) } },
   setHookOptions: { required: { options: arrayC } },
   selectHook: { required: { hookId: idOrNull } },
@@ -179,8 +156,7 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   editScene: { required: { sceneId: idC, patch: scenePatchC } },
   removeScene: { required: { sceneId: idC } },
   reorderScenes: { required: { sceneIds: idList } },
-  setSceneStatus: { required: { sceneId: idC, status: enumC(SCENE_STATUSES) }, optional: { advance: advanceC } },
-  setSceneRealization: { required: { sceneId: idC, realization: realizationC } },
+  setSceneStatus: { required: { sceneId: idC, status: enumC(SCENE_STATUSES) } },
   selectSlotAsset: { required: { sceneId: idC, slotId: idC, assetId: mediaOrNull } },
   setStoryStructure: { required: { structure: objectOrNull } },
   addTrack: { required: { track: objectC, index: frameC } },
@@ -195,7 +171,6 @@ const OPS: Record<OpName, { required: Record<string, Check>; optional?: Record<s
   setClipTransition: { required: { clipId: idC, transition: objectOrNull } },
   setGraphicParams: { required: { clipId: idC, params: jsonC } },
   setClipScene: { required: { clipId: idC, sceneId: idOrNull } },
-  keepCaptionWords: { required: { clipId: idC } },
   setPictureEdits: { required: { edits: arrayC } },
   addMarker: { required: { marker: entity(["by"]) } },
   removeMarker: { required: { markerId: idC } },
@@ -223,7 +198,7 @@ export function validateChangeSet(input: unknown): { ok: true; changeSet: Change
   id(envelope, o.id, "id");
   int(envelope, o.baseRevision, "baseRevision", 0, MAX);
   timestamp(envelope, o.at, "at");
-  oneOf(envelope, o.by, "by", ["user", "agent", "system"]);
+  oneOf(envelope, o.by, "by", ["user", "agent"]);
   if (o.runId !== undefined) id(envelope, o.runId, "runId");
   text(envelope, o.summary, "summary", LIMITS.text.reason);
   if (o.scope !== undefined) {

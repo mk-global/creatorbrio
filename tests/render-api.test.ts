@@ -288,7 +288,7 @@ describe("authority", () => {
   });
 });
 
-describe("a draft automatic production looks at (#603)", () => {
+describe("a draft made to be looked at (#603)", () => {
   it("is not found by anyone, whatever is asked of it, and an export of the same document is made anew", async () => {
     const ctx = usePipeline(fakePipeline());
     await createProduction();

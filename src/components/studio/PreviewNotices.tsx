@@ -2,7 +2,7 @@
 
 /**
  * What the preview leaves out without refusing the export: a narration take
- * that is not heard (#348), a graphic that is not shown (#531) or a transition
+ * that is not heard (#348) or a transition
  * or effect that is on nothing (#615), with why, and for a clip a way to select
  * it. A treatment is no clip and its shot may be gone, so it is taken away
  * right here (#627). Shown under the picture, so a silent scene is never

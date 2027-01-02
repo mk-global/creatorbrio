@@ -6,14 +6,13 @@
 
 Status as of 2026-12-02, from merged pull requests and open issues.
 The autonomous production paragraph below was updated on 2026-12-14 for #274 and FD-S.
-The Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)), and automatic production from one instruction followed (#278).
+The Studio page moved into the Design C app shell ([#175](https://github.com/mk-global/creatorbrio/issues/175)). Automatic production from one instruction followed (#278), and was replaced by [Claude making the video](../../architecture/video-director.md) (#622) and removed (#624).
 A workstream is delivered only when its issue's acceptance criteria are met; every workstream and gate issue below is still open.
 
 **What a person can do today:** edit an Instagram Reel by hand on the Studio page (`/studio`, which opens with no pairing on this computer, #493): import media by path, preview with sound, move, trim, split and delete clips, add titles, lower thirds and typed captions, undo and redo, and export an MP4 checked against the Instagram Reel profile.
 A 16:9 YouTube video made from one instruction is edited the same way and exported against the YouTube profile.
 It has been verified with synthetic media only; creative acceptance on real footage is pending.
-A person can also make a first video from one instruction: automatic production (#278) writes a title-card outline with the person's Claude Code, renders and checks it within a model budget, and afterwards redoes only the work an edit affects ([video-autopilot.md](../../architecture/video-autopilot.md)).
-Research, fact checking, a chaptered script and narration followed (#274); footage and music are not built yet.
+A person can also have a video made from footage or a topic by one Claude session that works with the Studio's tools ([video-director.md](../../architecture/video-director.md)).
 
 **Autonomous production.** The [autonomous video production architecture](../../research/video-studio/autonomous-video-production.md) ([#272](https://github.com/mk-global/creatorbrio/issues/272)) plans a one-instruction topic-to-video slice of Create Studio in six founder prompts, tracked by [#278](https://github.com/mk-global/creatorbrio/issues/278), [#274](https://github.com/mk-global/creatorbrio/issues/274), [#275](https://github.com/mk-global/creatorbrio/issues/275), [#276](https://github.com/mk-global/creatorbrio/issues/276) and [#277](https://github.com/mk-global/creatorbrio/issues/277).
 By founder decision FD-N it runs ahead of the sequence below; its deviations from this roadmap and the specification are listed in that document's section 13.

@@ -6,7 +6,7 @@ import { useId, useState } from "react";
 export function SettleSlider({ label, value, min, max, step, text, onSettle }: { label: string; value: number; min: number; max: number; step: number; text(value: number): string; onSettle(value: number): void }) {
   const id = useId();
   const [draft, setDraft] = useState(value);
-  // A new value from anywhere, an undo or the assistant, replaces what was shown.
+  // A new value from anywhere, an undo or Claude, replaces what was shown.
   const [stored, setStored] = useState(value);
   if (stored !== value) {
     setStored(value);

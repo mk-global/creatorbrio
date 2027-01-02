@@ -110,16 +110,6 @@ export function addressesIn(body: string, base: string): string[] {
   return [base, ...namedAddresses(body, base, IN_A_PAGE), ...findSourceLinks(written, IN_A_PAGE)];
 }
 
-/**
- * The message with every link `findSourceLinks` finds removed, matched the same
- * way (trailing punctuation that is not part of a link goes with it), for text
- * that must not carry a link a person gave only to be read, such as a search
- * query: a link can hold a token.
- */
-export function withoutSourceLinks(message: string): string {
-  return message.replace(URL_IN_TEXT, " ").replace(/\s+/g, " ").trim();
-}
-
 class Unavailable extends Error {
   constructor(readonly reason: SourceUnavailableReason) {
     super(reason);

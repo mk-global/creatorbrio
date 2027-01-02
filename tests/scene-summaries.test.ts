@@ -17,7 +17,7 @@ import { SceneSpendLedger, type SpendEntry } from "@/lib/video/library/scene-spe
 import { callCapUsd, NO_DIALOGUE, SCENES_EFFORT, scenesIdentity } from "@/lib/video/library/scenes";
 import { readStoredLibrarySnapshot } from "@/lib/video/library/snapshot";
 import { createSourceLibrary } from "@/lib/video/library/source-library";
-import { readCollectionLibrary } from "@/lib/video/autopilot/controller";
+import { readCollectionLibrary } from "@/lib/video/library/read-collection";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { MediaRegistry } from "@/lib/video/media/registry";
 import { currentProcess } from "@/lib/video/process-owner";
@@ -549,20 +549,18 @@ describe("what goes wrong", () => {
   });
 });
 
-describe("a video in production", () => {
-  it("reads its footage without the summaries written after it was started, and with those written before", async () => {
+describe("the library of one collection", () => {
+  it("holds the summaries as soon as they are written, also those from before they kept the time", async () => {
     const [a] = await films(1);
+    const scenes = async () => (await readCollectionLibrary(registry(), "film")).analysis(a)!.scenes.length;
+    expect(await scenes()).toBe(0);
     await look(server(stub().caller));
-    const scenesAt = async (startedAt?: string) => (await readCollectionLibrary(registry(), "film", startedAt)).analysis(a)!.scenes.length;
-    expect(await scenesAt()).toBe(2);
-    expect(await scenesAt("2026-12-22T23:59:59.999Z")).toBe(0);
-    expect(await scenesAt("2026-12-23T00:00:01.000Z")).toBe(2);
-    // Summaries older than this record are read by every video, as they were.
+    expect(await scenes()).toBe(2);
     const file = path.join(objectDir(a), "analysis", encodeURIComponent(analyserKey(scenesIdentity(SUBTITLES, SHOTS))), "scenes.json");
     const { writtenAt, ...old } = JSON.parse(await readFile(file, "utf-8"));
     expect(writtenAt).toBe(AT);
     await writeFile(file, JSON.stringify(old));
-    expect(await scenesAt("2026-12-01T00:00:00.000Z")).toBe(2);
+    expect(await scenes()).toBe(2);
   });
 
   it("is read once by all that read the same footage, and again when that has changed", async () => {

@@ -1,9 +1,8 @@
 /**
  * Giving Claude a video over HTTP (#622), through the real route modules
  * against isolated storage, with a stand-in for Claude: what the page sends
- * becomes the brief, only a person can start, read, speak and stop, a video
- * of automatic production keeps its own assistant, and one made by hand gains
- * a helper with the first thing said.
+ * becomes the brief, only a person can start, read, speak and stop, and a
+ * video made by hand gains a helper with the first thing said.
  */
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -23,7 +22,7 @@ type Module = Record<string, Handler | undefined>;
 
 let workdir: string;
 let cwd: string;
-let routes: Record<"all" | "one" | "work" | "tools" | "productions" | "old" | "automatic" | "stopOld", Module>;
+let routes: Record<"all" | "one" | "work" | "tools" | "productions", Module>;
 let asked: StretchRequest[];
 
 beforeAll(async () => {
@@ -37,9 +36,6 @@ beforeAll(async () => {
     work: await import(`${base}/productions/[id]/director/work/route`),
     tools: await import(`${base}/director/mcp/route`),
     productions: await import(`${base}/productions/route`),
-    old: await import(`${base}/productions/[id]/autopilot/route`),
-    automatic: await import(`${base}/autopilot/route`),
-    stopOld: await import(`${base}/productions/[id]/autopilot/stop/route`),
   } as typeof routes;
 });
 afterAll(async () => {
@@ -84,8 +80,6 @@ describe("giving Claude a video", () => {
     expect(working).toBe(true);
     expect(asked[0].input).toContain("MUST: The narrator carries it.");
     expect(asked[0].input).toContain("End on a question.");
-    // Automatic production knows nothing of it.
-    expect((await call("old", undefined, made.body.productionId)).body).toMatchObject({ run: null });
     expect((await call("all")).body.videos[made.body.productionId]).toEqual({ task: "make", state: "working", working: true, finished: null, collectionId: null });
   });
 
@@ -164,14 +158,5 @@ describe("working together on it", () => {
     expect(await cap({ narration: undefined })).toBe(0);
     expect(await cap({ narration: true })).toBeGreaterThan(1_000);
     expect(await cap({ narration: undefined, narrationCharacters: 500 })).toBe(500);
-  });
-
-  it("leaves a video of automatic production to its own assistant", async () => {
-    const made = await routes.automatic.POST!(new Request(`${ORIGIN}/api/video`, { method: "POST", headers: { host: "127.0.0.1:3000", "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", origin: ORIGIN, "content-type": "application/json" }, body: JSON.stringify({ instruction: "Explain why we sleep.", format: "youtube" }) }));
-    const { productionId } = (await made.json()) as { productionId: string };
-    expect(productionId).toBeTruthy();
-    await routes.stopOld.POST!(new Request(`${ORIGIN}/api/video`, { method: "POST", headers: { host: "127.0.0.1:3000", "x-creatorbrio-request": "studio", "sec-fetch-site": "same-origin", origin: ORIGIN, "content-type": "application/json" }, body: "{}" }), { params: Promise.resolve({ id: productionId }) });
-    expect(await call("one", { text: "Write an opening." }, productionId)).toMatchObject({ status: 409, body: { error: { code: "already_directed" } } });
-    expect(asked).toHaveLength(0);
   });
 });

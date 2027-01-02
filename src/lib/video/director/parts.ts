@@ -12,9 +12,7 @@
  * editor, the preview and the export know nothing of parts, and a clip can
  * afterwards be changed like any other.
  */
-import { CAPTIONS, TITLE_CARD } from "@/lib/video/autopilot/materialize";
-import { SILENT_DB } from "@/lib/video/autopilot/film-sound";
-import type { TakePiece } from "@/lib/video/autopilot/take-pieces";
+import type { TakePiece } from "@/lib/video/narration/take-pieces";
 import { TITLE_CARD_LIMITS } from "@/lib/video/capabilities/title-card";
 import type { NewClip } from "@/lib/video/production/changes";
 import { playedWords, spokenWords, wordCues, type TakeWord, type TimedWord } from "@/lib/video/production/narration";
@@ -27,6 +25,11 @@ import { clock, isRecord, Reading, ToolRefusal, type Fields } from "@/lib/claude
 
 const S = 1_000_000;
 /** The silence after a line when none is asked for. */
+export const CAPTIONS = { id: "captions.timed", version: "1.0.0" } as const;
+const TITLE_CARD = { id: "graphics.title-card", version: "1.0.0" } as const;
+/** Not heard. */
+const SILENT_DB = -96;
+
 export const USUAL_PAUSE_SECONDS = 0.35;
 /** How quickly film with its own sound comes and goes, so that a cut never clicks. */
 const SOFT_EDGE_SECONDS = 0.05;
@@ -389,7 +392,7 @@ export function playedFrom(voice: Voiced, from: number, fps: FrameRate): { piece
 
 /** What captions show of these words between two frames, or null when they cannot be shown whole. */
 export function captionsOf(words: readonly TimedWord[], from: number, to: number, voice: "narrator" | "film", accent: string, fps: FrameRate): JsonValue | null {
-  const cues = wordCues(words, from, to, { fps, spoken: true });
+  const cues = wordCues(words, from, to, fps);
   return cues && cues.length > 0 ? { preset: "sentence", position: "lower", wrap: "balanced", voice, accent, cues } : null;
 }
 

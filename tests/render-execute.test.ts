@@ -22,7 +22,7 @@ import { probeFile } from "@/lib/video/media/facts";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { toolPath } from "@/lib/video/media/tools";
 import { chromeExecutable, OVERLAY_CHROME_ARGS } from "@/lib/video/render/chrome";
-import { checkRender, filmSpans, sceneMiddles } from "@/lib/video/autopilot/checks";
+import { blankStretches, gridFor, looksOf, readGrey, type GreyFrame } from "@/lib/video/media/blank-picture";
 import { starterOf } from "@/lib/video/picture/starters";
 import { executeRender, type RenderLimits } from "@/lib/video/render/execute";
 import { PICTURE_CHROME_ARGS } from "@/lib/video/render/treated";
@@ -307,7 +307,7 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     first = { file: result.videoFile, digest: result.overlayDigest, captured: result.overlayFramesCaptured };
   }, 120_000);
 
-  it("reads a dip to black in the finished file as meant, and still finds black film at a dissolve (#615)", { timeout: 120_000 }, async () => {
+  it("draws the dips to black of a plan into the finished file, each where it is laid (#615)", { timeout: 120_000 }, async () => {
     // Six seconds of picture, then four of really black film.
     const file = path.join(root, "footage", "night.mp4");
     await ffmpeg(["-v", "error", "-y", "-filter_complex", `testsrc2=s=${W}x${H}:r=${FPS}:d=6[a];color=black:s=${W}x${H}:r=${FPS}:d=4[b];[a][b]concat=n=2:v=1:a=0[v]`, "-map", "[v]", "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p", file]);
@@ -318,18 +318,24 @@ describe.skipIf(MISSING)(`render executor (needs FFmpeg and Chromium${MISSING ? 
     // And one into the first shot, which comes up from black.
     const opening = { id: "look-0", trackIndex: 0, startFrame: 0, durationFrames: 60, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe, strength: 1, from: null, to: { clipId: shots[0].clipId, since: 0 } };
     const treated: RenderPlan = { ...plan(360, shots, []), picture: { transitions: [opening, into(1, "starter-dip-to-black", 36), into(2, "starter-dip-to-black", 60), into(3, "starter-dissolve", 30)], effects: [] } };
-    // The first scene holds two shots, so its middle is the first dip.
-    const sceneOf = ["scene-1", "scene-1", "scene-2", "scene-3"];
-    const doc = { timeline: { tracks: [{ id: "track-0", clips: shots.map((s, i) => ({ id: s.clipId, kind: "video", start: s.startFrame, duration: 90, sceneId: sceneOf[i] })) }] }, storyboard: { scenes: ["scene-1", "scene-2", "scene-3"].map((id) => ({ id, scriptLineIds: [] })) } } as never;
     const { videoFile, pictureChromeArgsSha256 } = await executeRender(options(await scratch("dips"), treated, overlayDoc("", "", [])));
     expect(pictureChromeArgsSha256).toBe(createHash("sha256").update(PICTURE_CHROME_ARGS.join("\n")).digest("hex"));
-    const check = (film: ReturnType<typeof filmSpans>, sceneFrames: ReturnType<typeof sceneMiddles>) =>
-      checkRender({ state: "succeeded", verificationOk: true, videoPath: videoFile, canvas: treated.canvas, durationFrames: treated.durationFrames, sceneFrames, film });
-    expect((await check(filmSpans(doc, treated), sceneMiddles(doc, treated))).map((f) => [f.code, f.clipId, f.sceneId])).toEqual([["black_frame", shots[3].clipId, "scene-3"]]);
-    // The first scene is looked at beside its dip, in the finished file too, and found to have its picture (#627).
-    expect(sceneMiddles(doc, treated).map((s) => s.sceneId)).toEqual(["scene-1", "scene-2", "scene-3"]);
-    // The opening and the dips are really in the file: read as ordinary film, each is a stretch without a picture.
-    expect((await check([{ startFrame: 0, endFrame: 360 }], [])).length).toBe(4);
+    const frames: GreyFrame[] = [];
+    const grid = gridFor(treated.canvas);
+    await readGrey(videoFile, grid, (cells) => frames.push({ cells }), { most: 361, timeoutMs: 60_000 });
+    expect(frames).toHaveLength(360);
+    // The opening, both dips at their cuts, and the black film itself: each a stretch without a picture, and nothing else is.
+    const blank = blankStretches(looksOf(frames, grid), FPS);
+    expect(blank).toHaveLength(4);
+    expect(blank[0].blankFrom).toBe(0);
+    for (const [i, cut] of [[1, 90], [2, 180]]) {
+      expect(blank[i].blankFrom).toBeLessThanOrEqual(cut);
+      expect(blank[i].blankTo).toBeGreaterThanOrEqual(cut);
+      expect(blank[i].level).toBeLessThan(20);
+    }
+    // The dissolve goes from a picture into the black film, which is black to the end only once it is over.
+    expect(blank[3].blankFrom).toBeGreaterThan(270 - 15);
+    expect(blank[3].blankTo).toBe(360);
   });
 
   it("keeps picture and sound within one frame after trimming and reordering", async () => {

@@ -66,9 +66,9 @@ describe("making described techniques usable (#615)", () => {
     expect(calls[0].files.size).toBe(0);
     expect(await go()).toBe(0);
     expect(calls).toHaveLength(1);
-    expect(await (await works()).usableReport()).toBe("Of 3 techniques, 1 can be put on your footage, 1 are ways of cutting the assistant can use, and 1 cannot be made here yet.");
+    expect(await (await works()).usableReport()).toBe("Of 3 techniques, 1 can be put on your footage, 1 are ways of cutting Claude can use, and 1 cannot be made here yet.");
     // What can be drawn is at once a look like any other.
-    const { creativeLibraryOf } = await import("@/lib/video/assistant/looks");
+    const { creativeLibraryOf } = await import("@/lib/video/picture/creative-library");
     const library = creativeLibraryOf(await (await store()).listTechniques());
     expect([...library.looks.values()].filter((l) => l.learned).map((l) => l.name)).toEqual(["Melt"]);
     expect(library.techniques.map((t) => t.name)).toEqual(["Beat"]);

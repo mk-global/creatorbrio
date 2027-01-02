@@ -28,44 +28,12 @@ export interface ProductionMigration {
 }
 
 /**
- * Registered migrations, oldest first. Version 1 was the merged research's
- * design sketch (`VideoProject`) and was never persisted, so no stored
- * document can be at version 1. Version 3 (#281) only adds optional fields.
- * Render snapshots are migrated too: the render pipeline admits a render's
- * stored snapshot before compiling it (#374), so a migration that reshapes
- * content reaches renders requested before the upgrade as well.
+ * Registered migrations, oldest first. There is none: no production from
+ * before version 17 is kept (#624). Render snapshots are migrated too, since
+ * the render pipeline admits a render's stored snapshot before compiling it
+ * (#374).
  */
-export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [
-  { from: 2, to: 3, migrate: (doc) => ({ ...doc, schemaVersion: 3 }) },
-  // Version 4 (#342) only adds optional fields.
-  { from: 3, to: 4, migrate: (doc) => ({ ...doc, schemaVersion: 4 }) },
-  // Version 5 (#380) only adds a script line's optional authorship stamp; a line from before it has none.
-  { from: 4, to: 5, migrate: (doc) => ({ ...doc, schemaVersion: 5 }) },
-  // Version 6 (#510) only adds a narration direction's optional tone.
-  { from: 5, to: 6, migrate: (doc) => ({ ...doc, schemaVersion: 6 }) },
-  // Version 7 (#512) only adds the brief's optional copy of the brand's Video Playbook.
-  { from: 6, to: 7, migrate: (doc) => ({ ...doc, schemaVersion: 7 }) },
-  // Version 8 (#515) only adds the storyboard's optional story plan.
-  { from: 7, to: 8, migrate: (doc) => ({ ...doc, schemaVersion: 8 }) },
-  // Version 9 (#513) only adds a still's optional source moment and a scene's optional pictures.
-  { from: 8, to: 9, migrate: (doc) => ({ ...doc, schemaVersion: 9 }) },
-  // Version 10 (#514) only adds the optional picture shares of the playbook's mix.
-  { from: 9, to: 10, migrate: (doc) => ({ ...doc, schemaVersion: 10 }) },
-  // Version 11 (#537) only adds a kind of research source, the notes of what is seen in footage.
-  { from: 10, to: 11, migrate: (doc) => ({ ...doc, schemaVersion: 11 }) },
-  // Version 12 (#554) only adds a video's optional direction and a scene's optional cut.
-  { from: 11, to: 12, migrate: (doc) => ({ ...doc, schemaVersion: 12 }) },
-  // Version 13 (#556) only adds the narrator's optional level to a scene's cut.
-  { from: 12, to: 13, migrate: (doc) => ({ ...doc, schemaVersion: 13 }) },
-  // Version 14 (#559) only adds the storyboard's optional music and the playbook's.
-  { from: 13, to: 14, migrate: (doc) => ({ ...doc, schemaVersion: 14 }) },
-  // Version 15 (#531) only adds the storyboard's optional motion graphics, the optional mark on their clips and the playbook's optional preferences for them.
-  { from: 14, to: 15, migrate: (doc) => ({ ...doc, schemaVersion: 15 }) },
-  // Version 16 (#587) only adds the direction's optional episode labels.
-  { from: 15, to: 16, migrate: (doc) => ({ ...doc, schemaVersion: 16 }) },
-  // Version 17 (#615) only adds the timeline's optional transitions and effects and the storyboard's optional wishes for motion graphics.
-  { from: 16, to: 17, migrate: (doc) => ({ ...doc, schemaVersion: 17 }) },
-];
+export const PRODUCTION_MIGRATIONS: readonly ProductionMigration[] = [];
 
 export interface AdmissionOptions extends InvariantContext {
   /** Overrides the registered migrations; for tests of the migration path. */

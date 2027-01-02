@@ -27,7 +27,7 @@ let collection: Module;
 let production: Module;
 let changes: Module;
 let undo: Module;
-let autopilot: Module;
+let director: Module;
 let mediaFile: Module;
 let humanKey: string;
 
@@ -40,7 +40,7 @@ beforeAll(async () => {
   production = (await import("@/app/api/video/productions/[id]/route")) as unknown as Module;
   changes = (await import("@/app/api/video/productions/[id]/changes/route")) as unknown as Module;
   undo = (await import("@/app/api/video/productions/[id]/undo/route")) as unknown as Module;
-  autopilot = (await import("@/app/api/video/autopilot/route")) as unknown as Module;
+  director = (await import("@/app/api/video/director/route")) as unknown as Module;
   mediaFile = (await import("@/app/api/video/media/[id]/files/[name]/route")) as unknown as Module;
   const { apiContext } = await import("@/lib/video/production/api/handlers");
   humanKey = await apiContext().authority.humanKey();
@@ -116,13 +116,13 @@ describe("this app's own page is the person, with no pairing and no key", () => 
     const listed = await send(collection.GET, "/api/video/productions");
     expect(listed.body.productions).toEqual([expect.objectContaining({ productionId: "prod-footage", status: "ok" })]);
     // Body forgery is still refused for the person.
-    const forged = await send(changes.POST, CHANGES_URL, { body: { ...rename("x", 8), by: "system" } }, ID);
+    const forged = await send(changes.POST, CHANGES_URL, { body: { ...rename("x", 8), by: "agent" } }, ID);
     expect(forged.body.error.code).toBe("server_owned_field");
   });
 
-  it("reaches starting automatic production: the request is judged on its fields, not refused for authority", async () => {
+  it("reaches giving Claude a video to make: the request is judged on its fields, not refused for authority", async () => {
     // An unknown format is refused before anything is created or started, so no run begins.
-    const res = await send(autopilot.POST, "/api/video/autopilot", { body: { instruction: "Explain three habits", format: "not-a-format" } });
+    const res = await send(director.POST, "/api/video/director", { body: { instruction: "Explain three habits", format: "not-a-format" } });
     expect(res.status, res.text).toBe(400);
     expect(res.body.error.code).not.toMatch(/authority|credential|refused/);
     expect((await send(collection.GET, "/api/video/productions")).body).toEqual({ productions: [] });
@@ -149,7 +149,7 @@ describe("this app's own page is the person, with no pairing and no key", () => 
   });
 
   it("grants no cross-origin access: no route defines OPTIONS and no answer carries CORS headers", async () => {
-    for (const m of [collection, production, changes, undo, autopilot, mediaFile]) expect(m.OPTIONS).toBeUndefined();
+    for (const m of [collection, production, changes, undo, director, mediaFile]) expect(m.OPTIONS).toBeUndefined();
     const res = await send(collection.GET, "/api/video/productions");
     expect([...res.headers.keys()].filter((h) => h.startsWith("access-control-"))).toEqual([]);
   });

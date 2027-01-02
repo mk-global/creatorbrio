@@ -1,6 +1,6 @@
 /**
- * A stand-in for ffprobe on 8-bit RGB and RGBA PNG stills, such as the backgrounds automatic
- * production generates, for suites that must also run where FFmpeg is missing
+ * A stand-in for ffprobe on 8-bit RGB and RGBA PNG stills that
+ * the app generates, for suites that must also run where FFmpeg is missing
  * (as CI was until #142). It returns the facts ffprobe reports for such a file;
  * every suite that uses it also compares the two wherever FFmpeg exists, so
  * they cannot drift apart. Any other file is refused, so nothing else is ever
@@ -37,33 +37,4 @@ export async function probePngStill(file: string, unsupported: new (message: str
       dynamicRange: "sdr",
     },
   } as MediaFacts;
-}
-
-/**
- * The same stand-in for the 16-bit PCM WAV takes the narration engines return
- * (#348): the facts ffprobe reports for such a file, pinned against ffprobe in
- * tests/autopilot-narration.test.ts wherever FFmpeg exists. Anything that is
- * not such a WAV is refused.
- */
-export async function probeWav(file: string, unsupported: new (message: string) => Error = Error): Promise<MediaFacts> {
-  const { readFile } = await import("node:fs/promises");
-  const { readWav } = await import("@/lib/video/narration/wav");
-  let wav: ReturnType<typeof readWav>;
-  try {
-    wav = readWav(await readFile(file));
-  } catch {
-    throw new unsupported("the probe stand-in reads only 16-bit PCM WAV audio");
-  }
-  const samples = wav.dataBytes / (2 * wav.channels);
-  return {
-    kind: "audio",
-    container: "wav",
-    durationUs: Math.floor((samples * 1_000_000) / wav.sampleRate),
-    audio: { track: 0, codec: "pcm_s16le", sampleRate: wav.sampleRate, channels: wav.channels },
-  } as MediaFacts;
-}
-
-/** The stand-in for what a suite generates: PNG stills and WAV takes. */
-export function probeGenerated(file: string, unsupported: new (message: string) => Error = Error): Promise<MediaFacts> {
-  return file.endsWith(".wav") ? probeWav(file, unsupported) : probePngStill(file, unsupported);
 }

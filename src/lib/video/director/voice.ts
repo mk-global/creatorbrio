@@ -9,10 +9,9 @@
 import { createHash } from "node:crypto";
 import { Mutex } from "async-mutex";
 
-import { fingerprint } from "@/lib/video/autopilot/fingerprint";
-import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, NARRATION_GENERATOR, sectionDirection, takeTranscript, voiceToFix, writeNarration } from "@/lib/video/autopilot/narration";
-import { digest } from "@/lib/video/autopilot/fingerprint";
-import { quietIn, takePieces, withHeardEnd, type Quiet } from "@/lib/video/autopilot/take-pieces";
+import { digest, fingerprint } from "@/lib/video/narration/fingerprint";
+import { expectedCharacters, narrateInputs, narrationFile, narrationLabel, NARRATION_GENERATOR, sectionDirection, takeTranscript, voiceToFix, writeNarration } from "@/lib/video/narration/takes";
+import { quietIn, takePieces, withHeardEnd, type Quiet } from "@/lib/video/narration/take-pieces";
 import { DEFAULT_NARRATION_MODELS, NARRATION_ENGINE_CHARGES, type NarrationInstallation } from "@/lib/video/narration/config";
 import { wordsOf } from "@/lib/video/narration/transcripts";
 import { NarrationError, type NarrationEngine } from "@/lib/video/narration/types";
@@ -146,7 +145,7 @@ export class Narrator {
     const line: ScriptLine = { id: "line", speaker: "narrator", text: beat.text, claimIds: [] };
     const scene = { id: "scene", scriptLineIds: ["line"], audio: { sfx: [], voiceDirection: { rate: Math.round(voice.defaultDirection.rate * (rate ?? 1) * 100) / 100, ...(tone ? { tone } : {}), ...(energy ? { energy } : {}) } } } as unknown as Scene;
     const alone = { ...doc, research: null, script: { origin: "written", hookOptions: [], selectedHookId: null, status: "draft", sections: [{ id: "section", role: "point", lines: [line] }] } } as Production;
-    const direction = sectionDirection(voice, alone, scene, new Set());
+    const direction = sectionDirection(voice, alone, scene);
     const inputs = narrateInputs(voice.engine!, voice, direction, beat.text);
     return { direction, inputs, fp: fingerprint({ kind: "narrate", unit: "line", inputs }).fingerprint, expected: expectedCharacters(beat.text, direction, voice.engine!, voice.model) };
   }

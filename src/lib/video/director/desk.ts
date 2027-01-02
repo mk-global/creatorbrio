@@ -16,7 +16,6 @@ import type { MediaRecord, MediaRegistry } from "@/lib/video/media/registry";
 import type { makeGraphic, MotionCaller } from "@/lib/video/motion/assistant";
 import type { contactSheet } from "@/lib/video/motion/document";
 import type { SourceOutcome } from "@/lib/source-retrieval";
-import type { ProductionService } from "@/lib/video/autopilot/service";
 import type { RenderJobs } from "@/lib/video/render/jobs";
 import { displaySize } from "@/lib/video/render/placement";
 import { mediaLabel } from "@/lib/video/studio/media-labels";
@@ -30,14 +29,15 @@ import type { DirectorRecord } from "./types";
 import { DIRECTOR_RUN_PREFIX, isDirectorRun } from "./run-ids";
 import { changesBetween, clipsOf } from "./describe";
 import { Draft, refuseConflicts } from "./draft";
+import type { VideoFiles } from "./files";
 import { knownParts, rememberChange, theirClips, theirLines } from "./remember";
 
 export interface DirectorDeps {
   store: ProductionStore;
   media: MediaRegistry;
   renders: RenderJobs;
-  finder: Pick<MomentFinder, "find" | "holds" | "understood" | "watched">;
-  service: ProductionService;
+  finder: Pick<MomentFinder, "find" | "understood">;
+  service: VideoFiles;
   files: DirectorStore;
   narration: NarrationSetup;
   hearing: FilmHearing;
@@ -328,15 +328,11 @@ export class Desk {
   }
 
   /**
-   * Whether this is what the person said in the conversation: a whole message
-   * of theirs or whole sentences of one, so that no few words out of another
-   * meaning allow anything. What they wrote before there was a video does not.
+   * When the person last said this in the conversation, in milliseconds; null
+   * when they did not. It is a whole message of theirs or whole sentences of
+   * one, so that no few words out of another meaning allow anything. What they
+   * wrote before there was a video does not count.
    */
-  async saidByPerson(quote: string): Promise<boolean> {
-    return (await this.saidAt(quote)) !== null;
-  }
-
-  /** When they last said it, in milliseconds; null when they did not. */
   async saidAt(quote: string): Promise<number | null> {
     const wanted = sentences(quote).join(" ");
     if (wanted === "") return null;

@@ -6,8 +6,7 @@
  */
 import { createHash } from "node:crypto";
 
-import { unreadable } from "@/lib/video/autopilot/graphics-rules";
-import { loudnessOf, silences } from "@/lib/video/assistant/watch";
+import { unreadable } from "@/lib/video/motion/readable";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { blankStretches, gridFor, looksOf, readGrey, type GreyFrame } from "@/lib/video/media/blank-picture";
 import type { MotionGraphic } from "@/lib/video/motion/types";
@@ -22,6 +21,7 @@ import { narrationDigest } from "./critic";
 import { clipsOf } from "./describe";
 import type { Desk } from "./desk";
 import { clock } from "@/lib/claude-session/read";
+import { loudnessOf, silences } from "./loudness";
 import { keepsTo, measureInWords, sharesOf } from "./rules";
 import { findWords } from "./parts";
 import { Narrator, takeOf } from "./voice";
@@ -112,7 +112,7 @@ export async function check(desk: Desk, doc: Production, record: DirectorRecord,
   for (const { clip } of clips) {
     if (clip.kind !== "graphics" || clip.capability.id !== "graphics.motion" || clip.provenance.by === "user") continue;
     const lost = unreadable(clip.capability.params as unknown as MotionGraphic, doc.format, clip.duration / fps);
-    if (lost) f.add("should", "A graphic is hard to read", lost.why, placeOf(clip.id));
+    if (lost) f.add("should", "A graphic is hard to read", lost, placeOf(clip.id));
   }
   if (file) await ofTheFile(f, file, plan, doc, desk.signal);
   else f.add("note", "Not rendered yet", "the video as it is now has not been rendered, so nothing of its file was measured", { key: "file" });

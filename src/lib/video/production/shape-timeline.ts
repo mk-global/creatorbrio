@@ -45,7 +45,7 @@ const MAX_FRAME = Number.MAX_SAFE_INTEGER;
 export function checkProvenance(issues: Issues, value: unknown, path: string): void {
   const o = shape(issues, value, path, ["by", "changeSetId"], ["reason"]);
   if (!o) return;
-  oneOf(issues, o.by, at(path, "by"), ["user", "agent", "system"]);
+  oneOf(issues, o.by, at(path, "by"), ["user", "agent"]);
   id(issues, o.changeSetId, at(path, "changeSetId"));
   if (has(o, "reason")) text(issues, o.reason, at(path, "reason"), T.reason);
 }
@@ -129,7 +129,7 @@ const CLIP_BASE = ["kind", "id", "start", "duration", "provenance"] as const;
 const CLIP_FIELDS = {
   video: { required: [...CLIP_BASE, "source"], optional: ["sceneId", "speed", "framing", "effects", "audio", "transitionIn"] },
   still: { required: [...CLIP_BASE, "mediaId"], optional: ["sceneId", "frameUs", "framing", "effects", "transitionIn"] },
-  graphics: { required: [...CLIP_BASE, "capability", "layer"], optional: ["sceneId", "renderCacheKey", "transitionIn", "plannedAt"] },
+  graphics: { required: [...CLIP_BASE, "capability", "layer"], optional: ["sceneId", "renderCacheKey", "transitionIn"] },
   audio: {
     required: [...CLIP_BASE, "source", "gainDb"],
     optional: ["sceneId", "speed", "fadeInFrames", "fadeOutFrames", "processing"],
@@ -193,7 +193,6 @@ function checkClip(issues: Issues, value: unknown, path: string, trackKind: (typ
       checkCapabilityCall(issues, o.capability, at(path, "capability"));
       oneOf(issues, o.layer, at(path, "layer"), GRAPHICS_LAYERS);
       if (has(o, "renderCacheKey")) sha256(issues, o.renderCacheKey, at(path, "renderCacheKey"));
-      if (has(o, "plannedAt")) int(issues, o.plannedAt, at(path, "plannedAt"), -MAX_FRAME, MAX_FRAME);
       break;
     }
     case "audio": {
@@ -266,7 +265,7 @@ export function checkPictureEdits(issues: Issues, value: unknown, path: string):
       if (seen.has(o.id)) issues.add(at(p, "id"), "duplicate_id", "another transition or effect has this id");
       seen.add(o.id);
     }
-    oneOf(issues, o.by, at(p, "by"), ["user", "agent", "system"]);
+    oneOf(issues, o.by, at(p, "by"), ["user", "agent"]);
     if (has(o, "strength")) num(issues, o.strength, at(p, "strength"), 0.1, 2);
     if (has(o, "why")) text(issues, o.why, at(p, "why"), T.reason);
     if (has(o, "point")) {

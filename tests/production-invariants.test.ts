@@ -196,25 +196,10 @@ describe("references resolve", () => {
     expectRejected(doc, "dangling_reference", "timeline.tracks[3].clips[0].sceneId");
   });
 
-  it("keeps scene realisations consistent with the clips that carry the scene", () => {
-    let doc = footageProduction();
-    doc.storyboard!.scenes[0].realization!.clipIds.push("clip-missing");
-    expectRejected(doc, "dangling_reference", "storyboard.scenes[0].realization.clipIds[2]");
-    doc = footageProduction();
-    doc.storyboard!.scenes[0].realization!.clipIds.push("clip-captions");
-    expectRejected(doc, "inconsistent", "storyboard.scenes[0].realization.clipIds[2]");
-    doc = footageProduction();
-    delete doc.storyboard!.scenes[0].realization;
-    expectRejected(doc, "inconsistent", "storyboard.scenes[0].status");
-  });
-
   it("refuses references into the future", () => {
     let doc = footageProduction();
     doc.storyboard!.scenes[0].approvals[0].revision = 8;
     expectRejected(doc, "out_of_range", "storyboard.scenes[0].approvals[0].revision");
-    doc = footageProduction();
-    doc.storyboard!.scenes[0].realization!.materializedAtRevision = 8;
-    expectRejected(doc, "out_of_range", "storyboard.scenes[0].realization.materializedAtRevision");
     doc = footageProduction();
     doc.review.comments[0].revision = 8;
     expectRejected(doc, "out_of_range", "review.comments[0].revision");

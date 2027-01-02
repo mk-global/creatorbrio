@@ -28,11 +28,7 @@ export const MAX_HISTORY_STEPS = 100;
 /** How many named versions one production may keep; a new name beyond this is refused (#280). */
 export const MAX_LABELS = 1_000;
 
-/**
- * Labels with this prefix belong to production-service (#278): it creates and
- * prunes them; the person's label route refuses the prefix, and pruning
- * refuses every other name, so a person's label is never removed or replaced.
- */
+/** Labels with this prefix are the versions Claude keeps while it works (#622); the person's label route refuses the prefix, so neither replaces the other's. */
 export const AUTO_LABEL_PREFIX = "auto-";
 
 export interface HistoryStep {
@@ -188,27 +184,6 @@ export function labelRevision(history: ProductionHistory, name: string): History
   };
 }
 
-/**
- * Removes automatic labels (`auto-` names) that production-service pruned.
- * Names that are not automatic are refused; names already gone are ignored,
- * so a retried prune is harmless. The content and revision do not change.
- */
-export function removeLabels(history: ProductionHistory, names: readonly string[]): HistoryOutcome {
-  const notAuto = names.findIndex((n) => typeof n !== "string" || !n.startsWith(AUTO_LABEL_PREFIX));
-  if (notAuto >= 0) return { history, result: historyIssue(`names[${notAuto}]`, "only automatic labels can be removed") };
-  const labels = { ...history.labels };
-  let removed = 0;
-  for (const name of names) {
-    if (Object.prototype.hasOwnProperty.call(labels, name)) {
-      delete labels[name];
-      removed++;
-    }
-  }
-  const current = history.current;
-  const result: HistoryResult = { status: "applied", production: current, changeSetId: "unlabel", fromRevision: current.revision, revision: current.revision };
-  return { history: removed === 0 ? history : { ...history, labels }, result };
-}
-
 /** Restores a labelled version's content as the next revision; undoable like any change. */
 export function restoreLabel(
   history: ProductionHistory,
@@ -255,15 +230,13 @@ export function beginRun(history: ProductionHistory, run: { runId: string; scope
 }
 
 /**
- * Ends the open run. Keeping folds all of its change sets into one undo step,
- * or, with `fold`, into the step it followed from (#556): what automatic
- * production made of an edit is undone together with the edit.
+ * Ends the open run. Keeping folds all of its change sets into one undo step.
  * Discarding restores the content from before the run as a new revision; a run
  * that changed nothing simply closes.
  */
 export function endRun(
   history: ProductionHistory,
-  args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string; fold?: boolean },
+  args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string },
   context: InvariantContext = {}
 ): HistoryOutcome {
   const run = history.run;
@@ -276,11 +249,6 @@ export function endRun(
 
   if (args.decision === "keep") {
     if (unchanged) return { history: closed, result: noop };
-    const edit = history.undo.at(-1);
-    // What the last step left is always what the run began from, under a later revision when a step after it was undone.
-    if (args.fold && edit) {
-      return { history: { ...closed, undo: [...history.undo.slice(0, -1), { ...edit, changeSetIds: [...edit.changeSetIds, ...run.changeSetIds], after: history.current }], redo: [] }, result: noop };
-    }
     const step: HistoryStep = { label: `Agent run ${run.runId}`, changeSetIds: run.changeSetIds, runId: run.runId, before: run.base, after: history.current };
     return { history: { ...closed, undo: pushStep(history.undo, step), redo: [] }, result: noop };
   }

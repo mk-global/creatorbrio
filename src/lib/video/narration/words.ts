@@ -79,7 +79,7 @@ export function pronunciationsUsed(text: string, pronunciations: Readonly<Record
 
 /**
  * A section's text and its pronunciations in Unicode NFC (#348), the form an
- * engine sends and automatic production fingerprints: a provider that
+ * engine sends and a take's fingerprint names: a provider that
  * normalizes the text it is given then returns timings for exactly the
  * characters it was sent, so a take already paid for is never refused as not
  * matching its text.

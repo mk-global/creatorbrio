@@ -7,8 +7,6 @@
 import type { Audition, AuditionPlan } from "@/lib/video/narration/auditions";
 import type { ChangeIssue, ProductionOp } from "@/lib/video/production/changes/types";
 import type { AdmissionIssue } from "@/lib/video/production/primitives";
-import type { HeldLine } from "@/lib/video/production/claims";
-import type { CaptionAuthor } from "@/lib/video/production/authorship";
 import type { ProductionSummary } from "@/lib/video/production/store/store";
 import type { MediaFacts } from "@/lib/video/media/facts";
 import type { MediaProvenance } from "@/lib/video/media/registry";
@@ -16,7 +14,6 @@ import type { CompileIssue, CompileNotice, RenderPlan } from "@/lib/video/render
 import type { RenderProgress } from "@/lib/video/render/execute-types";
 import type { RenderState } from "@/lib/video/render/render-record";
 import type { MediaKind, Production } from "@/types/production";
-import type { ChosenFootage, Finding, ReportStep, RunState, StepKind } from "@/lib/video/autopilot/types";
 import type { CollectionRights, SourceCollection } from "@/types/source-library";
 import type { SceneState, ScenesTrouble } from "@/lib/video/library/scene-run";
 import type { UnderstandingState } from "@/lib/video/library/understanding/run";
@@ -127,12 +124,6 @@ export interface ProductionView {
   generation: number;
   revision: number;
   production: Production;
-  /** The script lines `production` holds from narration, by id: what the compiler leaves out of captions and what the Outline marks (#356). */
-  heldLineIds: string[];
-  /** The same lines, each with the claims that hold it and why (#357). */
-  heldLines: HeldLine[];
-  /** Who wrote the stored words of each automatic caption its scene's script does not say, from the journal (#372). */
-  captionAuthors: CaptionAuthor[];
   history: { undo: HistoryStepView[]; redo: HistoryStepView[]; labels: { name: string; revision: number }[] };
   run: { runId: string; interrupted: boolean } | null;
   recoveryRequired: boolean;
@@ -194,40 +185,6 @@ export interface PreviewView {
 
 /** Why the engine or admission refused a change; `path` points into the production. */
 export type RefusalIssue = ChangeIssue | AdmissionIssue;
-
-/** A production's automatic run, as `GET .../autopilot` returns it (#284). */
-export interface AutopilotRunView {
-  state: RunState;
-  reason: string | null;
-  active: boolean;
-  passes: number;
-  /**
-   * `narrationCapCharacters` is null when no narration cap is set, and then nothing is narrated (#348).
-   * `narrationUncertainCharacters` are those of takes whose outcome is unknown, which may have been charged (#366).
-   */
-  budget: { capUsd: number; spentUsd: number; uncertainUsd: number; narrationCharacters: number; narrationUncertainCharacters: number; narrationCapCharacters: number | null; otherPaidUsd: number; estimate: true };
-  report: {
-    pass: number;
-    startedAt: string;
-    endedAt: string;
-    trigger: string;
-    state: RunState;
-    committedChangeSets: number;
-    costUsd: number;
-    steps: ReportStep[];
-    findings: Finding[];
-    /** The footage chosen for the lines of narrator scenes, and why (#536); absent in a run that chooses none. */
-    footage?: ChosenFootage[];
-  } | null;
-  /** The source collection the run reads, and the media chosen in it (null: all of them); null for web research (#498). */
-  source?: { collectionId: string; mediaIds: string[] | null } | null;
-  /** How often the draft was watched, and whether another voice speaks it until it is right (#584); null in a run that does not watch it. */
-  draft?: { looks: number; done: boolean; standIn: boolean } | null;
-  /** The video changed since its finished file was made, which is made again once the person stops editing (#556). */
-  renderDue?: boolean;
-  /** While a pass runs: when it started, the steps it has run so far, in order, and the phase under way, named by its kind of step (#498). */
-  progress?: { startedAt: string; steps: Pick<ReportStep, "kind" | "unit" | "outcome">[]; current?: StepKind | null } | null;
-}
 
 /** A prepared voice sample (#512), as `/api/video/narration/auditions` answers it. */
 export type AuditionView = Audition;

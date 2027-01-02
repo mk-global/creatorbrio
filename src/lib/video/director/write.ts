@@ -4,8 +4,6 @@
  * there as one step, and whatever comes after it moves along.
  */
 import { createHash } from "node:crypto";
-import { BACKGROUND_GENERATOR, backgroundInput, groundOf, writeBackground } from "@/lib/video/autopilot/materialize";
-import { USUAL_VOICE_LUFS } from "@/lib/video/autopilot/music";
 import { DEFAULT_ACCENT } from "@/lib/video/capabilities/emit";
 import { imagesOf, NO_PLACEMENT, readMotionGraphic } from "@/lib/video/motion/design";
 import { brandStyle, inBrandOf } from "@/lib/video/motion/brand";
@@ -16,6 +14,7 @@ import { sceneSpan } from "@/lib/video/production/scene-span";
 import type { MediaRecord } from "@/lib/video/media/registry";
 import { DEFAULT_BRAND } from "@/types/brand";
 import type { MediaRole, Production, TranscriptWord } from "@/types/production";
+import { BACKGROUND_GENERATOR, backgroundInput, groundOf, writeBackground } from "./background";
 import { Desk } from "./desk";
 import { clipsOf, editTouches, lengthOf } from "./describe";
 import { findWords, layPart, type FilmFacts, type GraphicCue, type LaidPart, type PartMaterial, type PartSpec, type Picture } from "./parts";
@@ -25,6 +24,8 @@ import { Narrator, type Spoken } from "./voice";
 
 /** What is read around a picture to tell how loud it is, where its length is not known yet. */
 const HEARD_US = 6_000_000;
+/** How loud a voice is taken to be when none of its takes could be measured. */
+const USUAL_VOICE_LUFS = -24;
 
 export interface Written {
   spec: PartSpec;

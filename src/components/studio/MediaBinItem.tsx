@@ -23,8 +23,6 @@ export interface MediaBinItemProps {
   busy: boolean;
   retrying: boolean;
   onAdd(): void;
-  /** Lays a sound under the whole video as its music (#559); absent when it cannot be. */
-  onUseAsMusic?: () => void;
   /** Opens the frame picker for a video. */
   onUseFrame(): void;
   onRetry(): void;
@@ -47,7 +45,7 @@ function Thumbnail({ media }: { media: MediaView }) {
   );
 }
 
-export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, onUseAsMusic, onUseFrame, onRetry }: MediaBinItemProps) {
+export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, onUseFrame, onRetry }: MediaBinItemProps) {
   const state = previewState(media);
   const detail = mediaDetail(media, fps);
   const name = mediaName(media);
@@ -90,12 +88,6 @@ export function MediaBinItem({ media, fps, inProduction, busy, retrying, onAdd, 
             <Plus className="h-3 w-3" aria-hidden />
             Add to timeline
           </Button>
-          {onUseAsMusic && (
-            <Button variant="outline" size="sm" className="h-7 gap-1 px-2 text-[11px]" disabled={busy} onClick={onUseAsMusic} title="Plays quietly under the narrator, in place of any music there, and leaves wherever the film speaks for itself. Use only music you may use." aria-label={`Use ${spoken} as the video's music`}>
-              <Music className="h-3 w-3" aria-hidden />
-              Use as music
-            </Button>
-          )}
           {media.kind === "video" && (
             <Button
               variant="outline"

@@ -6,10 +6,10 @@
 import { createHash, randomUUID } from "node:crypto";
 import { probeFile } from "@/lib/video/media/facts";
 import { asReference, videoSheets } from "@/lib/video/motion/reference";
-import { loudnessOf } from "@/lib/video/assistant/watch";
-import { locateQuote } from "@/lib/video/autopilot/verification";
-import { wordDifference } from "@/lib/video/autopilot/narration-check";
-import { hearClip } from "@/lib/video/library/dialogue-check";
+import { locateQuote } from "@/lib/video/library/quote";
+import { wordDifference } from "@/lib/video/narration/word-difference";
+import { loudnessOf } from "../loudness";
+import { hearClip } from "@/lib/video/library/hear-clip";
 import { NARRATION_ENGINE_CHARGES } from "@/lib/video/narration/config";
 import { NarrationError } from "@/lib/video/narration/types";
 import { sceneSpan } from "@/lib/video/production/scene-span";

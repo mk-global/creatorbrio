@@ -4,7 +4,7 @@
  * effects, and, for anything else, the timeline's own operations.
  */
 import { randomUUID } from "node:crypto";
-import { creativeLibraryOf } from "@/lib/video/assistant/looks";
+import { creativeLibraryOf } from "@/lib/video/picture/creative-library";
 import { listTechniques } from "@/lib/video/motion/technique-store";
 import { needsPlace } from "@/lib/video/picture/catalogue";
 import { layEdit } from "@/lib/video/picture/lay";

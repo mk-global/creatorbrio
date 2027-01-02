@@ -3,7 +3,7 @@
 /** What the video has used of what it may use (#622), and allowing it more, which also goes on with the work. */
 import { useId, useState } from "react";
 
-import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
+import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/director/limits";
 import type { DirectorView } from "@/lib/video/director/types";
 import { spentWords, type WorkAction } from "@/lib/video/studio/director";
 

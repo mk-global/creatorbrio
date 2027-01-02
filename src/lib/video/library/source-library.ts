@@ -6,27 +6,17 @@
  *
  * Every read is over the transcript's readable words (corrections applied,
  * breath words left out). Quotes are found exactly as the claim quote check
- * finds them (`locateQuote`, over those words joined by single spaces), so a
- * quote the check accepts in a transcript chunk always resolves to words and
- * times. Text search compares words as the narration check does
- * (`comparableWords`). Chunks follow scenes and overlap where a scene must be
- * cut, so research reads dialogue in its context (#398).
- *
- * `resolveQuote` over a whole media gives the first place the media says the
- * quote; evidence quoted from a research document resolves with
- * `resolveChunkQuote`, which gives the place in that document, so a line said
- * twice is anchored where the document that cites it holds it.
+ * finds them (`locateQuote`, over those words joined by single spaces). Text
+ * search compares words as the narration check does (`comparableWords`).
  */
 import { createHash } from "node:crypto";
 
-import { locateQuote } from "@/lib/video/autopilot/verification";
-import { foldName } from "@/lib/video/library/names";
+import { locateQuote } from "./quote";
 import { assertSnapshot, check } from "@/lib/video/library/snapshot-validation";
 import { comparableWords } from "@/lib/video/narration/alignment";
-import { canonicalJson } from "@/lib/video/production/changes/realization";
+import { canonicalJson } from "@/lib/video/production/canonical-json";
 import type { SpokenAnchor, TranscriptWord } from "@/types/production";
 import type {
-  CharacterHit,
   ContextOptions,
   LibrarySnapshot,
   MediaAnalysis,
@@ -35,16 +25,11 @@ import type {
   SourceCollection,
   SourceLibrary,
   TextHit,
-  TranscriptChunk,
   WordSpan,
 } from "@/types/source-library";
 
-/** The most characters of one research document: half of what research reads of a page (`RESEARCH_PAGE_CHARS`). */
-export const CHUNK_CHARS = 6_000;
 export const DEFAULT_SEARCH_LIMIT = 50;
 export const MAX_SEARCH_LIMIT = 500;
-/** How many sentences the chunks of a scene too long for one repeat from the chunk before. */
-export const CHUNK_OVERLAP_SENTENCES = 3;
 export const DEFAULT_CONTEXT_SENTENCES = 3;
 export const MAX_CONTEXT_SENTENCES = 20;
 
@@ -89,11 +74,6 @@ function wordsAt(offsets: Spelled["offsets"], at: { start: number; end: number }
   }
   return first < 0 ? null : [first, last];
 }
-
-const clock = (us: number) => {
-  const s = Math.floor(us / 1_000_000);
-  return `${Math.floor(s / 3600)}:${String(Math.floor(s / 60) % 60).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
-};
 
 /** What is worked out once of one video, whatever library it is read in. */
 interface Prepared {
@@ -242,105 +222,12 @@ export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
     return first <= last ? { ix, first, last } : null;
   };
 
-  const versionOf = (cs: SourceCollection[]) =>
-    sha256(canonicalJson({ collections: cs, analyses: cs.flatMap((c) => c.mediaIds.map((m) => indexed.get(m)?.analysis ?? null)) }));
-
-  const chunks = new Map<string, TranscriptChunk[]>();
-  const chunkById = new Map<string, { ix: Indexed; chunk: TranscriptChunk; from: number }>();
-  const chunksOf = (collection: SourceCollection): TranscriptChunk[] => {
-    const cached = chunks.get(collection.id);
-    if (cached) return cached;
-    const out: TranscriptChunk[] = [];
-    for (const ix of ordered(collection.id)) {
-      const { words, sentences } = ix;
-      const size = (from: number, to: number) => ix.chars[to] - ix.chars[from];
-      /** One chunk of the readable words [from, to), which lie in sentences [s0, s1). */
-      const emit = (from: number, to: number, s0: number, s1: number) => {
-        const { text, offsets } = spell(words, from, to);
-        const sceneIds: string[] = [];
-        for (let k = s0; k < s1; k++) {
-          const id = ix.sentenceScene[k]?.id;
-          if (id && sceneIds[sceneIds.length - 1] !== id) sceneIds.push(id);
-        }
-        const chunk: TranscriptChunk = {
-          id: `${ix.analysis.mediaId}:${words[from].id}`,
-          collectionId: collection.id,
-          mediaId: ix.analysis.mediaId,
-          title: `${collection.title}, ${clock(words[from].startUs)}-${clock(words[to - 1].endUs)}`,
-          text,
-          words: offsets.map((o, k) => ({ wordId: words[from + k].id, ...o })),
-          range: { mediaId: ix.analysis.mediaId, inUs: words[from].startUs, outUs: words[to - 1].endUs },
-          sha256: sha256(text),
-          sceneIds,
-        };
-        out.push(chunk);
-        chunkById.set(chunk.id, { ix, chunk, from });
-      };
-      /** Sentences [s0, s1) cut at sentence ends, each chunk after the first repeating up to 3 sentences of the one before. */
-      const cut = (s0: number, s1: number) => {
-        let i = s0;
-        while (i < s1) {
-          const [from, to] = sentences[i];
-          if (size(from, to) > CHUNK_CHARS) {
-            // Only a sentence longer than a chunk is cut between words.
-            for (let start = from; start < to; ) {
-              let end = start + 1;
-              while (end < to && size(start, end + 1) <= CHUNK_CHARS) end++;
-              emit(start, end, i, i + 1);
-              start = end;
-            }
-            i++;
-            continue;
-          }
-          let end = i + 1;
-          while (end < s1 && size(from, sentences[end][1]) <= CHUNK_CHARS) end++;
-          emit(from, sentences[end - 1][1], i, end);
-          if (end >= s1) break;
-          let overlap = Math.min(CHUNK_OVERLAP_SENTENCES, end - i - 1);
-          while (overlap > 0 && size(sentences[end - overlap][0], sentences[end][1]) > CHUNK_CHARS) overlap--;
-          i = end - overlap;
-        }
-      };
-      if (ix.analysis.scenes.length === 0) {
-        cut(0, sentences.length);
-        continue;
-      }
-      // Whole scenes, as many as fit; a scene too long for one chunk is cut on its own.
-      let pack = -1;
-      let packEnd = -1;
-      const flush = () => {
-        if (pack >= 0) emit(sentences[pack][0], sentences[packEnd - 1][1], pack, packEnd);
-        pack = -1;
-      };
-      for (let g0 = 0; g0 < sentences.length; ) {
-        let g1 = g0 + 1;
-        while (g1 < sentences.length && ix.sentenceScene[g1] === ix.sentenceScene[g0]) g1++;
-        if (size(sentences[g0][0], sentences[g1 - 1][1]) > CHUNK_CHARS) {
-          flush();
-          cut(g0, g1);
-        } else {
-          if (pack >= 0 && size(sentences[pack][0], sentences[g1 - 1][1]) > CHUNK_CHARS) flush();
-          if (pack < 0) pack = g0;
-          packEnd = g1;
-        }
-        g0 = g1;
-      }
-      flush();
-    }
-    chunks.set(collection.id, out);
-    return out;
-  };
-
   return {
-    version: versionOf(collections),
+    version: sha256(canonicalJson({ collections, analyses: collections.flatMap((c) => c.mediaIds.map((m) => indexed.get(m)?.analysis ?? null)) })),
     collections: () => [...collections],
     collection: (id) => byId.get(id) ?? null,
     collectionOf: (mediaId) => owner.get(mediaId) ?? null,
     analysis: (mediaId) => indexed.get(mediaId)?.analysis ?? null,
-    collectionVersion: (id) => {
-      const c = byId.get(id);
-      return c ? versionOf([c]) : null;
-    },
     searchText(query, options) {
       const wanted = comparableWords(query);
       const limit = bounded(options?.limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
@@ -361,45 +248,13 @@ export function createSourceLibrary(snapshot: LibrarySnapshot): SourceLibrary {
       }
       return hits;
     },
-    searchCharacter(name, options) {
-      const wanted = foldName(name);
-      const limit = bounded(options?.limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-      const hits: CharacterHit[] = [];
-      if (!wanted) return hits;
-      for (const ix of ordered(options?.collectionId)) {
-        for (const scene of ix.analysis.scenes) {
-          if (hits.length >= limit) return hits;
-          const named = scene.characters.some((c) => {
-            const folded = foldName(c);
-            return folded === wanted || folded.split(" ").includes(wanted);
-          });
-          if (named) hits.push({ collectionId: ix.collection.id, mediaId: ix.analysis.mediaId, scene });
-        }
-      }
-      return hits;
-    },
-    // Over the whole media, so a line said twice resolves to the first place it is said; a quote read from a research document resolves with `resolveChunkQuote`.
+    // Over the whole media, so a line said twice resolves to the first place it is said.
     resolveQuote(mediaId, quote) {
       const ix = indexed.get(mediaId);
       if (!ix) return null;
       const at = locateQuote(ix.spelled.text, quote);
       const words = at && wordsAt(ix.spelled.offsets, at);
       return words ? span(ix, words[0], words[1]) : null;
-    },
-    researchDocuments(collectionId) {
-      const c = byId.get(collectionId);
-      return c ? [...chunksOf(c)] : [];
-    },
-    resolveChunkQuote(chunkId, quote) {
-      // A media id is a SHA-256 in hex, so it holds no ":" and the first one ends it, whatever the word id after it holds.
-      const colon = chunkId.indexOf(":");
-      const c = colon < 0 ? undefined : owner.get(chunkId.slice(0, colon));
-      if (c) chunksOf(c);
-      const found = chunkById.get(chunkId);
-      if (!found) return null;
-      const at = locateQuote(found.chunk.text, quote);
-      const words = at && wordsAt(found.chunk.words, at);
-      return words ? span(found.ix, found.from + words[0], found.from + words[1]) : null;
     },
     spanOf(anchor) {
       const r = resolve(anchor);

@@ -25,6 +25,17 @@ import { parseStructuredResult, runStructuredClaude, type StructuredCliOutcome }
 /** `paid_usage`: it would have used, or was stopped on, paid extra usage. `unavailable`: the CLI could not be asked. */
 export type SubscriptionRefusal = "no_subscription" | "paid_usage" | "unavailable" | "cancelled";
 
+/** Variables that would replace the model a call names, effort or thinking budget; removed from the child's environment. */
+export const OVERRIDE_VARIABLES = [
+  "ANTHROPIC_MODEL",
+  "ANTHROPIC_DEFAULT_OPUS_MODEL",
+  "ANTHROPIC_DEFAULT_SONNET_MODEL",
+  "ANTHROPIC_DEFAULT_HAIKU_MODEL",
+  "ANTHROPIC_SMALL_FAST_MODEL",
+  "CLAUDE_CODE_EFFORT_LEVEL",
+  "MAX_THINKING_TOKENS",
+] as const;
+
 const STATUS_WAIT_MS = 15_000;
 /** How long a warning holds, after which one call may ask again: the person may have turned extra usage off. Also how long use of it holds when no reset time is given. */
 const HOLD_MS = 3_600_000;

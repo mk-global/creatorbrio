@@ -15,7 +15,7 @@
  * already queued or running for that revision and profile is returned (200,
  * `existing`). Files are served only once the render succeeded and passed
  * verification; a render that failed verification keeps its files on disk
- * for inspection but never serves them. A draft automatic production made to
+ * for inspection but never serves them. A draft Claude made to
  * look at (#603) is not an export and is not found here. Views never contain paths or owners.
  */
 import { createReadStream } from "node:fs";

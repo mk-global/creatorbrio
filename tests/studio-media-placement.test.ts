@@ -8,13 +8,12 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { backgroundMediaId } from "@/lib/video/autopilot/materialize";
 import { applyChangeSet } from "@/lib/video/production/changes";
-import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
+import { BACKGROUND_LABEL, newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { durationMatchesSourceSpan } from "@/lib/video/production/time";
 import type { LedgerMedia } from "@/lib/video/production/invariants";
 import { libraryOrder } from "@/lib/video/studio/media-library";
-import { mediaInProduction, mediaLabel, mediaName, musicByHand, placeMedia, planMusic, STILL_SECONDS, trackEnd, wholeFrames } from "@/lib/video/studio/media-placement";
+import { mediaInProduction, mediaLabel, mediaName, placeMedia, STILL_SECONDS, trackEnd, usableAsMusic, wholeFrames } from "@/lib/video/studio/media-placement";
 import type { MediaView, ProductionOp } from "@/lib/video/studio/types";
 import type { FrameRate, Production } from "@/types/production";
 
@@ -66,32 +65,13 @@ const clipsOn = (p: Production, trackId: string) => p.timeline.tracks.find((t) =
 
 describe("using a file as music (#559)", () => {
   const SONG = media("audio", hex("d"), 90_000_000, "slow.m4a");
-  const planned = (): Production => ({ ...fresh(), storyboard: { structure: { formula: "x", hook: "", payoff: "", cta: null }, scenes: [], approvedAt: null } as unknown as Production["storyboard"] });
 
-  it("puts it in the plan for the whole video, and takes away what was placed by hand", () => {
-    const { ops } = planMusic(planned(), SONG)!;
-    expect(ops).toEqual([
-      { op: "addMedia", media: { mediaId: SONG.mediaId, role: "music", label: "slow.m4a" } },
-      { op: "setStoryStructure", structure: expect.objectContaining({ music: { mediaId: SONG.mediaId, level: "quiet", scenes: null } }) },
-    ]);
-    const OLDER = media("audio", hex("e"), 60_000_000, "older.m4a");
-    const byHand = commit(fresh(), place(fresh(), OLDER, "mine").ops, OLDER);
-    expect(clipsOn(byHand, STUDIO_TRACKS.music).map((c) => c.id)).toEqual(["mine"]);
-    const plan = planMusic({ ...byHand, storyboard: planned().storyboard }, SONG)!;
-    expect(plan.summary).toBe("Use as music, in place of the music there");
-    expect(plan.ops).toContainEqual({ op: "removeClip", clipId: "mine", ripple: false });
-    // A sound that is not music is no part of it: it stays, and the music goes on being fitted around nothing.
-    const effect = commit(fresh(), place(fresh(), AUDIO, "slam").ops, AUDIO);
-    expect(musicByHand(effect)).toBe(false);
-    expect(planMusic({ ...effect, storyboard: planned().storyboard }, SONG)!.ops.map((op) => op.op)).toEqual(["addMedia", "setStoryStructure"]);
-  });
-
-  it("offers it only in a video with a plan, for a person's own file whose use is on record and that is long enough", () => {
-    expect(planMusic(fresh(), SONG)).toBeNull();
-    expect(planMusic(planned(), AUDIO)).toBeNull();
-    expect(planMusic(planned(), VIDEO)).toBeNull();
-    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, rights: { ...SONG.provenance.rights, status: "unknown" } } } as MediaView)).toBeNull();
-    expect(planMusic(planned(), { ...SONG, provenance: { ...SONG.provenance, origin: { kind: "generated" } } } as unknown as MediaView)).toBeNull();
+  it("takes only a person's own sound whose use is on record and that is long enough", () => {
+    expect(usableAsMusic(SONG)).toBe(true);
+    expect(usableAsMusic(AUDIO)).toBe(false);
+    expect(usableAsMusic(VIDEO)).toBe(false);
+    expect(usableAsMusic({ ...SONG, provenance: { ...SONG.provenance, rights: { ...SONG.provenance.rights, status: "unknown" } } } as MediaView)).toBe(false);
+    expect(usableAsMusic({ ...SONG, provenance: { ...SONG.provenance, origin: { kind: "generated" } } } as unknown as MediaView)).toBe(false);
   });
 });
 
@@ -205,11 +185,11 @@ describe("the media bin's list (#499)", () => {
     expect(added.ops[0]).toMatchObject({ op: "addMedia", media: { label: "Narration" } });
   });
 
-  it("never makes a background the person adds the one automatic production draws its title cards on", () => {
+  it("never makes a background the person adds the plain one under a title card", () => {
     const other = made("image", hex("e"), "background-other.png");
     const production = commit(fresh(), place(fresh(), other, "c1").ops, other);
     expect(production.media.map((m) => m.mediaId)).toEqual([other.mediaId]);
-    expect(backgroundMediaId(production)).toBeNull();
+    expect(production.media[0].label).not.toBe(BACKGROUND_LABEL);
   });
 
   it("lists the person's files, then what was made for this production, then the rest, each as listed", () => {

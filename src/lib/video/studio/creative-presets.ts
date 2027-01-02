@@ -1,12 +1,9 @@
 /**
- * The creative direction screen's video types and how a choice reaches
- * automatic production (#498). A preset is not a separate engine: it is a few
- * sentences of direction put after the person's own direction in the
- * instruction the brief stores, which research, the script writer and the
- * critic each read whole. The person's words open the instruction, because
- * topic research searches the web from its opening words, and the preset says
- * that where the two differ the person's direction wins. Pure, so the composed
- * instruction is unit-tested.
+ * The creative direction screen's video types and how a choice reaches Claude
+ * (#498). A preset is not a separate engine: it is a few sentences of
+ * direction put after the person's own in the instruction the brief stores.
+ * The person's words open it, and the preset says that where the two differ
+ * they win. Pure, so the composed instruction is unit-tested.
  */
 import { mixFromForm, type MixForm } from "@/lib/playbook-form";
 import { guidesBalance, STARTER_PLAYBOOK } from "@/lib/video-playbook";
@@ -148,8 +145,7 @@ export function composeInstruction(d: CreativeDirection): string {
   const sentence = presetsFor(d.kind).find((p) => p.id === d.presetId)?.direction ?? null;
   const preset = sentence && `${sentence} ${PRESET_DEFERS}`;
   const additional = d.additional.trim();
-  // The person's words come first: topic research searches the web from the instruction's opening words (`searchQuery`),
-  // so the search opens with what the video is about; a short direction still leaves room for the preset's words after it (#498).
+  // The person's words come first, so what is read opens with what the video is about (#498).
   return [d.direction.trim(), preset, additional ? `Additional instructions:\n${additional}` : ""]
     .filter((part): part is string => typeof part === "string" && part.length > 0)
     .join("\n\n");

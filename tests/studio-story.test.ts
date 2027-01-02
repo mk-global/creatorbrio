@@ -4,10 +4,11 @@
  * in the film a quoted passage is from, and that choosing a scene moves the
  * player to it; and the left panel's tabs.
  */
-import { createElement } from "react";
+import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { OutlineStory } from "@/components/studio/OutlineStory";
 import { chapterOpenings, frameTime, lineVoice, sceneAt, sceneRanges } from "@/lib/video/studio/story";
 import type { Clip, Production } from "@/types/production";
 import { handBuiltProduction } from "./helpers/production-fixtures";
@@ -15,9 +16,9 @@ import { handBuiltProduction } from "./helpers/production-fixtures";
 const FILM = "a".repeat(64);
 const workspace = vi.hoisted(() => ({ value: null as unknown }));
 vi.mock("@/components/studio/workspace", () => ({ useWorkspace: () => workspace.value }));
+vi.mock("@/components/app/AppContext", () => ({ useApp: () => ({ brands: [], reload: async () => undefined, toast: () => undefined }) }));
 const { OutlinePanel } = await import("@/components/studio/OutlinePanel");
 const { SceneTime } = await import("@/components/studio/OutlineStory");
-const { StoryAngle } = await import("@/components/studio/StoryAngle");
 const { StoryPanel } = await import("@/components/studio/StoryPanel");
 const { tabForKey } = await import("@/components/studio/WorkspacePanels");
 
@@ -89,7 +90,7 @@ describe("the Story tab", () => {
       media: [],
       playhead: { seek: (f: number) => seeks.push(f), getSnapshot: () => ({ frame, playing: false }) },
       playheadState: { frame, playing: false },
-      state: { busy: false, view: { production, heldLineIds: [] } },
+      state: { busy: false, view: { production } },
     };
     return production;
   };
@@ -98,7 +99,7 @@ describe("the Story tab", () => {
     const start = sceneRanges(open()).get("scene-2")!.start;
     frame = start;
     open();
-    const markup = renderToStaticMarkup(createElement(StoryPanel, { run: { status: "none" } }));
+    const markup = renderToStaticMarkup(createElement(StoryPanel));
     expect(markup).toMatch(/<button[^>]*aria-label="Go to scene 1, 0:00 to /);
     expect(markup.match(/aria-current="true"/g)).toHaveLength(1);
     expect(markup).toMatch(new RegExp(`aria-label="Go to scene 2, ${frameTime(start, 30)} to [0-9:]+" aria-current="true"`));
@@ -125,49 +126,30 @@ describe("the Story tab", () => {
 
   /** The story the tab gives the Outline, read from a render of it. */
   function StoryPanelStory() {
-    let story: Parameters<typeof OutlinePanel>[0]["story"];
+    let story: OutlineStory | undefined;
     const Probe = () => {
-      const element = StoryPanel({ run: { status: "none" } }) as { props: { story: typeof story } };
-      story = element.props.story;
+      const { children } = (StoryPanel() as ReactElement<{ children: ReactElement<{ story: OutlineStory }>[] }>).props;
+      story = children.find((c) => c.type === OutlinePanel)!.props.story;
       return null;
     };
     renderToStaticMarkup(createElement(Probe));
     return story!;
   }
 
-  it("leaves the Outline as it was where no story is given", () => {
-    open();
-    expect(renderToStaticMarkup(createElement(OutlinePanel, { spoken: true }))).not.toContain("Go to scene");
-  });
-});
-
-describe("the story of the video (#515)", () => {
-  const plan = { question: "Why open it?", angle: "The warning decides it.", beats: [{ beat: "A warning.", link: "opening" }, { beat: "They agree with it.", link: "contrast" }], ending: "They never meant to close it.", pictures: [{ kind: "still", shows: "The hand on the door." }] };
-  const report = { findings: [{ code: "story_note", severity: "info", message: "The stakes could come sooner." }, { code: "editorial_open", severity: "material", message: "A held line." }] };
-  const production = () => {
-    const base = handBuiltProduction();
-    return { ...base, storyboard: { ...base.storyboard!, structure: { pattern: "explainer", hookSceneId: "scene-1", targetDurationMs: 1000, rationale: "r", plan } }, script: { ...base.script!, selectedHookId: "h1", hookOptions: [{ id: "h1", text: "t", technique: "contrast", rationale: "The strongest line." }] } } as unknown as Production;
-  };
-  const show = (p: Production, r: unknown) => renderToStaticMarkup(createElement(StoryAngle, { production: p, report: r as never }));
-
-  it("says the question, the angle, why it opens as it does, its beats and ending, and lists the advice apart from any decision", () => {
-    const markup = show(production(), report);
-    for (const said of [plan.question, plan.angle, "The strongest line.", "But:", "They agree with it.", plan.ending, "A still: The hand on the door.", "1 suggestion about the story", "The stakes could come sooner."]) expect(markup).toContain(said);
-    expect(markup).not.toContain("A held line.");
-  });
-
-  it("shows nothing for a video with no plan and no advice", () => {
-    expect(show(handBuiltProduction(), { findings: [] })).toBe("");
-    expect(show(handBuiltProduction(), null)).toBe("");
+  it("says so when there is no script yet", () => {
+    const production = open();
+    const empty = { ...production, storyboard: null };
+    workspace.value = { ...(workspace.value as object), state: { busy: false, view: { production: empty } } };
+    expect(renderToStaticMarkup(createElement(StoryPanel))).toContain("This video has no script yet.");
   });
 });
 
 it("moves between the left panel's tabs with the arrow keys, Home and End", () => {
   expect(tabForKey("story", "ArrowRight")).toBe("media");
-  expect(tabForKey("properties", "ArrowRight")).toBe("assistant");
-  expect(tabForKey("assistant", "ArrowRight")).toBe("story");
-  expect(tabForKey("story", "ArrowLeft")).toBe("assistant");
+  expect(tabForKey("properties", "ArrowRight")).toBe("claude");
+  expect(tabForKey("claude", "ArrowRight")).toBe("story");
+  expect(tabForKey("story", "ArrowLeft")).toBe("claude");
   expect(tabForKey("media", "Home")).toBe("story");
-  expect(tabForKey("media", "End")).toBe("assistant");
+  expect(tabForKey("media", "End")).toBe("claude");
   expect(tabForKey("media", "a")).toBeNull();
 });

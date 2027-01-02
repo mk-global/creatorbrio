@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Served } from "@/lib/claude-session/mcp";
 import type { StretchEnd, StretchRequest } from "@/lib/claude-session/stretch";
 import { Toolbox, withText, type ToolAnswer } from "@/lib/claude-session/tool";
-import { ProductionService } from "@/lib/video/autopilot/service";
+import { VideoFiles } from "@/lib/video/director/files";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import { Directors, type DirectorOptions } from "@/lib/video/director/controller";
 import { Desk } from "@/lib/video/director/desk";
@@ -22,7 +22,7 @@ import { MediaRegistry } from "@/lib/video/media/registry";
 import type { MotionCaller } from "@/lib/video/motion/assistant";
 import { StandInNarrationEngine } from "@/lib/video/narration/stand-in";
 import type { NarrationRequest, NarrationTake } from "@/lib/video/narration/types";
-import { newAutopilotProduction } from "@/lib/video/production/new-production";
+import { newDirectedProduction } from "@/lib/video/production/new-production";
 import { ProductionStore } from "@/lib/video/production/store";
 import { RenderJobs } from "@/lib/video/render/jobs";
 import type { RenderPipeline } from "@/lib/video/render/render-record";
@@ -46,7 +46,7 @@ export interface DirectorWorkspace {
   directors: Directors;
   /** A server restart: the same files, nothing in memory. */
   restart(more?: Partial<DirectorOptions>): Directors;
-  create(more?: Partial<Parameters<typeof newAutopilotProduction>[0]>): Promise<void>;
+  create(more?: Partial<Parameters<typeof newDirectedProduction>[0]>): Promise<void>;
   begin(brief?: Partial<DirectorBrief>, settings?: Partial<{ allowanceUsd: number; narrationCharacters: number }>): Promise<void>;
   doc(): Promise<Production>;
   tools(): { desk: Desk; call: (name: string, args?: unknown) => Promise<string>; answer: (name: string, args?: unknown) => Promise<ToolAnswer> };
@@ -112,11 +112,9 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
     renders,
     finder: {
       find: async () => { throw new Error("no search in this test"); },
-      holds: async () => false,
       understood: async () => [],
-      watched: async () => [],
     } as unknown as DirectorOptions["finder"],
-    service: new ProductionService(store, media, renders),
+    service: new VideoFiles(storeRoot, media, renders),
     files,
     narration: {
       installation: () => ({ elevenlabs: { configured: voices }, local: { configured: voices } }),
@@ -151,7 +149,7 @@ export async function directorWorkspace(given: WorkspaceOptions = {}): Promise<D
       return (ws.directors = new Directors(options).seenAt(ORIGIN));
     },
     async create(more = {}) {
-      const made = await store.create(newAutopilotProduction({ id: ID, name: "The signal", instruction: "Make a short video about the signal that came back at dawn.", brandId: "default", format: "youtube", at: new Date().toISOString(), fromCollection: true, durationSeconds: 60, ...more } as Parameters<typeof newAutopilotProduction>[0]));
+      const made = await store.create(newDirectedProduction({ id: ID, name: "The signal", instruction: "Make a short video about the signal that came back at dawn.", brandId: "default", format: "youtube", at: new Date().toISOString(), fromCollection: true, durationSeconds: 60, ...more } as Parameters<typeof newDirectedProduction>[0]));
       if (made.status !== "applied") throw new Error(JSON.stringify(made));
     },
     async begin(brief = {}, settings = {}) {

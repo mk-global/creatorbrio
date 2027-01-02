@@ -3,7 +3,6 @@
  * isolated storage: authority and forgery, request validation, typed errors,
  * revision conflicts, agent runs, confirmation gates, recovery and restart.
  */
-import { randomUUID } from "node:crypto";
 import { mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -12,11 +11,9 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { proxy } from "@/proxy";
 import { admitProduction } from "@/lib/video/production";
-import { claimBasis, heldLines } from "@/lib/video/production/claims";
-import { planTrim } from "@/lib/video/studio/edits";
 import type { Production } from "@/types/production";
 import { registerFixtureMedia } from "./helpers/media-fixtures";
-import { footageProduction, handBuiltProduction, hybridProduction, scriptProduction } from "./helpers/production-fixtures";
+import { footageProduction, hybridProduction, scriptProduction } from "./helpers/production-fixtures";
 import { restartApi } from "./helpers/api-contexts";
 
 type Handler = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response>;
@@ -268,9 +265,8 @@ describe("revision handling and typed errors", () => {
   });
 });
 
-describe("a created document carries nothing only automatic production records (#342)", () => {
+describe("a created document carries nothing only the engine records (#380)", () => {
   const QUOTE = "Agents alternate between planning their next step and acting on it";
-  const ADVANCE = { policy: "autopilot.realize@1", runId: "svc-1", at: "2026-12-04T10:00:00.000Z", evidence: [] };
 
   /** The script fixture with a claim that quotes its source, as a client might build it. */
   function withEvidence(): Production {
@@ -279,42 +275,10 @@ describe("a created document carries nothing only automatic production records (
     return { ...doc, research: { ...doc.research!, claims } };
   }
 
-  /** The same document with a verdict whose basis is correct, which anyone can compute: a content hash. */
-  function withVerdict(): Production {
-    const doc = withEvidence();
-    const [first, ...rest] = doc.research!.claims;
-    const verification = { verdict: "supported", reason: "The passage states it directly.", quoteCheck: "found", basis: claimBasis(doc, first) } as const;
-    return { ...doc, research: { ...doc.research!, claims: [{ ...first, verification }, ...rest] } };
-  }
-
   const notStored = async () => expect((await read("prod-script")).body.error.code).toBe("not_found");
 
-  it("refuses a claim's verdict, however correct its basis, and writes nothing", async () => {
-    const doc = withVerdict();
-    // Admission alone would accept it, and `currentVerification` would call it current: only the route's rule refuses it.
-    expect(admitProduction(doc).ok).toBe(true);
-    const res = await human("collection", { body: { production: doc } });
-    expect([res.status, res.body.error.code, res.body.error.stage]).toEqual([422, "rejected", "admission"]);
-    expect(res.body.error.issues).toEqual([{ opIndex: null, path: "research.claims[0].verification", code: "forbidden", message: "a claim's verdict is recorded only by automatic production" }]);
-    await notStored();
-  });
-
-  it("refuses a production's automatic advance and a scene's, by path", async () => {
-    const doc = scriptProduction();
-    const scenes = doc.storyboard!.scenes.map((s, i) => (i === 0 ? { ...s, advance: ADVANCE } : s));
-    const both = { ...doc, stageAdvance: ADVANCE, storyboard: { ...doc.storyboard!, scenes } };
-    expect(admitProduction(both).ok).toBe(true);
-    const res = await human("collection", { body: { production: both } });
-    expect([res.status, res.body.error.code]).toEqual([422, "rejected"]);
-    expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual([
-      ["stageAdvance", "forbidden"],
-      ["storyboard.scenes[0].advance", "forbidden"],
-    ]);
-    await notStored();
-  });
-
   it("refuses a line's authorship stamp, whoever it names, and writes nothing (#380)", async () => {
-    for (const by of ["system", "user"] as const) {
+    for (const by of ["agent", "user"] as const) {
       const doc = scriptProduction();
       const [section, ...rest] = doc.script!.sections;
       const stamped = { ...doc, script: { ...doc.script!, sections: [{ ...section, lines: section.lines.map((l, i) => (i === 0 ? { ...l, author: { by, changeSetId: "cs-made-up" } } : l)) }, ...rest] } };
@@ -330,99 +294,10 @@ describe("a created document carries nothing only automatic production records (
     for (const section of (await read("prod-script")).body.production.script.sections) for (const line of section.lines) expect(line.author).toBeUndefined();
   });
 
-  it("still creates an ordinary document, including claims with evidence and no verdict", async () => {
+  it("still creates an ordinary document, including claims with evidence", async () => {
     expect((await human("collection", { body: { production: withEvidence() } })).status).toBe(201);
     const stored = (await read("prod-script")).body.production;
     expect(stored.research.claims[0].evidence).toEqual([{ sourceId: "src-1", quote: QUOTE }]);
-    expect(stored.research.claims[0].verification).toBeUndefined();
-  });
-});
-
-describe("the lines a production made by hand holds from narration (#357)", () => {
-  const HAND = "hand-built";
-  const change = async (ops: unknown[]) => {
-    const { revision } = (await read(HAND)).body;
-    const res = await human("changes", { body: { baseRevision: revision, summary: "Release a held line", ops }, ...id(HAND) });
-    expect(res.status, res.text).toBe(200);
-    return (await read(HAND)).body;
-  };
-
-  it("names each held line with the claims that hold it and why, where only automatic production could assess them", async () => {
-    await create(handBuiltProduction(HAND));
-    const view = (await read(HAND)).body;
-    expect(view.heldLineIds).toEqual(["line-2"]);
-    expect(view.heldLines).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_assessed" }] }]);
-  });
-
-  it("releases a line when an edit leaves its claims out, as the Studio's Outline sends a rewrite", async () => {
-    await create(handBuiltProduction(HAND));
-    const view = await change([{ op: "editScriptLine", lineId: "line-2", text: "I sleep better after a walk in the morning.", claimIds: [] }]);
-    expect([view.heldLineIds, view.heldLines]).toEqual([[], []]);
-  });
-
-  it("releases a line when the person marks the claim their own assertion", async () => {
-    await create(handBuiltProduction(HAND));
-    const { production } = (await read(HAND)).body as { production: Production };
-    const claim = production.research!.claims[0];
-    const view = await change([{ op: "upsertClaim", claim: { ...claim, status: "user-asserted" } }]);
-    expect([view.heldLineIds, view.heldLines]).toEqual([[], []]);
-  });
-
-  it("says a claim whose current verdict is not supported holds a line for that reason, apart from one with no current verdict", () => {
-    const doc = handBuiltProduction(HAND);
-    const [claim] = doc.research!.claims;
-    const verification = { verdict: "contradicted", reason: "The passage says the opposite.", quoteCheck: "found", basis: claimBasis(doc, claim) } as const;
-    const other = { ...claim, id: "claim-2", text: "Another claim, judged for other words.", verification: { ...verification, verdict: "supported", basis: "0".repeat(64) } } as const;
-    doc.research!.claims = [{ ...claim, verification }, other];
-    doc.script!.sections[0].lines[1].claimIds = ["claim-1", "claim-2"];
-    expect(heldLines(doc)).toEqual([{ lineId: "line-2", claims: [{ claimId: "claim-1", reason: "not_supported" }, { claimId: "claim-2", reason: "not_assessed" }] }]);
-  });
-});
-
-describe("who wrote each automatic caption's stored words, from the journal (#372)", () => {
-  const AUTO = "auto-captions";
-  const LINE_1 = "Start the evening an hour earlier.";
-
-  /** Automatic production writes scene 1's caption from line 1 in its own run; the person then trims it and rewrites line 1. */
-  async function automaticCaptionRewritten(): Promise<void> {
-    const doc = handBuiltProduction(AUTO);
-    doc.timeline.tracks[0].clips = [];
-    await create(doc);
-    const { apiContext } = await import("@/lib/video/production/api/handlers");
-    const store = apiContext().store;
-    const runId = `svc-${randomUUID()}`;
-    const at = new Date().toISOString();
-    expect((await store.beginRun(AUTO, { runId })).status).toBe("applied");
-    const clip = { kind: "graphics", id: "scene-1-cap", start: 0, duration: 90, layer: "front", sceneId: "scene-1", capability: { id: "captions.timed", version: "1.0.0", params: { preset: "sentence", position: "lower", cues: [{ start: 0, end: 90, text: LINE_1 }] } } };
-    const realized = await store.apply(AUTO, { id: "cs-realize", baseRevision: (await read(AUTO)).body.revision, at, by: "system", runId, summary: "Realize scene 1", ops: [{ op: "insertClip", trackId: "t-captions", clip }] });
-    expect(realized.status, JSON.stringify(realized)).toBe("applied");
-    expect((await store.endRun(AUTO, { runId, decision: "keep", changeSetId: "cs-keep", at })).status).toBe("applied");
-    for (const ops of [planTrim((await read(AUTO)).body.production, "scene-1-cap", "out", 80)!.ops, [{ op: "editScriptLine", lineId: "line-1", text: "Start the evening two hours earlier." }]]) {
-      const res = await human("changes", { body: { baseRevision: (await read(AUTO)).body.revision, summary: "Edit", ops }, ...id(AUTO) });
-      expect(res.status, res.text).toBe(200);
-    }
-  }
-
-  it("says automatic production wrote words a rewritten line no longer says, and that the journal cannot say for words a production made by hand came with", async () => {
-    await automaticCaptionRewritten();
-    const view = (await read(AUTO)).body;
-    expect(view.production.timeline.tracks[0].clips[0].provenance.by).toBe("system");
-    expect(view.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "system" }]);
-    await create(handBuiltProduction("hand-built"));
-    expect((await read("hand-built")).body.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "unknown" }]);
-    // A production with no such caption names none, and its journal is not read.
-    await create();
-    expect((await read()).body.captionAuthors).toEqual([]);
-  });
-
-  it("answers unknown, and still serves the production, when an older record cannot be read", async () => {
-    await automaticCaptionRewritten();
-    const journal = path.join(workdir, "data", "video", AUTO, "journal");
-    const names = (await readdir(journal)).sort();
-    for (const name of names.slice(0, -1)) await writeFile(path.join(journal, name), "{ damaged");
-    const res = await read(AUTO);
-    expect(res.status, res.text).toBe(200);
-    expect(res.body.captionAuthors).toEqual([{ clipId: "scene-1-cap", writtenBy: "unknown" }]);
   });
 });
 
@@ -469,10 +344,11 @@ describe("a created document's pronunciations are held to the entry rule (#342)"
     expect((await human("collection", { body: { production: withPronunciations({ Dr: "Doctor", "U.S": "you ess" }) } })).status).toBe(201);
   });
 
-  it("reports an automatic record and a pronunciation together, and creates a document with the joiners and a soft hyphen", async () => {
-    const both = { ...withPronunciations({ "Lov\tell": "LUV-ul" }), stageAdvance: { policy: "autopilot.realize@1", runId: "svc-1", at: "2026-12-04T10:00:00.000Z", evidence: [] } };
+  it("reports an authorship stamp and a pronunciation together, and creates a document with the joiners and a soft hyphen", async () => {
+    const both = withPronunciations({ "Lov\tell": "LUV-ul" });
+    both.script!.sections[0].lines[0].author = { by: "user", changeSetId: "cs-made-up" };
     const res = await human("collection", { body: { production: both } });
-    expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual([["stageAdvance", "forbidden"], ...PATHS.map((path) => [path, "invalid_value"])]);
+    expect(res.body.error.issues.map((i: { path: string; code: string }) => [i.path, i.code])).toEqual([["script.sections[0].lines[0].author", "forbidden"], ...PATHS.map((path) => [path, "invalid_value"])]);
     await notStored();
 
     const joiners = { "Lov\u200cell": "LUV\u200dul", "soft\u00adhyphen": "SOFT-hy-fen" };
@@ -511,7 +387,7 @@ describe("undo, redo and named versions need a confirmed generation", () => {
     expect((await read("prod-hybrid")).body.history.labels).toEqual([{ name: "v1-sent", revision: 9 }]);
   });
 
-  it("keeps the auto- label prefix for automatic production (#280)", async () => {
+  it("keeps the auto- label prefix for the versions Claude makes (#280)", async () => {
     const res = await human("labels", { ...hx, body: { name: "auto-script-1" } });
     expect([res.status, res.body.error.code]).toEqual([400, "reserved_label"]);
     expect((await read("prod-hybrid")).body.history.labels).toEqual([]);
@@ -560,6 +436,18 @@ describe("agent runs across a server restart", () => {
     const after = (await read()).body;
     expect(after.production.name).toBe(footageProduction().name);
     expect(after.run).toBeNull();
+  });
+
+  it("lets nobody take over a change of Claude's own that a stop cut off: a person keeps or discards it", async () => {
+    const runId = "dir-7943e335-281e-4b4b-b3b9-76638d2e2ea0";
+    const { ProductionStore } = await import("@/lib/video/production/store");
+    const begun = await new ProductionStore({ root: path.join(workdir, "data", "video") }).beginRun("prod-footage", { runId });
+    expect(begun.status).toBe("applied");
+    await restart();
+    const decide = async (decision: string) => human("decision", { params: { id: "prod-footage", runId }, body: { decision, expectedGeneration: await generation() } });
+    expect(await decide("resume")).toMatchObject({ status: 409, body: { error: { code: "directed_run" } } });
+    expect((await decide("discard")).status).toBe(200);
+    expect((await read()).body.run).toBeNull();
   });
 });
 

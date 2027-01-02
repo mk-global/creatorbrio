@@ -13,8 +13,8 @@ const ENERGIES: ReadonlyArray<{ value: VoiceEnergy | ""; label: string }> = [
 ];
 
 /**
- * The brand's narration voice (#366): the voice automatic production narrates
- * the brand's videos with, through ElevenLabs or the local engine (#349). The
+ * The brand's narration voice (#366): the voice the brand's videos are
+ * narrated with, through ElevenLabs or the local engine (#349). The
  * voice ID is typed as the provider shows it; nothing here calls the provider
  * or the local speech server, so no key reaches the browser. A video
  * takes the voice when it is made, or when it is first narrated if it had

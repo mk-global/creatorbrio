@@ -6,13 +6,13 @@
  */
 import { describe, expect, it, vi } from "vitest";
 
-import { DEFAULT_NARRATION_MODELS, deliverySent, narrationAdapterVersion, narrationCapabilities, NARRATION_ENGINE_VERSIONS, requestChanges, voiceSnapshot } from "@/lib/video/narration/config";
+import { DEFAULT_NARRATION_MODELS, deliverySent, narrationAdapterVersion, NARRATION_ENGINE_VERSIONS, voiceSnapshot } from "@/lib/video/narration/config";
 import { cuedText, DIALOGUE_CONTEXT_CHARS, DIALOGUE_MAX_CHARS, timingsWithoutCues, TONE_CUES, tonesOf } from "@/lib/video/narration/dialogue";
 import { ElevenLabsEngine, seedFor } from "@/lib/video/narration/elevenlabs";
 import type { NarrationRequest } from "@/lib/video/narration/types";
 import { writeWav } from "@/lib/video/narration/wav";
 import { spokenText } from "@/lib/video/narration/words";
-import { earlierNarrateInputs, expectedCharacters, narrateInputs } from "@/lib/video/autopilot/narration";
+import { expectedCharacters, narrateInputs } from "@/lib/video/narration/takes";
 import { NARRATION_TONES } from "@/types/production";
 
 const TEXT = "Nobody lies for nothing. Except, maybe, a friend.";
@@ -159,8 +159,6 @@ describe("what a voice's model decides", () => {
     expect(DEFAULT_NARRATION_MODELS.elevenlabs).toBe("eleven_multilingual_v2");
     for (const model of ["eleven_multilingual_v2", "eleven_v3", null, undefined]) expect(narrationAdapterVersion("elevenlabs", model)).toBe(NARRATION_ENGINE_VERSIONS.elevenlabs);
     expect(narrationAdapterVersion("elevenlabs", "eleven_v4")).not.toBe(NARRATION_ENGINE_VERSIONS.elevenlabs);
-    expect(narrationCapabilities("elevenlabs", "eleven_v4").tone).toBe(true);
-    expect(narrationCapabilities("elevenlabs", null).tone).toBe(false);
   });
 
   it("buys again for a tone, energy, voice or model that changes what v4 is sent, and never for a rate it has no setting for", () => {
@@ -171,18 +169,12 @@ describe("what a voice's model decides", () => {
     for (const changed of [inputs({}, { rate: 1, tones: TONES }), inputs({}, { rate: 1, energy: "calm" }), inputs({ voiceId: "voice-xyz" }, { rate: 1 }), inputs({ model: "eleven_multilingual_v2" }, { rate: 1 })]) expect(changed).not.toBe(base);
     // Another model is never sent a tone, so one buys nothing there.
     expect(deliverySent("elevenlabs", { rate: 1, tones: TONES }, "eleven_multilingual_v2")).toEqual(deliverySent("elevenlabs", { rate: 1 }, "eleven_multilingual_v2"));
-    expect(requestChanges("elevenlabs", "eleven_v4")).toBe("the scene's lines, its tone or energy, or the voice");
   });
 
-  it("recognises the take a v4 voice was bought before #510, exactly as it was named then, and one with a tone under the words its cue had before #601", () => {
-    expect(earlierNarrateInputs("elevenlabs", voice, { rate: 1.1, energy: "calm", pronunciations: { a: "b" } }, TEXT)).toMatchObject({ engineVersion: "1", model: "eleven_v4", voiceId: "voice-abc", direction: { speed: 1.1, stability: 0.7, pronunciations: { a: "b" } }, text: TEXT });
-    const now = narrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT);
-    expect(now).toMatchObject({ direction: { stability: 0.5, tones: TONES, cues: 2 } });
-    expect(earlierNarrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT)).toEqual({ ...now, direction: { stability: 0.5, tones: TONES } });
+  it("names a take with a tone by the words of its cues too, and one without as it was", () => {
+    expect(narrateInputs("elevenlabs", voice, { rate: 1, tones: TONES }, TEXT)).toMatchObject({ direction: { stability: 0.5, tones: TONES, cues: 2 } });
     // A take without a tone is asked for as it was, so it is named as it was.
     expect(narrateInputs("elevenlabs", voice, { rate: 1 }, TEXT).direction).toEqual({ stability: 0.5 });
-    expect(earlierNarrateInputs("elevenlabs", { ...voice, model: "eleven_multilingual_v2" }, { rate: 1 }, TEXT)).toBeNull();
-    expect(earlierNarrateInputs("local", voice, { rate: 1 }, TEXT)).toBeNull();
   });
 
   it("reserves the cues' characters too, since they may be charged", () => {

@@ -29,7 +29,7 @@ import {
   sourceLimits,
   trimRange,
 } from "@/lib/video/studio/edits";
-import type { AudioClip, Clip, GraphicsClip, Production, StillClip, Track, VideoClip } from "@/types/production";
+import type { AudioClip, Clip, GraphicsClip, Production, StillClip, VideoClip } from "@/types/production";
 
 const prov = { by: "user", changeSetId: "cs-0" } as const;
 const MEDIA_V = "a".repeat(64);
@@ -324,21 +324,6 @@ describe("delete and reorder", () => {
     expect(planRemove(p, "missing")).toBeNull();
   });
 
-  it("takes the scenes a deleted piece of the plan's music was under out of its music, so it does not come back (#559)", () => {
-    const music = { mediaId: MEDIA_A, level: "quiet" as const, scenes: null as string[] | null };
-    const p = production({ footage: [{ ...video("a", 0, 30), sceneId: "s1" }, { ...video("b", 30, 30), sceneId: "s2" }], music: [{ ...audio("music-1", 0, 30), provenance: { by: "system", changeSetId: "cs-0" } }, { ...audio("music-2", 30, 30), provenance: { by: "system", changeSetId: "cs-0" } }] });
-    const planned = (scenes: string[] | null): Production => ({ ...p, storyboard: { structure: { hook: "h", music: { ...music, scenes } }, scenes: [{ id: "s1" }, { id: "s2" }] } as unknown as Production["storyboard"] });
-    const left = (q: Production) => planRemove(q, "music-1")!.ops.at(-1);
-    expect(left(planned(null))).toEqual({ op: "setStoryStructure", structure: { hook: "h", music: { ...music, scenes: ["s2"] } } });
-    expect(left(planned(["s1"]))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
-    // One they trimmed or moved first goes the same way, with every scene it had been laid under when it was the only one.
-    const only = (clip: Clip) => ({ ...planned(null), timeline: { ...p.timeline, tracks: p.timeline.tracks.map((t) => (t.id === STUDIO_TRACKS.music ? { ...t, clips: [clip] } : t)) } }) as Production;
-    expect(left(only(audio("music-1", 5, 10)))).toEqual({ op: "setStoryStructure", structure: { hook: "h" } });
-    // A sound of their own beside it is no part of the plan's music.
-    const own = audio("mine", 0, 10);
-    expect(planRemove(only({ ...own, source: { ...own.source, mediaId: "f".repeat(64) } } as Clip), "mine")!.ops).toHaveLength(1);
-  });
-
   it("swaps a clip with its later neighbour, keeping the pair's span and the gap", () => {
     const p = production({ footage: [video("a", 10, 30), video("b", 50, 20), video("c", 70, 10)] });
     const edit = planReorder(p, "a", "later")!;
@@ -360,32 +345,6 @@ describe("delete and reorder", () => {
       { op: "moveClip", clipId: "b", start: 0 },
       { op: "moveClip", clipId: "a", start: 20 },
     ]);
-  });
-
-  it("carries two scenes' automatic captions along when their takes swap, and nothing else (#366)", () => {
-    const take = (id: string, start: number, duration: number, sceneId: string): AudioClip => ({ ...audio(id, start, duration), sceneId });
-    const caption = (id: string, start: number, duration: number, sceneId: string, by: "system" | "user" = "system"): GraphicsClip => ({ ...captions(id, start, duration, [{ start: 0, end: duration, text: id }]), sceneId, provenance: { by, changeSetId: "cs-0" } });
-    // Only what the rule reads: a script, and the scenes the clips belong to.
-    const scripted = (p: Production): Production => ({ ...p, script: {} as never, storyboard: { scenes: [{ id: "s1" }, { id: "s2" }] } as never });
-    // Only the narration lane holds takes; automatic production adds it when it first places one.
-    const narrated = (p: Production, takes: Clip[]): Production => ({ ...p, timeline: { ...p.timeline, tracks: [...p.timeline.tracks, { id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", muted: false, clips: takes } as Track] } });
-    const takes = () => [take("t1", 0, 124, "s1"), take("t2", 136, 247, "s2")];
-    const p = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }), takes()));
-    expect(planReorder(p, "t2", "earlier")!.ops).toEqual([
-      { op: "moveClip", clipId: "t2", start: 0 },
-      { op: "moveClip", clipId: "t1", start: 259 },
-      { op: "moveClip", clipId: "c2", start: 0 },
-      { op: "moveClip", clipId: "c1", start: 259 },
-    ]);
-    // A caption the person wrote, a scene with no caption, a picture clip or another audio lane's clips swapping: only the two clips move.
-    const own = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2", "user")] }), takes()));
-    expect(planReorder(own, "t2", "earlier")!.ops).toHaveLength(2);
-    const none = scripted(narrated(production({ captions: [caption("c1", 0, 136, "s1")] }), takes()));
-    expect(planReorder(none, "t2", "earlier")!.ops).toHaveLength(2);
-    const music = scripted(production({ music: takes(), captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
-    expect(planReorder(music, "t2", "earlier")!.ops).toHaveLength(2);
-    const pictures = scripted(production({ footage: [{ ...video("v1", 0, 136), sceneId: "s1" }, { ...video("v2", 136, 259), sceneId: "s2" }], captions: [caption("c1", 0, 136, "s1"), caption("c2", 136, 259, "s2")] }));
-    expect(planReorder(pictures, "v2", "earlier")!.ops).toHaveLength(2);
   });
 
   it("has nothing to swap with at either end of the lane", () => {

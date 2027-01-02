@@ -8,9 +8,6 @@
  */
 import type { CoverPlacement, RenderPlan } from "./plan";
 import type { ExportProfile } from "./profile";
-
-/** Named in the fingerprint of a draft, so a change here makes a new one. */
-export const DRAFT_VERSION = 1;
 /** Every canvas an export has divides by this into whole, even sides: 640x360 for a wide video. */
 const SMALLER = 3;
 

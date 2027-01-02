@@ -31,7 +31,6 @@ A media is told apart by what the registry and the production record, in this or
 | Original graphics | CreatorBrio's brand background generator made it |
 | Unknown | Any other generated media |
 | Film | It is in a source library collection |
-| Film | Automatic production named it as footage it took (`Quoted footage N`, `Source footage N`) |
 | Film | A script line quotes it, in a `hybrid` production; in a `footage` production those lines are the person's own recording |
 | Narration | The production uses it with the role `narration` |
 | Own or licensed | Its importer answers for it (`person-supplied`) |

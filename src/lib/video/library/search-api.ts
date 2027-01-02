@@ -6,7 +6,7 @@
  * id, its time range, the matched words, the sentences around them and the
  * scene they start in; never a path. The query is never logged.
  */
-import { readCollectionLibrary } from "@/lib/video/autopilot/controller";
+import { readCollectionLibrary } from "./read-collection";
 import { authorize, run } from "@/lib/video/production/api/handlers";
 import { errorResponse, HttpFailure, okResponse } from "@/lib/video/production/api/http";
 import type { WordSpan } from "@/types/source-library";

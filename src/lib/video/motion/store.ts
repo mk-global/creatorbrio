@@ -116,7 +116,7 @@ export async function listGraphics(): Promise<{ graphics: GraphicSummary[]; unre
   return { graphics: graphics.map(summaryOf).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.name.localeCompare(b.name)), unreadable };
 }
 
-/** The whole library, for automatic production to choose from (#531). */
+/** The whole library, for Claude to choose from (#531). */
 export const libraryGraphics = async (): Promise<LibraryGraphic[]> => (await readAll()).graphics;
 
 export function summaryOf(g: LibraryGraphic): GraphicSummary {

@@ -13,7 +13,7 @@ import { AlreadyThere } from "@/lib/claude-session/store";
 import { SESSION_MODEL } from "@/lib/claude-session/stretch";
 import { newSession } from "@/lib/claude-session/types";
 import { WEB_SEARCH_TOOL } from "@/lib/structured-claude";
-import { MAX_BUDGET_USD } from "@/lib/video/autopilot/budget-limits";
+import { MAX_BUDGET_USD } from "./limits";
 import { answerTo, unrecorded } from "./checks";
 import { videoInWords } from "./describe";
 import { Desk, type DirectorDeps } from "./desk";

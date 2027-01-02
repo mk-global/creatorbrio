@@ -8,7 +8,7 @@ import { getBrandById } from "@/lib/brand";
 import { brandDisplayName } from "@/lib/brand-display";
 import { clock, isRecord, ToolRefusal, type Fields } from "@/lib/claude-session/read";
 import { ANSWER_CHARS, inputOf, said, text, wordList, words, type Answer, type Tool } from "@/lib/claude-session/tool";
-import { readCollectionLibrary } from "@/lib/video/autopilot/controller";
+import { readCollectionLibrary } from "@/lib/video/library/read-collection";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { entriesOf } from "./history";
 import { workspaceIndex, type Found } from "./index-of";

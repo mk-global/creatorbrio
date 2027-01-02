@@ -3,14 +3,14 @@
  * to have made, transitions, effects and learned techniques, and pages of the
  * web read as sources.
  */
-import { creativeLibraryOf } from "@/lib/video/assistant/looks";
+import { creativeLibraryOf } from "@/lib/video/picture/creative-library";
 import { listTechniques } from "@/lib/video/motion/technique-store";
 import { looksInWords, shortlist } from "@/lib/video/picture/catalogue";
 import { contactSheet } from "@/lib/video/motion/document";
 import { makeGraphic, MotionFailure, momentsOf, warningsOf } from "@/lib/video/motion/assistant";
 import { createGraphic, getGraphic, InvalidGraphic, libraryGraphics } from "@/lib/video/motion/store";
 import { shortlisted } from "@/lib/video/shortlist";
-import { shortestSeconds } from "@/lib/video/autopilot/graphics-layout";
+import { shortestSeconds } from "@/lib/video/motion/readable";
 import type { FieldInput, MotionInput } from "@/lib/video/motion/types";
 import { untrustedPageContent } from "@/lib/source-text";
 import { Reading, ToolRefusal, type Fields } from "@/lib/claude-session/read";

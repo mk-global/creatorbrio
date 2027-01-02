@@ -16,7 +16,6 @@ import type {
   AssetSlot,
   AudioPlan,
   Claim,
-  ClaimVerification,
   Clip,
   Keyframe,
   LayerPlan,
@@ -24,11 +23,9 @@ import type {
   MediaRef,
   NarrationDirection,
   ProductionStage,
-  Realization,
   ResearchSource,
   ReviewTarget,
   Scene,
-  SceneCut,
   SceneStatus,
   ScriptLine,
   ScriptChapter,
@@ -47,13 +44,8 @@ import type { BriefItem, BriefValue } from "@/types/creative-brief";
 import type { AdmissionIssue } from "../primitives";
 import type { ScopeTarget } from "./targets";
 
-/**
- * Who made a change. `system` is production-service (#281), the in-process
- * actor of automatic production: narrower than a person, bound like an agent
- * to its open run and the protected-scene guard, and limited to the
- * operations listed in `engine.ts`.
- */
-export type Actor = "user" | "agent" | "system";
+/** Who made a change: the person, or an agent inside its open run. */
+export type Actor = "user" | "agent";
 
 /** Brief fields an operation may change; `null` clears an optional value. */
 export interface BriefPatch {
@@ -77,31 +69,15 @@ export interface ScenePatch {
   purpose?: Scene["purpose"];
   scriptLineIds?: string[];
   durationTargetMs?: { min: number; max: number };
-  visual?: { mode: Scene["visual"]["mode"]; description: string; layers: LayerPlan[]; camera?: Scene["visual"]["camera"]; framing?: Scene["visual"]["framing"]; pictures?: Scene["visual"]["pictures"] };
+  visual?: { mode: Scene["visual"]["mode"]; description: string; layers: LayerPlan[]; camera?: Scene["visual"]["camera"]; framing?: Scene["visual"]["framing"] };
   audio?: AudioPlan;
   captions?: Scene["captions"];
   transitionIn?: TransitionRef | null;
-  /** The whole of the scene's cut (#554); null takes it away. */
-  cut?: SceneCut | null;
   slots?: AssetSlot[];
 }
 
-/**
- * What production-service states when it advances a stage or scene (#281):
- * the policy that allowed it and the fingerprints of the evidence it relied
- * on. The engine adds the run and the time. Only the `system` actor may send
- * it, and must, on `setStage` and `setSceneStatus`.
- */
-export interface AdvanceRequest {
-  policy: string;
-  evidence: string[];
-}
-
-/** A new scene: provenance, status, approvals, comments and realisation are set by the engine. */
-export type NewScene = Omit<Scene, "provenance" | "status" | "approvals" | "comments" | "realization">;
-
-/** A claim as an operation states it: its verification is the engine's to keep or clear, and only `setClaimVerification` records one (#342). */
-export type NewClaim = Omit<Claim, "verification">;
+/** A new scene: provenance, status, approvals and comments are set by the engine. */
+export type NewScene = Omit<Scene, "provenance" | "status" | "approvals" | "comments">;
 
 /** A new clip: provenance is set by the engine. */
 export type NewClip = Clip extends infer C ? (C extends Clip ? Omit<C, "provenance"> : never) : never;
@@ -109,7 +85,7 @@ export type NewClip = Clip extends infer C ? (C extends Clip ? Omit<C, "provenan
 export type ProductionOp =
   // production and brief
   | { op: "renameProduction"; name: string }
-  | { op: "setStage"; stage: ProductionStage; advance?: AdvanceRequest }
+  | { op: "setStage"; stage: ProductionStage }
   | { op: "updateBrief"; patch: BriefPatch }
   | { op: "addMedia"; media: MediaRef }
   | { op: "relabelMedia"; mediaId: string; label: string }
@@ -117,9 +93,7 @@ export type ProductionOp =
   | { op: "setVoice"; voice: VoiceSettings | null }
   // research
   | { op: "addSource"; source: ResearchSource }
-  | { op: "upsertClaim"; claim: NewClaim }
-  /** Service-only (#342): records, or clears, the verifier's assessment of one claim's current content. */
-  | { op: "setClaimVerification"; claimId: string; verification: ClaimVerification | null }
+  | { op: "upsertClaim"; claim: Claim }
   // script
   | { op: "initScript"; origin: "written" | "generated" | "transcribed" }
   | { op: "setHookOptions"; options: HookOption[] }
@@ -144,8 +118,7 @@ export type ProductionOp =
   | { op: "editScene"; sceneId: string; patch: ScenePatch }
   | { op: "removeScene"; sceneId: string }
   | { op: "reorderScenes"; sceneIds: string[] }
-  | { op: "setSceneStatus"; sceneId: string; status: SceneStatus; advance?: AdvanceRequest }
-  | { op: "setSceneRealization"; sceneId: string; realization: { clipIds: Realization["clipIds"]; take?: Realization["take"] } | null }
+  | { op: "setSceneStatus"; sceneId: string; status: SceneStatus }
   | { op: "selectSlotAsset"; sceneId: string; slotId: string; assetId: string | null }
   | { op: "setStoryStructure"; structure: StoryStructure | null }
   // timeline
@@ -162,13 +135,8 @@ export type ProductionOp =
   | { op: "setGraphicParams"; clipId: string; params: JsonValue }
   | { op: "setClipScene"; clipId: string; sceneId: string | null }
   /**
-   * Person-only (#357): makes a captions clip the person's with the words it holds, which writes no words. A caption
-   * automatic production made shows the script's lines; once it is the person's it shows its own words.
-   */
-  | { op: "keepCaptionWords"; clipId: string }
-  /**
    * The video's whole list of transitions and effects (#615). Who made each is the engine's to say: one that is new or
-   * different is whoever's the change set is, and automatic production cannot change or take away a person's.
+   * different is whoever's the change set is.
    */
   | { op: "setPictureEdits"; edits: PictureEdit[] }
   | { op: "addMarker"; marker: Omit<Marker, "by"> }
@@ -180,12 +148,7 @@ export type ProductionOp =
 export type OpName = ProductionOp["op"];
 
 export interface ChangeSet {
-  /**
-   * Caller-chosen id, recorded as the provenance of everything this change set creates or edits,
-   * except that a `system` move never takes a clip from the person or agent who made it, and a
-   * captions clip automatic production made keeps its `system` stamp through a change that writes
-   * no words (`keepAutomaticCaptions`).
-   */
+  /** Caller-chosen id, recorded as the provenance of everything this change set creates or edits, but for a person's clip an agent only moved. */
   id: string;
   /** The revision the change was made against; any other current revision is a conflict. */
   baseRevision: number;

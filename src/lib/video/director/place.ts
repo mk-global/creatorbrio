@@ -38,7 +38,7 @@ export function tracksFor(doc: Production, needed: ReadonlySet<string>): Product
     else if (id === T.sounds) add({ ...sound, role: "sfx" }, tracks.length);
     else if (id === T.room || id === T.beside) add({ ...sound, role: "ambience" }, after(T.narration));
     else if (id === T.labels) add(drawn, after(T.titles));
-    else add(drawn, id === T.motion && tracks.includes(T.fade) ? tracks.indexOf(T.fade) : tracks.length);
+    else add(drawn, tracks.length);
   }
   return ops;
 }

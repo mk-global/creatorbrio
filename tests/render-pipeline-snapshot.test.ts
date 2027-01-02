@@ -176,17 +176,15 @@ describe("the render pipeline's snapshot (#374)", () => {
     expect(plan).toEqual(planOf(renderable(-16)));
   });
 
-  it.each([
-    ["the current schema", () => renderable()],
-    ["schema 3, which the registered migrations only renumber (#342)", () => ({ ...renderable(), schemaVersion: 3 }) as unknown as Production],
-  ])("compiles a snapshot of %s to the plan it compiled to before", async (_, snapshot) => {
-    expect(await run(snapshot())).toMatchObject({ message: "the test stops the render before FFmpeg" });
-    expect(seen.plans).toEqual([planOf(snapshot())]);
+  it("compiles a snapshot of the current schema to the plan of its document", async () => {
+    expect(await run(renderable())).toMatchObject({ message: "the test stops the render before FFmpeg" });
+    expect(seen.plans).toEqual([planOf(renderable())]);
   });
 
   it.each([
     ["is newer than this CreatorBrio", () => ({ ...renderable(), schemaVersion: CURRENT + 1 }) as unknown as Production, /newer CreatorBrio/],
     ["is not an admissible production", () => ({ ...renderable(), timeline: { ...renderable().timeline, tracks: "none" } }) as unknown as Production, /not an admissible production \(/],
+    ["is of a schema nothing reads any more (#624)", () => ({ ...renderable(), schemaVersion: 3 }) as unknown as Production, /not an admissible production \(/],
     ["is of an older schema whose migration does not yield an admissible production", () => ({ ...renderable(), schemaVersion: OLDER }) as unknown as Production, /not an admissible production \(/],
   ])("fails a snapshot that %s as snapshot_invalid without compiling it", async (_, snapshot, message) => {
     seen.migrations = RESHAPING;

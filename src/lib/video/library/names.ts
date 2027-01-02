@@ -1,13 +1,3 @@
-/**
- * How the library folds character names (#440): case and accents.
- * `searchCharacter` compares a searched name with a scene's characters by
- * `foldName`, and the scene summaries' answer check (`scenesFromAnswer`) folds
- * a name and the dialogue by the same function before it decides whether the
- * dialogue holds the name. Only the folding is shared: the rule for keeping a
- * name is applied once, when an answer is written, never when stored scenes
- * are read.
- */
-
 /** Case and accents folded, for character names. */
 export const foldName = (name: string): string =>
   name

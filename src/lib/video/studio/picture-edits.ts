@@ -1,8 +1,8 @@
 /**
  * Transitions and effects changed by hand in the editor (#615): what lies on
  * the selected shot, and each change as one edit of the whole list, which is
- * undone in one step. The rules of what may lie where are those the assistant
- * keeps (`picture/lay.ts`).
+ * undone in one step. The rules of what may lie where are those Claude
+ * is held to (`picture/lay.ts`).
  */
 import type { Clip, Production } from "@/types/production";
 import type { EffectEdit, EffectOver, PictureEdit, TransitionEdit } from "@/types/picture";

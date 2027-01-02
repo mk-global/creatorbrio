@@ -438,6 +438,6 @@ describe("the folder's status line", () => {
 
 describe("starting a video from footage that is away", () => {
   it("is said as the drive, not as a transcript that is missing", () => {
-    expect(startErrorMessage({ code: "source_unavailable", message: "x", details: {} }, 1)).toMatch(/Connect the drive/);
+    expect(startErrorMessage({ code: "source_unavailable", message: "x", details: {} })).toMatch(/Connect the drive/);
   });
 });

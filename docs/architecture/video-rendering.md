@@ -23,7 +23,7 @@ It is the single renderer of ADR decision 3: the Studio preview follows the same
 
 `compile()` (`compile.ts`) is a pure function from a production, the registered media and a profile to a `RenderPlan` (`plan.ts`) or a list of issues.
 The plan is the one description of picture, sound and graphics that export and preview both follow.
-An input whose sound is not its file's first track names the track (`audioTrack`, [which sound track is used](video-media-registry.md#which-sound-track-is-used), #544), so automatic production makes an export again that was mixed from another track.
+An input whose sound is not its file's first track names the track (`audioTrack`, [which sound track is used](video-media-registry.md#which-sound-track-is-used), #544).
 Timeline positions are integer frames at the canvas frame rate, source positions integer microseconds, and sizes integer pixels.
 
 **Issues.** Each issue has a code, a JSON pointer into the stored document such as `/timeline/tracks/2/clips/0/capability/params/cues/1/text`, a message and, where it applies, the clip id.
@@ -45,51 +45,17 @@ Timeline positions are integer frames at the canvas frame rate, source positions
 **Not drawn yet, and refused rather than ignored:** a clip's own `transitionIn`, clips on overlay tracks, non-empty `framing` of a moving clip, `speed` other than 1, `behind-subject` graphics, non-empty `effects` and audio `processing`.
 An empty `framing` or `effects`, `speed: 1` and `processing: {}` are accepted.
 A still's `framing` is drawn ([Held frames and still motion](#held-frames-and-still-motion)), and refused with the same code when a crop leaves the picture by more than half a source pixel or is closer than 8 times (`MAX_FRAMING_ZOOM`).
-`renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId`, for a captions clip `provenance`, and for an audio clip whether its media is a narration take, do only as the next paragraph says.
+`renderCacheKey`, `markers` and `Timeline.captions.presetId` do not affect the output, and `sceneId` does only as the next paragraph says.
 
-**Narration (#345, #348).**
-`src/lib/video/production/narration.ts` holds the rule, built on `lineNarratable` in `src/lib/video/production/claims.ts`: a line may be narrated when every claim it cites has a current verdict of `supported`, or is the person's own assertion.
-A captions clip that automatic production made (it belongs to a scene, is stamped `system`, and the production has a script; `isAutomaticCaption` in `src/lib/video/production/caption-source.ts`) is automatic.
-
-*A narrated scene (#348).*
-An audio clip whose media the registry records as made by automatic production's narration (`creatorbrio.narration`) is a take, and the compiler is given its word timings, kept beside the production (`transcripts/<mediaId>.json`, read by `takeWordsOf` in `src/lib/video/narration/transcripts.ts` for every compile).
-A take is heard only when it is in a scene and says nothing but whole lines of that scene that may be narrated now, in order (`takeSaysOnly`); otherwise it is left out of the mix, so a held, deleted or rewritten line is never heard, in any run state.
+**Narration (#348).**
+An audio clip whose media the registry records as made by CreatorBrio's narration (`creatorbrio.narration`) is a take, and the compiler is given its word timings, kept beside the production (`transcripts/<mediaId>.json`, read by `takeWordsOf` in `src/lib/video/narration/transcripts.ts` for every compile).
+A take is heard only when it is in a scene and says nothing but whole lines of that scene, in order (`takeSaysOnly` in `src/lib/video/production/narration.ts`), however a person split its clip; otherwise it is left out of the mix, so nobody hears words the script no longer says.
 Each take left out is named, with why, in the compile result's `notices` (`narration_not_heard`, with its clip), never a compile issue, and the Studio shows them under the picture.
-In a scene with a take heard, its automatic captions clips show the words the takes play, at the frames they are said (`remadeFrom`).
-A clip whose words are a run of those words is compiled as stored when its cues are not what realization writes for its window (a person re-timed it, or trimmed or split it inside a cue), or while no take of the scene was moved by a person (said from elsewhere than the scene's other clips begin; a fade, trim or split is no move, and a removal with ripple that shifts a take is one, since the engine stamps each clip a ripple moves as a move does, #366), so a caption clip moved alone carries its words.
-In a scene cut the new way (#554, `directsCut`), captions end with what says them, and the scene's realization records where each piece of its take was laid (`realization.take`): a piece is moved when it is said from elsewhere than it was laid, and what realization writes is worked out from those whole pieces, however their clips are trimmed or split since.
-An automatic caption of a scene made into a moment of film shows nothing until that scene plays its moment and holds no narration.
-Otherwise it is made again by `wordCues` from its own words where the takes say them now, never dropping a word heard while it covers its scene nor showing one the person removed: one said outside its window is shown from its first frame or to its last.
-A clip a person split, or trimmed from the left, exactly where a cue began holds what realization writes for its window with the take laid so that its first word is said at its start, so it follows a moved take and the word at the cut stays shown (#366).
-When the take says that clip's words more than once, each place they are said is tried, and the words shown are where the take now plays the place its cues were made from, however far the take moved (#366).
-Only when that place is no longer played whole are they the words said nearest the clip's start.
-A clip whose words are not such a run is made again from the words said inside its window.
-Every word is shown whole and exactly as said, so a clip whose words cannot all be shown within the captions limits shows nothing; realization makes the same cues with the same function, and captions clips a person or an agent wrote keep the rule below.
 
-*A scene with no take heard* (the silent version, a scene automatic production does not narrate, or one whose take is left out) keeps #345's script rule: an automatic caption shows what its scene's script lines that may be narrated say now, and nothing when none may be.
-The stamp survives any change that writes no words: a move, a trim, a split or a re-timing leaves it, and a change to a word does not (`keepAutomaticCaptions` in `src/lib/video/production/changes/caption-ownership.ts`).
-The compiler decides from the clip's words, one clip at a time:
-- Cues that already say the script's words, in any timing, are compiled as stored, so a person's re-timing stays and the plan, the overlay and the sidecars of a production nothing changed are exactly what they were.
-- In a scene exactly as its realization made it, any other clip is made again from the script as automatic production does when it realizes a scene (`cuesOfText`), keeping the clip's preset, position and accent and taking its timing from the clip's own length, so the picture, the overlay, `captions.srt` and `captions.vtt` agree, and a line rewritten, deleted, held or released is shown as the script says without a pass.
-- In a scene edited by hand (a clip of it trimmed, split, nudged, re-timed or changed since the pass made them, or one never realized), an automatic caption keeps its words while they are still a run of consecutive words of the script's, so no held, deleted or rewritten word is shown by it, except in a quotation laid by the rules of #600, whose film still says a line taken out since ([video-autopilot.md](video-autopilot.md)).
-  When they are not, because a line it shows changed or is held, or because a line released or added between two lines it shows breaks the run, it is made again from the scene's current lines if it is the scene's only captions clip (which can bring back words a trim cut away), and shows nothing if the scene has several captions clips.
-  So a released or added line that falls between lines the caption shows appears at once in a scene with one captions clip, while one before or after them (still a run) appears only after the person undoes the edit or edits the caption in the Inspector, since automatic production never realizes a hand-edited scene again.
-- Cues that cannot be written again show nothing, never the stored words, and made-again cues equal to the stored ones leave the clip as stored.
+**Captions** show the words their clip holds, whoever wrote them.
+Nothing is made again or hidden when a preview or an export is compiled: Claude makes the captions of a line again when it gives the line other words ([video-director.md](video-director.md)).
 
-Any other captions clip (words a person or an agent wrote or edited) shows what it holds, except that while its scene has a held line it shows what the scene's lines that may be narrated say, as above, when it is the scene's only captions clip, and nothing when the scene has several; it shows its own words again once no line of the scene is held.
-A scene realized with every line held has no captions clip, so a line released there appears once the scene is realized again, unless the person decided or edited the scene, which automatic production never realizes again; nothing leaks in the meantime, there is only no caption.
-In a decided or hand-edited scene a released line has no caption until the person reopens the scene or adds one.
-The production is not changed.
-The snapshot a render queued is compiled again when the render runs, with the same rule.
-Because this changed the plan compiled from some productions, `COMPILER_VERSION` became 2; it is 3 since stills can hold a video's frame and move (#513), 4 since graphics from the plan can be withheld (#531), 5 since a caption is hidden while a graphic says its words (#595), 6 since a video has transitions and effects (#615), and 7 since a transition ends where the next shot of its track begins (#627).
-It is only recorded in the manifest: a new version makes no finished video again.
-
-**Graphics from the plan (#531).**
-A motion graphic automatic production chose has an entry in the plan (`storyboard.structure.graphics`) and a clip marked `plannedAt`.
-Its words were checked against the lines it is about and the claims they cite, and the entry keeps a digest of those (`graphicBasis` in `src/lib/video/production/planned-graphics.ts`).
-Preview, render and export draw it only while `graphicShown` allows it: its lines are still a run of one scene, each may be narrated now, and either the digest still matches or a person gave the graphic other words.
-A change of its look, pace or place alone is not other words, nor is taking the library's newer version of its design (`sameWords`).
-A graphic left out is named, with why, in the compile result's `notices` (`graphic_withheld`, with its clip), and never stops the export.
+`COMPILER_VERSION` is raised whenever the plan compiled from the same production would change, and is only recorded in the manifest: a new version makes no finished video again.
 
 **Visibility.**
 - The output lasts until the end of the last clip on any track, hidden and muted tracks included.
@@ -130,12 +96,6 @@ The export keeps the picture at up to twice the canvas's scale when the source h
 - A video clip's own sound can only be silenced today by gain keyframes at -96 dB; a proper mute is tracked in [#146](https://github.com/mk-global/creatorbrio/issues/146).
 
 **Captions.** Caption cues are clipped to their clip, sorted, and written as `captions.srt` and `captions.vtt` (`sidecars.ts`) as well as drawn.
-In the picture, an automatic caption is hidden while a graphic over the whole picture stands that writes the same words, so they are not on screen twice (#595, `captionsGiveWay`).
-What counts is what the graphic says in its largest letters, unless that is only a figure, and words said over two captions hide both.
-Before and after the graphic the caption is there, unless it would stand for less than 0.6 seconds.
-The plan names the frames (`hidden` on the graphic's placement) and the overlay document hides them, so the caption's words keep their times, and preview and export show the same.
-The subtitle files keep every cue whole.
-A caption a person or an agent wrote stays, as does one beside a graphic over a part of the picture, such as a name, and one under a graphic that hides the film, which hides the caption too.
 WebVTT escapes `&`, `<` and `>`; SRT has no escapes, so a run of dashes before `>` is shortened so it cannot read as a timing line.
 
 ## Capabilities
@@ -147,9 +107,7 @@ A capability validates its parameters strictly and emits the CSS and markup of o
 |---|---|---|
 | `captions.timed@1.0.0` | `preset` (`kinetic` or `sentence`), `position` (`lower`, `center`, or `raised`, #602: a whole caption above `lower`, where the film's own printed words would be under it), `accent?` (`#rrggbb`), `wrap?` (`balanced`: its lines come out about equally long, so no word is left alone on one), `voice?` (`narrator` or `film`, #602: a `film` sentence is in the accent colour, and either says that its phrases follow speech), `cues`: up to 500, each `{ start, end, text }` in whole clip frames, sorted, not overlapping, text 1 to 120 characters, at most 1,500 words per clip | Kinetic pops each word in over about 0.2 s, or until the next word if that is sooner, growing from its left edge so it never covers the word before it, and highlights the newest; sentence fades each cue in. Text is sized per clip so the longest cue fits three lines |
 | `graphics.lower-third@1.0.0` | `title` (1 to 60), `subtitle?` (up to 80), `accent?` | Slides in over 10 frames and out over the last 8, bottom left, above the caption band |
-| `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim`, `look?` (#602) | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone; with a look it is in the brand's typefaces over a short bar of the accent |
-| `graphics.episode-label@1.0.0` | `text` (1 to 60 characters), `title?` (1 to 48) and `look?` (#602: `ground`, `text`, `accent` as `#rrggbb`, `heading`, `body` as ids of the bundled typefaces) | The season and episode the picture is from, small at the top left of the safe zone (#587); it fades in and out. With a look it stands on the brand's dark beside a bar of its accent, under the episode's title when it has one |
-| `graphics.fade@1.0.0` | `to` (`black`) | The whole canvas goes to black over the clip, above everything else (#554); the film's own sound goes with it, by its clip's fade |
+| `graphics.title-card@1.0.0` | `title` (1 to 80), `subtitle?` (up to 120), `align` (`center` or `top`), `scrim` | Fades and scales in over 12 frames and out over the last 8; the scrim is a dark card inside the safe zone |
 | `graphics.motion@1.0.0` | `design`, `values?`, `style?`, `speed?`, `place?`, `from?`: a whole motion graphic, read by `src/lib/video/motion/design.ts` | A graphic a person made by describing it, laid out for the canvas and stretched to the clip ([video-motion-graphics.md](video-motion-graphics.md)) |
 
 - Text is counted and drawn in code points after trimming its ends; the stored parameters keep what was sent. Control characters and line and paragraph separators are refused.
@@ -277,7 +235,7 @@ A render whose media belong to [source library collections](video-source-library
 
 ## Render jobs
 
-**Drafts.** Automatic production asks for a draft where a video is only going to be looked at ([Watching the draft](video-autopilot.md#watching-the-draft), #603).
+**Drafts.** Claude is given a draft where a video is only going to be looked at (#603).
 It is a render job like any other, with `draft: true` in its request and its record, so it is durable, cancelled and recovered in the same way.
 `draft.ts` draws the same plan a third as wide and as high and encodes it quickly; its cut, its timing, its captions and its sound are the video's.
 The overlay is laid out at the export's size and captured smaller, so its lines break where the video's do.

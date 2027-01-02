@@ -130,12 +130,11 @@ export async function sourcesOf(project: StoredProject): Promise<Sources> {
   return sources;
 }
 
-/** What a production's video says, line by line, with its question and its film's own lines. */
+/** What a production's video says, line by line, with its film's own lines. */
 export function wordsOf(production: Production): string {
   const objective = production.brief.objective;
-  const plan = production.storyboard?.structure?.plan;
   const lines = production.script?.sections.flatMap((s) => s.lines.map((l) => (l.speaker === "narrator" ? l.text : `"${l.text}"`))) ?? [];
-  return [`"${production.name}"`, objective && "value" in objective ? `Made to: ${String(objective.value)}` : "", plan ? `Its question: ${plan.question}` : "", lines.join("\n")].filter(Boolean).join("\n\n");
+  return [`"${production.name}"`, objective && "value" in objective ? `Made to: ${String(objective.value)}` : "", lines.join("\n")].filter(Boolean).join("\n\n");
 }
 
 /** The production's newest finished video, and behind each of its moments the footage it was cut from, while that can be reached. */

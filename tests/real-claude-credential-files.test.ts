@@ -123,10 +123,10 @@ describe("what the structured Claude calls are given to read (#347)", () => {
   it("is always a folder made for the call in the system's temporary folder, never the application's", async () => {
     // Every caller names its working folder with mkdtemp or createServerTempDir under the temporary folder; none passes the application's root.
     const root = here("../src/");
-    const callers = ["lib/visual-director.ts", "lib/research/synthesis.ts", "lib/research/web-search.ts", "lib/video/autopilot/runtime.ts"];
+    const callers = ["lib/visual-director.ts", "lib/research/synthesis.ts", "lib/research/web-search.ts", "lib/video/motion/assistant.ts", "lib/video/thumbnails/claude.ts", "lib/video/library/scene-run.ts"];
     for (const file of callers) {
       const source = readFileSync(path.join(root, file), "utf8");
-      expect(source, file).toMatch(/mkdtemp\(path\.join\((?:os\.)?tmpdir\(\)|createServerTempDir\(/);
+      expect(source, file).toMatch(/mkdtemp\(path\.join\((?:\/\*[^*]*\*\/ )?(?:os\.)?tmpdir\(\)|createServerTempDir\(/);
       expect(source, file).not.toMatch(/structuredClaudeArgs\(\s*(?:process\.cwd\(\)|repoDir|ROOT)/);
     }
   });

@@ -9,16 +9,13 @@
 
 import type {
   Clip,
-  JsonValue,
   MediaKind,
   MediaRole,
   Production,
   ProductionStage,
-  SceneStatus,
   Workflow,
 } from "@/types/production";
 import type { CapabilityCatalog } from "@/lib/video/capabilities/types";
-import type { MotionGraphic } from "@/lib/video/motion/types";
 import { at, type Issues } from "./primitives";
 import { durationMatchesSourceSpan, maxTimelineFrames } from "./time";
 
@@ -78,7 +75,6 @@ export const WORKFLOW_STAGES: Record<Workflow, readonly ProductionStage[]> = {
 
 const RECORDED = (w: Workflow) => w === "footage" || w === "hybrid";
 const SYNTHESISED = (w: Workflow) => w === "script" || w === "hybrid";
-const REALISED_STATUSES: readonly SceneStatus[] = ["realized", "final", "locked"];
 
 export function checkInvariants(issues: Issues, doc: Production, context: InvariantContext = {}): void {
   const media = checkMediaRefs(issues, doc, context);
@@ -102,7 +98,6 @@ export function checkInvariants(issues: Issues, doc: Production, context: Invari
   checkStoryboard(issues, doc, { lines, claims, media, comments, clips });
   checkTimeline(issues, doc, media, scenes, context);
   if (context.capabilities) checkCapabilities(issues, doc, context.capabilities);
-  checkPlannedGraphics(issues, doc, context.capabilities);
   checkReview(issues, doc, { lines, scenes, clips, media });
 
   doc.brief.assetRelationships.forEach((r, i) => {
@@ -328,19 +323,6 @@ function checkStoryboard(issues: Issues, doc: Production, refs: StoryboardRefs):
         issues.add(at(at(at(p, "approvals"), j), "revision"), "out_of_range", "approval cannot refer to a future revision");
       }
     });
-    if (scene.realization) {
-      const rp = at(p, "realization");
-      if (scene.realization.materializedAtRevision > doc.revision) {
-        issues.add(at(rp, "materializedAtRevision"), "out_of_range", "materialisation cannot refer to a future revision");
-      }
-      scene.realization.clipIds.forEach((c, j) => {
-        const clip = refs.clips.get(c);
-        if (!clip) issues.add(at(at(rp, "clipIds"), j), "dangling_reference", "refers to a clip the timeline does not hold");
-        else if (clip.sceneId !== scene.id) issues.add(at(at(rp, "clipIds"), j), "inconsistent", "an owned clip must carry this scene's id");
-      });
-    } else if (REALISED_STATUSES.includes(scene.status)) {
-      issues.add(at(p, "status"), "inconsistent", `a ${scene.status} scene must record its realisation`);
-    }
   });
 }
 
@@ -365,9 +347,6 @@ function checkTimeline(
       }
       if (clip.sceneId !== undefined && !scenes.has(clip.sceneId)) {
         issues.add(at(cp, "sceneId"), "dangling_reference", "refers to a scene the storyboard does not hold");
-      }
-      if (clip.kind === "graphics" && clip.plannedAt !== undefined && clip.sceneId === undefined) {
-        issues.add(at(cp, "plannedAt"), "inconsistent", "a graphic from the plan belongs to a scene");
       }
       if (k > 0) {
         const prev = order[k - 1].c;
@@ -458,29 +437,6 @@ function checkCapabilities(issues: Issues, doc: Production, catalog: CapabilityC
       const base = at(at(at(at("timeline.tracks", i), "clips"), j), "capability.params");
       for (const issue of parsed.issues) issues.add(paramsPath(base, issue.path), "invalid_value", issue.message);
     });
-  });
-}
-
-/** The capability a graphic in the plan is drawn with. */
-const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
-
-/** The plan's motion graphics (#531): each has its own id, and each is one that can be drawn, as chosen and as the person changed it. */
-function checkPlannedGraphics(issues: Issues, doc: Production, catalog: CapabilityCatalog | undefined): void {
-  const { fps, width, height } = doc.format;
-  const motion = catalog?.get(MOTION.id, MOTION.version);
-  const ids = new Set<string>();
-  doc.storyboard?.structure?.graphics?.forEach((entry, i) => {
-    const p = at("storyboard.structure.graphics", i);
-    if (ids.has(entry.id)) issues.add(at(p, "id"), "duplicate_id", "this graphic is planned more than once");
-    ids.add(entry.id);
-    if (!motion) return;
-    const drawn: Array<[string, MotionGraphic | undefined]> = [["graphic", entry.graphic], ["changed.graphic", entry.changed?.graphic]];
-    for (const [field, graphic] of drawn) {
-      if (!graphic) continue;
-      const durationFrames = Math.max(1, Math.round((graphic.design.duration / (graphic.speed ?? 1)) * fps) || 1);
-      const parsed = motion.parse(graphic as unknown as JsonValue, { durationFrames, fps, canvas: { width, height } });
-      if (!parsed.ok) for (const issue of parsed.issues) issues.add(paramsPath(at(p, field), issue.path), "invalid_value", issue.message);
-    }
   });
 }
 

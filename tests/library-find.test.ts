@@ -8,7 +8,6 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { ProductionService } from "@/lib/video/autopilot/service";
 import { forgetPlan } from "@/lib/claude-subscription";
 import { analyserKey, SHOTS, SUBTITLES } from "@/lib/video/library/analysers";
 import type { CallOutcome } from "@/lib/video/library/scene-run";
@@ -17,6 +16,7 @@ import { FIND_AT_ONCE, FIND_RESULTS_MAX, MomentFinder } from "@/lib/video/librar
 import { findablesOf, MomentIndex, terms } from "@/lib/video/library/understanding/moment-index";
 import { understandingIdentity } from "@/lib/video/library/understanding/store";
 import { MediaRegistry } from "@/lib/video/media/registry";
+import { mediaLabel } from "@/lib/video/studio/media-labels";
 import type { ApiContext } from "@/lib/video/production/api/handlers";
 import type { MediaUnderstanding, Said, VideoStory } from "@/types/understanding";
 import { restartApi } from "./helpers/api-contexts";
@@ -172,18 +172,6 @@ describe("finding", () => {
     }
   });
 
-  it("gives a step that chooses footage itself what was watched and can be shown, also after a search for printed words", async () => {
-    const f = finder(async (r) => (r.system.includes("prepare a search") ? ok({ notes: ["A title card."], words: ["studio"], printed: true }) : ok({ found: [] })));
-    const shown = async () => {
-      const { watched, index } = await f.holds([FILM, OTHER, FILM]);
-      expect(watched.map((u) => [u.mediaId, u.shots.length])).toEqual([[FILM, SHOTS_A.length]]);
-      return index.items.filter((i) => i.part === null).map((i) => i.moments[0].id);
-    };
-    expect(await shown()).toEqual(["m0001", "m0002", "m0003"]);
-    await f.find("the studio's logo", [FILM]);
-    expect(await shown()).toEqual(["m0001", "m0002", "m0003"]);
-  });
-
   it("asks for titles and printed words only when the request does", async () => {
     const titled = { ...MOMENTS[3], seen: "The letter's title card.", printed: [{ startUs: SHOTS_A[3].startUs, endUs: SHOTS_A[3].endUs, words: "The Letter" }] };
     await understoodFilm(dataDir, FILM, SHOTS_A, MOMENTS.with(3, titled), LINKED);
@@ -299,14 +287,14 @@ describe("finding", () => {
     expect((await one.find("letters", [FILM])).kept).toBe(true);
   });
 
-  it("names a film as a run names one whose notes it cannot read (#537)", async () => {
+  it("names a film by the series and the numbers in its file's name (#537)", async () => {
     const registry = new MediaRegistry({ dataDir });
-    const { nameOf } = await new MomentFinder(registry, { log: () => undefined }).holds([FILM]);
-    expect(nameOf(FILM)).not.toBe("");
-    const service = new ProductionService({} as never, registry, {} as never);
-    expect([await service.footageName(FILM), await service.footageName("0".repeat(64))]).toEqual([nameOf(FILM), null]);
-    // An episode label is read from the file's own name (#587), which that has already read a series and numbers out of.
-    expect([await service.originalName(FILM), await service.originalName("0".repeat(64))]).toEqual([(await registry.get(FILM))!.originalName, null]);
+    const { episode, title } = mediaLabel((await registry.get(FILM))!.originalName);
+    const named = [...new Set([episode, title])].filter(Boolean).join(" ");
+    expect(named).not.toBe("");
+    let read = "";
+    await finder(async (r) => ((read += r.content.flatMap((c) => (c.type === "text" ? [c.text] : [])).join()), r.system.includes("prepare a search") ? ok({ notes: ["A letter."], words: ["letter"], printed: false }) : ok({ found: [] }))).find("letters", [FILM]);
+    expect(read).toContain(named);
   });
 
   it("keeps no answer that failed, and says which way it did", async () => {

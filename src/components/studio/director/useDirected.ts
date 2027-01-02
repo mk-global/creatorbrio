@@ -20,7 +20,7 @@ const told = (e: unknown) => (e instanceof StudioApiError ? e.message : "The req
 /** `problem` is set when the latest request failed, `view` being then the last known state, and when something the person sent was refused, until they send again. */
 export type DirectedRead = { status: "loading" } | { status: "none" } | { status: "ready"; view: DirectorView } | { status: "error"; message: string };
 
-export function useDirected(api: StudioApi, session: ProductionSession, productionId: string, off = false) {
+export function useDirected(api: StudioApi, session: ProductionSession, productionId: string) {
   const [read, setRead] = useState<DirectedRead>({ status: "loading" });
   const [problem, setProblem] = useState<string | null>(null);
   const [refused, setRefused] = useState<string | null>(null);
@@ -53,7 +53,7 @@ export function useDirected(api: StudioApi, session: ProductionSession, producti
 
   const working = read.status === "ready" && read.view.working;
   // A video Claude has never worked on starts with a message sent from here, so it is not asked again.
-  const quiet = off || read.status === "none";
+  const quiet = read.status === "none";
   useEffect(() => {
     if (quiet) return;
     let live = true;

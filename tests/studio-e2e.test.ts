@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { readdir, readFile, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { promisify } from "node:util";
-import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -36,6 +36,7 @@ import { placeMedia } from "@/lib/video/studio/media-placement";
 import type { MediaView } from "@/lib/video/studio/types";
 import type { Production } from "@/types/production";
 import { FFMPEG_MISSING, makeMedia } from "./helpers/media-fixtures";
+import { handBuiltProduction, TYPED_CAPTION } from "./helpers/production-fixtures";
 import { chromiumPath } from "./helpers/native-pdf";
 import { builtAppMissing, startBuiltApp, type BuiltApp } from "./helpers/studio-app";
 
@@ -497,5 +498,120 @@ describe.skipIf(MISSING)(`the Studio end to end in the built app${MISSING ? ` (s
     await pressOn(next, "Enter");
     await until("the graphic's first frame", async () => (await seen()).frame === START);
     expect(await seen()).toEqual({ frame: START, loaded: 1, drawn: 1 });
+  });
+
+  it("moves with the story, keeps a draft between the panels, and sends each Outline edit once (#284, #499)", { timeout: 180_000 }, async () => {
+    const id = "told-by-hand";
+    await api("POST", "/api/video/productions", { production: handBuiltProduction(id, new Date().toISOString()) });
+    type Doc = { revision: number; production: { storyboard: { scenes: { title: string }[] } } };
+    const doc = () => api<Doc>("GET", `/api/video/productions/${id}`);
+    const change = async (summary: string, ops: unknown[]) => api("POST", `/api/video/productions/${id}/changes`, { baseRevision: (await doc()).revision, summary, ops });
+    const field = (name: string) => page.$eval(`[aria-label="${name}"]`, (el) => ({ value: (el as HTMLInputElement).value, readOnly: (el as HTMLInputElement).readOnly }));
+    const frame = () => page.$eval("[data-studio-preview]", (el) => Number((el as HTMLElement).dataset.frame));
+    // Stored text with spacing the field would tidy, made over the API.
+    await change("Spaced title", [{ op: "editScene", sceneId: "scene-2", patch: { title: "Light  in the morning" } }]);
+    await page.goto(`${app.url}/studio?production=${id}&view=edit`, { waitUntil: "networkidle0" });
+    await clickName('[name="Story"][role="tab"]');
+
+    // The story is on the left and the player is the larger part of the row (#499).
+    await byName("Scene 1 title");
+    const laid = await page.evaluate(() => {
+      const box = (selector: string) => document.querySelector(selector)!.getBoundingClientRect();
+      const [story, player, timeline] = [box('[role="tabpanel"]:not(.invisible)'), box("[data-studio-preview]"), box('section[aria-label="Timeline"]')];
+      return { storyLeft: story.right <= player.left + 1, playerLarger: player.width > story.width, timelineBelow: timeline.top >= player.bottom - 1, fits: document.scrollingElement!.scrollWidth <= innerWidth };
+    });
+    expect(laid).toEqual({ storyLeft: true, playerLarger: true, timelineBelow: true, fits: true });
+    // Choosing a scene moves the player to its start, and so does choosing one of its lines.
+    await (await page.waitForSelector('button[aria-label^="Go to scene 2, "]', { timeout: 30_000 }))!.click();
+    await until("scene 2 in the player", async () => (await frame()) === 90);
+    expect(await page.$eval('button[aria-label^="Go to scene 2, "]', (el) => el.getAttribute("aria-current"))).toBe("true");
+    await clickName("Scene 1 line 1");
+    await until("scene 1 in the player", async () => (await frame()) === 0);
+
+    // Selecting a clip opens its properties, and an unsaved draft is still there after a look at the story.
+    await (await timelineClip("Captions: ")).click();
+    await page.waitForSelector('[role="tab"][data-tab="properties"][aria-selected="true"]', { timeout: 30_000 });
+    const cue = await byName("Cue 1 text");
+    expect((await field("Cue 1 text")).value).toBe(TYPED_CAPTION);
+    await cue.type(" draft");
+    const draft = (await field("Cue 1 text")).value;
+    expect(draft).not.toBe(TYPED_CAPTION);
+    await clickName('[name="Story"][role="tab"]');
+    await byName("Scene 2 line 1");
+    await clickName('[name="Properties"][role="tab"]');
+    await byName("Cue 1 text");
+    expect((await field("Cue 1 text")).value).toBe(draft);
+    await clickName('[name="Revert"][role="button"]');
+    expect((await field("Cue 1 text")).value).toBe(TYPED_CAPTION);
+    await clickName('[name="Story"][role="tab"]');
+
+    // Every change set the page sends is counted, and one can be held in flight.
+    let posts = 0;
+    const held: { hold: boolean; release?: () => void } = { hold: false };
+    const onRequest = (request: HTTPRequest) => {
+      if (request.isInterceptResolutionHandled()) return;
+      if (request.method() === "POST" && new URL(request.url()).pathname === `/api/video/productions/${id}/changes`) {
+        posts += 1;
+        if (held.hold) {
+          held.release = () => void request.continue();
+          return;
+        }
+      }
+      void request.continue();
+    };
+    const retitle = async (words: string) => {
+      const title = await byName("Scene 1 title");
+      await title.click({ clickCount: 3 });
+      await title.type(words);
+      await page.keyboard.press("Enter");
+    };
+    await page.setRequestInterception(true);
+    page.on("request", onRequest);
+    try {
+      // A field left as it was sends nothing, even when its stored text has spacing it would tidy.
+      for (const name of ["Scene 2 title", "Scene 1 title"]) {
+        await (await byName(name)).focus();
+        await page.keyboard.press("Tab");
+      }
+      await sleep(1_000);
+      expect(posts).toBe(0);
+
+      // Enter sends the edit once. While it is in flight every field is read-only, and a
+      // second Enter or leaving the field sends nothing and keeps what the person typed.
+      held.hold = true;
+      await retitle("Wind down early");
+      await until("the held edit", async () => held.release !== undefined);
+      expect(await field("Scene 2 title")).toMatchObject({ readOnly: true });
+      await page.keyboard.press("Enter");
+      await page.keyboard.press("Tab");
+      await sleep(500);
+      expect(await field("Scene 1 title")).toMatchObject({ value: "Wind down early" });
+      expect(posts).toBe(1);
+      held.hold = false;
+      held.release!();
+      await until("the fields to be editable again", async () => !(await field("Scene 2 title")).readOnly);
+      expect((await doc()).production.storyboard.scenes[0].title).toBe("Wind down early");
+
+      // The same field takes a second edit without the page being loaded again, and keeps the keyboard.
+      await retitle("Wind down by ten");
+      await until("the second edit to be stored", async () => (await doc()).production.storyboard.scenes[0].title === "Wind down by ten");
+      await until("the fields to be editable again", async () => !(await field("Scene 2 title")).readOnly);
+      expect(posts).toBe(2);
+      expect(await page.evaluate(() => document.activeElement?.getAttribute("aria-label"))).toBe("Scene 1 title");
+
+      // A refused edit does not look saved: another change was committed while it was in flight.
+      held.hold = true;
+      held.release = undefined;
+      await retitle("Typed here");
+      await until("the held edit", async () => held.release !== undefined);
+      await change("Renamed meanwhile", [{ op: "renameProduction", name: "Sleep better tonight" }]);
+      held.hold = false;
+      held.release!();
+      await until("the stored title again", async () => (await field("Scene 1 title")).value === "Wind down by ten");
+      expect((await doc()).production.storyboard.scenes[0].title).toBe("Wind down by ten");
+    } finally {
+      page.off("request", onRequest);
+      await page.setRequestInterception(false);
+    }
   });
 });

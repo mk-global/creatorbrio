@@ -15,7 +15,7 @@ import { copyFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import puppeteer, { type Browser, type ElementHandle, type HTTPRequest, type Page } from "puppeteer";
+import puppeteer, { type Browser, type ElementHandle, type Page } from "puppeteer";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import type { DirectorView } from "@/lib/video/director/types";
@@ -170,19 +170,10 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     expect(answers.some((a) => a.text.includes("Please end on the open door."))).toBe(true);
 
     // A person's own edit in the editor stays theirs while Claude goes on, and the editor follows what Claude changes.
-    // Whether the video also has an automatic run is not answered yet, and its conversation is there all the same.
-    const waiting: HTTPRequest[] = [];
-    const hold = (r: HTTPRequest) => void (new URL(r.url()).pathname.endsWith("/autopilot") ? waiting.push(r) : r.continue());
-    await page.setRequestInterception(true);
-    page.on("request", hold);
     await press("Open editor");
-    await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-tab="assistant"]')?.innerText === "Claude", { timeout: 30_000 });
-    await page.click('[data-tab="assistant"]');
+    await page.waitForFunction(() => document.querySelector<HTMLElement>('[data-tab="claude"]')?.innerText === "Claude", { timeout: 30_000 });
+    await page.click('[data-tab="claude"]');
     await says("Shall the ending stay this short?");
-    expect(waiting.length).toBeGreaterThan(0);
-    page.off("request", hold);
-    for (const r of waiting) await r.continue();
-    await page.setRequestInterception(false);
     const before = await production(id);
     const clip = before.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === clipId)!;
     await api(`/api/video/productions/${id}/changes`, { baseRevision: before.revision, summary: "Shorter", ops: [{ op: "trimClip", clipId, edge: "out", toFrame: clip.start + 30 }] });
@@ -248,7 +239,7 @@ describe.skipIf(MISSING)(`making a video with Claude in the built app${MISSING ?
     await script([{ calls: [["write_part", { part: { id: "card", title: "Opening", beats: [{ card: "Mine", subtitle: "By hand", seconds: 3 }] } }]], text: "There is an opening card now.", usd: 1 }]);
     await api("/api/video/productions", { production: newEditProduction({ id: "by-hand", name: "By hand", at: new Date().toISOString(), format: "youtube" }) });
     await page.goto(`${app.url}/studio?production=by-hand&view=edit`, { waitUntil: "networkidle0" });
-    await page.click('[data-tab="assistant"]');
+    await page.click('[data-tab="claude"]');
     await says("Ask Claude for anything in this video");
     await shot("by-hand");
     await (await named("Write to Claude", "textbox")).type("Make an opening card.");

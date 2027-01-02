@@ -372,8 +372,8 @@ export const APP_ROUTE_WORDS = [
   "api", "brand", "brands", "carousels", "caption", "duplicate", "export", "generation", "references", "slides", "undo", "chat", "check", "fonts", "css", "staged-actions", "status", "style-presets",
   "templates", "use", "upload", "video", "media", "files", "proxy", "productions", "changes", "labels", "restore", "preview", "recover", "redo", "renders", "cancel", "retry", "runs", "decision",
   "session", "uploads", "default", "carousel", "studio", "projects", "settings", "create", "home", "library", "browse", "collections", "folders", "scenes", "search", "editor", "new",
-  "research", "confirm", "autopilot", "stop", "resume", "budget", "retry-narration", "lessons", "narration", "auditions", "voices", "audio", "usage", "understanding", "moments", "still", "find",
-  "motion", "graphics", "jobs", "pictures", "assistant", "techniques", "thumbnails", "sources", "patterns", "ask", "make", "work", "concepts", "picture", "director",
+  "research", "confirm", "lessons", "narration", "auditions", "voices", "audio", "usage", "understanding", "moments", "still", "find",
+  "motion", "graphics", "jobs", "pictures", "techniques", "thumbnails", "sources", "patterns", "ask", "make", "work", "concepts", "picture", "director",
   "connection", "mcp", "workspace", "item", "items", "versions", "documents", "say", "claude",
 ];
 
@@ -381,12 +381,6 @@ export const APPROVAL_ROUTES: { method: string; path: RegExp }[] = [
   { method: "DELETE", path: /^\/api\/carousels\/[^/]+\/generation$/ },
   { method: "POST", path: /^\/api\/video\/session$/ },
   { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/runs\/[^/]+\/decision$/ },
-  // Starting, resuming or re-budgeting automatic production authorises spending the person's model budget (#284).
-  { method: "POST", path: /^\/api\/video\/autopilot$/ },
-  { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/resume$/ },
-  { method: "PUT", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/budget$/ },
-  // "Try once more" sends a narration the provider already charged for once more, charged again (#366).
-  { method: "POST", path: /^\/api\/video\/productions\/[^/]+\/autopilot\/retry-narration$/ },
   // Having failed scene summaries tried again can spend the person's Claude usage (#419).
   { method: "POST", path: /^\/api\/video\/library\/collections\/[^/]+\/scenes$/ },
   // Preparing a voice sample spends the person's narration characters, agreed to in the request (#512).

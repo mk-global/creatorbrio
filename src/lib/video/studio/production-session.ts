@@ -71,7 +71,7 @@ export class ProductionSession {
 
   /**
    * Reads the stored production and its preview. Loads can overlap (a command's
-   * own reload and the automatic run's). An answer is shown only when its load
+   * own reload and that of what Claude did). An answer is shown only when its load
    * started after the last answer shown: a load that started later read a
    * revision at least as new, so an older revision never replaces a newer one,
    * and every answer that is newer is shown at once, never held for a load
@@ -79,8 +79,7 @@ export class ProductionSession {
    *
    * `together`, when given, is called with what shows an answer, at the
    * moment it is shown, so a caller can show something of its own in the same
-   * update: the automatic run's report with the production its pass committed
-   * (#368). The answer is this load's, or that of a load started after it
+   * update (#368). The answer is this load's, or that of a load started after it
    * which answers first (a command's own reload), since that one read a
    * revision at least as new. Resolves once this load's own read has
    * settled: with `together`, true when it was called (by this load's answer

@@ -18,13 +18,11 @@ import { LEAST_CAP_USD, SessionRefused } from "@/lib/claude-session/sessions";
 import { addBrandLesson, getBrandById } from "@/lib/brand";
 import { resolveAppOrigin } from "@/lib/request-origin";
 import { retrieveLinks } from "@/lib/source-retrieval";
-import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS, defaultNarrationCharacters } from "@/lib/video/autopilot/budget-limits";
-import { defaultNarration, readCollectionLibrary } from "@/lib/video/autopilot/controller";
-import { ProductionService } from "@/lib/video/autopilot/service";
+import { readCollectionLibrary } from "@/lib/video/library/read-collection";
+import { engineFor, localVoiceList, narrationInstallation } from "@/lib/video/narration/config";
 import { CollectionStore } from "@/lib/video/media/collections";
 import { createFilmHearing } from "@/lib/video/media/film-listener";
 import { claudeMotionCaller } from "@/lib/video/motion/assistant";
-import { autopilotFor, prepareStart, START_FIELDS } from "@/lib/video/production/api/autopilot-handlers";
 import { apiContext, authorize, run, type ApiContext } from "@/lib/video/production/api/handlers";
 import { errorResponse, failureResponse, HttpFailure, okResponse, readJsonObject, selectFields } from "@/lib/video/production/api/http";
 import { NEW_PRODUCTION_FORMATS, type NewProductionFormat } from "@/lib/video/production/new-production";
@@ -33,7 +31,10 @@ import { studioBudgetUsd } from "@/lib/video/studio/video-start";
 import type { DirectionRule } from "@/types/playbook";
 import type { Production } from "@/types/production";
 import { Directors, type DirectorOptions } from "./controller";
+import { VideoFiles } from "./files";
+import { defaultNarrationCharacters, MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "./limits";
 import { rulesProblem } from "./rules";
+import { prepareStart, START_FIELDS } from "./start";
 import { DirectorStore } from "./store";
 import { DIRECTOR_LIMITS, type DirectorBrief, type SaidAt } from "./types";
 
@@ -49,16 +50,15 @@ export const setDirectorStandIns = (given: Partial<DirectorOptions>): void => {
 export function directorsFor(ctx: ApiContext): Directors {
   let directors = all.get(ctx.dataDir);
   if (!directors) {
-    const narration = defaultNarration();
     directors = new Directors({
       store: ctx.store,
       media: ctx.media,
       renders: ctx.renders,
       finder: ctx.finder,
-      service: new ProductionService(ctx.store, ctx.media, ctx.renders, ctx.now),
+      service: new VideoFiles(ctx.store.root, ctx.media, ctx.renders),
       files: new DirectorStore(ctx.dataDir),
       // Asked anew each time: a voice may be set up while the app runs.
-      narration: { installation: () => defaultNarration().installation, engine: narration.engine, draftVoice: async () => (await narration.draftVoice?.()) ?? null },
+      narration: { installation: narrationInstallation, engine: engineFor, draftVoice: async () => (await localVoiceList())?.[0] ?? null },
       hearing: createFilmHearing(ctx.media),
       caller: claudeMotionCaller(),
       pages: (urls) => retrieveLinks(urls),
@@ -93,7 +93,7 @@ const answering = (work: () => Promise<Response>): Promise<Response> =>
     }
   });
 
-/** `{ instruction, format, ... }` as automatic production takes it, and `rules` for this video beside the brand's. */
+/** `{ instruction, format, ... }` and `rules` for this video beside the brand's. */
 export function startDirector(request: Request): Promise<Response> {
   return answering(async () => {
     const { ctx } = await authorize(request, null, { human: true });
@@ -190,8 +190,6 @@ export function tellDirector(request: Request, productionId: string): Promise<Re
 async function helpWith(ctx: ApiContext, directors: Directors, productionId: string): Promise<void> {
   const loaded = await ctx.store.load(productionId);
   if (loaded.status !== "ok") throw new HttpFailure(failureResponse(loaded));
-  // Two would change the same video: what automatic production makes is changed with its own assistant.
-  if (await autopilotFor(ctx).status(productionId)) throw new SessionRefused("already_there", "This video is made by automatic production; its own assistant changes it.");
   const doc = loaded.state.history.current;
   const brand = await getBrandById(doc.brandId);
   const seconds = Math.ceil(doc.brief.targetDurationMs.max / 1000);

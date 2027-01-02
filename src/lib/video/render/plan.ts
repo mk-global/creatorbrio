@@ -179,8 +179,6 @@ export interface GraphicPlacement {
   pictures?: MediaPicture[];
   /** The frames of the timeline, `[startFrame, endFrame)`, on which nothing under it can be seen (#528). */
   covers?: { startFrame: number; endFrame: number };
-  /** The frames of the timeline on which it is not drawn, though it goes on, in order (#595); absent when it is drawn throughout. */
-  hidden?: Array<{ startFrame: number; endFrame: number }>;
 }
 
 export interface CaptionCue {
@@ -213,11 +211,11 @@ export interface CompileIssue {
 /**
  * Something the plan leaves out that a person would otherwise wonder about,
  * which does not stop the export: a narration take that is not heard (#348),
- * a graphic whose lines no longer bear it out (#531), or a transition or
- * effect that is on nothing now (#615), with why, naming its clip or itself.
+ * or a transition or effect that is on nothing now (#615), with why, naming
+ * its clip or itself.
  */
 export interface CompileNotice {
-  code: "narration_not_heard" | "graphic_withheld" | "picture_edit_idle";
+  code: "narration_not_heard" | "picture_edit_idle";
   path: string;
   message: string;
   clipId: string;

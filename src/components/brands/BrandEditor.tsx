@@ -168,7 +168,7 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               Narration voice
             </h2>
             <p className="mt-1 max-w-[62ch] text-[14px] text-graphite">
-              The voice automatic production narrates this brand&apos;s videos with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
+              The voice this brand&apos;s videos are narrated with. A video keeps the voice it started with; one that started without a voice takes this one when it is next narrated.
             </p>
             <BrandVoiceFields form={voice} onChange={setVoice} stored={base?.narration} keptPronunciations={Object.keys(base?.narration?.pronunciations ?? {}).length} />
             <VoiceAuditions brandId={existing?.id ?? "new"} form={voice} pronunciations={base?.narration?.pronunciations} onChoose={setVoice} />
@@ -186,7 +186,6 @@ export function BrandEditor({ existing }: { existing: Brand | null }) {
               form={playbookForm}
               onChange={setPlaybookForm}
               lessons={lessons}
-              storedGraphics={base?.playbook?.graphics}
               onRemoveImported={
                 imported ? (lesson) => setImported({ ...imported, brand: { ...imported.brand, playbook: { ...imported.brand.playbook, lessons: lessons.filter((l) => l !== lesson) } } }) : undefined
               }

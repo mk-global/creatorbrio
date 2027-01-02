@@ -47,7 +47,6 @@ import {
   endRun,
   labelRevision,
   redo,
-  removeLabels,
   restoreLabel,
   undo,
   type ScopeTarget,
@@ -72,8 +71,6 @@ import {
   type StoredStep,
 } from "./format";
 
-/** Journal events that are a person's history command rather than an edit. */
-export const HISTORY_EVENT_KINDS: readonly EventKind[] = ["undo", "redo", "restore_label", "recover"];
 
 // ---------------------------------------------------------------------------
 // Results
@@ -120,7 +117,7 @@ export interface LoadedProduction {
   run: RunStatus | null;
   /** An open run this instance does not own: nothing changes until a person resolves it. */
   recoveryRequired: boolean;
-  /** The event that produced this generation, e.g. `undo` or `change` (#283: automatic production pauses after a person's history command). */
+  /** The event that produced this generation, e.g. `undo` or `change`. */
   lastEvent: { kind: EventKind; id: string };
 }
 
@@ -299,51 +296,6 @@ export class ProductionStore {
   }
 
   /**
-   * The newest history command (undo, redo, label restore, recovery) after
-   * `afterGeneration`, with the document it left; read-only. Comparing that
-   * document's content with the current one says whether anything changed the
-   * production since, whatever events came between. The store keeps only its
-   * newest records, so `complete` says whether the journal still reaches back
-   * to `afterGeneration`; when it does not, `oldest` is the document of the
-   * oldest record it keeps.
-   */
-  async historySince(
-    productionId: string,
-    afterGeneration: number
-  ): Promise<
-    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: true }
-    | { status: "ok"; latest: { generation: number; kind: EventKind; left: Production } | null; complete: false; oldest: Production }
-    | StoreFailure
-  > {
-    return this.guard(productionId, async () => {
-      // Reads take no lock, so a commit may delete old records or documents between the listing and a read: list again.
-      for (let attempt = 0; ; attempt++) {
-        const all = await this.generations(productionId);
-        if (all.length === 0) throw new Abort({ status: "not_found", productionId, message: "no production with this id" });
-        try {
-          let latest: { generation: number; kind: EventKind; left: Production } | null = null;
-          for (const generation of all.filter((g) => g > afterGeneration).reverse()) {
-            const record = await this.readRecord(productionId, generation);
-            if (HISTORY_EVENT_KINDS.includes(record.event.kind)) {
-              latest = { generation, kind: record.event.kind, left: await this.document(productionId, record.current, generation) };
-              break;
-            }
-          }
-          if (all[0] <= afterGeneration + 1) return { status: "ok" as const, latest, complete: true as const };
-          // The journal no longer reaches back: the oldest record it keeps lets a caller see whether anything changed since.
-          const first = await this.readRecord(productionId, all[0]);
-          return { status: "ok" as const, latest, complete: false as const, oldest: await this.document(productionId, first.current, all[0]) };
-        } catch (error) {
-          // A record or document that pruning removed shows as missing; only a journal that moved on is worth reading again.
-          if (!(error instanceof Abort) || attempt >= 4) throw error;
-          const again = await this.generations(productionId);
-          if (again[0] === all[0]) throw error;
-        }
-      }
-    });
-  }
-
-  /**
    * The journal from `through` (the current generation by default) back, newest
    * first, with each record's event, the run open after it and its document;
    * read-only, for questions of who made what (#372). It takes no lock and
@@ -434,15 +386,6 @@ export class ProductionStore {
     return this.mutate(productionId, "label", name, (h) => labelRevision(h, name), pre);
   }
 
-  /**
-   * Removes automatic (`auto-`) labels; any other name is refused. Only
-   * production-service calls this, through its own object (#278); no HTTP
-   * route reaches it.
-   */
-  removeLabels(productionId: string, names: readonly string[], pre: Precondition = {}): Promise<MutationResult> {
-    return this.mutate(productionId, "unlabel", "unlabel", (h) => removeLabels(h, names), pre);
-  }
-
   restoreLabel(productionId: string, name: string, args: RestoreArgs, pre: Precondition = {}): Promise<MutationResult> {
     return this.mutate(productionId, "restore_label", args.changeSetId, (h, c) => restoreLabel(h, name, args, c), pre);
   }
@@ -452,7 +395,7 @@ export class ProductionStore {
     return this.mutate(productionId, "begin_run", run.runId, (h) => beginRun(h, run), { ...pre, takeRun: true });
   }
 
-  endRun(productionId: string, args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string; fold?: boolean }, pre: Precondition = {}): Promise<MutationResult> {
+  endRun(productionId: string, args: { runId: string; decision: "keep" | "discard"; changeSetId: string; at: string }, pre: Precondition = {}): Promise<MutationResult> {
     return this.mutate(productionId, "end_run", args.runId, (h, c) => endRun(h, args, c), pre);
   }
 
@@ -565,14 +508,15 @@ export class ProductionStore {
     }
     const admitted = admitProduction(parsed);
     if (!admitted.ok) {
-      const tooNew = admitted.issues.some((i) => i.code === "schema_version_too_new");
+      // Another version of the document is whole, and nothing to recover from.
+      const other = admitted.issues.find((i) => i.code === "schema_version_too_new" || i.code === "unsupported_schema_version");
       const first = admitted.issues[0];
       throw new Abort({
-        status: tooNew ? "unsupported_version" : "corrupt",
+        status: other ? "unsupported_version" : "corrupt",
         productionId,
         generation,
         file,
-        message: tooNew ? "a document's schema version is newer than this CreatorBrio supports" : `a document is not an admissible production: ${first.path}: ${first.message}`,
+        message: other?.code === "schema_version_too_new" ? "a document's schema version is newer than this CreatorBrio supports" : other ? `this CreatorBrio does not read the document: ${other.message}` : `a document is not an admissible production: ${first.path}: ${first.message}`,
       });
     }
     const production = deepFreeze(admitted.production);

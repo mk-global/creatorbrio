@@ -1,16 +1,14 @@
 /**
- * Held frames and a scene's chosen pictures in the document (#513, schema 9):
- * what admission takes and refuses, and what trimming, splitting and undoing
- * do to a still that moves.
+ * Held frames in the document (#513): what admission takes and refuses, and
+ * what trimming, splitting and undoing do to a still that moves.
  */
 import { describe, expect, it } from "vitest";
 
 import { admitProduction, MAX_SOURCE_US, type LedgerMedia } from "@/lib/video/production";
 import { applyChangeSet, applyToHistory, createHistory, undo, type ProductionOp } from "@/lib/video/production/changes";
-import { LIMITS } from "@/lib/video/production/limits";
 import { framingFor, motionOf } from "@/lib/video/still-motion";
-import { PRODUCTION_SCHEMA_VERSION, type Clip, type Production, type ScenePicture, type StillClip } from "@/types/production";
-import { footageProduction, MEDIA, scriptProduction } from "./helpers/production-fixtures";
+import type { Clip, Production, StillClip } from "@/types/production";
+import { footageProduction, MEDIA } from "./helpers/production-fixtures";
 
 const AT = "2026-12-24T09:00:00.000Z";
 const PICTURE = { width: 1920, height: 1080 };
@@ -44,16 +42,6 @@ function apply(doc: Production, ops: ProductionOp[]): Production {
 const still = (doc: Production, id: string) => doc.timeline.tracks.flatMap((t) => t.clips as Clip[]).find((c) => c.id === id) as StillClip;
 
 describe("a held frame in the document", () => {
-  it("migrates a version 8 document unchanged", () => {
-    for (const doc of [footageProduction(), scriptProduction()]) {
-      const v8 = { ...doc, schemaVersion: 8 };
-      const result = admitProduction(v8);
-      if (!result.ok) throw new Error(JSON.stringify(result.issues));
-      expect(result.migratedFrom).toBe(8);
-      expect(result.production).toEqual({ ...v8, schemaVersion: PRODUCTION_SCHEMA_VERSION });
-    }
-  });
-
   it("names a video of the production and a moment of it, from its first microsecond to its last", () => {
     for (const frameUs of [0, 1_500_000, 1_999_999]) expect(problems(withHold({ frameUs }), { ledger: ledger(2_000_000) })).toEqual([]);
     expect(problems(withHold({ frameUs: 2_000_000 }), { ledger: ledger(2_000_000) })).toEqual([{ code: "out_of_range", path: `${HOLD_AT}.frameUs` }]);
@@ -76,47 +64,6 @@ describe("a held frame in the document", () => {
     const doc = withHold();
     delete still(doc, "hold").frameUs;
     expect(problems(doc)).toEqual(refused);
-  });
-});
-
-describe("a scene's chosen pictures", () => {
-  const hold: ScenePicture = { kind: "hold", lineId: "line-1", mediaId: MEDIA.bRoll, frameUs: 1_500_000, move: "push-in", purpose: "The reaction the line is about." };
-  const card: ScenePicture = { kind: "card", lineId: "line-1", text: "Three warnings" };
-  const withPictures = (pictures: unknown): unknown => {
-    const doc = footageProduction();
-    (doc.storyboard!.scenes[0].visual as unknown as Record<string, unknown>).pictures = pictures;
-    return doc;
-  };
-
-  it("are admitted, one whose line is gone included", () => {
-    expect(problems(withPictures([hold, card, { ...hold, lineId: "a-line-deleted-since", move: "none", frameUs: 0 }]))).toEqual([]);
-    expect(problems(withPictures([]))).toEqual([]);
-  });
-
-  it.each<[string, unknown]>([
-    ["not a list", hold],
-    ["not an object", ["hold"]],
-    ["an unknown kind", [{ ...card, kind: "clip" }]],
-    ["a hold with no purpose", [{ ...hold, purpose: "" }]],
-    ["a hold with an unknown move", [{ ...hold, move: "pan-left" }]],
-    ["a hold at a fraction of a microsecond", [{ ...hold, frameUs: 0.5 }]],
-    ["a hold of something that is not a media id", [{ ...hold, mediaId: "clip.mp4" }]],
-    ["a card with no words", [{ ...card, text: "" }]],
-    ["a card with a hold's fields", [{ ...card, frameUs: 0 }]],
-    ["a hold with a card's words", [{ ...hold, text: "Words" }]],
-    ["no line", [{ kind: "card", text: "Words" }]],
-    ["more than a scene may have", Array.from({ length: LIMITS.count.pictures + 1 }, () => card)],
-  ])("are refused: %s", (_, pictures) => {
-    const found = problems(withPictures(pictures));
-    expect(found.length).toBeGreaterThan(0);
-    for (const p of found) expect(p.path).toMatch(/^storyboard\.scenes\[0\]\.visual\.pictures/);
-  });
-
-  it("are set by an ordinary scene edit", () => {
-    const doc = footageProduction();
-    const { visual } = doc.storyboard!.scenes[0];
-    const next = apply(doc, [{ op: "editScene", sceneId: "scene-hook", patch: { visual: { ...visual, pictures: [hold, card] } } }]);
-    expect(next.storyboard!.scenes[0].visual.pictures).toEqual([hold, card]);
   });
 });
 

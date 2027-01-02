@@ -96,7 +96,7 @@ export function PictureTreatments({ clip }: { clip: VideoClip | StillClip }) {
   );
 }
 
-const WHO: Record<PictureEdit["by"], string> = { user: "", agent: "Chosen by the assistant", system: "Chosen automatically" };
+const WHO: Record<PictureEdit["by"], string> = { user: "", agent: "Chosen by Claude" };
 
 function Treatment({ edit, reach, busy, onSee, onReplace, onRemove, onChange }: { edit: PictureEdit; reach: Reach | null; busy: boolean; onSee(): void; onReplace(): void; onRemove(): void; onChange(change: TreatmentChange): void }) {
   const [open, setOpen] = useState(false);

@@ -79,8 +79,6 @@ export interface TitleCardDraft {
   subtitle: string;
   align: "center" | "top";
   scrim: boolean;
-  /** The look automatic production gave it (#602): no field of the form, and kept by a Save. */
-  look?: JsonValue;
 }
 
 export interface LowerThirdDraft {
@@ -102,7 +100,7 @@ export interface CaptionsDraft {
   preset: "kinetic" | "sentence";
   position: "lower" | "raised" | "center";
   accent: string;
-  /** How automatic production wraps its lines: no field of the form, and kept by a Save. */
+  /** How its lines are wrapped: no field of the form, and kept by a Save. */
   wrap?: JsonValue;
   /** Who says its words (#602), kept the same way. */
   voice?: JsonValue;
@@ -139,7 +137,7 @@ export function draftFromParams(kind: GraphicKind, params: JsonValue): GraphicDr
       const align = oneOf(params.align, ["center", "top"] as const);
       const scrim = typeof params.scrim === "boolean" ? params.scrim : null;
       if (title === null || subtitle === null || align === null || scrim === null) return null;
-      return { kind, title, subtitle, align, scrim, ...(params.look === undefined ? {} : { look: params.look }) };
+      return { kind, title, subtitle, align, scrim };
     }
     case "lower-third": {
       const title = str(params.title, "");
@@ -177,7 +175,7 @@ export function frameValue(text: string): JsonValue {
 export function paramsFromDraft(draft: GraphicDraft): JsonValue {
   switch (draft.kind) {
     case "title-card":
-      return { title: draft.title, subtitle: draft.subtitle, align: draft.align, scrim: draft.scrim, ...(draft.look === undefined ? {} : { look: draft.look }) };
+      return { title: draft.title, subtitle: draft.subtitle, align: draft.align, scrim: draft.scrim };
     case "lower-third":
       return { title: draft.title, subtitle: draft.subtitle, accent: draft.accent };
     case "captions":

@@ -169,7 +169,7 @@ describe.skipIf(MISSING !== null && !inCi)(`a brand's voice and playbook in the 
     await press("Save brand");
     await page.waitForFunction(() => location.pathname === "/brands", { timeout: 20_000 });
     expect((await stored()).playbook).toMatchObject({ humor: "Bone dry, once a minute.", lessons: [{ text: "Name the person before the clip." }] });
-    expect((await stored()).playbook!.graphics).toEqual({ energy: "any", pace: "faster", kinds: { quote: "never" } });
+    expect((await stored()).playbook!.graphics).toEqual({ pace: "faster", kinds: { quote: "never" } });
     expect(paid).toHaveLength(2);
 
     // The voices compared went with the brand, and the next new brand starts with none (#515).
