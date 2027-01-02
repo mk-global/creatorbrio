@@ -179,6 +179,10 @@ It found four faults of the new step all the same, each measured: shots a frame 
 The cause was one: it replaced whole lines where it should have followed the pieces on the timeline.
 The random test had passed 480 videos over them, because its two voices differed by one constant pace, a draft was always spoken, no line had a pause and nobody worded one.
 It has all of these now and found one more fault at once, a word heard twice beside a cut.
+
+The audit of that repair passed too, and two reviewers found again what the random test could not see: a line that only gained words kept its old captions, a pause Claude asked to take out stayed, and a cut at the first sound of a word moved pictures off theirs when a voice leaves no time between words.
+The first two were made by the repair itself.
+The random test now compares lines people worded, has such a voice, cuts at words and lets Claude say lines again, and it found two more at once: captions moved away from a line went on showing its old words untold, and a line nobody had spoken, whose captions lay on another line, could not be laid.
 How many videos it has cut since without a fault is in the pull request.
 
 **What this teaches.** The first version was tested with one author at a time, and each of its parts was right.

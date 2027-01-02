@@ -21,7 +21,7 @@ import { clipsOf } from "./describe";
 import { endOf, type Draft } from "./draft";
 import { captionsOf, playedFrom, type LaidLine } from "./parts";
 import { listMedia, sectionOf, tracksFor } from "./place";
-import { captionSaying, heardIn, laidLines } from "./remember";
+import { captionsSaying, heardIn, laidLines } from "./remember";
 import { between, goAlong, inOrder, shift, TimeMap, type MomentPair } from "./timemap";
 import { narrationLabel } from "@/lib/video/autopilot/narration";
 import { estimatedLine, type Spoken } from "./voice";
@@ -36,6 +36,8 @@ export interface Again {
   spoken: Spoken;
   /** What it says is changed by Claude, and not only how it sounds: then it may not be over what a person made. */
   changes?: boolean;
+  /** The level its beat names was asked for now, and is not only what it had. */
+  level?: boolean;
 }
 
 /** One stretch of the timeline that gets another length, with what is laid in it. */
@@ -53,6 +55,13 @@ const plainWords = (text: string) => (text.toLowerCase().match(/[\p{L}\p{N}']+/g
 const shownIn = (clip: GraphicsClip) => plainWords((captionTexts(clip) ?? []).join(" "));
 /** Whether captions show these words, or some of them that follow each other. */
 const shows = (clip: GraphicsClip, text: string) => shownIn(clip) !== "" && ` ${plainWords(text)} `.includes(` ${shownIn(clip)} `);
+const textOf = (clip: GraphicsClip) => captionTexts(clip)!.join(" ");
+/** Of captions that hold a line, those that show it as it was laid: whole, or in the pieces a cut left. */
+function laidCaptions(clips: readonly GraphicsClip[], line: string): Set<string> {
+  const pieces = clips.filter((clip) => shows(clip, line) && line.includes(textOf(clip)));
+  const shown = new Set(pieces.flatMap((clip) => shownIn(clip).split(" ")));
+  return new Set(plainWords(line).split(" ").every((word) => shown.has(word)) ? pieces.map((clip) => clip.id) : []);
+}
 const ofNarrator = (clip: GraphicsClip) => (clip.capability.params as { voice?: unknown } | null)?.voice !== "film";
 
 /** The sound of a clip on another one in its place: its level over time, and its fades. */
@@ -72,8 +81,11 @@ const sameWords = (was: readonly TimedWord[], now: readonly TimedWord[], from: n
 /** The moments of a take in another take of the same words, or null when they do not have the same. */
 function takeToTake(was: readonly TakeWord[], now: readonly TakeWord[], lastsWas: number, lastsNow: number): MomentPair[] | null {
   if (was.length !== now.length || was.some((w, i) => w.text !== now[i].text)) return null;
-  return inOrder([[0, 0], ...was.flatMap((w, i) => [[w.startUs, now[i].startUs] as const, [w.endUs, now[i].endUs] as const]), [lastsWas, lastsNow]]);
+  return inOrder([[0, 0], ...was.flatMap((w, i) => [[w.startUs, now[i].startUs] as const, ...(was[i + 1]?.startUs === w.endUs ? [] : [[w.endUs, now[i].endUs] as const])]), [lastsWas, lastsNow]]);
 }
+
+/** How many words come before each piece of a take. */
+const wordsBefore = (pieces: ReadonlyArray<{ inUs: number }>, words: readonly TakeWord[]) => pieces.map((p) => words.filter((w) => w.startUs < p.inUs).length);
 
 /** What a cut piece of a take is in another take: about the same stretch of it, in whole frames that play the words it played and no other. */
 function sameStretch(clip: AudioClip, words: readonly TakeWord[], now: readonly TakeWord[], pairs: readonly MomentPair[], fps: FrameRate): { inUs: number; duration: number } {
@@ -107,25 +119,35 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
   const replaced = new Set<string>();
   const loudness = new Map<string, Array<readonly [number, number]>>();
   const inserts: Array<{ track: string; clip: NewClip }> = [];
-  const voices = clipsOf(doc).filter(({ track }) => track.kind === "audio" && track.role === "voice");
+  const voices = clipsOf(doc)
+    .filter(({ track }) => track.kind === "audio" && track.role === "voice")
+    .sort((a, b) => a.clip.start - b.clip.start);
 
-  const placed: Array<{ a: Again; was: LaidLine; lines: Record<string, LaidLine>; had: ReturnType<typeof heardIn>; from: number }> = [];
+  const placed: Array<{ a: Again; was: LaidLine; lines: Record<string, LaidLine>; had: ReturnType<typeof heardIn>; from: number; shownFrom: number; shownTo: number }> = [];
   for (const a of all) {
     const lines = draft.lines.get(a.part) ?? { ...(await laidLines(desk, draft.from, a.part, draft.known.get(a.part))) };
     draft.lines.set(a.part, lines);
     const was = lines[a.line];
     const had = heardIn(doc, a.line, lines, a.part);
     const whole = draft.known.get(a.part);
-    const silent = captionSaying(doc, a.part, was.beat.text)?.start ?? (whole && !whole.adjusted ? draft.slots.get(a.part)!.start + was.at : null);
+    const old = captionsSaying(doc, a.part, was.beat.text);
+    // Or what it says now, where a person wrote both.
+    const saying = old.length > 0 ? old : captionsSaying(doc, a.part, a.text);
+    const silent = saying[0]?.start ?? (whole && !whole.adjusted ? draft.slots.get(a.part)!.start + was.at : null);
     if (had.length === 0 && (was.mediaId !== null || silent === null)) {
       notes.push(`nobody says "${was.beat.text.slice(0, 80)}" in "${a.part}", because ${was.mediaId !== null ? "its recording was taken out" : "it is not known where it belongs"}, and that stays so`);
       unsaid.add(a.line);
       continue;
     }
-    placed.push({ a, was, lines, had, from: had[0]?.clip.start ?? silent! });
+    const shownFrom = had[0]?.clip.start ?? silent!;
+    let from = shownFrom;
+    // Never begun while another line is said, where its captions were moved to one.
+    if (had.length === 0) for (const { clip } of voices) if (clip.start <= from && endOf(clip) > from) from = endOf(clip);
+    if (from > shownFrom) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" begins after the line that is said where its captions are`);
+    placed.push({ a, was, lines, had, from, shownFrom, shownTo: Math.max(0, ...(had.length > 0 ? had.map(({ clip }) => clip) : saying).map(endOf)) });
   }
 
-  for (const { a, was, lines, had, from } of placed) {
+  for (const { a, was, lines, had, from, shownFrom, shownTo } of placed) {
     if (was.mediaId && a.spoken.mediaId) {
       const [old, now] = [await desk.deps.service.loudness(was.mediaId), a.spoken.lufs];
       if (old !== null && now !== null) loudness.set(a.part, [...(loudness.get(a.part) ?? []), [old, now]]);
@@ -137,17 +159,26 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
     if (mediaId) listMedia(draft, mediaId, "narration", narrationLabel(a.text));
     const change = a.changes ? draft.do.bind(draft) : draft.follow.bind(draft);
 
+    const level = a.level ? { gainDb: [{ frame: 0, value: a.beat.voiceDb }] } : {};
+    if (had.length > 0 && mediaId === null) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" is silent now, because no voice for drafts is set up; record_final_voice speaks it`);
+
     const own = new Set(had.map(({ clip }) => clip.id));
     const until = Math.max(from, ...had.map(({ clip }) => endOf(clip)));
     const fresh = playedFrom(a.spoken, 0, fps);
     /** Another line is said in a pause of this one. */
     const around = voices.some(({ track, clip }) => track.id === had[0]?.track && !own.has(clip.id) && clip.start > from && clip.start < until);
     const byHand = had.length > 0 && !asLaid(had, was);
-    const pairs = had.length > 0 && !rewords && (byHand || around || fresh.pieces.length < had.length) ? takeToTake(words, a.spoken.words, lasts(was.mediaId!) ?? 0, mediaId ? (lasts(mediaId) ?? 0) : 0) : null;
+    /** Claude asks for other pauses in the same words. */
+    const repaces = JSON.stringify([a.beat.pauses, a.beat.pauseAfter]) !== JSON.stringify([was.beat.pauses, was.beat.pauseAfter]);
+    const begins = wordsBefore(fresh.pieces, a.spoken.words);
+    /** The pauses it has are not all in the quiet of this voice. */
+    const unquiet = had.length > 1 && !repaces && wordsBefore(had.map(({ clip }) => clip.source), words).some((n) => !begins.includes(n));
+    const pairs = had.length > 0 && !rewords && (byHand || around || unquiet) ? takeToTake(words, a.spoken.words, lasts(was.mediaId!) ?? 0, mediaId ? (lasts(mediaId) ?? 0) : 0) : null;
     if (pairs && mediaId) {
       // It lies in pieces that stay: each says the same words in the new take.
       if (byHand) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" was cut by hand, and is cut at the same words in this voice: listen to it`);
-      else if (fresh.pieces.length < had.length) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" has a pause where this voice leaves no quiet, so it is cut between two words there: listen to it`);
+      else if (unquiet) notes.push(`"${a.text.slice(0, 80)}" in "${a.part}" has a pause where this voice leaves no quiet, so it is cut between two words there: listen to it`);
+      if (repaces) notes.push(`the pauses asked for in "${a.text.slice(0, 80)}" were not made, because ${byHand ? "it was cut by hand" : "another line is said in its pause"}: move or cut its clips instead`);
       for (const { track, clip } of had) {
         const speed = clip.speed ?? 1;
         const { inUs, duration } = sameStretch(clip, words, a.spoken.words, pairs, fps);
@@ -155,9 +186,9 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
         const inner = speed === 1 ? sameWords(playedWords(clip, words, fps), playedWords({ start: 0, source }, a.spoken.words, fps), clip.start) : [];
         replaced.add(clip.id);
         change({ op: "removeClip", clipId: clip.id, ripple: false });
-        stretches.push({ from: clip.start, to: endOf(clip), length: duration, inner, lay: (start) => inserts.push({ track, clip: { ...bare(clip), start, duration, source, ...soundOf(clip, duration) } as NewClip }) });
+        stretches.push({ from: clip.start, to: endOf(clip), length: duration, inner, lay: (start) => inserts.push({ track, clip: { ...bare(clip), start, duration, source, ...soundOf(clip, duration), ...level } as NewClip }) });
       }
-      lines[a.line] = { beat: a.beat, mediaId, clips: had.map(({ clip }) => clip.id), pieces: fresh.pieces, at: was.at, frames: fresh.frames };
+      lines[a.line] = { beat: { ...a.beat, pauses: was.beat.pauses, pauseAfter: was.beat.pauseAfter }, mediaId, clips: had.map(({ clip }) => clip.id), pieces: fresh.pieces, at: was.at, frames: fresh.frames };
       continue;
     }
 
@@ -166,13 +197,19 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
     const next = Math.min(...voices.flatMap(({ track, clip }) => (!own.has(clip.id) && (clip.start >= until || (clip.start > from && track.id === had[0]?.track)) ? [clip.start] : [])), ...placed.flatMap((p) => (p.from > from ? [p.from] : [])));
     const to = Math.max(from + 1, Math.min(fullTo, next));
     const length = Math.max(...fresh.pieces.map((p) => p.at + p.duration), fresh.frames - (fullTo - to));
-    const captions = clipsOf(doc).flatMap(({ track, clip }) => (clip.sceneId === a.part && isCaption(clip) && ofNarrator(clip) && clip.start < Math.max(until, from + 1) && endOf(clip) > from ? [{ track: track.id, clip }] : []));
-    // Captions as they were laid are made again; any other go along, and only those that show the line's old words give way to its new ones.
+    const captions = clipsOf(doc).flatMap(({ track, clip }) => (clip.sceneId === a.part && isCaption(clip) && ofNarrator(clip) && clip.start < Math.max(shownTo, from + 1) && endOf(clip) > shownFrom ? [{ track: track.id, clip }] : []));
+    // Captions as they were laid are made again, also when somebody moved or cut them. What a person wrote goes along, and is only told when its words are not said any more.
     const old = captions.filter(({ clip }) => shows(clip, was.beat.text));
-    const whole = (clip: GraphicsClip) => shownIn(clip) === plainWords(was.beat.text);
-    const gives = (c: (typeof captions)[number]) => (rewords ? a.changes || whole(c.clip) || !theirs.has(c.clip.id) : captions.length === 1 && !theirs.has(c.clip.id) && c.clip.start === from && c.clip.duration === was.frames);
-    const anew = (rewords ? (old.some(({ clip }) => !shows(clip, a.text)) ? old : []) : captions).filter(gives);
-    if (rewords) for (const { clip } of old) if (!shows(clip, a.text) && !anew.some((c) => c.clip.id === clip.id)) notes.push(`"${clip.id}", captions of the person's, show words the line "${a.text.slice(0, 80)}" does not say any more: tell them`);
+    const laid = laidCaptions(captions.map(({ clip }) => clip), was.beat.text);
+    const gives = (c: (typeof captions)[number]) => (rewords ? laid.has(c.clip.id) || !theirs.has(c.clip.id) || (a.changes && !shows(c.clip, a.text)) : captions.length === 1 && !theirs.has(c.clip.id) && c.clip.start === from && c.clip.duration === was.frames);
+    const anew = (rewords ? old : captions).filter(gives).sort((x, y) => x.clip.start - y.clip.start);
+    const others = doc.script!.sections.flatMap((s) => s.lines).filter((l) => l.id !== a.line).map((l) => l.text);
+    if (rewords) for (const { clip } of captions) if (theirs.has(clip.id) && !shows(clip, a.text) && !others.some((text) => shows(clip, text)) && !anew.some((c) => c.clip.id === clip.id)) notes.push(`"${clip.id}", captions of the person's, show words the line "${a.text.slice(0, 80)}" does not say: tell them`);
+    // Captions somebody moved away from their line, or it from them.
+    const over = new Set(captions.map(({ clip }) => clip.id));
+    const away = rewords ? clipsOf(doc).flatMap(({ clip }) => (clip.sceneId === a.part && isCaption(clip) && ofNarrator(clip) && !over.has(clip.id) ? [clip] : [])) : [];
+    const stray = laidCaptions(away, was.beat.text);
+    for (const clip of away) if (stray.has(clip.id)) notes.push(`"${clip.id}", captions away from the line "${a.text.slice(0, 80)}", show what it said before: change them or take them out`);
     if (fresh.pieces.length < had.length) for (const { clip } of had.slice(fresh.pieces.length)) if (theirs.has(clip.id)) notes.push(`"${clip.id}", a piece of "${was.beat.text.slice(0, 80)}" the person changed, went with the words it said: tell them`);
     for (const id of [...own, ...anew.map((c) => c.clip.id)]) {
       replaced.add(id);
@@ -193,7 +230,7 @@ export async function sayAgain(desk: Desk, draft: Draft, all: readonly Again[], 
             const like = had[j]?.clip ?? had[0]?.clip;
             const id = ids[j] ?? draft.freeId(`${a.line}-v${j + 1}`);
             line.clips.push(id);
-            inserts.push({ track: had[0]?.track ?? STUDIO_TRACKS.narration, clip: { id, kind: "audio", sceneId: a.part, start: start + p.at, duration: p.duration, source: { mediaId, inUs: p.inUs, outUs: p.outUs }, ...(like ? soundOf(like, p.duration) : { gainDb: [{ frame: 0, value: a.beat.voiceDb }] }) } });
+            inserts.push({ track: had[0]?.track ?? STUDIO_TRACKS.narration, clip: { id, kind: "audio", sceneId: a.part, start: start + p.at, duration: p.duration, source: { mediaId, inUs: p.inUs, outUs: p.outUs }, ...(like ? soundOf(like, p.duration) : { gainDb: [{ frame: 0, value: a.beat.voiceDb }] }), ...level } });
           });
         }
         if (anew.length === 0) return;
@@ -297,8 +334,8 @@ export async function unsay(desk: Desk, draft: Draft, lineId: string): Promise<v
   const text = doc.script!.sections.flatMap((s) => s.lines).find((l) => l.id === lineId)!.text;
   const had = lines[lineId] ? heardIn(doc, lineId, lines, scene.id) : [];
   const captions = clipsOf(doc).filter(({ clip }) => clip.sceneId === scene.id && isCaption(clip) && ofNarrator(clip) && had.some((h) => clip.start < endOf(h.clip) && endOf(clip) > h.clip.start));
-  const silent = had.length === 0 ? captionSaying(doc, scene.id, text) : undefined;
-  for (const id of new Set([...had.map(({ clip }) => clip.id), ...captions.map(({ clip }) => clip.id), ...(silent ? [silent.id] : [])])) draft.do({ op: "removeClip", clipId: id, ripple: false });
+  const silent = had.length === 0 ? captionsSaying(doc, scene.id, text) : [];
+  for (const id of new Set([...had.map(({ clip }) => clip.id), ...captions.map(({ clip }) => clip.id), ...silent.map((clip) => clip.id)])) draft.do({ op: "removeClip", clipId: id, ripple: false });
   draft.do({ op: "editScene", sceneId: scene.id, patch: { scriptLineIds: scene.scriptLineIds.filter((l) => l !== lineId) } }, { op: "removeScriptLine", lineId });
   delete lines[lineId];
 }

@@ -73,6 +73,19 @@ export function estimatedLine(beat: LineBeat): Spoken {
   return { mediaId: null, words, pieces: [{ inUs: 0, outUs: durationUs, gapUs: 0 }], tailMs: beat.pauseAfter * 1000, voice: "none", lufs: null };
 }
 
+/** After which word of a line each pause is asked for, and how long; refused when the line does not say it. */
+function pausesIn(beat: LineBeat): Map<number, number> {
+  const all = spokenWords(beat.text);
+  const cuts = new Map<number, number>();
+  for (const p of beat.pauses) {
+    const at = findWords(all, p.after);
+    if (at < 0) throw new ToolRefusal(`Nothing was changed. The line "${beat.text.slice(0, 80)}" does not say "${p.after}", where a pause is asked for.`);
+    const end = at + spokenWords(p.after).length;
+    if (end < all.length) cuts.set(end, p.seconds);
+  }
+  return cuts;
+}
+
 export class Narrator {
   constructor(private readonly desk: Desk) {}
 
@@ -98,6 +111,8 @@ export class Narrator {
 
   /** A line as it is played now: in the video's own voice where it was recorded, else in the draft's, else with estimated times. */
   async line(doc: Production, beat: LineBeat, next: string | null): Promise<Spoken> {
+    // Before anything is spoken, or paid for.
+    pausesIn(beat);
     const own = await this.ownVoice(doc);
     const recorded = own && (await this.kept(this.request(doc, own, beat).fp));
     if (own && recorded) return this.played(recorded, beat, "own");
@@ -234,13 +249,7 @@ export class Narrator {
     const take = { durationUs: kept.durationUs, words };
     // The line in stretches, each ending where a silence was asked for.
     const all = spokenWords(beat.text);
-    const cuts = new Map<number, number>();
-    for (const p of beat.pauses) {
-      const at = findWords(all, p.after);
-      const end = at + spokenWords(p.after).length;
-      if (at < 0) throw new ToolRefusal(`Nothing was changed. The line "${beat.text.slice(0, 80)}" does not say "${p.after}", where a pause is asked for.`);
-      if (end < all.length) cuts.set(end, p.seconds);
-    }
+    const cuts = pausesIn(beat);
     const ends = [...cuts.keys()].sort((a, b) => a - b);
     const stretches = [...ends, all.length].map((end, i) => all.slice(i === 0 ? 0 : ends[i - 1], end).join(" "));
     const pieces = takePieces(take, stretches, new Map(ends.map((end, i) => [i, cuts.get(end)! * 1000])), silences);

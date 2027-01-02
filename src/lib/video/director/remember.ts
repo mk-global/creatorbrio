@@ -192,11 +192,29 @@ export function heardIn(doc: Production, lineId: string, lines: Readonly<Record<
   return all.filter(({ clip }) => (last = named(clip.id) ?? last) === lineId);
 }
 
-/** The captions of a part that say exactly this. */
-export const captionSaying = (doc: Production, partId: string, text: string): Clip | undefined => {
+/** The captions of a part that say exactly this, in order: one clip, or the pieces a cut left of it, which meet. */
+export function captionsSaying(doc: Production, partId: string, text: string): Clip[] {
   const plain = (t: string) => t.replace(/\s+/g, " ").trim();
-  return clipsOf(doc).find(({ clip }) => clip.sceneId === partId && clip.kind === "graphics" && plain((captionTexts(clip) ?? []).join(" ")) === plain(text))?.clip;
-};
+  const [line, words] = [plain(text), plain(text).split(" ")];
+  const captions = clipsOf(doc)
+    .flatMap(({ track, clip }) => (clip.sceneId === partId && clip.kind === "graphics" && captionTexts(clip) ? [{ track: track.id, clip, says: plain(captionTexts(clip)!.join(" ")) }] : []))
+    .sort((a, b) => a.clip.start - b.clip.start);
+  const piece = (c: (typeof captions)[number]) => c.says !== "" && line.includes(c.says);
+  for (const first of captions.filter(piece)) {
+    const run = [first];
+    for (const c of captions) {
+      const last = run.at(-1)!.clip;
+      if (c.track === first.track && piece(c) && c.clip.start === last.start + last.duration) run.push(c);
+    }
+    const shown = new Set(run.flatMap((c) => c.says.split(" ")));
+    if (words.every((w) => shown.has(w))) {
+      // The same line said twice in a part, one after the other, is two.
+      const once = (doc.script?.sections ?? []).flatMap((s) => s.lines).filter((l) => plain(l.text) === line && doc.storyboard?.scenes.find((s) => s.id === partId)?.scriptLineIds.includes(l.id)).length < 2;
+      return (once ? run : run.slice(0, 1)).map((c) => c.clip);
+    }
+  }
+  return [];
+}
 
 // -- Keeping it --------------------------------------------------------------
 

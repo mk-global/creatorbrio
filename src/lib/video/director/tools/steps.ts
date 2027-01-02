@@ -90,5 +90,5 @@ export async function makeStep(desk: Desk, draft: Draft, op: Fields): Promise<st
   byHand(scene!.id);
   if (beat!.text !== line!.text) draft.do({ op: "editScriptLine", lineId, text: beat!.text });
   const spoken = await narrator.line(draft.from, beat!, null);
-  return (await sayAgain(desk, draft, [{ part: scene!.id, line: lineId, text: beat!.text, beat: beat!, spoken, changes: true }], theirs)).notes;
+  return (await sayAgain(desk, draft, [{ part: scene!.id, line: lineId, text: beat!.text, beat: beat!, spoken, changes: true, level: op.voice_db !== undefined && op.voice_db !== null }], theirs)).notes;
 }

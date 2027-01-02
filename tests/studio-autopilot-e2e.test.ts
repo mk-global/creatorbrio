@@ -1134,8 +1134,8 @@ describe.skipIf(MISSING)(`automatic production in the built app${MISSING ? ` (sk
       await until("the start request", async () => starts.length === 1);
       // The platform and length are the remembered preferences, so only what the footage decides is checked.
       expect(starts[0]).toMatchObject({ collectionId: "signal-shorts", mediaIds: [dawn] });
-      expect(starts[0].instruction).toEqual(expect.stringContaining("Video type: character analysis."));
-      expect(starts[0].instruction).toEqual(expect.stringContaining("Follow Mara as she decides to open the door."));
+      // No kind of video was chosen, so only the person's words are sent (#642).
+      expect(starts[0].instruction).toBe("Follow Mara as she decides to open the door.");
       await tab.waitForFunction(() => document.body.innerText.includes("the test keeps this video from starting"), { timeout: 30_000 });
 
       // A fresh tab straight on the direction step, with no footage to be found: nothing can be generated.
