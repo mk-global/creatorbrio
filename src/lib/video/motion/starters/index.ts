@@ -2,9 +2,8 @@
  * The starter collection (#528): a few graphics to begin from, written in the
  * same format anyone's are (`types.ts`), put into the library once and then
  * the person's to change or delete. They are examples of the format, not a set
- * the assistant chooses from: it writes designs of its own. Automatic
- * production chooses from the whole library, so together they cover what
- * telling a story most often needs (#589), also where there is no film (#615).
+ * Claude is held to: it writes designs of its own. It also chooses from the
+ * whole library for a video, so together they cover what telling a story most often needs (#589), also where there is no film (#615).
  */
 import type { MotionEditorial } from "../library-types";
 import type { MotionDesign } from "../types";

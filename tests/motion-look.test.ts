@@ -11,7 +11,6 @@ import { describe, expect, it, vi } from "vitest";
 
 import { captionBox } from "@/lib/video/capabilities/captions";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
-import { groundOf } from "@/lib/video/autopilot/materialize";
 import { brandStyle, contrast, inBrandOf } from "@/lib/video/motion/brand";
 import { coverage } from "@/lib/video/motion/coverage";
 import { NO_PLACEMENT } from "@/lib/video/motion/design";
@@ -19,9 +18,9 @@ import { naturalFrames } from "@/lib/video/motion/document";
 import { layOut } from "@/lib/video/motion/layout";
 import type { LibraryGraphic } from "@/lib/video/motion/library-types";
 import { captionsThrough, dimWords, drawnBox, drawnWords, keepsTo, LEAST_CONTRAST, wordArea } from "@/lib/video/motion/measure";
-import { readable } from "@/lib/video/motion/readable";
+import { shortestSeconds, unreadable } from "@/lib/video/motion/readable";
 import { STARTERS } from "@/lib/video/motion/starters";
-import { REFERENCE, type Layer, type MotionDesign, type MotionGraphic, type StyleOverride } from "@/lib/video/motion/types";
+import { REFERENCE, type Layer, type MotionDesign, type MotionGraphic } from "@/lib/video/motion/types";
 import { chromeExecutable } from "@/lib/video/render/chrome";
 import { buildOverlay, overlayFonts } from "@/lib/video/render/overlay";
 import { DEFAULT_FRAME_DEADLINE_MS, DEFAULT_LOAD_DEADLINE_MS, OverlayBrowser, servedFiles } from "@/lib/video/render/overlay-browser";
@@ -40,16 +39,18 @@ const covers = (g: MotionGraphic, canvas: { width: number; height: number }) => 
 
 describe("the starters in a video nobody has looked at", () => {
   const looks = [["their own look", undefined], ["a light brand", LIGHT], ["a dark brand", DARK]] as const;
-  it.each(STARTERS.flatMap((s) => looks.flatMap(([look, brand]) => (["wide", "tall"] as const).map((layout) => [s.id, look, layout, s.design, brand] as const))))("%s in %s, %s: fits, reads and keeps clear", (_, __, layout, d, brand) => {
+  it.each(STARTERS.flatMap((s) => looks.flatMap(([look, brand]) => (["wide", "tall"] as const).map((layout) => [s.id, look, layout, s.design, brand] as const))))("%s in %s, %s: fits, reads and keeps clear", (id, __, layout, d, brand) => {
     const canvas = REFERENCE[layout];
-    const branded = inBrand(d, brand);
-    const g = { ...branded, style: readable(branded, canvas, {}) };
+    const g = inBrand(d, brand);
     expect(layOut(g, layout).warnings).toEqual([]);
     const words = drawnWords(g, canvas);
     const over = !covers(g, canvas);
     expect(words.length).toBeGreaterThan(0);
     expect(words.filter((w) => !keepsTo(w.box, wordArea(canvas, !over)))).toEqual([]);
-    expect(dimWords(words)).toEqual([]);
+    // One starter's small heading in this dark brand's light accent is too close to the white it stands on, and whoever places it is told.
+    const dim = id === "starter-says-does" && brand === DARK ? ["WHAT THEY DO"] : [];
+    expect(dimWords(words).flatMap((w) => w.lines)).toEqual(dim);
+    expect(unreadable(g, { ...canvas, fps: 30 }, Math.max(naturalFrames(g) / 30, shortestSeconds(g, canvas)))).toEqual(dim.length > 0 ? expect.stringContaining("cannot be told from what is under them") : null);
     expect(words.filter((w) => w.bare)).toEqual([]);
     // What lies over the film can stand above captions of three lines.
     if (!over) return;
@@ -142,52 +143,6 @@ describe("measuring words", () => {
     photo.inputs.push({ id: "photo", type: "image", label: "Photograph" });
     photo.layers.splice(1, 0, { type: "image", input: "photo", box: { x: 100, y: 500, w: 800, h: 200 } });
     expect(only(photo)).toMatchObject({ grounds: [], bare: true });
-  });
-});
-
-describe("a look the words can be read in", () => {
-  /** Words in the ground's colour on a block of the brand's own, as a contrast of two sides is drawn. */
-  const block = (change: Record<string, unknown> = {}, fill = "$primary"): MotionDesign => {
-    const d = design("says-does");
-    const second = d.layers.find((l) => l.name === "Second ground")! as { fill: string };
-    second.fill = fill;
-    const words = d.layers.find((l) => l.name === "Second")! as unknown as { children: Record<string, unknown>[] };
-    Object.assign(words.children[1], change);
-    return d;
-  };
-  const worst = (g: MotionGraphic, style: StyleOverride) => Math.min(...drawnWords({ ...g, style }, REFERENCE.wide).flatMap((w) => w.grounds.map((x) => x.contrast)));
-
-  it.each([["a dark brand", DARK, 1.3], ["a yellow one", LIGHT, 1.6]] as const)("moves the block of %s until its words read, and nothing the look stands on", (_, brand, before) => {
-    const d = block();
-    const g = inBrand(d, brand);
-    // The brand's own colour as a person may set it, which the brand's look no longer draws unseen (#615).
-    g.style = { ...g.style, palette: { ...g.style.palette, primary: brand.colors.primary } };
-    const [from, unchanged] = [g.style.palette!, structuredClone(d)];
-    expect(contrast(from.background!, from.primary!)).toBeCloseTo(before, 1);
-    expect(worst(g, g.style)).toBeLessThan(2);
-    const style = readable(g, REFERENCE.wide, {});
-    expect(worst(g, style)).toBeGreaterThanOrEqual(LEAST_CONTRAST);
-    expect(style.palette).toMatchObject({ background: from.background, surface: from.surface, text: from.text, secondary: from.secondary });
-    expect(style.palette!.primary).not.toBe(from.primary);
-    expect(style.fonts).toEqual(g.style.fonts);
-    // Never the design: a changed one would look like another version of the library's.
-    expect(d).toEqual(unchanged);
-  });
-
-  it("moves a colour no further than it must, and leaves a look alone that reads already", () => {
-    const read = inBrand(design("quote"), DARK);
-    expect(readable(read, REFERENCE.wide, {})).toBe(read.style);
-    const style = readable(inBrand(design("says-does"), DARK), REFERENCE.wide, {});
-    const before = brandStyle(DARK).palette.accent;
-    expect(style.palette!.accent).not.toBe(before);
-    expect(contrast(style.palette!.accent!, "#ffffff")).toBeLessThan(4);
-  });
-
-  it("goes back to the graphic's own look when no small change is enough", () => {
-    // Both colours are ones the whole look stands on.
-    const clash = { fonts, colors: { ...LIGHT.colors, surface: "#1a1a1a" } };
-    const own: StyleOverride = { palette: { accent: "#aa3300" } };
-    expect(readable(inBrand(block({ color: "$text" }, "$surface"), clash), REFERENCE.wide, own)).toBe(own);
   });
 });
 
@@ -293,11 +248,5 @@ describe("starters put right in a library that has them", () => {
     }
     // Told apart already: the brand's own colours, exactly.
     expect(brand({ background: "#171b22", primary: "#2b6fff", secondary: "#f5f1e9" })).toMatchObject({ primary: "#2b6fff", secondary: "#f5f1e9" });
-  });
-
-  it("lays a video of graphics on the ground they are drawn on, unless the captions could not be read there (#615)", () => {
-    const brand = (background: string, surface: string) => ({ ...DARK, colors: { ...DARK.colors, background, surface, primary: "#123456", secondary: "#654321" } });
-    expect(groundOf(brand("#171b22", "#252b34"))).toEqual({ primary: "#171b22", secondary: "#252b34" });
-    expect(groundOf(brand("#ffffff", "#f2f2f2"))).toMatchObject({ primary: "#123456", secondary: "#654321" });
   });
 });

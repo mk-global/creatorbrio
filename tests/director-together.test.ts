@@ -9,7 +9,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ToolRefusal } from "@/lib/claude-session/read";
-import { creativeLibraryOf } from "@/lib/video/assistant/looks";
+import { creativeLibraryOf } from "@/lib/video/picture/creative-library";
 import { clipsOf } from "@/lib/video/director/describe";
 import { partState } from "@/lib/video/director/remember";
 import { captionTexts } from "@/lib/video/production/caption-source";

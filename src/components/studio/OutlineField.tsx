@@ -1,7 +1,7 @@
 "use client";
 
 /**
- * One field of the Outline (#284): a scene's title, caption or spoken line,
+ * One field of the Outline (#284): a scene's title or a line it says,
  * edited in place. An edit is sent when the field loses focus or Enter is
  * pressed, and only when it changed; a refused one goes back to the stored
  * text. `onSelect` says the person chose the field, which moves the player to
@@ -12,7 +12,7 @@ import { useLayoutEffect, useRef, useState } from "react";
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
 import { cn } from "@/lib/utils";
 
-export function Field({ label, value, max, disabled, describedBy, held, strong, onSelect, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; held?: boolean; strong?: boolean; onSelect?: () => void; onCommit: (next: string) => Promise<CommandOutcome> }) {
+export function Field({ label, value, max, disabled, describedBy, strong, onSelect, onCommit }: { label: string; value: string; max: number; disabled: boolean; describedBy?: string; strong?: boolean; onSelect?: () => void; onCommit: (next: string) => Promise<CommandOutcome> }) {
   // The field stays mounted, so it keeps focus; a new stored value starts a fresh draft.
   // `base` is null after a refused edit, so the next render takes the stored text again.
   const [base, setBase] = useState<string | null>(value);
@@ -37,7 +37,7 @@ export function Field({ label, value, max, disabled, describedBy, held, strong, 
     const next = draft.replace(/\s+/g, " ").trim();
     if (!next || next === value) return setDraft(value);
     pending.current = true;
-    // An edit that was not applied (a pass committed first, say) must not look saved.
+    // An edit that was not applied (Claude changed the video first, say) must not look saved.
     void onCommit(next).then((outcome) => {
       pending.current = false;
       if (outcome !== "applied") setBase(null);
@@ -64,7 +64,7 @@ export function Field({ label, value, max, disabled, describedBy, held, strong, 
           setDraft(value);
         }
       }}
-      className={cn("block min-h-8 w-full resize-none rounded-md border bg-surface px-2 pt-1.5 pb-1 text-xs leading-5 text-foreground field-sizing-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", strong && "font-semibold", held ? "border-warning" : "border-border")}
+      className={cn("block min-h-8 w-full resize-none rounded-md border border-border bg-surface px-2 pt-1.5 pb-1 text-xs leading-5 text-foreground field-sizing-content focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring read-only:opacity-60", strong && "font-semibold")}
     />
   );
 }

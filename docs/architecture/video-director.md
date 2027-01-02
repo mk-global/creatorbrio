@@ -6,7 +6,6 @@ CreatorBrio gives it tools, keeps what it makes, measures it, and keeps the pers
 No code decides the order of its work.
 
 Why it is made this way, and what was measured before it, is in the [record](../research/video-studio/claude-owned-production.md).
-Videos made before #622 keep [automatic production](video-autopilot.md) and [its assistant](video-assistant.md).
 
 ## What a person sees
 
@@ -179,7 +178,7 @@ A person only; agents are refused. The same rules for the page's own requests ho
 | `POST /api/video/director` | Gives Claude a video to make: what the Studio's start screen sends, and `rules`. Without `durationSeconds` the length is left to Claude |
 | `GET /api/video/director` | How each video Claude works on stands |
 | `GET /api/video/productions/[id]/director` | The conversation, what is done, what was measured and used; null when Claude does not work on it |
-| `POST /api/video/productions/[id]/director` | `{ text, context? }` says something; in a video made by hand the first time begins the help. Refused for a video of automatic production |
+| `POST /api/video/productions/[id]/director` | `{ text, context? }` says something; in a video made by hand the first time begins the help. |
 | `POST /api/video/productions/[id]/director/work` | `{ action: "stop" }`, or `{ action: "continue", allowanceUsd?, narrationCharacters? }` |
 | `POST /api/video/director/mcp` | The session's tools. Only a token this server made for a stretch that is going on |
 

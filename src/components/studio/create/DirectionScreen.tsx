@@ -11,7 +11,6 @@ import { useEffect, useId, useMemo, useState } from "react";
 
 import { useApp } from "@/components/app/AppContext";
 import { useAppStatus } from "@/components/app/useAppStatus";
-import { useLearned } from "@/components/brands/useLearned";
 import { StudioApiError } from "@/lib/video/studio/api";
 import { balanceFor, presetsFor, remainingCharacters } from "@/lib/video/studio/creative-presets";
 import { readPrefs, rememberedBrand, startingChoices, writePrefs, type CreationDraft } from "@/lib/video/studio/creation-prefs";
@@ -65,7 +64,6 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
     const prefs = readPrefs();
     const brandId = edits.brandId ?? defaultVideoBrand(brands, rememberedBrand(prefs, selectedBrandId), selectedBrandId, engines);
     const brand = brands.find((b) => b.id === brandId) ?? null;
-    // Also for a brand without one: its videos may have taught it something, which the switch leaves out too (#531).
     const playbook = edits.playbook !== false;
     return { format: prefs.format, seconds: prefs.seconds, brandId, ...startingChoices(prefs, brand, playbook), localVoice: prefs.localVoice, playbook, budgetUsd: "", narrationCharacters: "" } satisfies SummaryValues;
   }, [ready, brands, selectedBrandId, engines, edits.brandId, edits.playbook]);
@@ -74,7 +72,6 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
   const values: SummaryValues | null = remembered && { ...remembered, ...chosen, playbook: remembered.playbook };
 
   const brand = brands.find((b) => b.id === values?.brandId) ?? null;
-  const learned = useLearned(brand?.id ?? null);
   const voice = voiceFor(brand, engines, values?.localVoice ?? null);
   const collection = library.collections.status === "ready" ? (library.collections.value.find((c) => c.id === draft.collectionId) ?? null) : null;
   const source = useMemo(() => {
@@ -113,7 +110,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
       writePrefs({ format: values.format, seconds: built.request.durationSeconds ?? values.seconds, brandId: values.brandId, narration: values.narration, dialogue: values.dialogue === "custom" ? readPrefs().dialogue : values.dialogue, localVoice: voice.localVoice ?? values.localVoice, chosenBrandId: selectedBrandId, savedAt: new Date().toISOString() });
       onStarted(started.productionId);
     } catch (e) {
-      setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page"), source?.chosen.length ?? 0));
+      setError(startErrorMessage(e instanceof StudioApiError ? e : new StudioApiError(0, "unexpected_error", "something went wrong in the page")));
       setSending(false);
     }
   }
@@ -161,7 +158,7 @@ export function DirectionScreen({ draft, onChange, onBack, onStarted }: { draft:
           </div>
           <div className="lg:sticky lg:top-8 lg:self-start">
             {values ? (
-              <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={change} brands={brands} learned={learned} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
+              <DirectionSummary footage={footage} onChooseFootage={onBack} values={values} onChange={change} brands={brands} voice={voice} sending={sending} error={error} onGenerate={() => void generate()} />
             ) : brands.length === 0 && brandsError ? (
               <div className="panel p-6" role="alert">
                 <p className="text-[15px] font-semibold text-ink">Your brands could not be read.</p>

@@ -15,7 +15,6 @@ import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { Clip, GraphicsClip, JsonValue, Production, Track } from "@/types/production";
 import type { MotionAsk } from "./api";
 import { mediaLabel, mediaName } from "./media-placement";
-import { plannedRange } from "./edits";
 import type { MediaView, ProductionOp } from "./types";
 
 export const MOTION = { id: "graphics.motion", version: "1.0.0" } as const;
@@ -85,8 +84,8 @@ export function usageSaid({ requests, calls, estimatedUsd, unpriced, outside = 0
 
 /** What a described technique came to in the editor (#615), in a word for its card and a sentence for its page. */
 export function usableAs({ works }: Pick<LibraryTechnique, "works">): { label: string; said: string } {
-  if (works?.recipe) return { label: "Ready to use", said: `The editor can put this on your footage. Ask the assistant for it by name, or choose it at a shot. ${works.misses ?? ""}`.trim() };
-  if (works?.how) return { label: "Used by the assistant", said: `A way of cutting, which the assistant can use in your videos. ${works.how}` };
+  if (works?.recipe) return { label: "Ready to use", said: `The editor can put this on your footage. Ask Claude for it by name, or choose it at a shot. ${works.misses ?? ""}`.trim() };
+  if (works?.how) return { label: "Used by Claude", said: `A way of cutting, which Claude can use in your videos. ${works.how}` };
   if (works?.cannot) return { label: "Described only", said: `The editor cannot make this yet. ${works.cannot}` };
   return { label: "Not looked at yet", said: "Nobody has looked at whether the editor can make this." };
 }
@@ -227,13 +226,12 @@ export function refreshed(graphic: MotionGraphic, latest: MotionContent): Motion
   return { ...graphic, design: latest.design, values: { ...latest.values, ...keepValues(latest.design, says, latest.values) } };
 }
 
-/** How long a clip on its track may be, in frames: up to the clip after it, and for one from the plan up to the end of its scene. */
+/** How long a clip on its track may be, in frames: up to the clip after it. */
 export function lengthRange(production: Production, clip: GraphicsClip): { min: number; max: number } {
   const { fps } = production.format;
   const track = production.timeline.tracks.find((t) => (t.clips as { id: string }[]).some((c) => c.id === clip.id));
   const next = Math.min(...(track?.clips ?? []).filter((c) => c.start >= clip.start + clip.duration).map((c) => c.start), Infinity);
-  const end = Math.min(next, plannedRange(production, clip)?.end ?? Infinity);
-  return { min: Math.round(MOTION_LIMITS.duration.min * fps), max: end === Infinity ? 600 * fps : Math.max(1, end - clip.start) };
+  return { min: Math.round(MOTION_LIMITS.duration.min * fps), max: next === Infinity ? 600 * fps : Math.max(1, next - clip.start) };
 }
 
 /** Values with one input changed; back to the design's own when `value` is undefined. */

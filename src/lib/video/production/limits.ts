@@ -18,7 +18,6 @@ export const LIMITS = {
     note: 2_000,
     comment: 4_000,
     url: 2_048,
-    fingerprint: 128,
     pronunciation: 200,
     /** A claim's evidence quote, as carousel research quotes (#342). */
     quote: 300,
@@ -44,9 +43,6 @@ export const LIMITS = {
     scenes: 1_000,
     scriptLineIdsPerScene: 2_000,
     layers: 32,
-    pictures: 32,
-    /** Motion graphics in the plan (#531): a safety bound, not a quota. */
-    graphics: 200,
     sfxCues: 64,
     slots: 32,
     candidates: 50,
@@ -63,7 +59,6 @@ export const LIMITS = {
     pictureEdits: 400,
     markers: 2_000,
     comments: 10_000,
-    realizationClips: 5_000,
     pauses: 200,
     emphasis: 500,
     pronunciations: 200,

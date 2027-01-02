@@ -13,8 +13,6 @@
  */
 
 import type { AssetRelationship, BriefItem, BriefValue } from "./creative-brief";
-import type { MotionCategory } from "@/lib/video/motion/library-types";
-import type { MotionGraphic } from "@/lib/video/motion/types";
 import type { PictureEdit } from "./picture";
 import type { VideoPlaybook } from "./playbook";
 import type { ResearchDossier } from "./research";
@@ -23,27 +21,9 @@ import type { ResearchDossier } from "./research";
 // Enumerations
 
 /**
- * Version 3 (#281) adds the optional automatic-advance records (`stageAdvance`,
- * `Scene.advance`); version 4 (#342) adds claim evidence and verification,
- * script chapters and the narration engine of the voice; version 5 (#380)
- * adds a script line's authorship stamp (`ScriptLine.author`); version 6
- * (#510) adds a narration direction's `tone`; version 7 (#512) adds the
- * brief's copy of the brand's Video Playbook (`brief.playbook`); version 8
- * (#515) adds the storyboard's story plan (`StoryStructure.plan`); version 9
- * (#513) adds held frames (`StillClip.frameUs`) and a scene's chosen pictures
- * (`VisualPlan.pictures`); version 10 (#514) adds the picture shares to the
- * playbook's mix (`brief.playbook.mix.pictures`); version 11 (#537) adds
- * research sources made from notes of what is seen in footage
- * (`ResearchSource.retrievedBy`); version 12 (#554) adds a video's direction
- * (`StoryStructure.direction`) and a scene's cut (`Scene.cut`); version 13
- * (#556) adds the narrator's level to a scene's cut (`SceneCut.voiceDb`);
- * version 14 (#559) adds the video's music (`StoryStructure.music`); version 15
- * (#531) adds the motion graphics chosen for it (`StoryStructure.graphics`,
- * `GraphicsClip.plannedAt`) and how its brand likes them
- * (`brief.playbook.graphics`); version 16 (#587) adds the episode labels to a
- * video's direction (`VideoDirection.episodes`); version 17 (#615) adds the
- * video's transitions and effects (`Timeline.picture`).
- * Older documents migrate unchanged.
+ * The shape of a stored production. Every change to it raises this and
+ * registers a migration (`admit.ts`). Productions of an earlier shape were
+ * made by the automatic pipeline that #624 removed, and are not read.
  */
 export const PRODUCTION_SCHEMA_VERSION = 17 as const;
 
@@ -136,25 +116,6 @@ export interface Production {
   deliverables: Deliverable[];
   createdAt: string;
   updatedAt: string;
-  /** How the current stage was reached when production-service advanced it; absent after a person sets the stage. */
-  stageAdvance?: AutomaticAdvance;
-}
-
-/**
- * An automatic advance (#281, under #278): a stage or scene status that
- * production-service moved under a recorded policy. It is never an `Approval`
- * and is never shown as one (FD-H). The engine stamps the run and time from
- * the change set, atomically with the transition, and removes it when a
- * person changes that status or stage.
- */
-export interface AutomaticAdvance {
-  /** The policy that allowed it, e.g. `autopilot.realize@1`. */
-  policy: string;
-  /** The production-service run that committed it. */
-  runId: string;
-  at: string;
-  /** SHA-256 fingerprints of the evidence it relied on (findings, checks, rights state). */
-  evidence: string[];
 }
 
 export interface MediaRef {
@@ -202,8 +163,8 @@ export interface ProductionBrief {
 
 // The research dossier's types are shared with carousel research (#252) and
 // live in ./research; they are re-exported here unchanged.
-export { CLAIM_STATUSES, CLAIM_VERDICTS, SOURCE_KINDS, SOURCE_RELIABILITY } from "./research";
-export type { Claim, ClaimEvidence, ClaimVerdict, ClaimVerification, ResearchDossier, ResearchSource } from "./research";
+export { CLAIM_STATUSES, SOURCE_KINDS, SOURCE_RELIABILITY } from "./research";
+export type { Claim, ClaimEvidence, ResearchDossier, ResearchSource } from "./research";
 
 // ---------------------------------------------------------------------------
 // Script
@@ -265,9 +226,8 @@ export interface ScriptLine {
    * other words or other claims than it had, never by a change of its
    * delivery or planned timing, and kept when a line is moved unchanged.
    * Carried by undo, redo and a label restore like any document state.
-   * Absent on a line from before schema 5, or one in a document a person
-   * created whole, until a change set decides it; automatic production then
-   * reads its author from its step ledger instead. Never supplied by a caller.
+   * Absent on a line of a document a person created whole, until a change set
+   * decides it. Never supplied by a caller.
    */
   author?: Provenance;
 }
@@ -412,127 +372,6 @@ export interface StoryStructure {
   hookSceneId: string;
   targetDurationMs: number;
   rationale: string;
-  /** What the video's story is, as its writer planned it (#515); absent when no story was planned. */
-  plan?: StoryPlan;
-  /** How the whole video is cut and sounds (#554); absent for a video made before it, which keeps the cut it has. */
-  direction?: VideoDirection;
-  /** The creator's own music under the video (#559); absent, there is none but what they place by hand. */
-  music?: VideoMusic;
-  /** The motion graphics automatic production chose (#531). Only it chooses them; the engine keeps what a person then changed (`syncPlannedGraphics`). */
-  graphics?: PlannedGraphic[];
-  /** The motion graphics the creator asked for in words (#615). Automatic production answers each as it chooses any other, by the same rules of evidence, or says why it could not. */
-  wishes?: GraphicWish[];
-}
-
-/** A motion graphic asked for in words, for some lines of one narrated scene. */
-export interface GraphicWish {
-  id: string;
-  fromLineId: string;
-  toLineId: string;
-  what: string;
-  /** The plan's graphics it is to take the place of. They come back, once, when nothing in the library can show it. */
-  instead?: string[];
-}
-
-/**
- * A motion graphic in the plan (#531): what was chosen for a few lines of one
- * narrated scene, filled and in its look, and what the person changed of it
- * since. Its clip is laid out again from this by every pass. Its scene is that
- * of its first line. A graphic whose lines are gone is passed over.
- */
-export interface PlannedGraphic {
-  /** Also the id of its clip. */
-  id: string;
-  /** The first and the last of the lines it is about, in one scene. */
-  fromLineId: string;
-  toLineId: string;
-  /** What those lines and the claims they cite said when its words were checked against them (`graphicBasis`). */
-  basis: string;
-  /** What kind of graphic it was when chosen. */
-  kind: MotionCategory;
-  /** The graphic as chosen; never changed afterwards. */
-  graphic: MotionGraphic;
-  /** The words of its lines it is complete on; absent, it starts with its first line. */
-  landsOn?: string;
-  why: string;
-  /**
-   * What the person changed on its clip: the graphic itself, whether its place in the picture is theirs (`placed`), and,
-   * in frames, how far from `plannedAt` it begins and how long it is, as they left both when they changed either.
-   */
-  changed?: { graphic?: MotionGraphic; placed?: true; offset?: number; duration?: number };
-  /** The person deleted its clip: it is never laid out again. */
-  removed?: true;
-}
-
-/** How present music is under the narrator. */
-export const MUSIC_LEVELS = ["quiet", "present"] as const;
-export type MusicLevel = (typeof MUSIC_LEVELS)[number];
-
-/** Music in the plan, laid out by automatic production and kept fitting the video. It leaves wherever the film plays by itself. */
-export interface VideoMusic {
-  mediaId: string;
-  level: MusicLevel;
-  /** The scenes it plays under; null for every narrated one. A scene that is gone is passed over. */
-  scenes: string[] | null;
-}
-
-/** How much of the film's own sound is heard under narration: none, a room tone, or a presence. */
-export const FILM_SOUNDS = ["off", "quiet", "present"] as const;
-export type FilmSound = (typeof FILM_SOUNDS)[number];
-
-/** How a whole video is cut and sounds (#554), realized scene by scene; a scene's own `cut` comes before it. */
-export interface VideoDirection {
-  filmSound: FilmSound;
-  /** Whether the film's own words are captioned while they are heard. */
-  dialogueCaptions: boolean;
-  /** How long the last picture stays after the last word, and how much of that fades to black; null ends as before. */
-  ending: { holdMs: number; fadeMs: number } | null;
-  /** The season and episode are named on screen when the story moves to another one (#587). */
-  episodes?: true;
-}
-
-/**
- * How one scene is cut (#554), in the plan and not on its clips, so automatic
- * production realizes it and keeps it through every later pass. Lines it
- * names that are gone, or not narrated, are passed over.
- */
-export interface SceneCut {
-  /** The silence the viewer hears after a narrated line, in place of the voice's own; after the scene's last line, before the next scene. */
-  pauses?: Array<{ lineId: string; ms: number }>;
-  /** A stretch of film that plays by itself, with its own sound: for a scene without lines. */
-  moment?: SourceRange;
-  /** Film kept before and after the words a scene quotes. */
-  room?: { beforeMs: number; afterMs: number };
-  /** The film's sound under this scene's narration, in place of the video's. */
-  filmSound?: FilmSound;
-  /** The narrator louder or quieter than usual in this scene, in decibels (#556). */
-  voiceDb?: number;
-  /** The film to show while a line is said, in place of what was chosen for it. */
-  footage?: PinnedFootage[];
-}
-
-/** A moment of film for a narrated line: the stretch it lies in, its picture, and whether that picture is held. */
-export interface PinnedFootage {
-  lineId: string;
-  source: SourceRange;
-  atUs: number;
-  hold?: true;
-}
-
-/** How a beat follows from the one before it; the first one opens. */
-export const BEAT_LINKS = ["opening", "cause", "contrast", "discovery"] as const;
-export const PICTURE_KINDS = ["still", "illustration"] as const;
-
-/** The story a video tells: the question it raises, how it is seen, what happens in it and how it answers (#515). */
-export interface StoryPlan {
-  question: string;
-  /** The point of view: what this video sees that a summary would not. */
-  angle: string;
-  beats: Array<{ beat: string; link: (typeof BEAT_LINKS)[number] }>;
-  /** How the ending answers the question. */
-  ending: string;
-  /** Points a still from the footage or an original illustration would make clearer than moving footage. */
-  pictures?: Array<{ kind: (typeof PICTURE_KINDS)[number]; shows: string }>;
 }
 
 export interface Scene {
@@ -545,18 +384,13 @@ export interface Scene {
   audio: AudioPlan;
   captions: { presetId?: string; emphasisWordIds: string[]; hidden?: boolean };
   transitionIn?: TransitionRef;
-  /** How it is cut (#554); absent leaves every choice to automatic production. */
-  cut?: SceneCut;
   slots: AssetSlot[];
   status: SceneStatus;
   approvals: Approval[];
   /** Ids of review comments on this scene. */
   comments: string[];
-  realization?: Realization;
   frames: StoryboardFrame[];
   provenance: Provenance;
-  /** How the current status was reached when production-service advanced it; absent after any other status change. */
-  advance?: AutomaticAdvance;
 }
 
 export interface VisualPlan {
@@ -565,19 +399,7 @@ export interface VisualPlan {
   layers: LayerPlan[];
   camera?: { move: (typeof CAMERA_MOVES)[number]; onWordIds?: string[] };
   framing?: (typeof SUBJECT_FRAMINGS)[number];
-  /** The pictures chosen for the scene's lines (#513): frames to hold and words to show while a line is said. */
-  pictures?: ScenePicture[];
 }
-
-/**
- * A picture for one narrator line (#513). A `hold` is a frame of the film held
- * while the line is said, named by its source and moment, with why it is
- * worth looking at. A `card` is a few original words on the brand background.
- * A picture whose line is gone, or is not narrated, is not shown.
- */
-export type ScenePicture =
-  | { kind: "hold"; lineId: string; mediaId: string; frameUs: number; move: "none" | "push-in" | "pull-out"; purpose: string }
-  | { kind: "card"; lineId: string; text: string };
 
 export type LayerPlan =
   | { kind: "a-roll"; take: "selected" }
@@ -610,30 +432,6 @@ export interface Approval {
   at: string;
   revision: number;
   scope: "plan" | "realization";
-}
-
-/**
- * A scene's realization: the timeline clips materialized from its plan.
- * `fingerprint`, `materializedAtRevision` and `diverged` are set by the engine
- * (#281). The fingerprint is the scene-relative digest of the clips the scene
- * owns when it was realized; `diverged` is true while the scene's clips differ
- * from it, as after a hand edit. Both are scene-relative, so a timing ripple
- * that moves the whole scene changes neither.
- */
-export interface Realization {
-  /** Timeline clips this scene owns; each carries the scene's id. */
-  clipIds: string[];
-  materializedAtRevision: number;
-  fingerprint: string;
-  diverged: boolean;
-  /** How a narrated scene cut the new way (#554) laid its take, so its captions can follow the take however its clips are trimmed, split or moved since. */
-  take?: LaidTake;
-}
-
-/** A take as realization laid it: each clip that played it, `at` frames after the scene's start, with the part of the take it played. */
-export interface LaidTake {
-  mediaId: string;
-  pieces: Array<{ at: number; inUs: number; outUs: number }>;
 }
 
 export interface StoryboardFrame {
@@ -725,11 +523,6 @@ export interface GraphicsClip extends ClipBase {
   capability: CapabilityCall;
   layer: GraphicsLayer;
   renderCacheKey?: string;
-  /**
-   * On the clip of a graphic in the plan (#531): the frame, counted from its scene's start, that automatic production
-   * wanted it to start at, before it was kept inside the scene; it may be negative. Set only by automatic production.
-   */
-  plannedAt?: number;
   transitionIn?: TransitionRef;
 }
 
@@ -785,7 +578,7 @@ export interface TransitionRef {
 }
 
 export interface Provenance {
-  by: "user" | "agent" | "system";
+  by: "user" | "agent";
   changeSetId: string;
   reason?: string;
 }

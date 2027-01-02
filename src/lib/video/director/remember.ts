@@ -9,7 +9,6 @@
 import { createHash } from "node:crypto";
 
 import { captionTexts } from "@/lib/video/production/caption-source";
-import { isPlanned } from "@/lib/video/production/scene-span";
 import type { Clip, Production } from "@/types/production";
 import type { Desk } from "./desk";
 import { clipsOf, editTouches } from "./describe";
@@ -42,7 +41,7 @@ export function partState(doc: Production, partId: string): string | null {
   const scene = doc.storyboard?.scenes.find((s) => s.id === partId);
   if (!scene) return null;
   const lines = linesIn(doc);
-  const own = clipsOf(doc).filter(({ clip }) => clip.sceneId === partId && !isPlanned(clip));
+  const own = clipsOf(doc).filter(({ clip }) => clip.sceneId === partId);
   const first = Math.min(...own.map(({ clip }) => clip.start));
   const clips = own.map(({ track, clip }) => [track.id, { ...clip, start: clip.start - first, provenance: undefined }] as const).sort(([, a], [, b]) => a.start - b.start || (a.id < b.id ? -1 : 1));
   return createHash("sha256").update(JSON.stringify([clips, scene.scriptLineIds.map((id) => lines.get(id)?.text)])).digest("hex");

@@ -102,7 +102,7 @@ export interface ScenesOutput {
   /** The effort the call ran at; absent from a file written before it was recorded, which the library reads as `SCENES_EFFORT`. */
   effort?: string;
   inputs: { transcript: AnalyserIdentity; shots: AnalyserIdentity };
-  /** When it was written; absent from a file older than automatic summaries. A video in production reads only those written before it was started. */
+  /** When it was written; absent from a file older than automatic summaries. */
   writtenAt?: string;
   /** The call's reported cost; 0 when the media has no dialogue and no call was made. */
   costUsd: number;

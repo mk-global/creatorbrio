@@ -197,7 +197,6 @@ describe("timeline operations keep source and frames consistent", () => {
   it("removes with ripple, shifting later clips on the track, in one atomic change", () => {
     const doc = footageProduction();
     const next = applied(apply(doc, changeSet(doc, [
-      { op: "setSceneRealization", sceneId: "scene-hook", realization: { clipIds: ["clip-v1"] } },
       { op: "removeClip", clipId: "clip-a1", ripple: true },
     ])));
     expect(clip(next, "clip-a1")).toBeUndefined();
@@ -208,7 +207,6 @@ describe("timeline operations keep source and frames consistent", () => {
     const doc = footageProduction();
     const before = clip(doc, "clip-a2").provenance;
     const next = applied(apply(doc, changeSet(doc, [
-      { op: "setSceneRealization", sceneId: "scene-hook", realization: { clipIds: ["clip-v1"] } },
       { op: "removeClip", clipId: "clip-a1", ripple: true },
     ], { id: "cs-ripple" })));
     // Moved earlier by the ripple: whoever rippled moved it, so what follows a moved clip (its captions) follows it.
@@ -337,10 +335,10 @@ describe("actors, agent runs and scope", () => {
     expect(apply(doc, changeSet(doc, [{ op: "renameProduction", name: "x" }]), { run })).toMatchObject({ status: "conflict", reason: "run_in_progress" });
   });
 
-  it("keeps approvals, stage gates and realisation records away from agents and the system", () => {
+  it("keeps approvals and stage gates away from agents, and takes changes from nobody but a person or an agent", () => {
     const doc = hybridProduction();
     rejected(apply(doc, agent(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }]), { run }), "operations", "forbidden");
-    rejected(apply(doc, changeSet(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }], { by: "system", runId: "run-1" }), { run }), "operations", "forbidden");
+    rejected(apply(doc, changeSet(doc, [{ op: "setSceneStatus", sceneId: "scene-h1", status: "approved" }], { by: "system", runId: "run-1" }), { run }), "change_set");
     rejected(apply(doc, agent(doc, [{ op: "setStage", stage: "finishing" }]), { run }), "operations", "forbidden");
     rejected(apply(doc, agent(doc, [{ op: "setScriptStatus", status: "approved" }]), { run }), "operations", "forbidden");
   });

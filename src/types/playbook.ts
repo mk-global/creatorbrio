@@ -33,16 +33,16 @@ export interface PlaybookMusic {
   level: "quiet" | "present";
 }
 
-/** The kinds of motion graphic that can be chosen for a video by itself: never a transition. */
+/** The kinds of motion graphic a brand can have a say about: never a transition. */
 export type GraphicKind = Exclude<MotionCategory, "transition" | "effect">;
 export const GRAPHIC_KINDS = CATEGORIES.filter((c): c is GraphicKind => c !== "transition" && c !== "effect");
 export const GRAPHIC_ENERGIES = ["calm", "medium", "high", "any"] as const;
 export const GRAPHIC_PACES = ["slower", "as-designed", "faster"] as const;
 export const GRAPHIC_SIZES = ["smaller", "as-designed", "larger"] as const;
 
-/** How a brand likes the motion graphics chosen for its videos (#531): between what a video sets itself and what a graphic was designed with. */
+/** How a brand likes the motion graphics chosen for its videos (#531). */
 export interface PlaybookGraphics {
-  /** Advice to whoever chooses; `any` is none, said so that nothing learned is offered again. */
+  /** Advice to whoever chooses; `any` is none. */
   energy?: (typeof GRAPHIC_ENERGIES)[number];
   /** How fast they move. */
   pace?: (typeof GRAPHIC_PACES)[number];
@@ -51,15 +51,6 @@ export interface PlaybookGraphics {
   /** A kind that is not named is allowed. */
   kinds?: Partial<Record<GraphicKind, "never" | "allowed">>;
 }
-
-/** What two of a brand's videos teach about its motion graphics (#531, `src/lib/video/motion/learned.ts`), with their names, the newer first. */
-export type LearnedPreference = { from: [string, string] } & (
-  | { setting: "pace"; value: NonNullable<PlaybookGraphics["pace"]> }
-  | { setting: "size"; value: NonNullable<PlaybookGraphics["size"]> }
-  | { setting: "kinds"; kind: GraphicKind; value: "never" }
-  /** From the videos graphics were learned from. Only ever offered: it says what the person looks at, not what they do in their own videos. */
-  | { setting: "energy"; value: "calm" | "medium" | "high" }
-);
 
 /** What a lesson says, without the record of when it was kept. */
 export interface LessonNote {

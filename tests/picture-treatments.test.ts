@@ -19,7 +19,7 @@ const FILM = "a".repeat(64);
 const recipe = (id: string) => STARTERS.find((s) => s.id === id)!.recipe;
 const dissolve = recipe("starter-dissolve") as TransitionRecipe;
 const clip = (id: string, sceneId: string, start: number, duration: number, s: number): VideoClip =>
-  ({ kind: "video", id, start, duration, sceneId, source: { mediaId: FILM, inUs: s * 1e6, outUs: Math.round((s + duration / 30) * 1e6) }, provenance: { by: "system", changeSetId: "cs" } }) as VideoClip;
+  ({ kind: "video", id, start, duration, sceneId, source: { mediaId: FILM, inUs: s * 1e6, outUs: Math.round((s + duration / 30) * 1e6) }, provenance: { by: "agent", changeSetId: "cs" } }) as VideoClip;
 const doc = (clips: VideoClip[], picture: PictureEdit[], scenes = ["scene-1", "scene-2"]) =>
   ({ format: { width: 1920, height: 1080, fps: 30 }, storyboard: { scenes: scenes.map((id) => ({ id })) }, timeline: { tracks: [{ id: "t", kind: "video", role: "b-roll", hidden: false, clips }], picture } }) as unknown as Production;
 
@@ -50,8 +50,8 @@ describe("a recipe is data that is read strictly", () => {
 
 describe("an edit follows its shot", () => {
   const into = clip("b", "scene-2", 60, 60, 200);
-  const edit: TransitionEdit = { id: "t1", kind: "transition", into: { clip: anchorOf(into) }, recipe: dissolve, by: "system" };
-  const effect: PictureEdit = { id: "e1", kind: "effect", over: { clip: anchorOf(into) }, recipe: recipe("starter-old-film") as never, by: "system" };
+  const edit: TransitionEdit = { id: "t1", kind: "transition", into: { clip: anchorOf(into) }, recipe: dissolve, by: "agent" };
+  const effect: PictureEdit = { id: "e1", kind: "effect", over: { clip: anchorOf(into) }, recipe: recipe("starter-old-film") as never, by: "agent" };
 
   it("when its clips are made again under other names, and never lies on another picture", () => {
     const again = findEdits(doc([clip("x", "scene-1", 0, 90, 100), clip("y", "scene-2", 90, 50, 200.1)], [edit, effect]));

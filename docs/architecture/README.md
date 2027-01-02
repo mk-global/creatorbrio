@@ -53,7 +53,6 @@ flowchart LR
 | App shell and screens | The persistent sidebar and the Home, Projects, Templates, Brands, Settings and New project screens; project formats over one carousel engine; brands loaded once for every screen | `src/app/(app)/`, `src/components/app/`, `src/lib/formats.ts` |
 | Video Studio page | The `/studio` editor: opens without pairing or a key on this computer (#493), imports media by path, previews a production against one clock, edits it one change set at a time with undo and redo, and exports a verified Reel; it owns no state and calls only the Production API | `src/app/(app)/studio/`, `src/components/studio/`, `src/lib/video/studio/` |
 | Claude makes the video | One Claude session owns a video started in the Studio from the brief to the finished edit, with the studio as its tools, and goes on with it in conversation (#622, [video-director.md](video-director.md)) | `src/lib/video/director/` |
-| Automatic production | Videos made before #622: turns one instruction, brand and format into a verified video; reconciles incrementally so only work whose inputs changed runs, within a per-production model budget (#283) | `src/lib/video/autopilot/` |
 | Video rendering | Compiles an admitted production revision into a render plan, captures its script-free caption and graphics overlay in hardened Chromium, cuts and mixes the originals in FFmpeg, and verifies the Instagram MP4 before publishing it, as durable render jobs | `src/lib/video/render/`, `src/lib/video/capabilities/` |
 
 ## How a request flows
@@ -104,6 +103,5 @@ The details are in [creative-workflow.md](creative-workflow.md).
 - [video-thumbnail-library.md](video-thumbnail-library.md): the Thumbnail Library: how thumbnails are studied together and become patterns, what is kept and what never is, what YouTube allows, brands and measurements.
 - [video-thumbnail-making.md](video-thumbnail-making.md): making thumbnails and titles for a video: the editable design, one way to draw it for the page and the download, how concepts are made and changed in words, real people, finished videos and brands.
 - [video-production-api.md](video-production-api.md): the Video Studio Production API: endpoints, human and agent authority, confirmation, error codes.
-- [video-autopilot.md](video-autopilot.md): automatic production: the run controller, step ledger, fingerprints, budget and recovery.
 - [video-studio-page.md](video-studio-page.md): the Video Studio page: the production session, the preview clock and its sync, the timeline, Inspector and export, and what was measured.
 - [../PROVENANCE.md](../PROVENANCE.md) and [../MAINTAINING.md](../MAINTAINING.md): origin, licence and maintenance.

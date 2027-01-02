@@ -42,7 +42,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { parseStructuredResult, runStructuredClaude, structuredClaudeArgs } from "@/lib/structured-claude";
-import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
+import { OVERRIDE_VARIABLES } from "@/lib/claude-subscription";
 import { CollectionStore } from "../media/collections";
 import { soundChosen, type MediaLocation, type MediaRegistry } from "../media/registry";
 import { analysisDir, analyserKey } from "./analysers";

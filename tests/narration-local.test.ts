@@ -12,7 +12,7 @@ import path from "node:path";
 // (port 0) and stand-in transcribers; no network beyond loopback, no model.
 import { alignedWordTimings, alignWords, comparableWords, MIN_ALIGNED_SHARE, type HeardWord } from "@/lib/video/narration/alignment";
 import { deliveryApplied, notAppliedBy } from "@/lib/video/narration/capabilities";
-import { defaultEngine, deliverySent, engineFor, NARRATION_CAPABILITIES, narrationInstallation, requestChanges, resolveVoice } from "@/lib/video/narration/config";
+import { defaultEngine, deliverySent, engineFor, NARRATION_CAPABILITIES, narrationInstallation, resolveVoice } from "@/lib/video/narration/config";
 import { ELEVENLABS_CAPABILITIES, ElevenLabsEngine } from "@/lib/video/narration/elevenlabs";
 import { classifyLocal, isLoopbackAddress, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_MAX_INPUT_CHARS, localAddress, LocalNarrationEngine, speechUrl, type SendRequest } from "@/lib/video/narration/local";
 import { STAND_IN_CAPABILITIES, StandInNarrationEngine } from "@/lib/video/narration/stand-in";
@@ -20,8 +20,8 @@ import { NarrationError, type NarrationRequest } from "@/lib/video/narration/typ
 import { readWav, writeWav } from "@/lib/video/narration/wav";
 import { MAX_HEARD_WORDS, parseWhisperWords, type WordTranscriber } from "@/lib/video/narration/whisper";
 import { spokenText } from "@/lib/video/narration/words";
-import { fingerprint } from "@/lib/video/autopilot/fingerprint";
-import { narrateInputs } from "@/lib/video/autopilot/narration";
+import { fingerprint } from "@/lib/video/narration/fingerprint";
+import { narrateInputs } from "@/lib/video/narration/takes";
 import { ToolError } from "@/lib/video/media/tools";
 import type { NarrationDirection } from "@/types/production";
 
@@ -731,7 +731,6 @@ describe("narration engines declare their capabilities (#349)", () => {
     expect(deliverySent("local", base)).toEqual({ speed: 1 });
     expect(deliverySent("local", { rate: 1.1, pronunciations: { Lovell: "LUV-ul" } })).toEqual({ speed: 1.1, pronunciations: { Lovell: "LUV-ul" } });
     expect(deliveryApplied(LOCAL_CAPABILITIES, { rate: 9 })).toEqual({ speed: 4 });
-    expect(requestChanges("local")).toBe("the scene's lines, its rate (within 0.25 to 4), or the voice");
   });
 
   it("leaves every ElevenLabs take's fingerprint as #348 made it, so nothing narrated by ElevenLabs is narrated again", () => {
@@ -750,6 +749,5 @@ describe("narration engines declare their capabilities (#349)", () => {
       expect(deliverySent("elevenlabs", direction)).toEqual(sent);
       expect(fingerprint({ kind: "narrate", unit: "s-1", inputs: narrateInputs("elevenlabs", voice, direction, "Lovell flew Apollo 13.") }).fingerprint).toBe(expected);
     }
-    expect(requestChanges("elevenlabs")).toBe("the scene's lines, its rate (within 0.7 to 1.2) or energy, or the voice");
   });
 });

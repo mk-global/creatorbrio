@@ -4,7 +4,6 @@
  * takes, and everything else goes along with the moment it was at, so nothing
  * has to be laid again for it, whoever cut it.
  */
-import { CAPTIONS } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_ACCENT } from "@/lib/video/capabilities/emit";
 import { brandStyle } from "@/lib/video/motion/brand";
 import { wordsOf } from "@/lib/video/narration/transcripts";
@@ -19,11 +18,11 @@ import { ToolRefusal } from "@/lib/claude-session/read";
 import type { Desk } from "./desk";
 import { clipsOf } from "./describe";
 import { endOf, type Draft } from "./draft";
-import { captionsOf, playedFrom, type LaidLine } from "./parts";
+import { CAPTIONS, captionsOf, playedFrom, type LaidLine } from "./parts";
 import { listMedia, sectionOf, tracksFor } from "./place";
 import { captionsSaying, heardIn, laidLines } from "./remember";
 import { between, goAlong, inOrder, shift, TimeMap, type MomentPair } from "./timemap";
-import { narrationLabel } from "@/lib/video/autopilot/narration";
+import { narrationLabel } from "@/lib/video/narration/takes";
 import { estimatedLine, type Spoken } from "./voice";
 
 /** A line to be said again. */

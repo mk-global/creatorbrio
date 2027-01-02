@@ -18,7 +18,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { NOTES, tonality } from "@/lib/video/autopilot/tonal";
+import { NOTES, tonality } from "./tonal";
 import type { SourceRange } from "@/types/production";
 import { soundStream, type AudioFacts } from "./facts";
 import { VOICE_STEP_US, type FilmCue, type FilmHearing, type FilmSoundKind, type HeardFilm } from "./film-hearing";

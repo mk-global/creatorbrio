@@ -1,11 +1,11 @@
 /**
  * Narration transcripts (#348, under #274): the word timings of each take
- * automatic production bought, kept beside the production as side files,
+ * that was recorded, kept beside the production as side files,
  * content-addressed by the take's media id (the SHA-256 of its audio):
  *
  *   data/video/<productionId>/transcripts/<mediaId>.json
  *
- * Written once by the production-service and never changed, read for the
+ * Written once and never changed, read for the
  * compiler (`takeWordsOf`), never collected and never served over HTTP.
  */
 import { randomUUID } from "node:crypto";

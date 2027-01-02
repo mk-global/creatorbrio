@@ -11,12 +11,11 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
 import type { CommandOutcome } from "@/lib/video/studio/production-session";
-import { isPlanned } from "@/lib/video/production/scene-span";
 import { findClip, neighbours, overlaps, planMoveGesture, planReorder, planTrimGesture, trimRange, type Edit } from "@/lib/video/studio/edits";
 import { freezeOutcome, pictureAt, planFreeze } from "@/lib/video/studio/hold-edits";
 import { secondsToFrame, timelineEndFrame } from "@/lib/video/studio/frames";
 import { commandEdit, keyCommand, type TimelineCommand } from "@/lib/video/studio/timeline-keys";
-import { captionLabels, fitZoomIndex, laneViews, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
+import { fitZoomIndex, laneViews, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
 import { freezeHint } from "./FreezeFrame";
 import { TimelineLanes } from "./TimelineLanes";
 import { TimelineToolbar } from "./TimelineToolbar";
@@ -37,9 +36,7 @@ export function Timeline() {
   const [notice, setNotice] = useState<{ text: string; clipId: string | null; frame: number } | null>(null);
   const [zoom, setZoom] = useState(() => fitZoomIndex(timelineEndFrame(production) / fps, fitWidth()));
 
-  // Captions are labelled with what the preview shows, while the preview is of this revision (#348).
-  const preview = state.preview.revision === production.revision && state.preview.preview.ok ? state.preview.preview.plan : null;
-  const lanes = useMemo(() => laneViews(production, media, preview ? captionLabels(preview, production) : undefined), [production, media, preview]);
+  const lanes = useMemo(() => laneViews(production, media), [production, media]);
   const selected = selectedClipId ? findClip(production, selectedClipId) : null;
   const selectedView = selectedClipId ? lanes.flatMap((l) => l.clips).find((c) => c.clip.id === selectedClipId) ?? null : null;
 
@@ -135,7 +132,7 @@ export function Timeline() {
 
   const frame = playheadState.frame;
   const can = {
-    split: !!selected && !isPlanned(selected.clip) && frame > selected.clip.start && frame < selected.clip.start + selected.clip.duration,
+    split: !!selected && frame > selected.clip.start && frame < selected.clip.start + selected.clip.duration,
     earlier: !!selected && planReorder(production, selected.clip.id, "earlier") !== null,
     later: !!selected && planReorder(production, selected.clip.id, "later") !== null,
     delete: !!selected,

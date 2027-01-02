@@ -15,7 +15,6 @@
 import { createHash } from "node:crypto";
 
 import type { CapabilityCatalog, ClipFrame, Emitted } from "@/lib/video/capabilities/types";
-import { showWindow } from "@/lib/video/capabilities/emit";
 import { safeZoneFor } from "@/lib/video/capabilities/safe-zone";
 import { MOTION_FONTS, type MotionFontId } from "@/lib/video/motion/fonts";
 import type { FontAsset, OverlayDocument, OverlayPicture } from "./execute-types";
@@ -123,7 +122,7 @@ export function buildOverlay(plan: Pick<RenderPlan, "canvas" | "graphics" | "dur
     const parsed = def.parse(params, frame);
     if (!parsed.ok) throw internal(`graphic ${g.clipId} has parameters its capability refuses`);
     const prefix = `c${index}`;
-    const emitted = withGaps(def.emit(parsed.value, { ...frame, prefix, startFrame: g.startFrame, safeZone, fontFamily: OVERLAY_FONT_CSS, imageSrc }), g.hidden ?? [], prefix, fps);
+    const emitted = def.emit(parsed.value, { ...frame, prefix, startFrame: g.startFrame, safeZone, fontFamily: OVERLAY_FONT_CSS, imageSrc });
     try {
       assertSafeCss(emitted.css, prefix);
       assertSafeHtml(emitted.html, prefix, sources);
@@ -141,17 +140,6 @@ export function buildOverlay(plan: Pick<RenderPlan, "canvas" | "graphics" | "dur
     activeRanges: activeRanges(plan.graphics),
     sha256: createHash("sha256").update(html).digest("hex"),
     ...(target === "export" && shown.size > 0 ? { pictures: [...shown.values()] } : {}),
-  };
-}
-
-/** A graphic that is not seen on some frames, while it goes on behind them (#595). */
-function withGaps(emitted: Emitted, gaps: NonNullable<GraphicPlacement["hidden"]>, prefix: string, fps: number): Emitted {
-  if (gaps.length === 0) return emitted;
-  // By opacity: what is inside shows and hides itself by its own visibility.
-  const windows = gaps.map((g) => showWindow(`${prefix}-gap`, g.startFrame, g.endFrame - g.startFrame, fps));
-  return {
-    css: `${emitted.css}\n@keyframes ${prefix}-gap { from { opacity: 0 } to { opacity: 0 } }\n.${prefix}-gaps { animation: ${windows.join(", ")} }`,
-    html: `<div class="${prefix}-gaps">${emitted.html}</div>`,
   };
 }
 

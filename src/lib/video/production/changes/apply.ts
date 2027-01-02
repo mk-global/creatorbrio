@@ -10,7 +10,6 @@
 
 import type {
   AudioClip,
-  AutomaticAdvance,
   Claim,
   Clip,
   Keyframe,
@@ -25,15 +24,12 @@ import type {
   Track,
   VideoClip,
 } from "@/types/production";
-import type { PictureEdit } from "@/types/picture";
 import { editsOn, followSplit, followTrim } from "@/lib/video/picture/follow";
 import { isPlainObject } from "../primitives";
-import { canonicalJson } from "./realization";
+import { canonicalJson } from "../canonical-json";
 import { splitFraming, stretchFraming } from "../framing";
 import { framesToSourceSpanUs } from "../time";
-import { captionTexts } from "../caption-source";
-import { claimBasis, sameClaimContent } from "../claims";
-import type { Actor, AdvanceRequest, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
+import type { Actor, ChangeIssueCode, ChangeSet, ProductionOp } from "./types";
 
 export class OpFailure extends Error {
   constructor(
@@ -49,16 +45,6 @@ const fail = (code: ChangeIssueCode, path: string, message: string): never => {
   throw new OpFailure(code, path, message);
 };
 
-/**
- * The transitions and effects a person made that a new list would change or take away (#615): one of theirs stays only
- * exactly as it was, whoever the list says it is by. Automatic production may do neither.
- * `setPictureEdits` stamps each edit it makes or changes with the change set's actor, so what automatic production's
- * director put there is `system`, not theirs, and stays its own to take away.
- */
-export function personsEditsLost(stored: readonly PictureEdit[], next: readonly PictureEdit[]): PictureEdit[] {
-  return stored.filter((was) => was.by !== "system" && !next.some((edit) => isPlainObject(edit) && edit.id === was.id && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was)));
-}
-
 /** Scene lifecycle (spec 04 §3). Editing a scene's plan returns it to `proposed`. */
 export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
   proposed: ["approved", "changes_requested", "rejected"],
@@ -72,50 +58,23 @@ export const SCENE_TRANSITIONS: Record<SceneStatus, readonly SceneStatus[]> = {
   locked: [],
 };
 
-/**
- * Autopilot scene transitions (#281, under #278): production-service moves a
- * scene through production under a recorded policy, never through the
- * person-only `approved`. A scene whose realization is diverged (hand-edited)
- * never moves to `producing`, from any status, so a hand-edited realization is
- * never regenerated over.
- */
-export const AUTOPILOT_TRANSITIONS: Partial<Record<SceneStatus, readonly SceneStatus[]>> = {
-  proposed: ["producing"],
-  producing: ["realized", "blocked"],
-  realized: ["producing"],
-  blocked: ["producing"],
-};
-
 export interface ApplyState {
   draft: Production;
   changeSet: ChangeSet;
   /** The revision the draft will have once admitted. */
   revision: number;
-  /** Scenes whose realization this change set recorded; the engine stamps their fingerprints. */
-  realized?: Set<string>;
 }
 
 const copy = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T;
 
-/**
- * Whether moving a clip makes it the mover's. Automatic production takes only its own, and an agent (#622) never a
- * person's: making room for other work is not making the clip.
- */
-const takesOver = (state: ApplyState, clip: Clip): boolean => {
-  const { by } = state.changeSet;
-  return by === "user" || (by === "agent" ? clip.provenance.by !== "user" : clip.provenance.by === "system");
-};
+/** Whether moving a clip makes it the mover's. An agent (#622) never takes a person's: making room for other work is not making the clip. */
+const takesOver = (state: ApplyState, clip: Clip): boolean => state.changeSet.by === "user" || clip.provenance.by !== "user";
 
 function stamp(state: ApplyState): Provenance {
   return { by: state.changeSet.by, changeSetId: state.changeSet.id };
 }
 
 const commenter = (by: Actor): "user" | "agent" => (by === "agent" ? "agent" : "user");
-
-/** The stored advance: what the change set states, plus its run and time. The engine has checked the actor and run. */
-function advanceRecord(state: ApplyState, advance: AdvanceRequest): AutomaticAdvance {
-  return { policy: advance.policy, runId: state.changeSet.runId!, at: state.changeSet.at, evidence: [...advance.evidence] };
-}
 
 // ---------------------------------------------------------------------------
 // Finders
@@ -202,8 +161,6 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       return;
     case "setStage":
       doc.stage = op.stage;
-      if (op.advance) doc.stageAdvance = advanceRecord(state, op.advance);
-      else delete doc.stageAdvance;
       return;
     case "updateBrief": {
       const brief = doc.brief as unknown as Record<string, unknown>;
@@ -240,25 +197,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const research = doc.research ?? fail("not_found", path, "this production has no research dossier yet");
       const index = research.claims.findIndex((c) => c.id === op.claim.id);
       const next: Claim = copy(op.claim);
-      if (index >= 0) {
-        // A verification describes the content it judged: it stays only while that content is unchanged (#342).
-        const kept = research.claims[index].verification;
-        if (kept && sameClaimContent(research.claims[index], next)) next.verification = kept;
-        research.claims[index] = next;
-      } else research.claims.push(next);
-      return;
-    }
-    case "setClaimVerification": {
-      const claim = doc.research?.claims.find((c) => c.id === op.claimId) ?? fail("not_found", `${path}.claimId`, "no claim with this id");
-      if (op.verification === null) {
-        delete claim.verification;
-        return;
-      }
-      // Only a verdict on the claim as it is now may be recorded.
-      if (op.verification.basis !== claimBasis(doc, claim)) {
-        fail("invalid_op", `${path}.verification.basis`, "this verification was made for other content than the claim holds now");
-      }
-      claim.verification = copy(op.verification);
+      if (index >= 0) research.claims[index] = next;
+      else research.claims.push(next);
       return;
     }
     case "initScript":
@@ -326,9 +266,8 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         if (value === null) delete target[key];
         else target[key] = copy(value);
       }
-      // Editing the plan withdraws any approval of it (spec 04 §3), and any automatic advance.
+      // Editing the plan withdraws any approval of it (spec 04 §3).
       scene.status = "proposed";
-      delete scene.advance;
       scene.provenance = stamp(state);
       return;
     }
@@ -352,36 +291,12 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
     }
     case "setSceneStatus": {
       const scene = findScene(doc, op.sceneId, `${path}.sceneId`);
-      if (op.advance) {
-        if (!(AUTOPILOT_TRANSITIONS[scene.status] ?? []).includes(op.status)) {
-          fail("invalid_transition", `${path}.status`, `automatic production cannot move a ${scene.status} scene to ${op.status}`);
-        }
-        // Whatever the scene's status: after a hand edit and a plan edit the scene is `proposed` with a diverged realization.
-        if (op.status === "producing" && scene.realization?.diverged) {
-          fail("forbidden", `${path}.status`, "this scene's realization was edited by hand; automatic production never regenerates over it");
-        }
-        scene.status = op.status;
-        scene.advance = advanceRecord(state, op.advance);
-        return;
-      }
       if (!SCENE_TRANSITIONS[scene.status].includes(op.status)) {
         fail("invalid_transition", `${path}.status`, `a ${scene.status} scene cannot become ${op.status}`);
       }
       scene.status = op.status;
-      delete scene.advance;
       if (op.status === "approved" || op.status === "final") {
         scene.approvals.push({ by: "user", at: state.changeSet.at, revision: state.revision, scope: op.status === "approved" ? "plan" : "realization" });
-      }
-      return;
-    }
-    case "setSceneRealization": {
-      const scene = findScene(doc, op.sceneId, `${path}.sceneId`);
-      if (op.realization === null) delete scene.realization;
-      else {
-        // The fingerprint is stamped from the scene's clips once every operation has applied (engine.ts).
-        const { clipIds, take } = op.realization;
-        scene.realization = { clipIds: [...clipIds], materializedAtRevision: state.revision, fingerprint: "", diverged: false, ...(take ? { take: copy(take) } : {}) };
-        (state.realized ??= new Set()).add(scene.id);
       }
       return;
     }
@@ -422,7 +337,7 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         for (const other of track.clips as Clip[]) {
           if (other.start < end) continue;
           other.start -= clip.duration;
-          // A clip a ripple moves is stamped as a move stamps it, so what follows a moved clip (a take's captions) follows it too (#366).
+          // A clip a ripple moves is stamped as a move stamps it.
           if (takesOver(state, other)) other.provenance = stamp(state);
         }
       }
@@ -432,7 +347,6 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       const found = findClip(doc, op.clipId, `${path}.clipId`);
       const clip = found.clip;
       clip.start = op.start;
-      // Automatic production moves whole scenes to keep them contiguous; that never makes a person's or an agent's clip its own (#345).
       if (takesOver(state, clip)) clip.provenance = stamp(state);
       if (op.trackId !== undefined && op.trackId !== found.track.id) {
         const target = findTrack(doc, op.trackId, `${path}.trackId`);
@@ -499,15 +413,6 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
       clip.provenance = stamp(state);
       return;
     }
-    case "keepCaptionWords": {
-      // Whose words a caption holds is its stamp: this one is the person's from now on, with the words it has.
-      const { clip } = findClip(doc, op.clipId, `${path}.clipId`);
-      if (clip.kind !== "graphics" || captionTexts(clip) === null) fail("invalid_op", `${path}.clipId`, "only a captions clip holds words to keep");
-      // What a locked scene's caption shows never changes, and keeping its words would show them instead of the script.
-      if (doc.storyboard?.scenes.find((s) => s.id === clip.sceneId)?.status === "locked") fail("forbidden", `${path}.clipId`, "a locked scene's caption cannot change");
-      clip.provenance = stamp(state);
-      return;
-    }
     case "setPictureEdits": {
       const stored = new Map((doc.timeline.picture ?? []).map((e) => [e.id, e]));
       const { by } = state.changeSet;
@@ -515,7 +420,6 @@ export function applyOp(state: ApplyState, op: ProductionOp, path: string): void
         const was = isPlainObject(edit) ? stored.get(edit.id) : undefined;
         return was && canonicalJson({ ...edit, by: was.by }) === canonicalJson(was) ? was : { ...copy(edit), by };
       });
-      if (by === "system" && personsEditsLost([...stored.values()], op.edits).length > 0) fail("forbidden", `${path}.edits`, "automatic production does not change a transition or effect that is a person's");
       if (edits.length > 0) doc.timeline.picture = edits;
       else delete doc.timeline.picture;
       return;

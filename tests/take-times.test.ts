@@ -1,14 +1,16 @@
 /** Where a take is cut (#600): in a silence that was measured, on whichever side of the word's stated time it is, or not at all. */
 import { describe, expect, it } from "vitest";
-import { takeTranscript } from "@/lib/video/autopilot/narration";
-import { cutsCleanly, piecesUs, takePieces, withHeardEnd, wordsInPieces } from "@/lib/video/autopilot/take-pieces";
-import { heardTimes, silencesBefore } from "@/lib/video/autopilot/take-times";
+import { takePieces, withHeardEnd, type TakePiece } from "@/lib/video/narration/take-pieces";
+import { heardTimes, silencesBefore } from "@/lib/video/narration/take-times";
+import { takeTranscript } from "@/lib/video/narration/takes";
 import type { NarrationTake } from "@/lib/video/narration/types";
 import { writeWav } from "@/lib/video/narration/wav";
 
 const MS = 1_000;
 const word = (text: string, from: number, to: number) => ({ text, startUs: from * MS, endUs: to * MS });
 const quiet = (from: number, to: number) => ({ startUs: from * MS, endUs: to * MS });
+/** What is heard of some words when a take is played in pieces: those that begin inside one. */
+const wordsInPieces = (words: readonly ReturnType<typeof word>[], pieces: readonly TakePiece[]) => pieces.flatMap((p) => words.filter((w) => w.startUs >= p.inUs && w.startUs < p.outUs));
 const LINES = ["She checks the lamp.", "Then the boat turns."];
 /** Two lines whose second is really said from 1,900 ms on, after a silence from 1,500: stamped `then`, with "lamp." stamped `lamp`. */
 const stamped = (lamp: number, then: number) => [word("She", 0, 300), word("checks", 300, 700), word("the", 700, lamp), word("lamp.", lamp, then), word("Then", then, then + 250), word("the", Math.max(then + 250, 2_100), 2_300), word("boat", 2_300, 2_600), word("turns.", 2_600, 3_000)];
@@ -52,29 +54,6 @@ describe("a pause made in a take", () => {
   });
 });
 
-describe("a line removed from a take", () => {
-  const words = [word("Stay.", 0, 600), word("Gone.", 600, 1_500), word("Back.", 1_500, 2_200)];
-  const spans = [[0, 1], [2, 3]] as Array<[number, number]>;
-
-  it("leaves no scrap of itself and clips no word beside it, once the take is timed by its silences", () => {
-    const silences = [quiet(700, 900), quiet(1_600, 1_800)];
-    const timed = heardTimes(words, silences, 2_200 * MS);
-    expect(cutsCleanly({ durationUs: 2_200 * MS, words: timed }, silences, spans)).toBe(true);
-    const pieces = takePieces({ durationUs: 2_200 * MS, words: timed }, [], new Map(), silences, spans)!;
-    expect(pieces[0].outUs).toBeGreaterThanOrEqual(700 * MS);
-    expect(pieces[0].outUs).toBeLessThanOrEqual(900 * MS);
-    expect(pieces[1].inUs).toBeGreaterThanOrEqual(1_600 * MS);
-    expect(pieces[1].inUs).toBeLessThanOrEqual(1_800 * MS);
-    expect(wordsInPieces(timed, pieces).map((w) => w.text)).toEqual(["Stay.", "Back."]);
-  });
-
-  it("is not cut out of a take without a silence on both sides, or whose words are timed on the wrong side of one", () => {
-    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [quiet(700, 900)], spans)).toBe(false);
-    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [quiet(700, 900), quiet(1_600, 1_800)], spans)).toBe(false);
-    expect(cutsCleanly({ durationUs: 2_200 * MS, words }, [], [[0, 3]])).toBe(true);
-  });
-});
-
 describe("the times a take's words are kept with", () => {
   it("never take the silence a take opens or closes on for one between two sentences", () => {
     // Timed exactly, with a short last line: the closing silence is longer and nearly as near as its own.
@@ -82,12 +61,8 @@ describe("the times a take's words are kept with", () => {
     const silences = [quiet(1_900, 2_110), quiet(2_680, 3_200)];
     const take = { durationUs: 3_200 * MS, words };
     expect(heardTimes(words, silences, take.durationUs)).toEqual(words);
-    // Taken out, nothing of it is heard; with a pause before it, the pause is before it.
-    expect(cutsCleanly(take, silences, [[0, 2]])).toBe(true);
-    expect(takePieces(take, [], new Map(), silences, [[0, 2]])!.at(-1)!.outUs).toBeLessThanOrEqual(2_110 * MS);
+    // With a pause before the last line, the pause is before it.
     expect(takePieces(take, ["They waited.", "Nobody came."], new Map([[0, 1_000]]), silences)![0].outUs).toBeLessThanOrEqual(2_110 * MS);
-    // Without a silence of its own it is not cut out at all.
-    expect(cutsCleanly(take, silences.slice(1), [[0, 2]])).toBe(false);
     // And a short first line does not have its second begin where the take does.
     const first = [word("No.", 400, 600), word("Go", 800, 1_200), word("on.", 1_200, 1_700)];
     expect(heardTimes(first, [quiet(0, 400), quiet(600, 800)], 1_700 * MS)).toEqual(first);
@@ -175,7 +150,7 @@ describe("the silence after a scene's last word, as heard", () => {
     const { pieces, tailMs } = heard(2_410, slow, 600, true);
     // Its breath in and the end of its last sound stay, and the scene is as long as both.
     expect(pieces).toEqual([{ inUs: 350 * MS, outUs: 2_660 * MS, gapUs: 0 }]);
-    expect(piecesUs(pieces) / MS + tailMs).toBe(2_310 + 290);
+    expect((pieces[0].outUs - pieces[0].inUs) / MS + tailMs).toBe(2_310 + 290);
   });
 
   it("changes nothing in the middle, and lays all of it after a take without a silence of its own", () => {

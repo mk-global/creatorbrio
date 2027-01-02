@@ -1036,7 +1036,7 @@ describe("what a take is made from (#348)", () => {
     expect(take.words.map((w) => w.word)).toEqual(["Caf\u00e9", "opens."]);
   });
 
-  it("names each engine's adapter version and default model, which automatic production fingerprints and fixes", () => {
+  it("names each engine's adapter version and default model, which name a take and fix its voice", () => {
     expect(NARRATION_ENGINE_VERSIONS).toEqual({ elevenlabs: ELEVENLABS_ADAPTER_VERSION, local: expect.any(String) });
     expect(DEFAULT_NARRATION_MODELS.elevenlabs).toBe(ELEVENLABS_DEFAULT_MODEL);
   });

@@ -66,8 +66,7 @@ describe("Claude at work on a video", () => {
     expect(await scenes()).toEqual(["ending", "middle"]);
     expect((await ws.doc()).script?.sections.flatMap((s) => s.lines.map((l) => l.text))).toContain("Somebody had answered after all.");
     expect(view.activity.filter((a) => a.kind === "changed").length).toBe(4);
-    // Nothing of automatic production ran, and each change is one step to undo.
-    expect((await import("node:fs")).existsSync(`${ws.dir}/data/video/${ID}/autopilot`)).toBe(false);
+    // Each change is one step to undo.
   });
 
   it("hears the person in the middle of its work and is not stopped for it", async () => {

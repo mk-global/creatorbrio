@@ -6,7 +6,7 @@ import { X } from "lucide-react";
 import { useApp } from "@/components/app/AppContext";
 import { fillWithStarter, type PlaybookForm } from "@/lib/playbook-form";
 import { maxOf, PLAYBOOK_GROUPS, PLAYBOOK_LIMITS } from "@/lib/video-playbook";
-import { PLAYBOOK_KEYS, type LessonNote, type PlaybookGraphics, type PlaybookLesson } from "@/types/playbook";
+import { PLAYBOOK_KEYS, type LessonNote, type PlaybookLesson } from "@/types/playbook";
 import { RulesFields } from "@/components/studio/create/RulesFields";
 import { BrandMusicField } from "./BrandMusicField";
 import { GraphicsFields } from "./GraphicsFields";
@@ -20,12 +20,11 @@ const hint = "mt-1.5 text-[13px] text-graphite";
  * creator's words. Every part is optional. A video takes a copy when it is
  * made, so editing this changes the next video and none already made.
  */
-export function PlaybookFields({ brandId, form, onChange, lessons, storedGraphics, onRemoveImported }: {
+export function PlaybookFields({ brandId, form, onChange, lessons, onRemoveImported }: {
   brandId: string | null;
   form: PlaybookForm;
   onChange: (form: PlaybookForm) => void;
   lessons: readonly LessonNote[];
-  storedGraphics?: PlaybookGraphics;
   onRemoveImported?: (lesson: LessonNote) => void;
 }) {
   const gaps = PLAYBOOK_KEYS.some((k) => k !== "examples" && k !== "captions" && form.text[k].trim() === "");
@@ -75,7 +74,7 @@ export function PlaybookFields({ brandId, form, onChange, lessons, storedGraphic
             <div className="mt-4">
               <MixFields id="playbook" form={form} onChange={onChange} />
               <BrandMusicField music={form.music} onChange={(music) => onChange({ ...form, music })} />
-              <GraphicsFields brandId={brandId} graphics={form.graphics} stored={storedGraphics} onChange={(graphics) => onChange({ ...form, graphics })} />
+              <GraphicsFields graphics={form.graphics} onChange={(graphics) => onChange({ ...form, graphics })} />
             </div>
           )}
           {group.id === "learned" && (onRemoveImported ? <LessonList lessons={lessons} onRemove={onRemoveImported} /> : brandId && <Lessons brandId={brandId} lessons={lessons as readonly PlaybookLesson[]} />)}

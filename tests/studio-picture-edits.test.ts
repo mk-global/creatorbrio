@@ -9,7 +9,7 @@ import { admitProduction } from "@/lib/video/production";
 import { planLook, planTreatment, planWithout, stretchToSee, treatedClips, treatmentsOf, type TreatmentPlan } from "@/lib/video/studio/picture-edits";
 import { laneViews } from "@/lib/video/studio/timeline-view";
 import type { EffectEdit, EffectRecipe, PictureEdit } from "@/types/picture";
-import { PRODUCTION_SCHEMA_VERSION, type Clip, type Production, type VideoClip } from "@/types/production";
+import { type Clip, type Production, type VideoClip } from "@/types/production";
 import { footageProduction } from "./helpers/production-fixtures";
 
 const looks = looksOf();
@@ -35,12 +35,11 @@ function stored(doc: Production, plan: TreatmentPlan): Production {
 const clips = (doc: Production) => JSON.stringify(doc.timeline.tracks);
 
 describe("a transition or effect set by hand (#615)", () => {
-  it("is in a document of schema 17; one stored before is read as it was", () => {
+  it("is in a document of the schema this CreatorBrio reads, and one from before is refused (#624)", () => {
     const doc = film();
-    const read = admitProduction({ ...doc, schemaVersion: 16 });
-    if (!read.ok) throw new Error(JSON.stringify(read.issues));
-    expect(read.migratedFrom).toBe(16);
-    expect(read.production).toEqual({ ...doc, schemaVersion: PRODUCTION_SCHEMA_VERSION });
+    expect(admitProduction(doc).ok).toBe(true);
+    const older = admitProduction({ ...doc, schemaVersion: 16 });
+    expect(older.ok ? null : older.issues[0]).toMatchObject({ path: "schemaVersion", code: "unsupported_schema_version" });
   });
 
   it("goes on the shot, is seen in its properties and on the timeline, and moves no clip", () => {

@@ -188,5 +188,5 @@ export async function usableReport(): Promise<string> {
   const all = await listTechniques();
   const count = (is: (w: TechniqueWorks) => boolean) => all.filter((t) => t.works && is(t.works)).length;
   const [drawn, edited, not] = [count((w) => Boolean(w.recipe)), count((w) => Boolean(w.how)), count((w) => Boolean(w.cannot))];
-  return `Of ${all.length} techniques, ${drawn} can be put on your footage, ${edited} are ways of cutting the assistant can use, and ${not} cannot be made here yet.`;
+  return `Of ${all.length} techniques, ${drawn} can be put on your footage, ${edited} are ways of cutting Claude can use, and ${not} cannot be made here yet.`;
 }

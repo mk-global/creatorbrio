@@ -1,7 +1,7 @@
 /**
  * The keyframe maths of a clip's framing (#513): how a crop travels between
  * keyframes, and what happens to it when the clip's length changes. Pure, and
- * shared by the change engine, the compiler, the automatic editor and the
+ * shared by the change engine, the compiler, Claude's tools and the
  * Studio, so all of them mean the same crop at a frame.
  */
 import type { Keyframe, Rect } from "@/types/production";

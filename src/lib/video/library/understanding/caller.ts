@@ -11,7 +11,7 @@ import path from "node:path";
 
 import { runOnSubscription, type SubscriptionRefusal } from "@/lib/claude-subscription";
 import { parseStructuredResult } from "@/lib/structured-claude";
-import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
+import { OVERRIDE_VARIABLES } from "@/lib/claude-subscription";
 import type { CallOutcome } from "../scene-run";
 import { UNDERSTANDING_EFFORT, UNDERSTANDING_MODEL } from "./store";
 

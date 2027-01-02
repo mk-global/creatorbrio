@@ -20,10 +20,10 @@ export interface CustomFont {
 }
 
 /**
- * The brand's default narration voice (#342, under #274): the voice of a video
- * automatic production makes for the brand is a snapshot of it, taken when the
- * production is created (#347), so changing it never changes an existing video. Secrets never live here; the engine's key stays
- * in the server's environment.
+ * The brand's default narration voice (#342, under #274): a video made for the
+ * brand takes a snapshot of it when its production is created (#347), so
+ * changing it never changes an existing video. Secrets never live here; the
+ * engine's key stays in the server's environment.
  */
 export interface BrandNarration {
   /** One of the production's narration engines, so the default can become a production's voice. */

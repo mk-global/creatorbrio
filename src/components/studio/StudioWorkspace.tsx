@@ -37,20 +37,20 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
   const [chosenClipId, choose] = useState<string | null>(clip);
   // The left panel's tab, once the person or a selection chose one; until then the story, or the media of a video without one.
   const [chosenTab, setTab] = useState<PanelTab | null>(placing || clip ? "properties" : null);
-  // Selecting a clip opens its properties, except where the person is still placing media, or talks to the assistant about it (#556).
+  // Selecting a clip opens its properties, except where the person is still placing media, or talks to Claude about it (#556).
   const [toShow, setToShow] = useState(clip ? { clipId: clip } : null);
   const shown = useRef<object | null>(null);
   const select = useCallback((clipId: string | null, { keepPanel = false, show = false }: { keepPanel?: boolean; show?: boolean } = {}) => {
     choose(clipId);
     setToShow(show && clipId ? { clipId } : null);
-    if (clipId && !keepPanel) setTab((tab) => (tab === "assistant" ? tab : "properties"));
+    if (clipId && !keepPanel) setTab((tab) => (tab === "claude" ? tab : "properties"));
   }, []);
-  // Progress is offered only for a production Claude (#622) or an automatic run makes; one made by hand has none to show.
-  const [hasRun, setHasRun] = useState(false);
+  // Progress is offered only for a video Claude works on (#622); one made by hand has none to show.
+  const [directed, setDirected] = useState(false);
   useEffect(() => {
     let current = true;
-    Promise.all([readDirected(api, productionId).catch(() => null), api.autopilot(productionId).catch(() => null)]).then(
-      ([claude, run]) => current && setHasRun(claude !== null || run !== null),
+    readDirected(api, productionId).then(
+      (claude) => current && setDirected(claude !== null),
       () => undefined
     );
     return () => {
@@ -137,7 +137,7 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
           </h1>
           <span className="shrink-0 whitespace-nowrap text-xs text-muted-foreground tabular-nums">Revision {view.revision}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
-            {onProgress && hasRun && (
+            {onProgress && directed && (
               <Button variant="ghost" size="sm" onClick={onProgress} className="gap-1.5 text-muted-foreground">
                 <ListChecks className="h-3.5 w-3.5" aria-hidden />
                 Progress
@@ -164,7 +164,7 @@ export function StudioWorkspace({ productionId, placing = null, clip = null, onP
             </Button>
           </div>
         )}
-        <WorkspacePanels tab={chosenTab ?? ((view.production.storyboard?.scenes.length ?? 0) > 0 || hasRun ? "story" : "media")} onTab={setTab} />
+        <WorkspacePanels tab={chosenTab ?? ((view.production.storyboard?.scenes.length ?? 0) > 0 || directed ? "story" : "media")} onTab={setTab} />
       </div>
     </WorkspaceProvider>
   );

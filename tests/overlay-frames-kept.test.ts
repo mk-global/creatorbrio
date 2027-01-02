@@ -27,14 +27,12 @@ const WIDE = { width: 1920, height: 1080, fps: 30 as const };
 const graphic = (clipId: string, trackIndex: number, startFrame: number, durationFrames: number, id: string, params: unknown): GraphicPlacement => ({ clipId, trackId: `track-${trackIndex}`, trackIndex, capability: { id, version: "1.0.0", params: params as JsonValue }, startFrame, durationFrames });
 const planOf = (graphics: GraphicPlacement[], durationFrames: number): RenderPlan => ({ version: PLAN_VERSION, productionId: "prod-kept", revision: 1, profile: "youtube", canvas: WIDE, durationFrames, video: [], audio: [], graphics, captions: [], inputs: [], loudness: { targetLufs: -14 } });
 
-/** What a video usually has: captions said sentence by sentence, a title, a label, a lower third and the closing fade. */
+/** What a video usually has: captions said sentence by sentence, a title and a lower third. */
 const ORDINARY = planOf([
   graphic("cap", 3, 0, 150, "captions.timed", { preset: "sentence", position: "lower", cues: [{ start: 0, end: 60, text: "The rowing club had no boat." }, { start: 60, end: 118, text: "So they built one." }] }),
   graphic("words", 4, 40, 60, "captions.timed", { preset: "kinetic", position: "center", cues: [{ start: 0, end: 30, text: "Nine" }, { start: 30, end: 60, text: "winters" }] }),
   graphic("title", 1, 0, 45, "graphics.title-card", { title: "Nine winters", align: "center", scrim: true }),
-  graphic("label", 2, 50, 60, "graphics.episode-label", { text: "Season 1, Episode 2" }),
   graphic("third", 5, 70, 60, "graphics.lower-third", { title: "The boat builder", subtitle: "Who never rowed" }),
-  graphic("fade", 7, 130, 20, "graphics.fade", { to: "black" }),
 ], 150);
 
 const NUMBER = graphic("number", 6, 20, 90, "graphics.motion", { design: STARTERS.find((s) => s.id === "starter-statistic")!.design, values: { value: 9, label: "winters" }, style: {}, speed: 1, place: { x: 0, y: 0, scale: 1 }, from: { id: "starter-statistic", name: "Counting percentage" } });

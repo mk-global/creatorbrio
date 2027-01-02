@@ -37,7 +37,7 @@ The number of channels is a sign, not proof: a file whose commentary has more ch
 **Records from before.**
 A record without `track` holds the facts of its file's first track, whichever that is.
 The media jobs look at each such file once, at a start or before a job of it runs: ffprobe reads its header, and the choice is written into the record (`chooseSound`).
-A render looks first too, so it never mixes a track that was not chosen, and so does [automatic production](video-autopilot.md#research-over-a-source-collection) before it reads a video's words.
+A render looks first too, so it never mixes a track that was not chosen.
 Where the choice is the first track nothing else changes.
 Where it is not, the preview and its waveform are made again, because their job recorded another track than the record names, and so is the transcript ([the source library](video-source-library.md#which-sound-is-heard)).
 The record alone says what is left to do, so a stop at any point loses nothing and nothing is done twice.
@@ -93,7 +93,7 @@ The record then carries `source: { path, workDir }`, and only a referenced media
 - `assertOriginal` checks that the original is there, has the recorded size and may be opened before a job or a render reads it.
   A drive that answers but refuses its files, as macOS can make one do, counts as away, and so does one that refuses its working folder to a job.
   One that is not fails with the configuration code `source_unavailable`: connect the drive, then retry.
-- A run made from a source collection waits, with nothing changed or bought, while footage it draws on cannot be reached ([automatic production](video-autopilot.md)), and a video cannot be started from footage that is away.
+- A video cannot be started from footage that is away.
 - A referenced file replaced by another of exactly the same size is not noticed; adding or resuming its folder notices a changed size or time.
 
 No media response holds the path; only the folder routes do.
@@ -109,7 +109,7 @@ A record's `provenance` is two separate facts (#282, under #278):
 How an asset came to exist never decides by itself what it may be used for, so a generated asset is not cleared just because CreatorBrio made it.
 A person's import is `usable` on the basis `person-supplied`, decided by the person who supplied it.
 A generated asset is `usable` only when its generator is declared in `GENERATORS` (`src/lib/video/media/registry.ts`) as taking no third-party input and using no model; its basis is then `brand-material`, decided by that `generator-declaration`.
-Automatic production's narration takes (`creatorbrio.narration`, #348) are made by a model, usually at a provider, so their rights stay `unknown` until a rights policy decides (#275).
+Narration takes (`creatorbrio.narration`, #348) are made by a model, usually at a provider, so their rights stay `unknown` until a rights policy decides (#275).
 Every other generated asset, model output included, is `unknown` until a rights policy decides ([#275](https://github.com/mk-global/creatorbrio/issues/275)).
 `usable` without a basis and a decider is refused when a record is read.
 

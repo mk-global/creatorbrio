@@ -45,11 +45,6 @@ const UNEVEN_BARS = 0.019;
 export const AROUND_US = FADE_US + 500_000;
 /** Frames measured in each second of film. */
 const FILM_RATE = 24;
-/**
- * How much further than it was measured a stretch reaches when film is laid out clear of it: two frames. Its edges move by
- * up to about one with where the measured film begins, so film put exactly beside it could be found to touch it again.
- */
-const EDGE_US = Math.ceil(2_000_000 / FILM_RATE);
 /** How long measuring some film may take: this, and as long as the film lasts. */
 const MEASURE_MS = 10_000;
 /** How much of the film asked about may be missing at its end, which a preview file can lack a few frames of. */
@@ -233,53 +228,3 @@ export const measureBlank: FilmMeasurer = async (file, film, signal, canvas) => 
   if (frames.length === 0 || at(frames.length) < film.outUs - MISSING_US) throw new Error("the film ends before what is asked about");
   return blankStretches(looksOf(frames, grid), FILM_RATE).map(({ from, to }) => ({ inUs: at(from), outUs: at(to) }));
 };
-
-export const touches = (a: Pick<SourceRange, "inUs" | "outUs">, b: Pick<SourceRange, "inUs" | "outUs">): boolean => a.inUs < b.outUs && b.inUs < a.outUs;
-
-/** A stretch as film laid out from now on keeps clear of it: a little further on each side than it was measured. */
-export const keptClear = (stretch: SourceRange): SourceRange => ({ ...stretch, inUs: Math.max(0, stretch.inUs - EDGE_US), outUs: stretch.outUs + EDGE_US });
-
-/** What is left of some film without other stretches of it, in order. */
-export function without<T extends Pick<SourceRange, "inUs" | "outUs">>(film: T, stretches: ReadonlyArray<Pick<SourceRange, "inUs" | "outUs">>): T[] {
-  const out: T[] = [];
-  let from = film.inUs;
-  for (const s of stretches.filter((r) => touches(r, film)).sort((a, b) => a.inUs - b.inUs)) {
-    if (s.inUs > from) out.push({ ...film, inUs: from, outUs: s.inUs });
-    from = Math.max(from, s.outUs);
-  }
-  if (from < film.outUs) out.push({ ...film, inUs: from });
-  return out;
-}
-
-/** Measures film on its preview files as a video of one canvas shows it, each piece once, and once more when it could not be measured. */
-export class FilmLooks {
-  private readonly known = new Map<string, Promise<SourceRange[] | null>>();
-  constructor(
-    private readonly fileOf: (mediaId: string) => Promise<string | null>,
-    private readonly canvas: () => Canvas,
-    private readonly signal: AbortSignal,
-    private readonly measure: FilmMeasurer = measureBlank
-  ) {}
-
-  /** The stretches without a picture that some film shows any of, whole and with their fades; null when it could not be measured. */
-  blankIn(film: SourceRange): Promise<SourceRange[] | null> {
-    const key = `${film.mediaId}:${film.inUs}:${film.outUs}`;
-    const known = this.known.get(key);
-    if (known) return known;
-    const measuring = this.read(film);
-    this.known.set(key, measuring);
-    return measuring;
-  }
-
-  private async read(film: SourceRange): Promise<SourceRange[] | null> {
-    for (let tries = 0; tries < 2 && !this.signal.aborted; tries++) {
-      try {
-        const file = await this.fileOf(film.mediaId);
-        if (file !== null) return (await this.measure(file, film, this.signal, this.canvas())).filter((r) => touches(r, film)).map(({ inUs, outUs }) => ({ mediaId: film.mediaId, inUs, outUs }));
-      } catch {
-        // Tried once more, then said to be unmeasured by whoever asked.
-      }
-    }
-    return null;
-  }
-}

@@ -7,7 +7,7 @@
 import { describe, expect, it } from "vitest";
 
 import { admitProduction } from "@/lib/video/production/admit";
-import { aimedSeconds, durationRange, leastRangeWidth, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction, rangeProblem, STUDIO_TRACKS, targetForDuration, YOUTUBE_LONGEST_SECONDS } from "@/lib/video/production/new-production";
+import { aimedSeconds, durationRange, leastRangeWidth, NEW_PRODUCTION_FORMATS, newDirectedProduction, newEditProduction, rangeProblem, STUDIO_TRACKS, targetForDuration, YOUTUBE_LONGEST_SECONDS } from "@/lib/video/production/new-production";
 
 const input = { id: "studio-1", name: "My reel", at: "2026-11-06T09:00:00.000Z" };
 
@@ -33,8 +33,8 @@ describe("a new Edit Studio production", () => {
 
 describe("the length a video is asked for (#558)", () => {
   const FORMATS = ["instagram-reel", "youtube"] as const;
-  const made = (over: Partial<Parameters<typeof newAutopilotProduction>[0]>) => {
-    const doc = newAutopilotProduction({ ...input, instruction: "Explain sleep", ...over });
+  const made = (over: Partial<Parameters<typeof newDirectedProduction>[0]>) => {
+    const doc = newDirectedProduction({ ...input, instruction: "Explain sleep", ...over });
     const admitted = admitProduction(doc);
     expect(admitted.ok ? [] : admitted.issues).toEqual([]);
     return doc.brief.targetDurationMs;

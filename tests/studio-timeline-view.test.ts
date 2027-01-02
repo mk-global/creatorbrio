@@ -7,8 +7,7 @@ import { describe, expect, it } from "vitest";
 
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import type { MediaView } from "@/lib/video/studio/types";
-import { captionLabels, clipAccessibleName, clipLabel, clipTone, displayTracks, laneViews, rulerLabel, rulerScale, trackLabel, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
-import type { RenderPlan } from "@/lib/video/render/plan";
+import { clipAccessibleName, clipLabel, clipTone, displayTracks, laneViews, rulerLabel, rulerScale, trackLabel, ZOOM_STEPS } from "@/lib/video/studio/timeline-view";
 import type { Clip, GraphicsClip, Production } from "@/types/production";
 
 const prov = { by: "user", changeSetId: "cs-0" } as const;
@@ -51,7 +50,7 @@ describe("the Studio timeline's view", () => {
   it("names lanes made outside the Studio by their role", () => {
     expect(trackLabel({ id: "x", kind: "audio", role: "voice", muted: false, clips: [] })).toBe("Voice");
     expect(trackLabel({ id: STUDIO_TRACKS.narration, kind: "audio", role: "voice", muted: false, clips: [] })).toBe("Narration");
-    expect(trackLabel({ id: STUDIO_TRACKS.labels, kind: "graphics", hidden: false, clips: [] })).toBe("Episode labels");
+    expect(trackLabel({ id: STUDIO_TRACKS.labels, kind: "graphics", hidden: false, clips: [] })).toBe("More graphics");
     expect(trackLabel({ id: "y", kind: "graphics", hidden: false, clips: [] })).toBe("Graphics");
     expect(trackLabel({ id: "z", kind: "video", role: "b-roll", hidden: false, clips: [] })).toBe("B-roll");
   });
@@ -84,19 +83,9 @@ describe("the Studio timeline's view", () => {
     expect(images.clips.map((c) => c.name)).toEqual(["Image: still.png, 00:00:00:00 to 00:00:01:00, Images track", "Held frame: Interview take 2, 00:00:04:00 to 00:00:05:00, Images track"]);
   });
 
-  it("labels a captions clip by what the preview shows of it when the preview is of this revision (#348)", () => {
+  it("labels a captions clip by its first words", () => {
     const p = production();
-    const c1 = p.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.captions)!.clips[0] as GraphicsClip;
-    // The compiler shows other words than the clip stores (a narrated scene's take, or a held line left out), or nothing.
-    const plan = { captions: [{ clipId: "c1", startFrame: 40, endFrame: 50, text: "is what is said" }, { clipId: "c1", startFrame: 30, endFrame: 40, text: "What the take says" }] } as unknown as RenderPlan;
-    expect(clipLabel(c1, p, library, captionLabels(plan, p))).toBe("What the take says");
-    expect(clipLabel(c1, p, library, captionLabels({ captions: [] } as unknown as RenderPlan, p))).toBe("No captions shown");
-    expect(laneViews(p, library, captionLabels(plan, p)).flatMap((l) => l.clips).find((c) => c.clip.id === "c1")!.label).toBe("What the take says");
-    // Captions that are hidden draw nothing, so their lane names what they hold.
-    p.timeline.captions = { presetId: null, hidden: true };
-    expect(clipLabel(c1, p, library, captionLabels({ captions: [] } as unknown as RenderPlan, p))).toBe("Hello there");
-    // With no preview of this revision, the stored words.
-    expect(clipLabel(c1, p, library)).toBe("Hello there");
+    expect(clipLabel(p.timeline.tracks.find((t) => t.id === STUDIO_TRACKS.captions)!.clips[0], p, library)).toBe("Hello there");
   });
 
   it("gives every clip an accessible name with kind, label, timecodes and lane, in timeline order", () => {

@@ -14,7 +14,6 @@ import {
   AUDIENCE_KNOWLEDGE,
   CANVAS_SIZES,
   CLAIM_STATUSES,
-  CLAIM_VERDICTS,
   HOOK_TECHNIQUES,
   MEDIA_ROLES,
   PLATFORMS,
@@ -45,7 +44,7 @@ import {
   type Issues,
 } from "./primitives";
 import { isFrameRate, MAX_PRODUCTION_DURATION_MS } from "./time";
-import { checkAdvance, checkStoryboard } from "./shape-storyboard";
+import { checkStoryboard } from "./shape-storyboard";
 import { checkProvenance, checkTimeline } from "./shape-timeline";
 import { checkNarrationDirection, checkVoice } from "./shape-narration";
 
@@ -79,8 +78,7 @@ export const PRODUCTION_FIELDS = [
 
 /** Every top-level field, in order. The schema version itself is checked by `admit.ts`. */
 export function checkDocument(issues: Issues, doc: Record<string, unknown>): void {
-  shape(issues, doc, "", PRODUCTION_FIELDS, ["stageAdvance"]);
-  if (has(doc, "stageAdvance")) checkAdvance(issues, doc.stageAdvance, "stageAdvance");
+  shape(issues, doc, "", PRODUCTION_FIELDS);
   id(issues, doc.id, "id");
   text(issues, doc.name, "name", T.name);
   id(issues, doc.brandId, "brandId");
@@ -242,11 +240,11 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
     timestamp(issues, src.retrievedAt, at(p, "retrievedAt"));
     sha256(issues, src.blob, at(p, "blob"));
     oneOf(issues, src.reliability, at(p, "reliability"), SOURCE_RELIABILITY);
-    oneOf(issues, src.retrievedBy, at(p, "retrievedBy"), ["user", "source-retrieval", "footage-notes"]);
+    oneOf(issues, src.retrievedBy, at(p, "retrievedBy"), ["user", "source-retrieval"]);
   });
   array(issues, o.claims, at(path, "claims"), C.claims)?.forEach((c, i) => {
     const p = at(at(path, "claims"), i);
-    const claim = shape(issues, c, p, ["id", "text", "sourceIds", "status", "sensitive"], ["evidence", "verification"]);
+    const claim = shape(issues, c, p, ["id", "text", "sourceIds", "status", "sensitive"], ["evidence"]);
     if (!claim) return;
     id(issues, claim.id, at(p, "id"));
     text(issues, claim.text, at(p, "text"), T.line);
@@ -266,19 +264,8 @@ export function checkResearch(issues: Issues, value: unknown, path: string): voi
         }
       });
     }
-    if (has(claim, "verification")) checkClaimVerification(issues, claim.verification, at(p, "verification"));
   });
   oneOf(issues, o.status, at(path, "status"), ["draft", "reviewed"]);
-}
-
-/** A claim's stored verification, as admission checks it; automatic production checks a stored verdict proposal with it before committing it again (#344). */
-export function checkClaimVerification(issues: Issues, value: unknown, path: string): void {
-  const v = shape(issues, value, path, ["verdict", "reason", "quoteCheck", "basis"]);
-  if (!v) return;
-  oneOf(issues, v.verdict, at(path, "verdict"), CLAIM_VERDICTS);
-  text(issues, v.reason, at(path, "reason"), T.reason);
-  oneOf(issues, v.quoteCheck, at(path, "quoteCheck"), ["found", "missing"]);
-  sha256(issues, v.basis, at(path, "basis"));
 }
 
 export function checkScript(issues: Issues, value: unknown, path: string): void {

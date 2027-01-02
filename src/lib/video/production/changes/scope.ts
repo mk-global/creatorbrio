@@ -5,7 +5,7 @@
  * trusting each operation, so no combination of operations can slip past them.
  *
  * - A locked scene's content never changes.
- * - An agent, or automatic production (the `system` actor, #281), changes a
+ * - An agent changes a
  *   scene that is approved, producing, realized or final only when the change
  *   set names that scene in its scope.
  * - A change set with a scope changes nothing outside its targets' footprint
@@ -18,15 +18,12 @@
  *   targeted scene does downstream. A clip of no scene that goes on
  *   from one that stays, such as the next piece of music, or would be moved
  *   into it, stays too (#559). Media may be added, but no listed media
- *   may change or disappear. The plan's motion graphics are the engine's to
- *   keep for a person or an agent (`syncPlannedGraphics`, #531), so what their
- *   clips change there is not outside anything.
+ *   may change or disappear.
  */
 
 import type { ClipAnchor, PictureEdit } from "@/types/picture";
 import { findShot, shotsOf } from "@/lib/video/picture/resolve";
 import type { Clip, Production, Scene, SceneStatus, ScriptLine } from "@/types/production";
-import { captionIsTheirs } from "../caption-source";
 import type { ScopeTarget } from "./targets";
 import type { Actor, ChangeIssue } from "./types";
 
@@ -43,11 +40,8 @@ function allLines(doc: Production): ScriptLine[] {
 /**
  * Everything that makes up one scene's content: the scene record (without its
  * review comments), the clips it owns (without their start frame, which a
- * ripple may move, or their provenance, which records who last changed them:
- * a ripple restamps what a person moves, and leaves the stamp of what a person
- * made when an agent moves it (#622) and of what either made when `system`
- * does, and none of that is content, except whether a caption's words are theirs, which decides what it
- * shows, #357) and the script lines it uses.
+ * ripple may move, or their provenance, which records who last changed them
+ * and is not content) and the script lines it uses.
  */
 function footprint(doc: Production, sceneId: string): string | null {
   const scene = doc.storyboard?.scenes.find((s) => s.id === sceneId);
@@ -56,7 +50,7 @@ function footprint(doc: Production, sceneId: string): string | null {
   delete sceneContent.comments;
   const clips = allClips(doc)
     .filter((c) => c.sceneId === sceneId)
-    .map((c) => ({ ...c, start: undefined, provenance: undefined, theirs: captionIsTheirs(c) || undefined }))
+    .map((c) => ({ ...c, start: undefined, provenance: undefined }))
     .sort((a, b) => (a.id < b.id ? -1 : 1));
   const lines = allLines(doc).filter((l) => scene.scriptLineIds.includes(l.id));
   return JSON.stringify({ scene: sceneContent, clips, lines });
@@ -78,8 +72,7 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
     if (scene.status === "locked") {
       issues.push({ opIndex: null, path, code: "forbidden", message: "a locked scene cannot change" });
     } else if (by !== "user" && PROTECTED.includes(scene.status) && !named?.has(scene.id)) {
-      const who = by === "agent" ? "an agent" : "automatic production";
-      issues.push({ opIndex: null, path, code: "out_of_scope", message: `${who} may change this ${scene.status} scene only when the change names it in its scope` });
+      issues.push({ opIndex: null, path, code: "out_of_scope", message: `an agent may change this ${scene.status} scene only when the change names it in its scope` });
     }
   });
   return issues;
@@ -88,10 +81,7 @@ export function checkProtectedScenes(before: Production, after: Production, by: 
 /**
  * The production as seen from outside the targets. Clip starts are held aside
  * for the ripple check, and clip provenance is left out because a ripple move
- * stamps it without changing what the clip shows, all but whether a caption's
- * words are theirs (#357), which decides what a caption in a scene shows. A
- * caption with no scene shows its own words whoever's they are, so for it
- * that is left out too, and only a change to what it shows counts (#372). A
+ * stamps it without changing what the clip shows. A
  * scene named only by a slot or music-cue target is edited through its plan,
  * which stamps its provenance and may return it to `proposed`: its provenance
  * and status are left out here, and `checkScope` allows its status only to
@@ -145,7 +135,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
     updatedAt: undefined,
     media: undefined,
     research: doc.research && { ...doc.research, claims: doc.research.claims.filter((c) => !claims.has(c.id)) },
-    storyboard: doc.storyboard && { ...doc.storyboard, structure: doc.storyboard.structure && { ...doc.storyboard.structure, graphics: undefined }, scenes: otherScenes.map(sceneView) },
+    storyboard: doc.storyboard && { ...doc.storyboard, scenes: otherScenes.map(sceneView) },
     script: doc.script && {
       ...doc.script,
       sections: doc.script.sections
@@ -161,7 +151,7 @@ function outside(doc: Production, targets: readonly ScopeTarget[]) {
           .filter((c) => !inScope(c))
           .map((c) => {
             starts.set(c.id, c.start);
-            return { ...c, start: undefined, provenance: undefined, theirs: (c.sceneId !== undefined && captionIsTheirs(c)) || undefined };
+            return { ...c, start: undefined, provenance: undefined };
           })
           .sort((a, b) => (a.id < b.id ? -1 : 1)),
       })),

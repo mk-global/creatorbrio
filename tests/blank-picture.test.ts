@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 
 // Where film has no picture in it (#581): the pure rules on synthetic numbers and frames, then the same through FFmpeg.
-import { BLANK_CONTRAST, blankStretches, gridFor, keptClear, looksOf, measureBlank, touches, type Cells, type GreyFrame } from "@/lib/video/media/blank-picture";
+import { BLANK_CONTRAST, blankStretches, gridFor, looksOf, measureBlank, type Cells, type GreyFrame } from "@/lib/video/media/blank-picture";
 import { toolPath } from "@/lib/video/media/tools";
 import { FFMPEG_MISSING } from "./helpers/media-fixtures";
 
@@ -155,25 +155,6 @@ describe.skipIf(FFMPEG_MISSING !== null)("film measured through FFmpeg", { timeo
     // And lit at the top only, in film taller than the video.
     const top = make("top", "testsrc2=s=360x640:r=24:d=4,drawbox=x=0:y=200:w=360:h=440:color=black:t=fill");
     expect([await measured(top, 1, 3, { width: 1080, height: 1920 }), await measured(top, 1, 3)]).toEqual([[], [[0, 4]]]);
-  });
-
-  it("finds nothing more once film is put clear of a stretch, wherever its measuring begins", async () => {
-    const file = make("edges", `${picture(8)}[a];color=black:s=640x360:r=24:d=3[b];${picture(9)}[c];[a][b][c]concat=n=3:v=1:a=0,fps=24000/1001`);
-    type Film = { inUs: number; outUs: number };
-    /** How often film of 3 s just before and just after a stretch is found to touch it again. */
-    const again = async (r: Film) => {
-      let times = 0;
-      for (const next of [{ inUs: r.outUs, outUs: r.outUs + 3 * S }, { inUs: r.inUs - 3 * S, outUs: r.inUs }]) times += (await measureBlank(file, next, signal, WIDE)).filter((s) => touches(s, next)).length;
-      return times;
-    };
-    let beside = 0;
-    for (const off of [0, 7, 13, 21, 29, 37]) {
-      const [stretch] = await measureBlank(file, { inUs: 7 * S + off * 1000, outUs: 12 * S + off * 1000 }, signal, WIDE);
-      beside += await again(stretch);
-      expect(await again(keptClear({ mediaId: "m", ...stretch }))).toBe(0);
-    }
-    // Put exactly beside it, some of the film touched it again.
-    expect(beside).toBeGreaterThan(0);
   });
 
   it("says so when the film is not there to measure", async () => {

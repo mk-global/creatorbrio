@@ -6,7 +6,7 @@ The source library is what CreatorBrio knows about the films a source-driven vid
 It is built so that research can read its transcripts as documents, the script can anchor quoted lines to its words, and realisation can place dialogue clips and footage from it.
 
 Its contract is `src/types/source-library.ts` (C1, [#403](https://github.com/mk-global/creatorbrio/issues/403)).
-Session B owns and implements it; automatic production is to read it, as Session A's work under #398 lands.
+Claude reads it through the [director's tools](video-director.md#the-tools) and the [workspace](workspace.md).
 A change to the contract is agreed on #403 first.
 
 ## What it holds
@@ -79,83 +79,25 @@ So nothing may change a library, or an analysis, that it was given.
 |---|---|
 | `collections()`, `collection(id)`, `collectionOf(mediaId)`, `analysis(mediaId)` | The records as stored |
 | `searchText(query, { collectionId?, limit? })` | Spans whose words are the query's words, consecutive, compared by letters and digits as the narration check compares words, with their media, range and scene |
-| `searchCharacter(name, options)` | Scenes naming a character, compared without regard to case or accents |
 | `resolveQuote(mediaId, quote)` | The words that say a quote, found as the claim quote check finds it, as a `spoken` anchor and a source range; over the whole media, so a line said twice resolves to the first place it is said |
-| `researchDocuments(collectionId)` | The collection's transcripts as research documents |
-| `resolveChunkQuote(chunkId, quote)` | The words of one research document that say a quote, at the place that document holds it |
 | `spanOf(anchor)` | The words a `spoken` anchor names |
 | `contextOf(anchor, { sentences? })` | The transcript around a moment: its scene, every sentence with a word in that scene, the sentences holding the moment, and up to `sentences` (3 by default, at most 20) before and after it across scene boundaries |
-| `version`, `collectionVersion(id)` | The fingerprints above |
+| `version` | The fingerprint above |
 
 ### Quotes agree with the quote check by construction
 
-A research document (`TranscriptChunk`) is a stretch of one media's transcript: its words joined by single spaces, with each word's character range in that text and the text's SHA-256 as the source's `blob`.
-The claim quote check reads exactly that text, and quote resolution finds a quote with the same function the check uses (`locateQuote`, after `normalizeForQuote`), then maps the character range it found back to the words it touches.
-So any quote the check accepts in a document resolves to words and times, and a quote that starts or ends inside a word is widened to the whole word.
+A claim's quotation is found in a transcript with the same function the production's claim check uses (`locateQuote`, after `normalizeForQuote`), over the transcript's words joined by single spaces, and the character range it finds is mapped back to the words it touches.
+So a quote that starts or ends inside a word is widened to the whole word.
+Where a line is said more than once, the first place the media says it is given.
 
-Where a line is said more than once, which place a quote means depends on what it was read from.
-`resolveQuote(mediaId, quote)` reads the whole media and gives the first place the media says the quote.
-Evidence quoted from a research document resolves with `resolveChunkQuote(chunkId, quote)`, which reads only that document's text and gives the place in it, so a line said again later is anchored where the document that cites it holds it.
+`contextOf` gives a passage with its surrounding lines; its `at` always holds the anchored words.
 
-A document holds at most 6,000 characters (`CHUNK_CHARS`), half of what research reads of a page.
-Its id is `<mediaId>:<first word id>`, stable for a given analysis, and it names the scenes its sentences belong to (`sceneIds`).
+## Hearing a stretch of film
 
-### Dialogue is read in its context
-
-Research reads a line of dialogue with its scene and the exchanges around it before interpreting it (founder decision of 2026-12-15 on #398), so no document boundary may cut off the context a line relies on:
-- With scene summaries, a document holds whole scenes, as many as fit; a sentence belongs to the scene its first word starts in.
-- A scene longer than a document is cut at sentence ends, and each of its documents after the first repeats the last 3 sentences of the one before (fewer only when the next sentence would not fit beside them).
-  A quote in the repeated sentences resolves to the same words from either document.
-- Without summaries, the whole transcript is cut the same way.
-- Only a single sentence longer than a document is cut between words.
-
-`contextOf` gives the verifier and the researcher a cited passage with its surrounding lines; its `at` always holds the anchored words. The claim verifier reads each transcript passage through it (#408, [video-autopilot.md](video-autopilot.md#claim-verification)).
-
-## Composition helpers
-
-The contract declares the helpers realisation calls (B3).
-`snapRange` and `footageCandidates` are implemented in `src/lib/video/library/composition.ts` (#461), and `VerifyDialogue` by `createDialogueVerifier` in `src/lib/video/library/dialogue-check.ts` (#462).
-The first two read only the public `SourceLibrary`, pure and synchronous: a sentence is what `contextOf` says it is, and shots and scenes are the media's analysis, so they agree with search, quotes and research documents.
-An unknown media, a range that is empty or lies outside its media, and a footage duration that is not a positive whole number of microseconds are refused with a `RangeError`.
-
-### Snapping a range
-
-`snapRange(library, range, { to, handlesUs })` moves a clip's edges so it starts and ends cleanly:
-- The words a range holds are the readable words overlapping it, and the result always holds each of them whole.
-- With sentences (`to` is `sentences`, or `both`, the default), the edges move to the start of the first held word's sentence and the end of the last held word's sentence, then out by the handles (`handlesUs`, 500 ms by default, at most 2 s).
-  The default is half a second because subtitle cues often end before the speech does or start after it: with 120 ms, 4 of the first 9 dialogue clips of the qualification cuts cut off a quoted word ([#487](https://github.com/mk-global/creatorbrio/issues/487)).
-  A handle never reaches into the readable word before or after those sentences, and never beyond the media; a neighbouring line whose cue starts late can still be heard for its first word or two.
-- With shots as well (`both`), a shot cut inside that room becomes the edge, the cut nearest the words, so the clip shows no frame of the shot before or after.
-- With shots alone (`shots`), or with `both` when the range holds no word, an edge moves onto the cut nearest it within the handles, never shortening a held word and never onto a cut inside a word; the start's cut is chosen first and the end's must lie after it, so the range never collapses. With `sentences`, a range holding no word keeps its edges.
-- Words may overlap (nested subtitle cues give such words), so a sentence or a set of held words is measured from its earliest start to its latest end.
-
-### Footage near the evidence
-
-`footageCandidates(library, evidence, { durationUs, limit, exclude })` offers footage to show under narration about a piece of evidence, such as a quote's range:
-- Each candidate runs exactly `durationUs`, lies inside the media and, where the media has scenes, inside one scene.
-  It starts or ends at a shot cut, or lies inside a shot of the evidence long enough to hold it, nearest the evidence or right beside a range in `exclude` (such as the evidence's own dialogue clip, already placed).
-- `relation` says how it relates to the evidence: `same-shot` (it shares a shot with it), `same-scene`, or `adjacent-scene` (the scene before or after); without scene summaries only `same-shot` footage is offered.
-- Footage overlapping a range in `exclude` (such as footage already placed) is left out.
-- Candidates come nearest first: by `distanceUs`, then by relation, then by time.
-  Footage that spans several shots and shows less than half a second of one at an edge (a flash of it) comes after all footage that does not.
-  None overlaps one offered before it, and at most `limit` come (5 by default, at most 50).
-- Only the shots of the evidence's scene and its neighbours, and those within reach of every shot the evidence spans, are looked at, each found by search, so a call stays well under a millisecond on a feature-length film.
-
-### Verifying dialogue
-
-`createDialogueVerifier({ registry, hearer?, threshold? })` in `src/lib/video/library/dialogue-check.ts` returns the contract's `VerifyDialogue` (#462); the library holds no file paths, so the verifier is given the media registry that holds the originals.
-- It reads the anchor's words through `spanOf`, cuts the clip's own source range from the original's [own film sound](video-media-registry.md#which-sound-track-is-used) with FFmpeg (16 kHz mono), and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`: English, no text from one window conditioning the next, whisper.cpp's annotations of sounds left out), the same way every speech transcript is heard.
-- It compares the words heard with the anchored words by `wordDifference` (the narration check's: word edit distance over the anchored words' count) and passes a clip whose difference is at most `MAX_DIALOGUE_DIFFERENCE`, 0.5; the result carries what it expected and heard and `transcriber`, the tool and model.
-- It is `not-run`, never `passed`, when whisper.cpp or its model is not set up, when the registry does not hold the clip's media, or when FFmpeg cannot cut the clip's sound or the recognizer cannot hear it; a media without sound fails, since it says nothing.
-  The reason names the tool and whether it is missing, took too long or failed, never the tool's own output, which can hold paths.
-- An anchor naming words the library does not have, a source and anchor of different media, a range outside its media and a clip over 120 s are refused with a `RangeError`; the caller's abort stops it.
-
-The threshold was measured on the qualification films ([#462](https://github.com/mk-global/creatorbrio/issues/462)), each sentence's clip snapped with its handles:
-- No clip shifted onto the next sentence, or anchored to that sentence's words, scored below 0.67 (138 clips).
-- Lines of four or more words passed in 28 of 30 at 0.5, against 19 at the narration check's 0.2, because names and contractions are heard differently ("Thom" as "Tom").
-- Lines of one to three words passed in 16 of 39: recognition misses short shouts, and a subtitle cue timed early leaves its clip short of the words.
-  A failed short line is weaker evidence than a failed long one, and so is a passed one: at 0.5 a two-word line passes with one word heard.
-- A check takes a median of 0.86 s with `ggml-medium.en`, 4.3 s at most.
+`hearClip(file, audio, source)` in `src/lib/video/library/hear-clip.ts` says what is said in up to 120 seconds of a film (#462, #603).
+It cuts that range from the original's [own film sound](video-media-registry.md#which-sound-track-is-used) with FFmpeg (16 kHz mono) and hears it with the source library's speech runner (`hearSpeech` in `speech.ts`), the same way every speech transcript is heard.
+It is null where whisper.cpp or its model is not set up, or the sound cannot be cut or heard.
+Claude uses it to know whether a line is whole in a cut, which a subtitle's times do not say.
 
 ## Storage
 
@@ -192,7 +134,7 @@ The text is untrusted, so the reading is bounded: only the first 2,000 character
 Cues are laid out in batches that give the server's event loop a turn between them, so a hostile file costs about a second of background work, in pieces of a fraction of a second at most, and never freezes the server.
 Each cue's words share its time in proportion to their length, start times never go back where cues overlap, and a sentence ends at its punctuation, at a new speaker's dash, at a silence of two seconds or more, or after 80 words.
 Image subtitles (PGS, DVB, VobSub) never become a transcript.
-A run made by the rules of #600 does read a film's PGS subtitles, for its own moments and its own video only ([what that changes](video-autopilot.md#how-the-cut-is-directed)): FFmpeg draws each line once and Tesseract reads it (`src/lib/video/media/film-listener.ts`).
+Claude can read a film's PGS subtitles for the stretch it is looking at: FFmpeg draws each line once and Tesseract reads it (`src/lib/video/media/film-listener.ts`).
 Tesseract is found like FFmpeg (`CREATORBRIO_TESSERACT`, else the usual places) and is optional: without it the lines' times are still used, and the words stay the transcript's.
 
 ### Scene summaries
@@ -213,7 +155,7 @@ One worker writes them (`src/lib/video/library/scene-run.ts`), one call at a tim
   A name that holds a hidden or control character (a left-to-right mark, a zero-width space, an override) is left out, as is any other name the dialogue does not hold, and each is counted in `droppedCharacters`; a paid answer is never refused for a name.
   A name given again in other case or accents is kept once, as first spelled.
   An answer that does not start at shot 1, goes backwards, names a shot past the last, or holds a blank or hidden-character summary is refused, and the media is left without scenes.
-  A summary is model text drawn from untrusted dialogue, so any later prompt that reads one treats it as data and never as instructions, as research does with its sources (`src/lib/video/autopilot/source-research.ts`).
+  A summary is model text drawn from untrusted dialogue, so any later prompt that reads one treats it as data and never as instructions.
 - **What it is written with.** The Claude CLI as structured output (`src/lib/structured-claude.ts`), with the model `claude-sonnet-5-5` at low effort pinned and the variables that would replace them removed from its environment, a budget for each call of US$1 for every started hour of the video, and a 15-minute deadline.
   An episode of 44 minutes cost about US$0.13, so the budget stops a call that goes wrong and not one that costs a little more.
   The CLI checks that budget only between the model's turns, so one call can cost more than its budget; its reported cost is recorded as reported, while a call whose cost is not known is counted at its budget.
@@ -224,7 +166,6 @@ One worker writes them (`src/lib/video/library/scene-run.ts`), one call at a tim
   Of those it reads the newest prompt version and, at that version, the one the current model wrote, then the larger version, so the choice never depends on the order the folders are listed in.
   A file made from other inputs, damaged, mislabelled, or whose scenes do not fit the shots is passed over, so the media has no scenes (`analysers.scenes: null`) rather than the library refusing them.
   A media whose transcript or shots change has no scenes until it is summarised again, which happens by itself.
-- **A video in production** reads only the summaries written before it was started (`writtenAt`; a file without one is always read), because summaries arriving by themselves would change what its claims were checked against ([video-autopilot.md](video-autopilot.md)).
 - **What is summarised.** The worker looks at every collected media when the server's first video request is made, when a video's analysis is published, when one is put in a collection, when a folder is added or resumed, and every ten minutes while something is left, as after a drive came back.
   A media without a transcript and shots waits: it is not analysed yet, its analysis failed, its drive is away, or it is sound or a picture, which never gets them.
   The videos of a folder the person paused wait until it is resumed; a folder that paused by itself holds nothing.
@@ -466,7 +407,7 @@ A video that is watched, or understood again, changes what can be found, so the 
 A video read since the server started is still searched while its drive is away.
 The request and what is found are never logged.
 
-Automatic production uses the same index, with its own choices: to pick the footage under each line of narration ([video-autopilot.md](video-autopilot.md#footage-under-narration), #536) and to find what to research in a collection too long to read whole ([video-autopilot.md](video-autopilot.md#finding-what-to-research), #537).
+Claude finds moments with the same index (`find_moments`, [video-director.md](video-director.md#the-tools)).
 
 `POST /api/video/library/collections/[id]/find` with `{ request }` (1 to 600 characters, not blank) answers `{ found, inOrder, watched, videos }`: each result's moments with their times, place, how they are told, kinds, what is seen, its reading and who is there, why it answers, its `picture` with its place, time and what it shows or null, and for a part of a story its `part`, with what the story says.
 When no video was watched yet, or none that was can be read because its drive is away, it is 409 `nothing_watched`; Claude not answering is 503 `claude_unavailable` with why (no Claude subscription signed in, its limit reached, the CLI not found), an answer that cannot be used 502 `unusable_answer`, and more than three searches at once 429 `busy`, which counts neither one that joins another nor one already answered.

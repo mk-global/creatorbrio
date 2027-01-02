@@ -366,7 +366,6 @@ describe("where a media came from", () => {
 
   it("is read from its record and the production, and is unknown when neither says", () => {
     expect(originOf(record({ collection: { id: "shorts", at: "2026-12-01T00:00:00.000Z" } }), production())).toBe("source");
-    expect(originOf(record(), production({ media: [{ mediaId: ID, role: "b-roll", label: "Source footage 2" }] }))).toBe("source");
     expect(originOf(record(), production({ workflow: "hybrid", script: quoting }))).toBe("source");
     // In a footage production the on-camera lines are the person's own recording.
     expect(originOf(record(), production({ script: quoting }))).toBe("own");

@@ -5,7 +5,6 @@
  * Timing at 30 fps: one second of source (1 000 000 µs) is 30 frames.
  */
 
-import { realizationDigest } from "@/lib/video/production/changes/realization";
 import { PRODUCTION_SCHEMA_VERSION } from "@/types/production";
 import type {
   AudioClip,
@@ -33,7 +32,7 @@ export const MEDIA = {
   sfx: hex("1"),
 } as const;
 
-const system = (changeSetId = "cs-1"): Provenance => ({ by: "system", changeSetId });
+const system = (changeSetId = "cs-1"): Provenance => ({ by: "agent", changeSetId });
 
 function brief(platform: ProductionBrief["platform"] = "instagram-reel"): ProductionBrief {
   return {
@@ -71,18 +70,6 @@ function research(): ResearchDossier {
     claims: [{ id: "claim-1", text: "Agents alternate planning and acting", sourceIds: ["src-1"], status: "supported", sensitive: false }],
     status: "reviewed",
   };
-}
-
-/**
- * Fixture realizations that claim not to be diverged carry their scenes'
- * real digests, as the engine would have stamped them (#281); one recorded
- * as diverged keeps a fingerprint that matches nothing.
- */
-function settled(doc: Production): Production {
-  for (const s of doc.storyboard?.scenes ?? []) {
-    if (s.realization && !s.realization.diverged) s.realization.fingerprint = realizationDigest(doc, s.id);
-  }
-  return doc;
 }
 
 function scene(id: string, overrides: Partial<Scene>): Scene {
@@ -149,7 +136,7 @@ const graphic = (id: string, start: number, duration: number, capabilityId: stri
 
 /** Workflow A: talking-head footage with B-roll, a logo, captions and music. */
 export function footageProduction(): Production {
-  return settled({
+  return ({
     schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id: "prod-footage",
     name: "Agents plan, then act",
@@ -217,7 +204,6 @@ export function footageProduction(): Production {
           },
           status: "realized",
           approvals: [{ by: "user", at: T1, revision: 5, scope: "plan" }],
-          realization: { clipIds: ["clip-a1", "clip-v1"], materializedAtRevision: 6, fingerprint: "fp-hook", diverged: false },
         }),
         scene("scene-point", {
           scriptLineIds: ["line-2"],
@@ -246,7 +232,6 @@ export function footageProduction(): Production {
           ],
           status: "realized",
           comments: ["comment-1"],
-          realization: { clipIds: ["clip-v2", "clip-b1", "clip-a2"], materializedAtRevision: 6, fingerprint: "fp-point", diverged: true },
           frames: [{ id: "frame-1", atMs: 0, assetId: null }],
         }),
       ],
@@ -339,7 +324,7 @@ export function footageProduction(): Production {
 
 /** Workflow B: a generated script narrated by a local voice over illustrations and a diagram. */
 export function scriptProduction(): Production {
-  return settled({
+  return ({
     schemaVersion: PRODUCTION_SCHEMA_VERSION,
     id: "prod-script",
     name: "Three breathing techniques",
@@ -423,7 +408,7 @@ export function scriptProduction(): Production {
 export function hybridProduction(): Production {
   const footage = footageProduction();
   const script = scriptProduction();
-  return settled({
+  return ({
     ...footage,
     id: "prod-hybrid",
     name: "Agents, explained two ways",
@@ -449,7 +434,6 @@ export function hybridProduction(): Production {
           scriptLineIds: ["nl-h1"],
           visual: { mode: "diagram", description: "The plan-act-check loop drawn step by step", layers: [{ kind: "capability", capability: { id: "graphic.architecture-diagram", version: "0.3.0", params: { nodes: ["plan", "act", "check"] } }, layer: "front" }] },
           status: "realized",
-          realization: { clipIds: ["hx-diagram", "hx-narr"], materializedAtRevision: 8, fingerprint: "fp-h2", diverged: false },
         }),
       ],
       structure: { pattern: "explainer", hookSceneId: "scene-h1", targetDurationMs: 50_000, rationale: "Human intro, then a clear diagram" },
@@ -486,17 +470,13 @@ export function hybridProduction(): Production {
   });
 }
 
-/** Words a person typed into a caption before #345, which a pass of the earlier engine then moved and stamped `system`. */
-export const TYPED_CAPTION = "My own words, typed before a pass moved this caption.";
+/** What the first caption of `handBuiltProduction` says, in other words than its scene's line. */
+export const TYPED_CAPTION = "My own words, typed into this caption.";
 
 /**
  * A production made by hand, as a person or an agent builds one through the
- * Production API, with no automatic run (#357). Scene 1's line cites nothing,
- * and its caption carries the `system` stamp of the earlier engine over words
- * a person typed (`TYPED_CAPTION`), so the compiler shows the line instead.
- * Scene 2's line cites a researched claim no verdict describes, so it is held
- * from narration, and its caption is the person's. Only graphics, so it
- * compiles with no media registered.
+ * Production API (#357): two scenes, each with one line and one caption. Only
+ * graphics, so it compiles with no media registered.
  */
 export function handBuiltProduction(id = "hand-built", at = T0): Production {
   const caption = (clipId: string, sceneId: string, start: number, text: string, by: Provenance["by"]): GraphicsClip => ({
@@ -551,7 +531,7 @@ export function handBuiltProduction(id = "hand-built", at = T0): Production {
     },
     media: [],
     timeline: {
-      tracks: [{ id: "t-captions", kind: "graphics", hidden: false, clips: [caption("scene-1-cap", "scene-1", 0, TYPED_CAPTION, "system"), caption("scene-2-cap", "scene-2", 90, "Light in the morning.", "user")] }],
+      tracks: [{ id: "t-captions", kind: "graphics", hidden: false, clips: [caption("scene-1-cap", "scene-1", 0, TYPED_CAPTION, "agent"), caption("scene-2-cap", "scene-2", 90, "Light in the morning.", "user")] }],
       captions: { presetId: null, hidden: false },
       audio: { masterLufs: -14, ducking: { depthDb: 12, attackMs: 80, releaseMs: 300 } },
       markers: [],

@@ -10,7 +10,7 @@
  * `network_error`.
  */
 import type { Production } from "@/types/production";
-import type { LearnedPreference, PlaybookLesson, PlaybookMix } from "@/types/playbook";
+import type { PlaybookLesson } from "@/types/playbook";
 import type { AuditionBody } from "@/lib/voice-auditions";
 import type { GraphicDetails, GraphicSummary, GraphicView, JobKind, LibraryTechnique, MonthUsage, MotionByHand, MotionJob, MotionPreviewView } from "@/lib/video/motion/library-types";
 import type { Area, ReferenceView } from "@/lib/video/motion/reference-types";
@@ -20,7 +20,6 @@ import type {
   AppliedView,
   AuditionPlanView,
   AuditionView,
-  AutopilotRunView,
   CollectionRequest,
   CollectionScenesView,
   CollectionUnderstandingView,
@@ -275,11 +274,6 @@ export class StudioApi {
     return this.call("POST", `/api/brands/${enc(brandId)}/lessons`, lesson);
   }
 
-  /** What a brand's videos teach about its motion graphics (#531). */
-  async learnedGraphics(brandId: string): Promise<LearnedPreference[]> {
-    return (await this.call<{ learned: LearnedPreference[] }>("GET", `/api/brands/${enc(brandId)}/graphics`)).learned;
-  }
-
   // -- motion graphics (#528) ----------------------------------------------------
 
   motionLibrary(): Promise<{ graphics: GraphicSummary[]; techniques: LibraryTechnique[]; unreadable: number; jobs: MotionJob[]; usage: MonthUsage }> {
@@ -406,40 +400,6 @@ export class StudioApi {
     }
     if (!res.ok) throw await refusalOf(res);
     return parseJson(await res.text()) as T;
-  }
-
-  // -- automatic production (#284) -----------------------------------------------
-
-  startAutopilot(input: { instruction: string; format: "youtube" | "instagram-reel"; brandId?: string; budgetUsd?: number; durationSeconds?: number; durationRange?: { min: number; max: number }; narrationCharacters?: number; narration?: boolean; collectionId?: string; mediaIds?: string[]; title?: string; voice?: { engine: "local"; voiceId: string }; playbook?: boolean; mix?: PlaybookMix }): Promise<{ status: "started"; productionId: string; run: AutopilotRunView }> {
-    return this.call("POST", "/api/video/autopilot", input);
-  }
-
-  /** The production's automatic run, or null for a production made by hand. */
-  async autopilot(productionId: string): Promise<AutopilotRunView | null> {
-    return (await this.call<{ run: AutopilotRunView | null }>("GET", `/api/video/productions/${enc(productionId)}/autopilot`)).run;
-  }
-
-  async stopAutopilot(productionId: string): Promise<AutopilotRunView> {
-    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/stop`, {})).run;
-  }
-
-  /** Resume, or Continue after an undo, redo or restored version. */
-  async resumeAutopilot(productionId: string): Promise<AutopilotRunView> {
-    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/resume`, {})).run;
-  }
-
-  /** "Try once more" for a scene whose narration the engine charged for and did not deliver: sent once more, charged again, and the run resumes (#366). */
-  async retryAutopilotNarration(productionId: string, sceneId: string): Promise<AutopilotRunView> {
-    return (await this.call<{ run: AutopilotRunView }>("POST", `/api/video/productions/${enc(productionId)}/autopilot/retry-narration`, { sceneId })).run;
-  }
-
-  async setAutopilotBudget(productionId: string, capUsd: number): Promise<AutopilotRunView> {
-    return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { capUsd })).run;
-  }
-
-  /** The run's narration cap, in characters (#348). */
-  async setAutopilotNarrationBudget(productionId: string, narrationCharacters: number): Promise<AutopilotRunView> {
-    return (await this.call<{ run: AutopilotRunView }>("PUT", `/api/video/productions/${enc(productionId)}/autopilot/budget`, { narrationCharacters })).run;
   }
 
   /**

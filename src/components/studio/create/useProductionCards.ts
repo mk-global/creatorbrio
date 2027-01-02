@@ -2,7 +2,7 @@
 
 /**
  * The Studio's productions as cards (#498, #507): the list, then the first
- * `count` productions' documents and runs read in parallel, so a card shows
+ * `count` productions' documents read in parallel, so a card shows
  * its real length, status, collection and a frame of its footage. A production
  * that cannot be read is listed as such and never holds the others back.
  * Asking for more reads only the ones not read yet.
@@ -37,8 +37,8 @@ async function readCard(api: StudioApi, p: ProductionSummary, { collections, dir
   if (p.status !== "ok") return { kind: "unreadable", id: p.productionId, name: p.productionId, message: p.message };
   try {
     const claude = directed[p.productionId] ?? null;
-    const [view, run] = await Promise.all([api.production(p.productionId), claude ? null : api.autopilot(p.productionId).catch(() => null)]);
-    return { kind: "card", card: productionCard(view.production, p.updatedAt, run, collections, claude) };
+    const view = await api.production(p.productionId);
+    return { kind: "card", card: productionCard(view.production, p.updatedAt, collections, claude) };
   } catch {
     return { kind: "unreadable", id: p.productionId, name: p.name, message: "it could not be read just now" };
   }

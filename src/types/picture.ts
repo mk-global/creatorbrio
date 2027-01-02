@@ -66,7 +66,7 @@ export type PictureRecipe = TransitionRecipe | EffectRecipe;
 
 /**
  * A clip as an edit knows it: by its id, and by the film it shows, because
- * automatic production makes a scene's clips again under other ids. An edit
+ * a part that is made again has its clips under other ids. An edit
  * whose film left the video is not drawn on whatever came in its place.
  */
 export interface ClipAnchor {
@@ -86,7 +86,7 @@ interface EditBase {
   /** Where in the picture it is about, from 0 to 1 across and down. */
   point?: { x: number; y: number };
   /** Who chose it, and why. */
-  by: "user" | "agent" | "system";
+  by: "user" | "agent";
   why?: string;
   /** The technique of the Creative Library it came from. */
   from?: { id: string; name: string };

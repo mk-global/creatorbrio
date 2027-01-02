@@ -18,9 +18,8 @@
  */
 import { STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { LIMITS } from "@/lib/video/production/limits";
-import { sceneSpan } from "@/lib/video/production/scene-span";
 import { framesToSourceSpanUs, MICROSECONDS_PER_SECOND } from "@/lib/video/production/time";
-import type { Clip, MediaKind, MediaRole, Production, VideoMusic } from "@/types/production";
+import type { MediaKind, MediaRole, Production } from "@/types/production";
 import { hasControlCharacter } from "./production-ids";
 import type { MediaView, ProductionOp } from "./types";
 
@@ -40,8 +39,8 @@ export type Placement = { ok: true; summary: string; clipId: string; ops: Produc
 
 /**
  * A person's file by its name; a file CreatorBrio made, whose name is an internal identifier, by what it is (#499).
- * It is the label the media gets in the production, so a background is never called what automatic production finds its own
- * by (`BACKGROUND_LABEL` in `src/lib/video/autopilot/materialize.ts`): one a person adds must not become the run's.
+ * It is the label the media gets in the production, so a background is never called what the plain one under a title card is
+ * found by (`BACKGROUND_LABEL`).
  */
 export function mediaName(media: MediaView): string {
   if (media.provenance.origin.kind !== "generated") return media.originalName;
@@ -113,62 +112,6 @@ export function placeMedia(production: Production, media: MediaView, clipId: str
 /** The shortest sound worth laying under a video as its music (#559), in seconds. */
 export const SHORTEST_MUSIC_SECONDS = 15;
 
-/** What the ids of the pieces automatic production lays from the plan's music (#559) begin with. */
-export const LAID_MUSIC = "music-";
-
-/** Whether a clip is a piece of the plan's music as automatic production laid it: every pass lays it again to fit, so no edit moves it. */
-export const isLaidMusic = (clip: Clip): boolean => clip.kind === "audio" && clip.id.startsWith(LAID_MUSIC) && clip.provenance.by === "system";
-
-/** Whether the person has put music on the timeline, or changed what automatic production put there: all of it is then left as it is, and no pass lays the plan's again. */
-export const musicByHand = (doc: Production): boolean => handMusic(doc).length > 0;
-
-/** The clips on the music track that a person placed or changed. */
-export const handMusic = (doc: Production): Clip[] => doc.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => (t.clips as Clip[]).filter((c) => !isLaidMusic(c)));
-
-/**
- * The plan's music once the clips in `gone` are deleted (#559), so that what the person took away, as it was laid or
- * changed by hand since, is not laid again: the plan can only name scenes, so those it was under for as long as any other
- * piece lose their music, and at least the one it was under longest. Null when none has any left, and undefined when the
- * plan's music is not touched.
- */
-export function musicWithout(production: Production, gone: ReadonlySet<string>): VideoMusic | null | undefined {
-  const music = production.storyboard?.structure?.music;
-  const pieces = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t) => t.clips as Clip[]);
-  if (!music || !pieces.some((c) => gone.has(c.id) && c.kind === "audio" && c.source.mediaId === music.mediaId)) return undefined;
-  const heard = production.storyboard!.scenes.flatMap(({ id }) => {
-    const span = sceneSpan(production, id);
-    if (!span || (music.scenes && !music.scenes.includes(id))) return [];
-    const { start: from, end: to } = span;
-    const under = (of: readonly Clip[]) => of.reduce((sum, p) => sum + Math.max(0, Math.min(to, p.start + p.duration) - Math.max(from, p.start)), 0);
-    const [taken, left] = [under(pieces.filter((p) => gone.has(p.id))), under(pieces.filter((p) => !gone.has(p.id)))];
-    return taken + left > 0 ? [{ id, taken, left }] : [];
-  });
-  const most = Math.max(...heard.map((s) => s.taken));
-  const loses = heard.some((s) => s.taken >= s.left) ? (s: (typeof heard)[number]) => s.taken >= s.left : (s: (typeof heard)[number]) => most > 0 && s.taken === most;
-  const scenes = heard.filter((s) => !loses(s)).map((s) => s.id);
-  return scenes.length > 0 ? { ...music, scenes } : null;
-}
-
 /** Whether a media is music a video or a brand can have (#559): a sound the person brought, long enough to carry one. */
 export const usableAsMusic = (media: MediaView): boolean =>
   media.kind === "audio" && media.provenance.origin.kind === "local-file" && media.provenance.rights.status === "usable" && (media.facts.durationUs ?? 0) >= SHORTEST_MUSIC_SECONDS * MICROSECONDS_PER_SECOND;
-
-/**
- * "Use as music" (#559): the plan's music, which automatic production lays under the narrator and keeps fitting the
- * video. Music already on the timeline by hand gives way. Null in a video without a plan, where music is a clip.
- */
-export function planMusic(production: Production, media: MediaView): { summary: string; ops: ProductionOp[] } | null {
-  const structure = production.storyboard?.structure;
-  if (!structure || !usableAsMusic(media)) return null;
-  const label = mediaLabel(media.originalName);
-  const laid = production.timeline.tracks.filter((t) => t.id === STUDIO_TRACKS.music).flatMap((t): readonly Clip[] => t.clips);
-  const byHand = laid.some((c) => c.provenance.by !== "system");
-  return {
-    summary: byHand ? "Use as music, in place of the music there" : "Use as music",
-    ops: [
-      ...(production.media.some((m) => m.mediaId === media.mediaId) ? [] : [{ op: "addMedia" as const, media: { mediaId: media.mediaId, role: "music" as const, label } }]),
-      ...(byHand ? laid.map((c) => ({ op: "removeClip" as const, clipId: c.id, ripple: false })) : []),
-      { op: "setStoryStructure", structure: { ...structure, music: { mediaId: media.mediaId, level: structure.music?.level ?? "quiet", scenes: null } } },
-    ],
-  };
-}

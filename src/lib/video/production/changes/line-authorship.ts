@@ -13,6 +13,8 @@
  * line from before schema 5 that nothing changed keeps having none.
  */
 import type { Production, Provenance, ScriptLine } from "@/types/production";
+import { at, has, isPlainObject, MAX_REPORTED_ISSUES } from "../primitives";
+import type { ChangeIssue } from "./types";
 
 const linesOf = (doc: Production): ScriptLine[] => (doc.script?.sections ?? []).flatMap((s) => s.lines);
 
@@ -30,4 +32,24 @@ export function stampLineAuthors(before: Production, after: Production, author: 
       line.author = { by: author.by, changeSetId: author.changeSetId };
     }
   }
+}
+
+/**
+ * The stamps a whole document sent by a person carries, as refusals: they are the engine's alone, and one of them would
+ * name a change set that never decided its line. The input is untrusted, and anything else wrong with it is admission's to say.
+ */
+export function suppliedAuthorIssues(input: unknown): ChangeIssue[] {
+  const sections = isPlainObject(input) && isPlainObject(input.script) ? input.script.sections : undefined;
+  if (!Array.isArray(sections)) return [];
+  return sections
+    .flatMap((section, i): ChangeIssue[] =>
+      isPlainObject(section) && Array.isArray(section.lines)
+        ? section.lines.flatMap((line, j): ChangeIssue[] =>
+            isPlainObject(line) && has(line, "author")
+              ? [{ opIndex: null, path: at(at(at(at("script.sections", i), "lines"), j), "author"), code: "forbidden", message: "a line's authorship stamp is recorded only by the engine, from the change set that decides the line" }]
+              : []
+          )
+        : []
+    )
+    .slice(0, MAX_REPORTED_ISSUES);
 }

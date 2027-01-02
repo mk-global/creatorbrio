@@ -87,7 +87,7 @@ export function StillMotionFields({ clip, picture, canvas, onChange }: Props) {
 function PointPicker({ picture, focus, onChange }: { picture: PictureSize; focus: FocusPoint; onChange(focus: FocusPoint): void }) {
   const name = useId();
   const away = (p: FocusPoint) => Math.hypot(p.x - focus.x, p.y - focus.y);
-  // Automatic production looks a little above the centre: it shows as the nearest point.
+  // A picture without a chosen point looks a little above the centre: it shows as the nearest point.
   const chosen = FOCUS_POINTS.reduce((best, p, i) => (away(p) < away(FOCUS_POINTS[best]) ? i : best), 0);
   return (
     <fieldset>

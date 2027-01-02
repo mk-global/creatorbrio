@@ -201,11 +201,6 @@ export class MediaJobs {
     return path.join(/*turbopackIgnore: true*/ this.registry.objectDir(mediaId), "job.lock");
   }
 
-  /** The keys of every kind this runner runs, the preview's first. */
-  kindKeys(): string[] {
-    return [...this.kinds.keys()];
-  }
-
   /** The keys of the kinds other than the preview that apply to a media, in the runner's order. */
   analysesFor(record: MediaRecord): string[] {
     return [...this.kinds.values()].filter((kind) => kind.key !== PREVIEW && kind.applies(record)).map((kind) => kind.key);

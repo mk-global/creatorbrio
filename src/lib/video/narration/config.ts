@@ -18,7 +18,7 @@ import type { BrandNarration } from "@/types/brand";
 import type { NarrationEngineName, VoiceSettings } from "@/types/production";
 import { deliveryApplied } from "./capabilities";
 import { cuedText, tonesOf } from "./dialogue";
-import { dialogueDelivery, ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_DIALOGUE_VERSION, ELEVENLABS_KEY_ENV, ELEVENLABS_SPEED, ELEVENLABS_V4_CAPABILITIES, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
+import { dialogueDelivery, ElevenLabsEngine, ELEVENLABS_ADAPTER_VERSION, ELEVENLABS_CAPABILITIES, ELEVENLABS_DEFAULT_MODEL, ELEVENLABS_DIALOGUE_VERSION, ELEVENLABS_KEY_ENV, elevenLabsDelivery, type ElevenLabsDeps } from "./elevenlabs";
 import { LOCAL_ADAPTER_VERSION, LOCAL_CAPABILITIES, LOCAL_DEFAULT_MODEL, LOCAL_ENGINE_ENV, listLocalVoices, localAddress, LocalNarrationEngine, type LocalDeps } from "./local";
 import { usesDialogue } from "./models";
 import { NarrationError, type NarrationCapabilities, type NarrationEngine, type SectionDirection } from "./types";
@@ -38,14 +38,9 @@ export function narrationAdapterVersion(engine: NarrationEngineName, model: stri
 /** What each engine applies of a direction and where its timings come from (#349), known before an engine is built. */
 export const NARRATION_CAPABILITIES: Readonly<Record<NarrationEngineName, Readonly<NarrationCapabilities>>> = { elevenlabs: ELEVENLABS_CAPABILITIES, local: LOCAL_CAPABILITIES };
 
-/** What a voice applies of a direction (#510): Eleven v4's own capabilities, else its engine's. */
-export function narrationCapabilities(engine: NarrationEngineName, model: string | null | undefined): Readonly<NarrationCapabilities> {
-  return engine === "elevenlabs" && usesDialogue(model) ? ELEVENLABS_V4_CAPABILITIES : NARRATION_CAPABILITIES[engine];
-}
-
 /**
  * Whether an engine's takes may be charged: ElevenLabs bills the characters
- * sent; the local engine (#349) charges nothing. Automatic production reserves
+ * sent; the local engine (#349) charges nothing. The Narrator reserves
  * a take's expected characters against the cap only for an engine that may
  * charge, so a take the server stopped during is never counted as possibly
  * charged (#366) when nothing could have been.
@@ -73,17 +68,9 @@ export function sentWithCues(engine: NarrationEngineName, model: string | null |
   return engine === "elevenlabs" && usesDialogue(model) ? cuedText(spoken, tonesOf(direction)) : spoken.text;
 }
 
-/** What a person can change so an engine is sent another request (#348): only what `deliverySent` sends of a delivery. */
-export function requestChanges(engine: NarrationEngineName, model?: string | null): string {
-  if (engine === "elevenlabs" && usesDialogue(model)) return "the scene's lines, its tone or energy, or the voice";
-  if (engine === "elevenlabs") return `the scene's lines, its rate (within ${ELEVENLABS_SPEED.min} to ${ELEVENLABS_SPEED.max}) or energy, or the voice`;
-  const { speed, energy } = NARRATION_CAPABILITIES[engine];
-  return `the scene's lines, its rate (within ${speed.min} to ${speed.max})${energy ? " or energy" : ""}, or the voice`;
-}
-
 /**
- * The model an engine uses when a voice names none (#348). Automatic
- * production writes it into the production's voice before its first take, so
+ * The model an engine uses when a voice names none (#348). It is written into
+ * the production's voice before its first take, so
  * a release that changes an engine's default never changes the model of a
  * production already narrated.
  */

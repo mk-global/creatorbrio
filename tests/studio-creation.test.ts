@@ -2,8 +2,7 @@
  * The Studio's creation workflow (#498), through its pure modules: the
  * lengths offered and the start request built from the creator's choices,
  * the presets composed into the instruction, the voice a brand would narrate
- * with and the brand a video starts with, the stages shown from a run's real
- * steps, a production's card, a media's readiness and label, and the
+ * with and the brand a video starts with, a production's card, a media's readiness and label, and the
  * remembered preferences. The summary panel is rendered to check that it
  * offers only settings that change the video.
  */
@@ -12,23 +11,19 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
 import { DirectionSummary } from "@/components/studio/create/DirectionSummary";
-import { EditorialDecision } from "@/components/studio/create/EditorialDecision";
 import { readinessOf } from "@/components/studio/create/useLibrary";
-import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/autopilot/budget-limits";
+import { defaultNarrationCharacters, narrationEstimate } from "@/lib/video/director/limits";
 import { normalizeVideoInstruction, VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
-import { durationRange, NEW_PRODUCTION_FORMATS, newAutopilotProduction, newEditProduction } from "@/lib/video/production/new-production";
+import { durationRange, NEW_PRODUCTION_FORMATS, newDirectedProduction, newEditProduction } from "@/lib/video/production/new-production";
 import { BalanceRow } from "@/components/studio/create/BalanceRow";
 import { balanceFor, BALANCES, composeInstruction, PRESET_DEFERS, presetsFor, remainingCharacters, SOURCE_PRESETS, storedLength, TOPIC_PRESETS, type CreativeDirection } from "@/lib/video/studio/creative-presets";
 import { DEFAULT_PREFS, readDraft, readPrefs, rememberedBrand, startingChoices, writeDraft, writePrefs, emptyDraft, type VideoFormat } from "@/lib/video/studio/creation-prefs";
-import { draftRendered, generationStages } from "@/lib/video/studio/generation-stages";
 import { lengthWords, mediaLabel, runningTime, thumbnailAtUs } from "@/lib/video/studio/media-labels";
 import { defaultVideoBrand, voiceFor, type NarrationEngines } from "@/lib/video/studio/narration-choice";
-import { cardStatus, productionCard, thumbnailOf } from "@/lib/video/studio/production-cards";
-import type { AutopilotRunView } from "@/lib/video/studio/types";
+import { productionCard, thumbnailOf } from "@/lib/video/studio/production-cards";
+import type { DirectedState } from "@/lib/video/director/types";
 import { nameFromText } from "@/lib/video/studio/production-ids";
 import { startErrorMessage } from "@/lib/video/studio/studio-messages";
-import { searchQuery } from "@/lib/research/search";
-import { withoutSourceLinks } from "@/lib/source-retrieval";
 import { chosenLength, DEFAULT_LENGTH, durationWords, LENGTHS, typedTime, type TypedTime } from "@/lib/video/studio/video-length";
 import { buildStartRequest, STUDIO_BUDGET_USD, studioBudgetUsd, type StartChoices } from "@/lib/video/studio/video-start";
 import { mixFormOf } from "@/lib/playbook-form";
@@ -183,7 +178,7 @@ describe("the start request (#498)", () => {
   });
 
   it("counts the instruction exactly as the server stores it", async () => {
-    const { normalizeInstruction } = await import("@/lib/video/production/api/autopilot-handlers");
+    const { normalizeInstruction } = await import("@/lib/video/director/start");
     const inputs = ["a\r\nb", "a\rb", "a\u2028b\u2029c", "  tabs\tand   spaces  ", "one\n\n\n\n two", "\n\nedges\n\n", "émoji 🎬  here"];
     for (const input of inputs) {
       expect(normalizeInstruction(input)).toBe(normalizeVideoInstruction(input));
@@ -235,12 +230,9 @@ describe("the presets and the instruction (#498)", () => {
     expect(parts.at(-1)).toBe("Additional instructions:\nEnd on the bus scene.");
   });
 
-  it("leaves the web search topic research makes from the instruction's opening words to the person's own words, whatever the preset", () => {
+  it("opens with the person's own words, whatever the preset", () => {
     const words = "How heat pumps keep working in a cold Nordic winter, and what they cost to run there";
-    for (const preset of TOPIC_PRESETS) {
-      const query = searchQuery(withoutSourceLinks(composeInstruction(direction({ kind: "topic", presetId: preset.id, direction: words }))));
-      expect(query.startsWith(words)).toBe(true);
-    }
+    for (const preset of TOPIC_PRESETS) expect(composeInstruction(direction({ kind: "topic", presetId: preset.id, direction: words })).startsWith(words)).toBe(true);
   });
 
   it("counts what is left of the limit as the server counts the instruction", () => {
@@ -338,7 +330,6 @@ describe("a local voice for a video whose brand voice cannot narrate here (#502)
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands: [{ id: "b", name: "" }] as unknown as Brand[],
-        learned: [],
         voice: voiceFor({}, listed(["af_heart", "bm_george"])),
         sending: false,
         error: null,
@@ -353,106 +344,19 @@ describe("a local voice for a video whose brand voice cannot narrate here (#502)
   });
 });
 
-type Run = Pick<AutopilotRunView, "state" | "active" | "report" | "progress">;
-const step = (kind: string, outcome = "ran", unit = "p") => ({ kind, unit, outcome }) as AutopilotRunView["report"] extends infer R ? (R extends { steps: (infer S)[] } ? S : never) : never;
-const report = (steps: ReturnType<typeof step>[], findings: AutopilotRunView["report"] extends infer R ? (R extends { findings: infer F } ? F : never) : never = []) =>
-  ({ pass: 1, startedAt: "", endedAt: "", trigger: "start", state: "idle", committedChangeSets: 1, costUsd: 0, steps, findings }) as NonNullable<AutopilotRunView["report"]>;
-
-describe("the generation stages (#498)", () => {
-  it("before a pass's first step, shows the first stage under way and the rest not started", () => {
-    const run: Run = { state: "running", active: true, report: null, progress: { startedAt: "", steps: [] } };
-    expect(generationStages({ run, fromSource: true, narrated: true }).map((s) => [s.label, s.state])).toEqual([
-      ["Analysing the source material", "active"],
-      ["Checking each point against the footage", "waiting"],
-      ["Writing the script", "waiting"],
-      ["Reviewing the story", "waiting"],
-      ["Creating the narration", "waiting"],
-      ["Selecting footage and assembling the timeline", "waiting"],
-      ["Checking the cut", "waiting"],
-      ["Rendering the video", "waiting"],
-    ]);
-  });
-
-  it("while a pass runs, marks every stage before its latest step done and counts what it did", () => {
-    const steps = [step("research"), step("verify-claim", "ran", "c1"), step("verify-claim", "reused", "c2"), step("script"), step("narrate", "ran", "scene-1")];
-    const stages = generationStages({ run: { state: "running", active: true, report: null, progress: { startedAt: "", steps } }, fromSource: false, narrated: true });
-    expect(stages.map((s) => s.state)).toEqual(["done", "done", "done", "done", "active", "waiting", "waiting", "waiting"]);
-    expect(stages[0].label).toBe("Researching the topic");
-    expect(stages[1].detail).toBe("2 points checked");
-    expect(stages[4].detail).toBe("1 scene narrated");
-  });
-
-  it("shows the phase the pass is in as under way, since a step is reported only once it ends", () => {
-    // Writing the script: the facts were checked, the script step has not ended yet.
-    const steps = [step("research"), step("verify-claim", "ran", "c1")];
-    const writing = generationStages({ run: { state: "running", active: true, report: null, progress: { startedAt: "", steps, current: "script" } }, fromSource: false, narrated: true });
-    expect(writing.map((s) => s.state)).toEqual(["done", "done", "active", "waiting", "waiting", "waiting", "waiting", "waiting"]);
-    // Rendering: the cut was checked, the render has not ended yet.
-    const done = [...steps, step("script"), step("review-chapter"), step("narrate", "ran", "scene-1"), step("realize"), step("check-scene")];
-    const rendering = generationStages({ run: { state: "running", active: true, report: null, progress: { startedAt: "", steps: done, current: "render" } }, fromSource: false, narrated: true });
-    expect(rendering.map((s) => s.state)).toEqual(["done", "done", "done", "done", "done", "done", "done", "active"]);
-  });
-
-  it("from the latest report when no pass runs: done, failed, never reached, and narration skipped when it is off", () => {
-    const steps = [step("research"), step("verify-claim"), step("script"), step("review-chapter", "failed")];
-    const stages = generationStages({ run: { state: "failed", active: false, report: report(steps), progress: null }, fromSource: true, narrated: false });
-    expect(stages.map((s) => s.state)).toEqual(["done", "done", "done", "failed", "skipped", "waiting", "waiting", "waiting"]);
-    expect(stages[4].detail).toBe("Narration is off");
-    // A stage whose steps were all passed over has not happened.
-    const held = generationStages({ run: { state: "idle", active: false, report: report([step("render", "skipped")]), progress: null }, fromSource: true, narrated: true });
-    expect(held.at(-1)!.state).toBe("waiting");
-  });
-
-  it("keeps the watching of a draft done in the passes after it, which look at nothing again (#584)", () => {
-    const watch = (run: Partial<Pick<AutopilotRunView, "report" | "progress" | "active" | "draft">>) => generationStages({ run: { state: "idle", active: false, report: null, progress: null, ...run }, fromSource: true, narrated: true }).at(-1)!;
-    const rendered = report([step("render", "reused"), step("check-render", "reused")]);
-    const done = { looks: 3, done: true, standIn: false };
-    expect(watch({ report: rendered, draft: done })).toMatchObject({ id: "watch", state: "done", detail: "Watched and finished" });
-    expect(watch({ active: true, progress: { startedAt: "", steps: [step("research", "reused")], current: "realize" }, draft: done }).state).toBe("done");
-    expect(watch({ report: report([...rendered.steps, step("watch-draft", "failed")]), draft: done }).state).toBe("failed");
-    // Finished without having been watched, and one still to be watched.
-    expect(watch({ report: rendered, draft: { ...done, looks: 0 } })).toMatchObject({ state: "skipped", detail: null });
-    expect(watch({ report: rendered, draft: { ...done, done: false } }).state).toBe("waiting");
-  });
-
-  it("calls the draft rendered only once a render was checked", () => {
-    expect(draftRendered({ report: report([step("render")]) })).toBe(false);
-    expect(draftRendered({ report: report([step("render"), step("check-render", "reused")]) })).toBe(true);
-    expect(draftRendered({ report: null })).toBe(false);
-  });
-});
-
 describe("a production's card (#498)", () => {
   const at = "2026-12-21T00:00:00.000Z";
-  const run = (over: Partial<AutopilotRunView> = {}): AutopilotRunView =>
-    ({ state: "idle", reason: null, active: false, passes: 1, budget: {} as AutopilotRunView["budget"], report: report([step("check-render")]), source: { collectionId: "films", mediaIds: null }, progress: null, ...over }) as AutopilotRunView;
-
   it("shows its length, the collection it came from and a frame a third into its first footage clip", () => {
-    const production = newAutopilotProduction({ id: "auto-0000000000000001", name: "Trust no one", at, format: "youtube", instruction: "A video" });
+    const production = newDirectedProduction({ id: "auto-0000000000000001", name: "Trust no one", at, format: "youtube", instruction: "A video" });
     production.timeline.tracks.find((t) => t.kind === "video")!.clips.push({ id: "c1", kind: "video", start: 30, duration: 60, source: { mediaId: "m1", inUs: 3_000_000, outUs: 6_000_000 } } as never);
-    const card = productionCard(production, at, run(), [{ id: "films", title: "Films", mediaIds: ["m1"], createdAt: at, rights: { use: "publishable" } }]);
-    expect(card).toMatchObject({ name: "Trust no one", durationUs: 3_000_000, collectionTitle: "Films", thumbnail: { mediaId: "m1", atUs: 4_000_000 }, landscape: true });
+    const directed: DirectedState = { task: "make", state: "finished", working: false, finished: production.revision, collectionId: "films" };
+    const card = productionCard(production, at, [{ id: "films", title: "Films", mediaIds: ["m1"], createdAt: at, rights: { use: "publishable" } }], directed);
+    expect(card).toMatchObject({ name: "Trust no one", durationUs: 3_000_000, collectionTitle: "Films", thumbnail: { mediaId: "m1", atUs: 4_000_000 }, landscape: true, status: { label: "Ready to review", tone: "ready" } });
     expect(thumbnailOf(newEditProduction({ id: "p", name: "Empty", at }))).toBeNull();
   });
 
-  it("says Draft for a production made by hand, and what its run is doing otherwise", () => {
-    const production = newEditProduction({ id: "p", name: "By hand", at });
-    expect(cardStatus(production, null)).toEqual({ label: "Draft", tone: "neutral" });
-    expect(cardStatus(production, run({ active: true }))).toEqual({ label: "Generating", tone: "working" });
-    expect(cardStatus(production, run({ report: report([step("check-render")], [{ code: "editorial_open", severity: "material", message: "x" }]) }))).toEqual({ label: "Needs your decision", tone: "decision" });
-    expect(cardStatus(production, run())).toMatchObject({ tone: "ready" });
-    // The review's notes on the lines of a script the person approved wait on nothing; on any other script they do.
-    const notes = run({ report: report([step("check-render")], [{ code: "editorial_on_your_line", severity: "material", message: "x" }]) });
-    const auto = newAutopilotProduction({ id: "auto-0000000000000002", name: "Approved", at, format: "youtube", instruction: "A video" });
-    auto.stage = "review";
-    auto.script = { ...(auto.script ?? { chapters: [] }), status: "approved" } as typeof auto.script;
-    expect(cardStatus(auto, notes)).toEqual({ label: "Ready to review", tone: "ready" });
-    // A title on screen is never settled by approving, so it still waits on the person, as the decision panel says.
-    const title = run({ report: report([step("check-render")], [{ code: "editorial_on_your_line", severity: "material", message: "x", title: "Why evenings matter" }]) });
-    expect(cardStatus(auto, title)).toEqual({ label: "Needs your decision", tone: "decision" });
-    auto.script = { ...auto.script!, status: "draft" } as typeof auto.script;
-    expect(cardStatus(auto, notes)).toEqual({ label: "Needs your decision", tone: "decision" });
-    expect(cardStatus(production, run({ state: "failed" }))).toMatchObject({ tone: "attention" });
+  it("says Draft for a production made by hand", () => {
+    expect(productionCard(newEditProduction({ id: "p", name: "By hand", at }), at, [])).toMatchObject({ status: { label: "Draft", tone: "neutral" }, collectionTitle: null, durationUs: null });
   });
 });
 
@@ -537,7 +441,6 @@ describe("the creative direction screen's production panel (#498)", () => {
         values: { format: "youtube", seconds: 300, brandId: "b", narration: true, dialogue: "claude", localVoice: null, budgetUsd: "", narrationCharacters: "" },
         onChange: () => {},
         brands,
-        learned: [],
         voice: voiceFor({ narration: { engine: "local", voiceId: "af_heart" } }, engines(false, true)),
         sending: false,
         error: null,
@@ -634,71 +537,6 @@ describe("the creative direction screen's production panel (#498)", () => {
   });
 });
 
-describe("what a generated video asks of the person (#498)", () => {
-  const at = "2026-12-21T00:00:00.000Z";
-  const held = { state: "idle", active: false, reason: null, passes: 1, report: report([step("review-chapter")], [{ code: "editorial_open", severity: "material", message: "chapter 2 never plays the break" }]) } as unknown as AutopilotRunView;
-  const render = (status: "draft" | "approved", run = held) => {
-    const production = newAutopilotProduction({ id: "auto-0000000000000003", name: "Held", at, format: "youtube", instruction: "A video" });
-    production.script = { ...(production.script ?? { chapters: [] }), status } as typeof production.script;
-    return renderToStaticMarkup(createElement(EditorialDecision, { run, production, onApprove: async () => ({ ok: true as const }), onOpenEditor: () => {} }));
-  };
-
-  it("names what the editorial review could not fix, and offers to accept the script or edit it", () => {
-    const html = render("draft");
-    expect(html).toContain("The script needs your decision");
-    expect(html).toContain("Chapter 2 never plays the break.");
-    expect(html).toContain("Accept the script as it is");
-    expect(html).toContain("Edit the script");
-  });
-
-  it("says the script was approved once it is, with the review's points as notes and nothing to decide", () => {
-    const notes = { ...held, report: report([step("check-render")], [{ code: "editorial_on_your_line", severity: "material", message: "a note" }]) } as AutopilotRunView;
-    const html = render("approved", notes);
-    expect(html).toContain("You approved the script");
-    expect(html).not.toContain("Accept the script as it is");
-  });
-
-  it("takes an approved script's findings as notes while the pass after the approval still reports them open", () => {
-    const html = render("approved", { ...held, active: true } as AutopilotRunView);
-    expect(html).toContain("You approved the script");
-    expect(html).toContain("narration is going ahead");
-    expect(html).not.toContain("needs your decision");
-  });
-
-  describe("a title on screen, which approving the script never settles", () => {
-    const title = { code: "editorial_open", severity: "material" as const, sceneId: "scene-1", title: "Why evenings matter", message: "the title states a date" };
-    const line = { code: "editorial_open", severity: "material" as const, lineIds: ["line-1"], message: "chapter 2 never plays the break" };
-
-    it("is not offered for acceptance when it is the only hold, and sends the person to retitle it", () => {
-      const html = render("draft", { ...held, report: report([step("review-chapter")], [title]) } as AutopilotRunView);
-      expect(html).toContain("This video needs your decision");
-      expect(html).toContain("approving the script does not settle it");
-      expect(html).toContain("Open in the editor");
-      expect(html).not.toContain("Accept the script as it is");
-    });
-
-    it("is offered beside the lines approving does settle, and is named apart from them", () => {
-      const html = render("draft", { ...held, report: report([step("review-chapter")], [line, title]) } as AutopilotRunView);
-      expect(html).toContain("The script needs your decision");
-      expect(html).toContain("found a problem it could not fix");
-      expect(html).toContain("Accept the script as it is");
-      expect(html).toContain("approving the script does not settle it");
-    });
-
-    it("still needs a decision after the script is approved, while the lines' findings become notes", () => {
-      const html = render("approved", { ...held, report: report([step("review-chapter")], [{ ...line, code: "editorial_on_your_line" }, title]) } as AutopilotRunView);
-      expect(html).toContain("This video needs your decision");
-      expect(html).toContain("The title states a date.");
-      expect(html).not.toContain("nothing waits on them");
-      expect(html).not.toContain("Accept the script as it is");
-    });
-  });
-
-  it("shows nothing when the run asks nothing", () => {
-    expect(render("draft", { ...held, report: report([step("check-render")]) } as AutopilotRunView)).toBe("");
-  });
-});
-
 describe("why a video was not started, in the creator's words (#498)", () => {
   const refused = (message: string, code = "invalid_field") => startErrorMessage({ code, message, details: {} } as Parameters<typeof startErrorMessage>[0]);
 
@@ -710,12 +548,6 @@ describe("why a video was not started, in the creator's words (#498)", () => {
       expect(words).not.toMatch(/collectionId|mediaIds/);
     }
     expect(refused("brandId must name one of your brands")).toBe("The video was not started: the brand could not be found. Choose another brand.");
-    const tooLarge = (films: number) => startErrorMessage({ code: "source_too_large", message: "the chosen footage is more than one research pass reads; choose fewer films", details: {} } as Parameters<typeof startErrorMessage>[0], films);
-    // One film too long cannot be fixed by choosing fewer; several can.
-    expect(tooLarge(1)).toContain("this footage is longer than the research for one video can read");
-    expect(tooLarge(1)).not.toContain("fewer");
-    expect(tooLarge(6)).toContain("the 6 videos you chose");
-    expect(tooLarge(6)).toContain("choose fewer videos");
   });
 
   it("says a refused length in words, with the server's own range, and never the field (#558)", () => {
@@ -737,7 +569,7 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
   const plain = { id: "p", name: "Plain", updatedAt: "2026-12-23T10:00:00.000Z" } as unknown as Brand;
   const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand" as const, localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
   const render = (over: Record<string, unknown> = {}) =>
-    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values, onChange: () => {}, brands: [brand, plain], learned: [], voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v1", voiceName: "June" } }, engines(true, true)), sending: false, error: null, onGenerate: () => {}, ...over }));
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values, onChange: () => {}, brands: [brand, plain], voice: voiceFor({ narration: { engine: "elevenlabs", voiceId: "v1", voiceName: "June" } }, engines(true, true)), sending: false, error: null, onGenerate: () => {}, ...over }));
 
   it("starts from the brand, never from what this browser remembers over it", () => {
     const stale = { ...DEFAULT_PREFS, brandId: "b", narration: false, dialogue: "more" as const, savedAt: "2026-12-22T10:00:00.000Z" };
@@ -769,30 +601,16 @@ describe("the brand's playbook on the creative direction screen (#512)", () => {
     expect(render({ values: { ...values, brandId: "p", playbook: false, dialogue: "claude" } })).toContain("Set one up");
   });
 
-  it("shows what the brand's videos taught where it says nothing itself, with the switch to leave it out (#531)", () => {
-    const from: [string, string] = ["The lighthouse", "The harbour"];
-    const learned = [{ setting: "pace", value: "faster", from }, { setting: "kinds", kind: "quote", value: "never", from }, { setting: "energy", value: "calm", from }] as const;
-    const shown = (playbook: BrandPlaybook | undefined, over: Record<string, unknown> = {}) => render({ brands: [{ ...brand, playbook }], learned, ...over });
-    for (const html of [shown(undefined), shown({ tone: "Dry" })]) {
-      expect(html).toContain("Used for this video");
-      expect(html).toContain("Motion graphics, learned from your videos");
-      expect(html).toContain("Faster than designed. Never: quotes.");
-      expect(html).not.toContain("None yet");
-      // An energy is only offered on the Brands screen.
-      expect(html).not.toContain("calm");
-    }
+  it("says how the brand likes its motion graphics, and its music, with the switch to leave them out (#531)", () => {
+    const shown = (playbook: BrandPlaybook) => render({ brands: [{ ...brand, playbook }] });
     const own = shown({ graphics: { pace: "slower", kinds: { list: "never" } } });
+    expect(own).toContain("Used for this video");
     expect(own).toContain("Slower than designed. Never: lists.");
-    expect(own).toContain(">Never: quotes.");
-    // What the brand says itself comes first, and is something to use or not also when it is that nothing is changed.
+    // That nothing is changed is something to use or not too.
     const none = shown({ graphics: { pace: "as-designed", kinds: { quote: "allowed" } } });
-    expect(none).toContain("As designed, of any kind.");
     expect(none).toContain("Used for this video");
-    expect(none).not.toContain("learned from your videos");
-    expect(shown(undefined, { learned: "unread" })).toMatch(/Used for this video.*This could not be read now\./);
-    expect(shown(undefined, { learned: null })).toContain("Reading what this brand’s videos teach…");
-    expect(shown(undefined, { learned: learned.slice(2) })).toContain("None yet");
-    expect(shown({ music: { mediaId: "media-1", name: "Tide.mp3", level: "quiet" } }, { learned: [] })).toContain("Tide.mp3, quiet.");
+    expect(none).toContain("As designed, of any kind.");
+    expect(shown({ music: { mediaId: "media-1", name: "Tide.mp3", level: "quiet" } })).toContain("Tide.mp3, quiet.");
   });
 
   it("leaves the playbook out only when it was turned off", () => {
@@ -808,7 +626,7 @@ describe("the balance of one video (#514)", () => {
   const brand = { id: "b", name: "Second Look", updatedAt: "2026-12-24T10:00:00.000Z", playbook: { tone: "Dry", mix: brandMix } } as unknown as Brand;
   const values = { format: "youtube" as const, seconds: 300, brandId: "b", narration: true, dialogue: "brand", localVoice: null, budgetUsd: "", narrationCharacters: "", playbook: true };
   const render = (over: Record<string, unknown> = {}) =>
-    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], learned: [], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
+    renderToStaticMarkup(createElement(DirectionSummary, { footage: { status: "ready", title: "Films", films: 1, minutes: 44 }, onChooseFootage: () => {}, values: { ...values, ...over } as never, onChange: () => {}, brands: [brand], voice: voiceFor({}, engines(false, true)), sending: false, error: null, onGenerate: () => {} }));
 
   it("offers simple choices the server accepts, each with its film on screen as long as its dialogue is heard", () => {
     expect(BALANCES.map((b) => b.label)).toEqual(["Claude decides", "Mostly narration", "More from the footage"]);

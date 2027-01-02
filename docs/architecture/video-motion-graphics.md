@@ -23,7 +23,7 @@ When the app puts a starter's own design right, a library gets it once, only in 
 The library is a set of reusable, editable designs, however each was made: by hand, in words, learned from a video, or found by research (the owner's principle of 2026-12-25).
 
 - **A graphic is for every brand unless it belongs to one.** What is made belongs to every brand unless the person says otherwise. A graphic of one brand is for a design that is that brand's own.
-- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays. A brand's pace, size and kinds are in the same place in that order for the graphics chosen automatically ([below](#chosen-automatically)).
+- **A look is decided in this order: the video, then the brand, then the graphic.** A graphic for every brand starts in a video with the look of the video's brand (`inBrandOf`); a graphic of one brand keeps its own. What the person sets in the video wins over both. A brand whose colours were never set has no look to give, so the graphic's own stays.
 - **A video keeps what it has.** Its copy, with its look, is changed only by the person in that video. A newer version of the design that is taken from the library keeps the video's look.
 - What changes from use to use is an input or a setting of the use: words, pictures, colours, typefaces, pace, length, place and size. A second graphic is needed only for a different design, never for other content or another brand.
 
@@ -344,50 +344,24 @@ Researching (`research-api.ts`): `research` (list) and `research/[id]` (read, ke
 A correction names the reading it was made on and is refused with `description_changed` when there is a newer one.
 A save by hand names the version it was made on and is refused with `graphic_changed` when that is no longer the current one.
 
-## Chosen automatically
+## In a video Claude makes
 
-Automatic production chooses graphics from the library for what the narrator says (#531).
-It goes by a graphic's `editorial` (its purpose, when to use it and when not, mood and energy), its category and its typed inputs, so what those say decides whether and how well one is used.
-It takes the graphic in the look of the video's brand, copies it whole into the video's plan and never writes to the library.
-What the brand prefers (`playbook.graphics`, [video-playbook.md](video-playbook.md#what-it-holds)) is applied to that copy as it is chosen (`graphics-rules.ts`), from the video's own copy of the playbook:
+Claude chooses graphics from the library (`list_graphics`), looks at them with the words they would carry (`preview_graphic`), and makes one when none fits (`make_graphic`), with this library's own designer.
+It goes by a graphic's `editorial` (its purpose, when to use it and when not, mood and energy) and its typed inputs, so what those say decides whether and how well one is used.
+A graphic is copied whole into the video in the look of the video's brand. What the brand prefers of them is in its [playbook](video-playbook.md#what-it-holds), as a wish.
 
-- **Pace** is a step from the graphic's own speed, to 0.85 or 1.2 of it.
-- **Size** makes one that leaves the film in view 0.85 or 1.15 as large, from the edges of the picture it stands nearest to, so a label at the lower left stays there.
-  One that would leave the part of the picture that is always seen, have no room above the captions or, made smaller, have text too small to read stays as designed.
-- **Kinds** the brand never wants are not offered. A person can still put one in a video.
+Nothing is refused for how it looks. `check` says when a graphic of Claude's is hard to read where it stands (`unreadable` in `readable.ts`), and Claude decides what to do about it.
+That is measured on the design as it is drawn (`measure.ts`) and not on real footage:
 
-So one library file gives two brands different graphics, and there is no second file for a brand.
-Where the brand says nothing, correcting the pace or size of graphics the same way in two of its videos, or deleting every one of a kind in both, decides for the next ones ([What two videos teach](video-playbook.md#what-two-videos-teach)).
-A transition, a graphic without a purpose and a use, one whose own example does not fit the video's format, and one that needs more pictures than the film has to give are not offered.
-
-A graphic may lie over the whole film, as a title that dims it does (#589).
-What decides is what can still be read, measured on the design as it is drawn (`measure.ts`) and not on real footage:
-
-- Its words are told from what is behind them over black film, over white and over any between, at a contrast of 3.
+- Its words must be told from what is under them, at a contrast of 3, over black film, over white and over any between.
   A soft shadow counts for a third of its opacity, which is what it really lays round letters.
-  A copy of the words under them, which gives letters an edge, is not judged as words of its own.
-- Captions, white in a dark outline, are read through it at a contrast of 4.5, and its own content leaves them room.
-- What it lays over the film is a plain or graded shape. One made another way, such as stripes, a border, something turned or blurred, or a glow right under its words, cannot be worked out, and is refused.
-- This holds all the while it is shown: what dims the film stays as long as its words do, and never hides the captions for a time.
-- It is shown at the size and place it was made for, whatever size the brand likes: smaller, or moved up from the captions, it would leave an edge of the picture undimmed. One whose content reaches down to where captions can be is refused.
-- In a brand whose pale ground would wash the film out, it keeps its own ground and text and takes the brand's accent and fonts.
+- Each text needs 0.8 seconds, or 0.3 for each of its words, while it stands.
+- Where it lies over the whole film and dims it, captions, white in a dark outline, must be read through it at a contrast of 4.5, and its own content leaves them room.
+- Anything else over the film must be clear of captions of three lines, or find room above them.
 
 So a design that dims the film should use a fixed dark colour and not `$background`, and be lighter where the captions are.
-A caption that says what such a graphic writes is hidden while it stands ([video-rendering.md](video-rendering.md)).
 Four of the starters are for telling a story: a part title, a question, a few decisive words, and a jump in time or place. All four dim the film and leave it in sight.
 A fifth sets two events side by side (#602): two pictures of the film, each with a few words and, if wanted, what came of it, one entering after the other.
-Only a video started since #602 is offered it, because only there are the pictures of the events a line cites offered too.
-
-**Beside film** (`film-look.ts`, #602).
-Between two shots of film a pale page is a flash of white.
-In a video started since #602 a brand whose own background is light therefore has its graphics on its darkest readable colour, with its light one for the words and its accent as it is; a brand that is dark already is as it was.
-What dims the film is tinted with that dark, and a design with a light half has none.
-Only the video's copies are made this way: the library, the brand and every video made before stay as they are.
-What may be said on one, when it is shown and what a person's edit keeps are in [video-autopilot.md](video-autopilot.md#motion-graphics).
-
-### Fitted to where it is shown (#615)
-
-In a run that directs its cut, a graphic that cannot be read as it was designed may be smaller or on a ground of its own in the video, and of a library too large to be read whole those are offered that answer the script: [Creative direction](video-creative-direction.md#the-direction-of-a-new-video).
 
 ## In the usage report
 

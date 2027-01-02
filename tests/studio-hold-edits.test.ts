@@ -8,10 +8,9 @@
  */
 import { describe, expect, it } from "vitest";
 
-import { layoutOps } from "@/lib/video/autopilot/materialize";
 import { DEFAULT_CATALOG } from "@/lib/video/capabilities/catalog";
 import type { MediaRecord } from "@/lib/video/media/registry";
-import { applyToHistory, createHistory, MAX_OPS_PER_CHANGE_SET, realizationDigest, undo } from "@/lib/video/production/changes";
+import { applyToHistory, createHistory, MAX_OPS_PER_CHANGE_SET, undo } from "@/lib/video/production/changes";
 import type { InvariantContext } from "@/lib/video/production/invariants";
 import { newEditProduction, STUDIO_TRACKS } from "@/lib/video/production/new-production";
 import { framesToSourceSpanUs } from "@/lib/video/production/time";
@@ -40,6 +39,7 @@ import {
   type HoldPlan,
 } from "@/lib/video/studio/hold-edits";
 import { frameIndexAt, frameStartUs, momentLabel, sourceFrames, stepFrameUs } from "@/lib/video/studio/source-frames";
+import { sceneRanges } from "@/lib/video/studio/story";
 import type { MediaView } from "@/lib/video/studio/types";
 import type { AudioClip, Clip, GraphicsClip, Production, Scene, StillClip, VideoClip } from "@/types/production";
 import { handBuiltProduction } from "./helpers/production-fixtures";
@@ -88,7 +88,7 @@ const captions = (id: string, start: number, duration: number, cues: [number, nu
 const title = (id: string, start: number, duration: number): GraphicsClip => ({ kind: "graphics", id, start, duration, layer: "front", provenance: PROV, capability: { id: "graphics.title-card", version: "1.0.0", params: { title: "Hello", align: "center", scrim: true } } });
 
 type Lanes = Partial<Record<keyof typeof STUDIO_TRACKS, Clip[]>>;
-function production(lanes: Lanes, realized: string[] = []): Production {
+function production(lanes: Lanes): Production {
   const p = newEditProduction({ id: "p1", name: "Holds", at: "2026-01-01T00:00:00.000Z" });
   p.workflow = "hybrid";
   p.format.maxDurationMs = 90_000;
@@ -105,7 +105,6 @@ function production(lanes: Lanes, realized: string[] = []): Production {
   }
   const scene: Scene = { ...handBuiltProduction().storyboard!.scenes[0], scriptLineIds: [] };
   p.storyboard = { id: "board", scenes: [scene], structure: null, status: "draft" };
-  if (realized.length > 0) scene.realization = { clipIds: realized, materializedAtRevision: 0, fingerprint: realizationDigest(p, scene.id), diverged: false };
   return p;
 }
 
@@ -186,8 +185,8 @@ describe("freezing silent footage in place", () => {
     const first = apply(p, planFreeze(p, "shot", 30, LIBRARY));
     expect(placed(first, "footage")).toEqual([["shot-hold", 30, HOLD], ["shot", 120, 210]]);
     expect(sourceFrameAt(first, "footage", 120)).toBe(600);
-    // Listed by its scene's realization, the clip may not disappear: the hold takes its id.
-    const short = production({ footage: [muted("shot", 30, 60, 600, { sceneId: "scene-1" })] }, ["shot"]);
+    // The clip may not disappear: the hold takes its id.
+    const short = production({ footage: [muted("shot", 30, 60, 600, { sceneId: "scene-1" })] });
     const whole = apply(short, planFreeze(short, "shot", 30, LIBRARY));
     expect(lane(whole, "footage")).toMatchObject([{ kind: "still", id: "shot", start: 30, duration: 60 }]);
   });
@@ -238,14 +237,9 @@ describe("freezing a clip that is heard", () => {
     expect([89, 90, 179, 180, 289].map((f) => sourceFrameAt(after, "footage", f))).toEqual([389, 390, 390, 390, 499]);
   });
 
-  it("leaves the plan's own music for automatic production to fit again, and moves what the person laid (#559)", () => {
-    const laid = { ...take("music-2", 200, 100), provenance: { by: "system" as const, changeSetId: "cs-0" } };
-    const p = production({ ...DIALOGUE, music: [laid] });
-    const after = apply(p, planFreeze(p, "talk", 90, LIBRARY));
-    expect(placed(after, "music")).toEqual([["music-2", 200, 100]]);
-    expect(clipOf<AudioClip>(after, "music-2").provenance.by).toBe("system");
-    const theirs = production({ ...DIALOGUE, music: [take("music-2", 200, 100)] });
-    expect(placed(apply(theirs, planFreeze(theirs, "talk", 90, LIBRARY)), "music")).toEqual([["music-2", 200 + HOLD, 100]]);
+  it("moves music that begins after the playhead with everything else (#559)", () => {
+    const p = production({ ...DIALOGUE, music: [take("music-2", 200, 100)] });
+    expect(placed(apply(p, planFreeze(p, "talk", 90, LIBRARY)), "music")).toEqual([["music-2", 200 + HOLD, 100]]);
   });
 
   it("keeps a caption over the cut in step: it starts where it did, and its later cues move with the speech", () => {
@@ -284,14 +278,12 @@ describe("freezing a clip that is heard", () => {
 describe("returning to motion", () => {
   it("restores a frozen silent clip exactly, whatever the hold's length was changed to", () => {
     for (const at of [30, 130, 226]) {
-      const p = production(NARRATED, ["shot"]);
+      const p = production(NARRATED);
       const frozen = apply(p, planFreeze(p, "shot", at, LIBRARY));
-      expect(frozen.storyboard!.scenes[0].realization!.diverged).toBe(true);
       const { plan, how, moves } = planReturnToMotion(frozen, "shot-hold", LIBRARY);
       expect({ how, moves }).toEqual({ how: "join", moves: false });
       const back = apply(frozen, plan);
       expect(content(back)).toEqual(content(p));
-      expect(back.storyboard!.scenes[0].realization!.diverged).toBe(false);
     }
     const p = production(NARRATED);
     let held = apply(p, planFreeze(p, "shot", 130, LIBRARY));
@@ -330,7 +322,7 @@ describe("returning to motion", () => {
   });
 
   it("plays the source from the held moment, muted, where no clip carries on around it", () => {
-    const p = production({ images: [photo("hold", 10, 120, { mediaId: FILM, frameUs: us(500), sceneId: "scene-1" })] }, ["hold"]);
+    const p = production({ images: [photo("hold", 10, 120, { mediaId: FILM, frameUs: us(500), sceneId: "scene-1" })] });
     const { plan, how } = planReturnToMotion(p, "hold", LIBRARY);
     expect(how).toBe("play");
     const after = apply(p, plan);
@@ -342,13 +334,11 @@ describe("returning to motion", () => {
     expect(reasonOf(planReturnToMotion(last, "hold", LIBRARY).plan)).toMatch(/The source ends at this frame/);
   });
 
-  it("joins the motion again when the hold is automatic production's own", () => {
+  it("joins the motion again on both sides of a hold in one scene", () => {
     const own = { sceneId: "scene-1" };
-    const p = production({ images: [muted("a", 0, 60, 0, own), photo("h", 60, 90, { mediaId: FILM, frameUs: us(60), ...own }), muted("b", 150, 60, 60, own)] }, ["a", "h", "b"]);
+    const p = production({ images: [muted("a", 0, 60, 0, own), photo("h", 60, 90, { mediaId: FILM, frameUs: us(60), ...own }), muted("b", 150, 60, 60, own)] });
     const after = apply(p, planReturnToMotion(p, "h", LIBRARY).plan);
     expect(placed(after, "images")).toEqual([["a", 0, 210]]);
-    // The scene lists only what is left, and stays the person's.
-    expect(after.storyboard!.scenes.find((s) => s.id === "scene-1")!.realization).toMatchObject({ clipIds: ["a"], diverged: true });
     for (let f = 0; f < 210; f += 7) expect(sourceFrameAt(after, "images", f)).toBe(f);
     expect(lane(after, "images").every((c) => isSilent(c as VideoClip, LIBRARY))).toBe(true);
   });
@@ -421,6 +411,8 @@ describe("a still's length", () => {
 describe("a hold at the edge of its scene", () => {
   const one = { sceneId: "scene-1" };
   const two = { sceneId: "scene-2" };
+  /** When each scene plays, unless one runs into the other. */
+  const APART = [["scene-1", { start: 0, end: 150 }], ["scene-2", { start: 150, end: 300 }]];
   /** Two scenes of five seconds, each filled to its end by its take. */
   function scenes(images: Clip[]): Production {
     const p = production({ images, narration: [{ ...take("voice-1", 0, 150), ...one }, { ...take("voice-2", 150, 150), ...two }] });
@@ -434,7 +426,7 @@ describe("a hold at the edge of its scene", () => {
 
   it("changes length inside its scene only, as far as the next scene's first clip", () => {
     const p = scenes(ENDS);
-    expect(layoutOps(p).moved).toEqual([]);
+    expect([...sceneRanges(p)]).toEqual(APART);
     expect(stillLengthRange(p, "h", LIBRARY)).toEqual({ min: 1, max: 90, moves: false });
     expect(reasonOf(planStillLength(p, "h", 150, LIBRARY))).toBe("It already has that length.");
 
@@ -444,7 +436,7 @@ describe("a hold at the edge of its scene", () => {
     expect(placed(longer, "images")).toEqual([["a", 0, 60], ["h", 60, 90], ["b", 150, 150]]);
     for (const q of [shorter, longer]) {
       expect(of(q, "scene-2")).toEqual(of(p, "scene-2"));
-      expect(layoutOps(q)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
+      expect([...sceneRanges(q)]).toEqual(APART);
     }
   });
 
@@ -455,7 +447,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, plan);
     expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
     expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
-    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
+    expect([...sceneRanges(after)]).toEqual(APART);
   });
 
   it("plays the source in its own scene where only the next scene's clip follows it", () => {
@@ -465,7 +457,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, plan);
     expect(clipOf(after, "h")).toMatchObject({ kind: "video", start: 0, duration: 150, source: { mediaId: FILM, inUs: us(60) }, audio: MUTED, sceneId: "scene-1" });
     expect(of(after, "scene-2")).toEqual(of(p, "scene-2"));
-    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
+    expect([...sceneRanges(after)]).toEqual(APART);
   });
 
   it("takes nothing from the scene before it either, where it opens its scene", () => {
@@ -474,7 +466,7 @@ describe("a hold at the edge of its scene", () => {
     const after = apply(p, planReturnToMotion(p, "h", LIBRARY).plan);
     expect(placed(after, "images")).toEqual([["a", 0, 150], ["b", 150, 150]]);
     expect(of(after, "scene-1")).toEqual(of(p, "scene-1"));
-    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
+    expect([...sceneRanges(after)]).toEqual(APART);
   });
 });
 
@@ -498,7 +490,7 @@ describe("a still's motion and moment", () => {
 
   it("holds another moment under the same id, keeping place, length, motion and scene", () => {
     const framing = framingFor(push, size, canvas, 90);
-    const p = production({ images: [photo("h", 30, 90, { mediaId: FILM, frameUs: us(10), framing, sceneId: "scene-1" })] }, ["h"]);
+    const p = production({ images: [photo("h", 30, 90, { mediaId: FILM, frameUs: us(10), framing, sceneId: "scene-1" })] });
     const after = apply(p, planHoldMoment(p, "h", us(11)));
     expect({ ...clipOf(after, "h"), provenance: null }).toEqual({ ...clipOf(p, "h"), frameUs: us(11), provenance: null });
     expect(planHoldMoment(p, "h", us(10))).toBeNull();
@@ -523,7 +515,7 @@ describe("using a frame from Media", () => {
   });
 
   it("lets a clip that spans it carry on afterwards as if it had kept running", () => {
-    const p = production({ images: [muted("shot", 0, 300, 600, { sceneId: "scene-1" })] }, ["shot"]);
+    const p = production({ images: [muted("shot", 0, 300, 600, { sceneId: "scene-1" })] });
     const after = apply(p, planUseFrame(p, other, 0, 60, "clip-new"));
     expect(placed(after, "images")).toEqual([["shot", 0, 60], ["clip-new", 60, 120], ["shot-2", 180, 120]]);
     expect([59, 180, 299].map((f) => sourceFrameAt(after, "images", f))).toEqual([659, 780, 899]);
@@ -547,9 +539,9 @@ describe("using a frame from Media", () => {
     expect(crops("pic-2")).toEqual([[0, 180], [120, 300]]);
   });
 
-  it("covers clips automatic production made for its whole length", () => {
+  it("covers several clips of its scene for its whole length", () => {
     const own = { sceneId: "scene-1" };
-    const p = production({ images: [muted("a", 0, 60, 0, own), muted("b", 60, 50, 60, own), muted("c", 110, 50, 110, own), muted("d", 160, 90, 160, own)] }, ["a", "b", "c", "d"]);
+    const p = production({ images: [muted("a", 0, 60, 0, own), muted("b", 60, 50, 60, own), muted("c", 110, 50, 110, own), muted("d", 160, 90, 160, own)] });
     const after = apply(p, planUseFrame(p, other, 0, 30, "clip-new"));
     expect(placed(after, "images")).toEqual([["a", 0, 30], ["clip-new", 30, 120], ["c", 150, 10], ["d", 160, 90]]);
     const two = apply(p, planUseFrame(p, other, 0, 55, "clip-new"));
@@ -557,7 +549,7 @@ describe("using a frame from Media", () => {
     expect(clipOf(two, "clip-new")).toMatchObject({ kind: "still", mediaId: OTHER, sceneId: "scene-1" });
   });
 
-  it("ends with the scene of the picture under the playhead, so laying the scenes out again moves nothing", () => {
+  it("ends with the scene of the picture under the playhead, so no scene runs into the next", () => {
     const one = { sceneId: "scene-1" };
     const two = { sceneId: "scene-2" };
     // Scene 1 ends at 150, where its narration does: its picture ends a little before.
@@ -568,14 +560,15 @@ describe("using a frame from Media", () => {
     });
     p.storyboard!.scenes.push({ ...p.storyboard!.scenes[0], id: "scene-2" });
     const second = (d: Production) => d.timeline.tracks.flatMap((t) => (t.clips as Clip[]).filter((c) => c.sceneId === "scene-2"));
-    expect(layoutOps(p).moved).toEqual([]);
+    const apart = [["scene-1", { start: 0, end: 150 }], ["scene-2", { start: 150, end: 300 }]];
+    expect([...sceneRanges(p)]).toEqual(apart);
 
     // One second before the scene's end: the frame lasts that second, not four.
     const after = apply(p, planUseFrame(p, other, 0, 120, "clip-new"));
     expect(placed(after, "images")).toEqual([["a", 0, 120], ["clip-new", 120, 30], ["b", 150, 150]]);
     expect(clipOf(after, "clip-new")).toMatchObject({ sceneId: "scene-1" });
     expect(second(after)).toEqual(second(p));
-    expect(layoutOps(after)).toMatchObject({ ops: [], moved: [], apart: [], blocked: [] });
+    expect([...sceneRanges(after)]).toEqual(apart);
   });
 
   it("says why it cannot be placed", () => {
@@ -691,7 +684,7 @@ describe("a held frame in a shot that is treated (#615)", () => {
 });
 
 it("freezes and plays on a shot whose transition comes out of a locked scene, which it leaves as it was (#626)", () => {
-  const p = production({ footage: [muted("theirs", 0, 60, 300, { sceneId: "scene-1" }), muted("shot", 60, 120, 900)] }, ["theirs"]);
+  const p = production({ footage: [muted("theirs", 0, 60, 300, { sceneId: "scene-1" }), muted("shot", 60, 120, 900)] });
   p.storyboard!.scenes[0].status = "locked";
   p.timeline.picture = [{ id: "look-1", kind: "transition", by: "user", into: { clip: { clipId: "shot" } }, recipe: starterOf("starter-dissolve")!.recipe as TransitionRecipe }];
   const cut = (doc: Production) => findEdits(doc).transitions.map((t) => [t.after?.clip.id, t.into.clip.start]);

@@ -3,7 +3,7 @@
  * short pan, or a steady crop on a detail. Each is a pair of framing
  * keyframes (`StillClip.framing`), so the document, the preview and the
  * export know only crops, and a person sees the motion by its name
- * (`motionOf`). Used by the Studio's controls and by automatic production.
+ * (`motionOf`). Used by the Studio's controls and by Claude's tools.
  */
 import type { Keyframe, Rect } from "@/types/production";
 
@@ -65,7 +65,7 @@ export function framingFor(motion: StillMotion, picture: PictureSize, canvas: Pi
 /** The points a person chooses between: thirds of the picture. */
 export const FOCUS_POINTS: readonly FocusPoint[] = [0.2, 0.5, 0.8].flatMap((y) => [0.2, 0.5, 0.8].map((x) => ({ x, y })));
 
-/** Where automatic production looks: the middle, a little above centre, where faces usually are. */
+/** Where a still looks when nobody chose a point: the middle, a little above centre, where faces usually are. */
 export const DEFAULT_FOCUS: FocusPoint = { x: 0.5, y: 0.42 };
 
 /** The motion a still's framing is, or null for a crop none of the named motions makes. */

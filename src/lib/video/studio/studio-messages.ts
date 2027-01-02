@@ -127,7 +127,7 @@ export function createErrorMessage(error: ApiErrorLike): string {
  * footage too long for research worded by how many films were chosen;
  * anything else as `createErrorMessage` words it.
  */
-export function startErrorMessage(error: ApiErrorLike, films = 0): string {
+export function startErrorMessage(error: ApiErrorLike): string {
   if (error.code === "invalid_field" && /^(collectionId|mediaIds) /.test(error.message)) {
     return "The video was not started: your footage could not be used. It may have been removed, or a chosen video is not transcribed yet. Go back to Footage and choose it again.";
   }
@@ -137,12 +137,6 @@ export function startErrorMessage(error: ApiErrorLike, films = 0): string {
   if (lengths) return `The video was not started: its length has to be ${rangeWords({ min: Number(lengths[1]), max: Number(lengths[2]) })}. Choose another length.`;
   if (error.code === "invalid_field" && /^duration(Seconds|Range) /.test(error.message)) return "The video was not started: the shortest and longest length could not be used. Change them under Length, or use the usual range.";
   if (error.code === "source_unavailable") return "The video was not started: your footage cannot be reached. Connect the drive it is on, then try again.";
-  if (error.code === "source_too_large") {
-    // One film over the limit cannot be helped by choosing fewer: it can be searched once it was watched (#537).
-    return films === 1
-      ? "The video was not started: this footage is longer than the research for one video can read before CreatorBrio has watched it. Choose a shorter one, or try again once Media Library shows it as watched."
-      : `The video was not started: the ${films > 1 ? `${films} videos` : "videos"} you chose are more than the research for one video can read before any of them is watched. Go back to Footage and choose fewer videos.`;
-  }
   return createErrorMessage(error);
 }
 

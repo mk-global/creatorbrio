@@ -21,7 +21,7 @@ import os from "node:os";
 import path from "node:path";
 import { runOnSubscription } from "@/lib/claude-subscription";
 import { parseStructuredResult, structuredClaudeArgs } from "@/lib/structured-claude";
-import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
+import { OVERRIDE_VARIABLES } from "@/lib/claude-subscription";
 import type { CapabilityIssue } from "@/lib/video/capabilities/types";
 import type { Brand } from "@/types/brand";
 import { brandStyle } from "./brand";

@@ -61,12 +61,11 @@ const TRACK_LABELS: Record<string, string> = {
   [STUDIO_TRACKS.music]: "Music",
   [STUDIO_TRACKS.sounds]: "Sounds",
   [STUDIO_TRACKS.room]: "Film sound",
-  [STUDIO_TRACKS.beside]: "Film sound at cuts",
+  [STUDIO_TRACKS.beside]: "More film sound",
   [STUDIO_TRACKS.titles]: "Titles",
-  [STUDIO_TRACKS.labels]: "Episode labels",
+  [STUDIO_TRACKS.labels]: "More graphics",
   [STUDIO_TRACKS.captions]: "Captions",
   [STUDIO_TRACKS.motion]: "Motion graphics",
-  [STUDIO_TRACKS.fade]: "Fade",
 };
 
 /** A track's name for people: its Studio role, or its id for a track the Studio did not make. */

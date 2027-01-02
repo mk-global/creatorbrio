@@ -146,4 +146,4 @@ export interface DirectorView {
   finished: DirectorRecord["finished"];
 }
 
-export const DIRECTOR_LIMITS = { message: 6_000, facts: 400, accepted: 200 } as const;
+export const DIRECTOR_LIMITS = { message: 6_000, facts: 400, accepted: 200, words: 400 } as const;

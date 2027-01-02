@@ -13,7 +13,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { analyserKey, shotsAnalyser, speechAnalyser, SPEECH_LATER_TRACK, subtitlesAnalyser } from "@/lib/video/library/analysers";
-import { createDialogueVerifier } from "@/lib/video/library/dialogue-check";
+import { hearClip } from "@/lib/video/library/hear-clip";
 import { SceneSummaries } from "@/lib/video/library/scene-run";
 import { SCENES_EFFORT, SCENES_FILE, SCENES_MODEL, SCENES_PROMPT_VERSION, scenesIdentity, silentScenes } from "@/lib/video/library/scenes";
 import { readAnalysis, readStoredLibrarySnapshot } from "@/lib/video/library/snapshot";
@@ -229,7 +229,7 @@ describe.skipIf(FFMPEG_MISSING)(`the film's sound in real files${FFMPEG_MISSING 
     return { ...s, registry: new MediaRegistry({ dataDir: s.registry.dataDir }), mediaId: record.mediaId, old };
   }
 
-  it("transcribes, previews and checks a new file with the second track when the commentary comes first, and with the first when the film does", { timeout: 60_000 }, async () => {
+  it("transcribes, previews and hears a new file with the second track when the commentary comes first, and with the first when the film does", { timeout: 60_000 }, async () => {
     for (const [first, track] of [["commentary", 1], ["film", 0]] as const) {
       const { root, registry } = await setup();
       const { record } = await registry.importPath(films[first]);
@@ -257,13 +257,12 @@ describe.skipIf(FFMPEG_MISSING)(`the film's sound in real files${FFMPEG_MISSING 
       const words = source.analysis(record.mediaId)!.transcript.words;
       expect(words.map((w) => w.text)).toEqual(["Hello", "there."]);
 
-      // The check of a quoted line.
+      // What is heard in a stretch of it.
       let tone = 0;
-      const verify = createDialogueVerifier({
-        registry,
-        hearer: { unready: async () => null, identity: () => "measuring", hear: async (wav) => ((tone = await toneOf(wav, 0, 1)), ["Hello", "there."]) },
+      await hearClip(registry.originalPath(record), record.facts.audio!, { mediaId: record.mediaId, inUs: 1_500_000, outUs: 3_000_000 }, undefined, {
+        unready: async () => null,
+        hear: async (wav) => ((tone = await toneOf(wav, 0, 1)), ["Hello", "there."]),
       });
-      await verify(source, { source: { mediaId: record.mediaId, inUs: 1_500_000, outUs: 3_000_000 }, anchor: { mediaId: record.mediaId, fromWordId: words[0].id, toWordId: words[1].id } });
       expect(near(tone, FILM_HZ)).toBe(true);
     }
     expect(near(await toneOf(films.commentary), COMMENTARY_HZ)).toBe(true);

@@ -10,7 +10,7 @@ import path from "node:path";
 
 import { runOnSubscription } from "@/lib/claude-subscription";
 import { parseStructuredResult, structuredClaudeArgs } from "@/lib/structured-claude";
-import { OVERRIDE_VARIABLES } from "@/lib/video/autopilot/runtime";
+import { OVERRIDE_VARIABLES } from "@/lib/claude-subscription";
 import { claudeUnderstandingCaller, type ContentBlock } from "@/lib/video/library/understanding/caller";
 
 export type FailureCode = "no_claude" | "plan" | "unusable" | "timed_out" | "refused" | "stopped" | "no_web_search";

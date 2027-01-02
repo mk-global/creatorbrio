@@ -3,7 +3,7 @@
  * screen builds from the creator's choices. Pure, so exactly what is sent is
  * tested.
  */
-import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/autopilot/budget-limits";
+import { MAX_BUDGET_USD, MAX_NARRATION_CHARACTERS } from "@/lib/video/director/limits";
 import { NEW_PRODUCTION_FORMATS } from "@/lib/video/production/new-production";
 import { VIDEO_INSTRUCTION_MAX } from "@/lib/video/production/brief-limits";
 import { composeInstruction, storedLength, type CreativeDirection } from "./creative-presets";
@@ -48,7 +48,7 @@ export interface StartChoices extends LengthChoice {
   /** Advanced settings, as typed; empty means the default. */
   budgetUsd: string;
   narrationCharacters: string;
-  /** False leaves the brand's Video Playbook (#512), and what its videos taught (#531), out of this video. */
+  /** False leaves the brand's Video Playbook (#512) out of this video. */
   playbook?: boolean;
   /** The balance shown for a video from footage (`balanceFor`, #514), or why its typed numbers are not one. */
   balance?: { ok: true; mix: PlaybookMix | null; unset?: true } | { ok: false; error: string };

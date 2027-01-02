@@ -81,8 +81,8 @@ function mediaInUse(view: ProductionSessionState["view"], preview: ProductionSes
 
 /**
  * The media library, read again while any derived-files job is unfinished, and
- * whenever the production on screen uses media it does not hold: an automatic
- * run, another window or an undo can bring in media made since the page
+ * whenever the production on screen uses media it does not hold: Claude,
+ * another window or an undo can bring in media made since the page
  * opened, which would otherwise play as silence (#392). That read is tried
  * again until it succeeds, then made once for each state of the production, so
  * media the library really lacks is not asked for without end.

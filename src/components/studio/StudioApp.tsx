@@ -16,10 +16,8 @@
  *   `?create=topic`: a video from a topic; `?create=blank`: a blank timeline;
  * - `?production=<id>`: one production, on its progress (`&view=progress`) or
  *   in the editor (`&view=edit`). The progress of a video Claude makes is the
- *   conversation with it (#622), that of an older one its automatic run.
- *   Without a view, a video Claude makes, and a production whose automatic
- *   run is working or has no rendered draft, opens on its progress. In the
- *   editor, `&place=<id>` brings a graphic to place in it,
+ *   conversation with it (#622). Without a view, a video Claude makes opens on
+ *   its progress, and any other in the editor. In the editor, `&place=<id>` brings a graphic to place in it,
  *   and `&clip=<id>` opens it on a clip.
  *
  * What the person has entered while making a video is kept for the tab
@@ -33,11 +31,9 @@ import { Loader2, MonitorSmartphone, TriangleAlert } from "lucide-react";
 
 import { clearDraft, readDraft, writeDraft, type CreationDraft } from "@/lib/video/studio/creation-prefs";
 import { readDirected } from "@/lib/video/studio/director";
-import { draftRendered } from "@/lib/video/studio/generation-stages";
 import { BlankScreen } from "./create/BlankScreen";
 import type { CreationRoute } from "./create/choices";
 import { DirectionScreen } from "./create/DirectionScreen";
-import { GenerationView } from "./create/GenerationView";
 import { LibraryScreen } from "./create/LibraryScreen";
 import { MyVideos } from "./create/MyVideos";
 import { StudioHome } from "./create/StudioHome";
@@ -111,7 +107,7 @@ function Screens({ onNotAdded, added, onAddedAway }: { onNotAdded: (message: str
   const chooseView = useCallback((as: "edit" | "progress") => productionId && go({ production: productionId, view: as }, true), [go, productionId]);
 
   if (productionId) {
-    if (view === "progress") return <Progress key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNoRun={() => chooseView("edit")} />;
+    if (view === "progress") return <Progress key={productionId} productionId={productionId} onHome={home} onOpenEditor={() => openProduction(productionId, "edit")} onNotDirected={() => chooseView("edit")} />;
     if (view === "edit") {
       if (!wide) return <NarrowNotice onHome={home} />;
       return <StudioWorkspace key={productionId} productionId={productionId} onClose={home} placing={params.get("place")} clip={params.get("clip")} onPlaced={placed} onProgress={() => openProduction(productionId, "progress")} />;
@@ -181,40 +177,40 @@ function Creation({ kind, step, added, go, onManage, onStarted }: { kind: "sourc
   );
 }
 
-/** The progress of a production: the conversation when Claude makes it (#622), else its automatic run. */
-function Progress({ productionId, onHome, onOpenEditor, onNoRun }: { productionId: string; onHome: () => void; onOpenEditor: () => void; onNoRun: () => void }) {
+/** The progress of a video: the conversation with Claude (#622); one Claude does not make has none, and opens in the editor. */
+function Progress({ productionId, onHome, onOpenEditor, onNotDirected }: { productionId: string; onHome: () => void; onOpenEditor: () => void; onNotDirected: () => void }) {
+  const directed = useIsDirected(productionId);
+  useEffect(() => {
+    if (directed && directed.task === null) onNotDirected();
+  }, [directed, onNotDirected]);
+  return directed?.task ? <DirectedView productionId={productionId} onHome={onHome} onOpenEditor={onOpenEditor} /> : <Opening />;
+}
+
+/** A video opened without a view: its progress when Claude makes it, else the editor. */
+function ChooseView({ productionId, onChosen }: { productionId: string; onChosen: (view: "edit" | "progress") => void }) {
+  const directed = useIsDirected(productionId);
+  useEffect(() => {
+    if (directed) onChosen(directed.task === "make" ? "progress" : "edit");
+  }, [directed, onChosen]);
+  return <Opening />;
+}
+
+/** What Claude does for a video, or null when it does nothing; the whole is null until that is known. */
+function useIsDirected(productionId: string): { task: "make" | "help" | null } | null {
   const api = useStudioApi();
-  const [directed, setDirected] = useState<boolean | null>(null);
+  const [directed, setDirected] = useState<{ task: "make" | "help" | null } | null>(null);
   useEffect(() => {
     let current = true;
     readDirected(api, productionId).then(
-      (view) => current && setDirected(view !== null),
-      // The view itself says what went wrong and offers the way back.
-      () => current && setDirected(false)
+      (view) => current && setDirected({ task: view?.brief.task ?? null }),
+      // The screen that opens says itself what went wrong, and offers the way back.
+      () => current && setDirected({ task: "make" })
     );
     return () => {
       current = false;
     };
   }, [api, productionId]);
-  if (directed === null) return <Opening />;
-  return directed ? <DirectedView productionId={productionId} onHome={onHome} onOpenEditor={onOpenEditor} /> : <GenerationView productionId={productionId} onHome={onHome} onOpenEditor={onOpenEditor} onNoRun={onNoRun} />;
-}
-
-/** A production opened without a view: its progress while it is made by Claude, or while its run works or has no rendered draft, else the editor. */
-function ChooseView({ productionId, onChosen }: { productionId: string; onChosen: (view: "edit" | "progress") => void }) {
-  const api = useStudioApi();
-  useEffect(() => {
-    let current = true;
-    const directed = readDirected(api, productionId).catch(() => null);
-    Promise.all([directed, api.autopilot(productionId).catch(() => null)]).then(
-      ([claude, run]) => current && onChosen(claude?.brief.task === "make" || (run && (run.active || run.state === "running" || !draftRendered(run))) ? "progress" : "edit"),
-      () => current && onChosen("edit")
-    );
-    return () => {
-      current = false;
-    };
-  }, [api, productionId, onChosen]);
-  return <Opening />;
+  return directed;
 }
 
 function Opening() {

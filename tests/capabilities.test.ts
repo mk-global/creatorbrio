@@ -31,8 +31,6 @@ describe("the catalog", () => {
       ["captions.timed", "1.0.0", "captions"],
       ["graphics.lower-third", "1.0.0", "graphic"],
       ["graphics.title-card", "1.0.0", "graphic"],
-      ["graphics.fade", "1.0.0", "graphic"],
-      ["graphics.episode-label", "1.0.0", "graphic"],
       ["graphics.motion", "1.0.0", "graphic"],
     ]);
     expect(DEFAULT_CATALOG.get("captions.timed", "1.0.1")).toBeUndefined();
@@ -67,15 +65,11 @@ describe("safe zones", () => {
 });
 
 describe("captions.timed parameters", () => {
-  it("wraps its lines evenly only when asked, and keeps that through a change of words, of timing and of the editor's form (#554)", () => {
-    const d = def("captions.timed");
+  it("wraps its lines evenly only when asked, and keeps that through the editor's form (#554)", () => {
     const stored = captions([{ start: 0, end: 30, text: "Hello there" }], { preset: "sentence", position: "lower", wrap: "balanced" });
-    const parsed = value<never>(parse("captions.timed", stored));
-    expect(parsed).toMatchObject({ wrap: "balanced" });
+    expect(value(parse("captions.timed", stored))).toMatchObject({ wrap: "balanced" });
     expect(value<object>(parse("captions.timed", captions([])))).not.toHaveProperty("wrap");
     expect(paths(parse("captions.timed", captions([], { wrap: "tight" })))).toEqual(["/wrap"]);
-    expect(d.recaption!(parsed, "Other words", 30)).toMatchObject({ wrap: "balanced" });
-    expect(d.retime!(parsed, [])).toMatchObject({ wrap: "balanced" });
     expect(paramsFromDraft(draftFromParams("captions", stored as JsonValue)!)).toMatchObject({ wrap: "balanced" });
   });
 

@@ -28,8 +28,7 @@ import { randomBytes } from "node:crypto";
 import path from "node:path";
 
 import { checkApiRequest } from "@/lib/request-guard";
-import { readRealizedCaptions } from "../../autopilot/realized-captions";
-import { isServiceRunId } from "../../autopilot/run-ids";
+import { isDirectorRun } from "../../director/run-ids";
 import { DEFAULT_CATALOG } from "../../capabilities/catalog";
 import { FolderIndexer } from "../../library/folder-index";
 import { SceneSummaries } from "../../library/scene-run";
@@ -39,11 +38,10 @@ import { MediaJobs } from "../../media/jobs";
 import { MediaRegistry } from "../../media/registry";
 import { RenderJobs } from "../../render/jobs";
 import type { RenderPipeline } from "../../render/render-record";
-import { AUTO_LABEL_PREFIX, automaticRecordIssues, checkTargetList, type ScopeTarget } from "../changes";
+import { AUTO_LABEL_PREFIX, checkTargetList, suppliedAuthorIssues, type ScopeTarget } from "../changes";
 import { ID_PATTERN, Issues } from "../primitives";
 import { narrationEntryIssues } from "../shape-narration";
-import { captionWordsAuthor, offScriptCaptions, realizedWords, type CaptionAuthor } from "../authorship";
-import { ProductionStore, type LoadedProduction, type MutationResult } from "../store";
+import { ProductionStore, type MutationResult } from "../store";
 import { AuthorityRegistry, type Authority, type ResolveOptions } from "./authority";
 import { confirmedGeneration, errorResponse, failureResponse, HttpFailure, okResponse, productionView, readJsonObject, selectFields } from "./http";
 
@@ -188,11 +186,9 @@ export function createProduction(request: Request): Promise<Response> {
   return run(async () => {
     const { ctx } = await authorize(request, null, { human: true });
     const body = selectFields(await readJsonObject(request), ["production"]);
-    // A document made here is a person's, so it may not carry what only automatic
-    // production records, and its pronunciations are held to the entry rule that a
-    // stored document is not (#342). Automatic production creates its own productions
-    // in process through the store, never through this route, so it is unaffected.
-    const refused = [...automaticRecordIssues(body.production), ...narrationEntryIssues(body.production)];
+    // Who decided a line is the engine's to record (#380), and pronunciations are held to the entry rule that a stored
+    // document is not (#342).
+    const refused = [...suppliedAuthorIssues(body.production), ...narrationEntryIssues(body.production)];
     if (refused.length > 0) return failureResponse({ status: "rejected", stage: "admission", issues: refused, generation: 0 });
     const result = await ctx.store.create(body.production);
     if (result.status !== "applied") return failureResponse(result);
@@ -208,43 +204,8 @@ export function getProduction(request: Request, productionId: string): Promise<R
     const { ctx } = await authorize(request, productionId, { human: true, agent: true });
     const loaded = await ctx.store.load(productionId);
     if (loaded.status !== "ok") return failureResponse(loaded);
-    return okResponse(productionView(loaded.state, await captionAuthorsOf(ctx.store, loaded.state)));
+    return okResponse(productionView(loaded.state));
   });
-}
-
-/**
- * Who wrote the stored words of each automatic caption its scene's script does not say (`offScriptCaptions`), from the
- * journal up to the generation loaded, within the store's read bound (#372). Where the journal cannot say, words
- * automatic production kept as realized for that clip are its own (`realizedWords`), however long ago; anything else
- * stays `unknown`. The journal is read only when there is such a caption, the kept words only for a caption the journal
- * cannot place (one small file each), and neither read failing ever fails the read of the production.
- */
-async function captionAuthorsOf(store: ProductionStore, state: LoadedProduction): Promise<CaptionAuthor[]> {
-  const clips = offScriptCaptions(state.history.current);
-  if (clips.length === 0) return [];
-  const journal = await store.journal(state.productionId, { through: state.generation });
-  const entries = journal.status === "ok" && journal.entries[0]?.generation === state.generation ? journal.entries : [];
-  return Promise.all(
-    clips.map(async (clip) => {
-      const by = captionWordsAuthor(entries, clip.id);
-      const realized = by === "unknown" && realizedWords(await readRealizedCaptions(store.root, state.productionId, clip.id), clip);
-      return { clipId: clip.id, writtenBy: realized ? "system" : by };
-    }),
-  );
-}
-
-/**
- * Tells automatic production that the production changed, if it has a run
- * (#283): a forward edit lets it reconcile, and a history command or a run's
- * end lets it see that command at once and hold its pause on it. Loaded on
- * demand so the controller stays out of every other route's module graph.
- */
-function notifyAfter(ctx: ApiContext, productionId: string, result: MutationResult, cause: "edit" | "history" = "edit"): void {
-  if (result.status !== "applied") return;
-  void import("./autopilot-handlers")
-    .then((m) => m.notifyAutopilot(ctx, productionId, cause))
-    // Never fails the request, but a run that stops hearing about edits must be diagnosable.
-    .catch((error) => console.error("[video autopilot] notify failed", { productionId, cause, name: (error as Error)?.name }));
 }
 
 /** A typed change set. The server sets its id, time, actor and run; the engine checks `baseRevision` at commit. */
@@ -255,7 +216,6 @@ export function submitChanges(request: Request, productionId: string): Promise<R
     const actor = authority.kind === "agent" ? { by: "agent", runId: authority.runId } : { by: "user" };
     const changeSet = { ...fields, ...actor, id: ctx.newId("cs"), at: ctx.now() };
     const result = await ctx.store.apply(productionId, changeSet);
-    notifyAfter(ctx, productionId, result);
     return mutationResponse(result);
   });
 }
@@ -266,7 +226,6 @@ export function undoOrRedo(request: Request, productionId: string, direction: "u
     const expectedGeneration = confirmedGeneration(selectFields(await readJsonObject(request), [], ["expectedGeneration"]));
     const store = ctx.store;
     const result = direction === "undo" ? await store.undo(productionId, restoreArgs(ctx), { expectedGeneration }) : await store.redo(productionId, restoreArgs(ctx), { expectedGeneration });
-    notifyAfter(ctx, productionId, result, "history");
     return mutationResponse(result);
   });
 }
@@ -277,7 +236,7 @@ export function addLabel(request: Request, productionId: string): Promise<Respon
     const fields = selectFields(await readJsonObject(request), ["name"], ["expectedGeneration"]);
     if (typeof fields.name !== "string") throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "name must be a string" }));
     if (fields.name.startsWith(AUTO_LABEL_PREFIX)) {
-      throw new HttpFailure(errorResponse(400, { code: "reserved_label", message: `label names starting with "${AUTO_LABEL_PREFIX}" are kept for automatic production` }));
+      throw new HttpFailure(errorResponse(400, { code: "reserved_label", message: `label names starting with "${AUTO_LABEL_PREFIX}" are kept for the versions Claude makes` }));
     }
     const pre = fields.expectedGeneration === undefined ? {} : { expectedGeneration: confirmedGeneration(fields) };
     return mutationResponse(await ctx.store.label(productionId, fields.name, pre));
@@ -289,7 +248,6 @@ export function restoreLabel(request: Request, productionId: string, name: strin
     const { ctx } = await authorize(request, productionId, { human: true });
     const expectedGeneration = confirmedGeneration(selectFields(await readJsonObject(request), [], ["expectedGeneration"]));
     const result = await ctx.store.restoreLabel(productionId, name, restoreArgs(ctx), { expectedGeneration });
-    notifyAfter(ctx, productionId, result, "history");
     return mutationResponse(result);
   });
 }
@@ -335,12 +293,10 @@ export function decideRun(request: Request, productionId: string, runId: string)
     if (loaded.status !== "ok") return failureResponse(loaded);
     const open = loaded.state.run;
     if (!open || open.runId !== runId) return errorResponse(404, { code: "run_not_found", message: "no open run with this id" });
-    // Resuming mints an agent token into the run. Automatic production's own runs are the service's
-    // alone: a person keeps or discards one, and continues the work with the run's Resume instead.
-    if (decision === "resume" && isServiceRunId(runId)) {
-      return errorResponse(409, { code: "service_run", message: "automatic production's own run cannot be resumed as an agent run; keep or discard it, or press Resume on the automatic run" });
+    // Resuming mints an agent token into the run. Claude takes its own interrupted change back by itself (`Desk`), so a person only keeps or discards one.
+    if (decision === "resume" && isDirectorRun(runId)) {
+      return errorResponse(409, { code: "directed_run", message: "Claude's own change cannot be resumed as an agent run; keep or discard it, or write to Claude" });
     }
-
     const args = { runId, changeSetId: ctx.newId("cs"), at: ctx.now() };
     let result: MutationResult;
     if (open.ownedHere) {
@@ -350,7 +306,6 @@ export function decideRun(request: Request, productionId: string, runId: string)
       result = await ctx.store.resolveInterruptedRun(productionId, { ...args, decision }, { expectedGeneration });
     }
     if (result.status !== "applied") return failureResponse(result);
-    notifyAfter(ctx, productionId, result, "history");
     ctx.authority.revokeRun(productionId, runId);
     const token = decision === "resume" ? ctx.authority.mintRunToken(productionId, runId) : undefined;
     return mutationResponse(result, 200, { decision, ...(token ? { token } : {}) });
@@ -368,7 +323,6 @@ export function recoverProduction(request: Request, productionId: string): Promi
       throw new HttpFailure(errorResponse(400, { code: "invalid_field", message: "fromGeneration must be a positive whole number" }));
     }
     const result = await ctx.store.recover(productionId, { fromGeneration: from }, { expectedGeneration });
-    notifyAfter(ctx, productionId, result, "history");
     return mutationResponse(result);
   });
 }

@@ -70,7 +70,7 @@ export function BrandMusicField({ music, onChange }: { music: PlaybookMusic | nu
             ? "This file is not in your media library on this computer. Import it again in a video's Media tab, or choose another."
             : files?.length === 0 && !music
               ? "Import a file you may use in a video's Media tab, and it can be chosen here."
-              : "A file you may use, from your media library. It plays under the narrator and leaves wherever the film speaks for itself."}
+              : "A file you may use, from your media library. Claude is told of it for every video of this brand, and decides where it plays."}
       </p>
     </div>
   );

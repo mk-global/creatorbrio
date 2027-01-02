@@ -50,8 +50,6 @@ export const ELEVENLABS_LIMITS: Readonly<ElevenLabsLimits> = { answerBytes: MAX_
 export const ELEVENLABS_SPEED = { min: 0.7, max: 1.2 } as const;
 /** What the adapter applies of a direction (#349): the rate within its speed, the energy as stability; timings are ElevenLabs' own. Those of every model but Eleven v4. */
 export const ELEVENLABS_CAPABILITIES: Readonly<NarrationCapabilities> = { speed: ELEVENLABS_SPEED, energy: true, pitchShift: false, pauses: false, emphasis: false, tone: false, wordTimings: "engine", voiceListing: false };
-/** What Eleven v4 applies (#510): the tones as cues and the energy as stability; it has no speed setting. */
-export const ELEVENLABS_V4_CAPABILITIES: Readonly<NarrationCapabilities> = { ...ELEVENLABS_CAPABILITIES, speed: { min: 1, max: 1 }, tone: true };
 /** The key goes in a header: visible ASCII only, no space. */
 const KEY_CHARACTERS = /^[\x21-\x7e]+$/;
 
